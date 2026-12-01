@@ -116,7 +116,13 @@ Restore refuses, before writing data, when:
 
 ### Target on failure
 
-Restore writes into a staging directory named `.restore-*` inside the data directory. The staging directory is removed on any failure. The data directory is changed only at commit, which moves the recordings tree and then the database. The database moves last, so its presence marks a finished restore. If the database move fails, the recordings move is undone. A failed restore leaves the target as it was.
+Restore writes into a staging directory named `.restore-*` inside the data directory. The staging directory is removed when a check fails. The data directory is changed only at commit, which moves the recordings tree and then the database. The database moves last, so its presence marks a finished restore.
+
+Clean errors leave the target as it was. A failed check, a failed copy or a failed rename is undone where possible, and the error names the step. A process killed in the middle is different: it can leave a `.restore-*` directory, and it can leave a recordings tree without a database. Such leftovers are handled as follows:
+
+- A `.restore-*` directory left by a killed restore is removed by the next restore and by the server's startup sweep. The sweep removes only real directories, never a symlink.
+- A commit interrupted between its two renames leaves a `.restore-in-progress` marker next to a recordings tree, and no database. Rerunning restore into that same directory recognizes the marker, removes the partial recordings tree and the marker, and then restores normally. This only happens after the backup has passed every check, so a bad backup changes nothing.
+- A recordings tree with no database and no marker is not something restore created. Restore refuses it, and you must empty the volume first.
 
 ## Restoring
 
