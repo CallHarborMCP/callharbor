@@ -142,13 +142,15 @@ docker run --rm \
 
 Replace `<timestamp>` with the backup directory name. Use the same master key that encrypted the backup. A different key is refused before any data is written.
 
-Then start the container on the restored volume. Remove the old container first, and keep the old volume until the restore is confirmed. The command below does not pass your usual env file, so `CALLHARBOR_PUBLIC_URL` stays unset for this first start. Add the env file back only after you have reviewed the restored calls:
+Then start the container on the restored volume. Remove the old container first, and keep the old volume until the restore is confirmed. The command below passes your usual env file, so the retention settings match production. The first sweep runs before the listener opens. Without the env file it would use the default maximums, and it could delete data you configured to keep longer. The `-e CALLHARBOR_PUBLIC_URL=` flag sets the URL to an empty value, which means unset, and overrides any value in the file because Docker applies `-e` after `--env-file`. With the URL unset, the call worker and webhook ingress are not started for this first start. Add the URL back only after you have reviewed the restored calls:
 
 ```sh
 docker rm callharbor
 docker run -d \
   --name callharbor \
   --restart unless-stopped \
+  --env-file /etc/callharbor/callharbor.env \
+  -e CALLHARBOR_PUBLIC_URL= \
   -p 127.0.0.1:8080:8080 \
   -v callharbor-restored:/data \
   -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
@@ -179,7 +181,19 @@ Test a restore before you need one. The drill must use a separate volume, never 
      callharbor:local restore --from /backups/callharbor-backup-<timestamp>
    ```
 
-2. Start a drill container from that volume on a different loopback port, for example `-p 127.0.0.1:18080:8080`, with the same master key. Do not pass the server's env file and do not set `CALLHARBOR_PUBLIC_URL`.
+2. Start a drill container from that volume on a different loopback port, for example `-p 127.0.0.1:18080:8080`, with the same master key. Pass the server's env file so the retention settings match production, and then set `CALLHARBOR_PUBLIC_URL` to empty, which keeps it unset. The first sweep then cannot delete data you configured to keep longer:
+
+   ```sh
+   docker run -d \
+     --name callharbor-drill \
+     --env-file /etc/callharbor/callharbor.env \
+     -e CALLHARBOR_PUBLIC_URL= \
+     -p 127.0.0.1:18080:8080 \
+     -v callharbor-drill:/data \
+     -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
+     -e CALLHARBOR_MASTER_KEY_FILE=/run/secrets/master.key \
+     callharbor:local
+   ```
 3. Sign in as an administrator. Validate one telephony profile. Download the audio of one recording.
 4. Stop and remove the drill container, then remove `callharbor-drill`.
 
