@@ -1,0 +1,179 @@
+# Backup, restore and upgrades
+
+This guide covers backing up a CallHarbor data directory, restoring it, upgrading the image and rolling back. It documents only behavior in the current code. The master key is not part of a backup. See [secrets.md](secrets.md).
+
+The Docker commands below were not exercised in CI. They use the same `backup` and `restore` subcommands that the Go tests cover.
+
+## What a backup contains
+
+A backup is a directory named `callharbor-backup-<UTC timestamp>`, for example `callharbor-backup-20261201T093000Z`. It holds:
+
+- `callharbor.db`: a consistent snapshot taken with SQLite `VACUUM INTO`. The live server can keep running while it is taken.
+- The recording files for every recording row that is not `deleted`, including any `.damaged` copy.
+- `manifest.json`: the format name and version, the schema version, the app version, the creation time, and a SHA-256 and size for every file. It also has the secret and recording counts and, when a master key is configured, a key check value.
+
+The backup does **not** contain the master key. Store the key separately from the backup. A backup that holds secrets or recordings cannot be restored without the key that encrypted them.
+
+The key check is an HKDF-SHA256 fingerprint of the key. It lets restore refuse a wrong key before it writes anything. It reveals nothing useful about the key.
+
+The output directory must be outside the data directory. A backup refuses to write inside it.
+
+Backups are written in a staging directory, `.callharbor-backup-<timestamp>.partial`. The manifest is written last, and the directory is renamed into place only after every file is in place. A failed backup leaves no new entry.
+
+## Creating a backup
+
+The CLI has two subcommands, `backup` and `restore`. Each prints a one-line JSON summary on success. Exit codes are `0` for success, `1` for a failure and `2` for a usage error.
+
+### Online, from the running container
+
+The container must have a backup volume mounted at `/backups`, which must be writable by UID 65532. A new named volume is owned by root, so give it to that user first. For example, with any image that has `chown`:
+
+```sh
+docker volume create callharbor-backups
+docker run --rm -v callharbor-backups:/backups debian:bookworm-slim chown 65532:65532 /backups
+```
+
+Start the container with both volumes and the master key, the same way you configured it for the server (see [secrets.md](secrets.md)):
+
+```sh
+docker run -d \
+  --name callharbor \
+  --restart unless-stopped \
+  -p 127.0.0.1:8080:8080 \
+  -v callharbor-data:/data \
+  -v callharbor-backups:/backups \
+  -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
+  -e CALLHARBOR_MASTER_KEY_FILE=/run/secrets/master.key \
+  callharbor:local
+```
+
+Then take a backup:
+
+```sh
+docker exec callharbor /usr/local/bin/callharbor backup --out /backups
+```
+
+The database snapshot is consistent while the server keeps taking writes. Recording files that are still in progress are copied, and startup recovery settles them on the next start. Without `CALLHARBOR_MASTER_KEY_FILE` (or `CALLHARBOR_MASTER_KEY`) in the container, the manifest has no key check. For a backup with no writes in progress, use the offline form.
+
+### Offline, with the server stopped
+
+```sh
+docker stop callharbor
+docker run --rm \
+  -v callharbor-data:/data \
+  -v callharbor-backups:/backups \
+  -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
+  -e CALLHARBOR_MASTER_KEY_FILE=/run/secrets/master.key \
+  callharbor:local backup --out /backups
+docker start callharbor
+```
+
+Pass the master key so the manifest records a key check. Without a key, the manifest has no key check, and restore cannot confirm the key before it writes.
+
+### Pruning
+
+Each successful backup then removes older backups:
+
+- A finished backup is removed when its manifest is valid and its `created_at` is older than `CALLHARBOR_BACKUP_RETENTION_DAYS` (default `30`).
+- A staging directory is removed when it is older than 24 hours.
+- Any entry whose name does not match the backup pattern, and any symlink, is left alone.
+
+If pruning fails, the new backup still exists. The command reports the error and exits with `1`.
+
+## What a restore verifies
+
+Restore copies a backup into an empty data directory. Each file is checked against the manifest while it is copied. Then the staged copy must pass every check below before anything is committed:
+
+- The manifest parses, has the expected format and version, and lists only clean relative paths. It lists the database.
+- The backup tree has no entries the manifest does not describe, and no symlinks.
+- The schema version is one this binary supports.
+- If the backup holds secrets or recordings, the master key is present and matches the key check.
+- Each file's size and SHA-256 match the manifest.
+- The staged database passes an integrity check and its schema matches the manifest.
+- Every secret decrypts with the key.
+- Every `complete` and `partial` recording authenticates, and the recording row count matches the manifest.
+
+Rows in `failed` or `recording` status are copied but not authenticated during restore. `failed` files are kept as evidence and never served. Startup recovery settles `recording` rows.
+
+Restore does not run migrations, does not run recovery and does not change any recording opt-in. The server does those on its first start after restore.
+
+### Refusals
+
+Restore refuses, before writing data, when:
+
+- The target already has `callharbor.db` or a recordings tree.
+- The manifest is missing, is not valid JSON, or has the wrong format or version.
+- The backup has an unlisted entry or a symlink.
+- A manifest path is absolute, has `..`, or is otherwise not clean.
+- The schema version is newer than this binary supports.
+- The backup needs a master key and none is set, or the key does not match.
+- A file's size or digest differs from the manifest.
+- The database fails its integrity or schema check.
+- A secret does not decrypt, or a recording does not authenticate.
+
+### Target on failure
+
+Restore writes into a staging directory named `.restore-*` inside the data directory. The staging directory is removed on any failure. The data directory is changed only at commit, which moves the recordings tree and then the database. The database moves last, so its presence marks a finished restore. If the database move fails, the recordings move is undone. A failed restore leaves the target as it was.
+
+## Restoring
+
+Restore into an empty volume. Stop the server first, and make sure you have a verified backup before you empty the volume:
+
+```sh
+docker stop callharbor
+docker volume rm callharbor-data
+docker volume create callharbor-data
+docker run --rm \
+  -v callharbor-data:/data \
+  -v callharbor-backups:/backups \
+  -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
+  -e CALLHARBOR_MASTER_KEY_FILE=/run/secrets/master.key \
+  callharbor:local restore --from /backups/callharbor-backup-<timestamp>
+docker start callharbor
+```
+
+Replace `<timestamp>` with the backup directory name. Use the same master key that encrypted the backup. A different key is refused before any data is written.
+
+## Restore drill
+
+Test a restore before you need one. Never start the drill against the production volume:
+
+1. Create a new empty volume, `callharbor-drill`, and restore the newest backup into it, using the master key:
+
+   ```sh
+   docker volume create callharbor-drill
+   docker run --rm \
+     -v callharbor-drill:/data \
+     -v callharbor-backups:/backups \
+     -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
+     -e CALLHARBOR_MASTER_KEY_FILE=/run/secrets/master.key \
+     callharbor:local restore --from /backups/callharbor-backup-<timestamp>
+   ```
+
+2. Start a drill container from that volume on a different loopback port, for example `-p 127.0.0.1:18080:8080`, with the same master key. Keep it off the public webhook URL.
+3. Sign in as an administrator. Validate one telephony profile. Download the audio of one recording.
+4. Stop and remove the drill container, then remove `callharbor-drill`.
+
+## Upgrades
+
+1. Take a backup of the current version, as above.
+2. Start the new image on the same data volume. Migrations run at startup, before the listener opens.
+3. Check `GET /readyz` and sign in.
+
+## Rollback
+
+Down-migrations do not run automatically. The previous binary refuses a database with a newer schema, and it refuses a backup with a newer schema on restore. To roll back:
+
+1. Stop the new container.
+2. Restore the backup taken before the upgrade into an empty volume.
+3. Run the previous image on that volume.
+
+## Expired data and backups
+
+A backup contains data that was live when it was taken, including data that has since expired. It stays in older backups until backup pruning removes them. After a restore, the first startup sweep deletes anything that has already expired before the listener opens. See [retention.md](retention.md).
+
+## Losing the master key
+
+If the master key is lost, every stored secret and every recording is unrecoverable. A backup without its key cannot be decrypted. Keep the key in a separate, access-controlled location from the backups.
+
+Master key rotation is not automated in this release. See the rotation sections of [secrets.md](secrets.md#rotation) and [recording-encryption.md](../security/recording-encryption.md#rotation).

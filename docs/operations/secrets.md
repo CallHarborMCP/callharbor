@@ -47,6 +47,8 @@ The master key and the database must be backed up **together and kept consistent
 - Keep the master key in a separate, access-controlled location from the database backup, so one leak does not expose both.
 - Test a restore: start the server against the restored database and the restored key, then confirm a known secret resolves.
 
+The backup and restore commands, and the procedure for them, are in [backup-restore.md](backup-restore.md). A backup manifest records a key check, a one-way HKDF-SHA256 fingerprint of the master key. Restore compares the key you supply with that check and refuses a mismatched key before it writes any data. The check does not replace the key: the key is still required to decrypt secrets and recordings.
+
 ## Losing the key
 
 **If the master key is lost, every stored secret is unrecoverable.** There is no recovery path and CallHarbor cannot decrypt the rows without it. Users would have to re-enter their Telnyx and AI API keys. Treat the key file as critical: back it up, restrict its access, and record where the copy lives.
