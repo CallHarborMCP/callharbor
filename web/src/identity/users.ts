@@ -7,6 +7,8 @@ export interface ManagedUser {
   readonly active: boolean;
   readonly created_at: string;
   readonly updated_at: string;
+  // Absent on servers without OIDC; treated as not linked.
+  readonly oidc_linked?: boolean;
 }
 
 export interface CreateUserInput {

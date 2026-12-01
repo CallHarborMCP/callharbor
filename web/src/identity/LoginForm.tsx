@@ -1,5 +1,12 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { login, SessionError, type Session } from "./session";
+import {
+  listOIDCProviders,
+  oidcErrorMessage,
+  providerLoginPath,
+  readAndClearQueryParam,
+  type OIDCProvider,
+} from "./oidc";
 
 export interface LoginFormProps {
   readonly onSignedIn: (session: Session) => void;
@@ -15,8 +22,23 @@ const messages: Record<string, string> = {
 export function LoginForm({ onSignedIn }: LoginFormProps) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  // The callback error is read once, during the first render, and removed from
+  // the address bar, so a refresh does not show it again.
+  const [error, setError] = useState<string | null>(() => oidcErrorMessage(readAndClearQueryParam("oidc_error")));
   const [submitting, setSubmitting] = useState(false);
+  const [providers, setProviders] = useState<readonly OIDCProvider[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    void listOIDCProviders().then((list) => {
+      if (active) {
+        setProviders(list);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -68,6 +90,15 @@ export function LoginForm({ onSignedIn }: LoginFormProps) {
           {submitting ? "Signing in..." : "Sign in"}
         </button>
       </form>
+      {providers.length > 0 ? (
+        <div aria-label="Other sign-in options">
+          {providers.map((provider) => (
+            <p key={provider.id}>
+              <a href={providerLoginPath(provider.id, "/")}>Continue with {provider.display_name}</a>
+            </p>
+          ))}
+        </div>
+      ) : null}
     </section>
   );
 }

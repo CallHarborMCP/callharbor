@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, USERNAME_PATTERN } from "./api";
+import { unlinkUserOIDC } from "./oidc";
 import {
   createUser,
   listUsers,
@@ -104,6 +105,9 @@ export function UserAdmin({ csrfToken, currentUserId }: UserAdminProps) {
                 onResetPassword={(password) =>
                   run(() => resetPassword(csrfToken, user.id, password), `Password reset for ${user.username}. Their sessions were revoked.`)
                 }
+                onUnlinkSSO={() =>
+                  run(() => unlinkUserOIDC(user.id, csrfToken), `Linked sign-in removed for ${user.username}.`)
+                }
               />
             ))}
           </tbody>
@@ -128,9 +132,10 @@ interface UserRowProps {
   readonly onChangeRole: (role: Role) => void;
   readonly onToggleActive: () => void;
   readonly onResetPassword: (password: string) => void;
+  readonly onUnlinkSSO: () => void;
 }
 
-function UserRow({ user, isSelf, disabled, onChangeRole, onToggleActive, onResetPassword }: UserRowProps) {
+function UserRow({ user, isSelf, disabled, onChangeRole, onToggleActive, onResetPassword, onUnlinkSSO }: UserRowProps) {
   const [password, setPassword] = useState("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const nextRole: Role = user.role === "admin" ? "user" : "admin";
@@ -150,7 +155,10 @@ function UserRow({ user, isSelf, disabled, onChangeRole, onToggleActive, onReset
     <tr>
       <td>{user.username}{isSelf ? " (you)" : ""}</td>
       <td>{user.role}</td>
-      <td>{user.active ? "Active" : "Deactivated"}</td>
+      <td>
+        {user.active ? "Active" : "Deactivated"}
+        {user.oidc_linked === true ? <span> · Linked to SSO</span> : null}
+      </td>
       <td>
         <button type="button" disabled={disabled || isSelf} onClick={() => onChangeRole(nextRole)}>
           {user.role === "admin" ? `Make ${user.username} a user` : `Make ${user.username} an admin`}
@@ -158,6 +166,14 @@ function UserRow({ user, isSelf, disabled, onChangeRole, onToggleActive, onReset
         <button type="button" disabled={disabled || isSelf} onClick={onToggleActive}>
           {user.active ? `Deactivate ${user.username}` : `Activate ${user.username}`}
         </button>
+        {user.oidc_linked === true ? (
+          <>
+            {" "}
+            <button type="button" disabled={disabled} onClick={onUnlinkSSO}>
+              {`Unlink SSO for ${user.username}`}
+            </button>
+          </>
+        ) : null}
         <form onSubmit={handleReset} noValidate>
           <label htmlFor={`reset-${user.id}`}>New password for {user.username}</label>
           <input

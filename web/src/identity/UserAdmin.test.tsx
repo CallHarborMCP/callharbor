@@ -95,6 +95,38 @@ describe("UserAdmin", () => {
     expect(fetchMock.mock.calls[3]?.[1]).toMatchObject({ method: "PATCH", body: JSON.stringify({ active: true }) });
   });
 
+  it("marks users linked to SSO and lets an admin unlink them", async () => {
+    const linked = { ...alice, oidc_linked: true };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { users: [linked] }))
+      .mockResolvedValueOnce(jsonResponse(204, undefined))
+      .mockResolvedValueOnce(jsonResponse(200, { users: [alice] }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
+
+    expect(await screen.findByText(/Linked to SSO/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Unlink SSO for alice" }));
+
+    expect(await screen.findByText("Linked sign-in removed for alice.")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/users/user-1/oidc",
+      expect.objectContaining({
+        method: "DELETE",
+        headers: expect.objectContaining({ "X-CSRF-Token": "tok" }),
+      }),
+    );
+  });
+
+  it("shows no SSO control for users who are not linked", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { users: [alice] })));
+    render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
+
+    await screen.findByRole("button", { name: "Deactivate alice" });
+    expect(screen.queryByRole("button", { name: "Unlink SSO for alice" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Linked to SSO/)).not.toBeInTheDocument();
+  });
+
   it("validates a reset password before calling the server", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(200, { users: [alice] }));
     vi.stubGlobal("fetch", fetchMock);
