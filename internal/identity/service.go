@@ -41,6 +41,41 @@ type Service struct {
 	store *storage.Store
 	now   func() time.Time
 	dummy string
+	// recordingRetentionDays and transcriptRetentionDays are written to every
+	// new user. They come from configuration through WithRetentionDefaults.
+	recordingRetentionDays  int
+	transcriptRetentionDays int
+}
+
+// Built-in new-user retention defaults, used until WithRetentionDefaults sets
+// the configured values. They match the config package defaults.
+const (
+	defaultRecordingRetentionDays  = 30
+	defaultTranscriptRetentionDays = 90
+)
+
+// WithRetentionDefaults sets the retention each new user is created with.
+// Values outside 1..3650 are ignored, so a bad caller cannot write an invalid
+// row. Recording opt-in is not affected: it is always created OFF.
+func (s *Service) WithRetentionDefaults(recordingDays, transcriptDays int) *Service {
+	if recordingDays >= 1 && recordingDays <= 3650 {
+		s.recordingRetentionDays = recordingDays
+	}
+	if transcriptDays >= 1 && transcriptDays <= 3650 {
+		s.transcriptRetentionDays = transcriptDays
+	}
+	return s
+}
+
+func (s *Service) newUserRetention() (int, int) {
+	rec, tr := s.recordingRetentionDays, s.transcriptRetentionDays
+	if rec == 0 {
+		rec = defaultRecordingRetentionDays
+	}
+	if tr == 0 {
+		tr = defaultTranscriptRetentionDays
+	}
+	return rec, tr
 }
 
 type Principal struct {
@@ -105,9 +140,11 @@ func (s *Service) Setup(ctx context.Context, username, password string) (storage
 		return storage.User{}, err
 	}
 	now := ts(s.now())
+	recDays, trDays := s.newUserRetention()
 	u := storage.User{
 		ID: newID(), Username: username, Role: RoleAdmin, PasswordHash: hash,
 		Active: true, CreatedAt: now, UpdatedAt: now,
+		RecordingRetentionDays: recDays, TranscriptRetentionDays: trDays,
 	}
 	audit := s.audit(nil, u.ID, "setup.first_admin", "user", u.ID, "success", "{}")
 	if err := s.store.CreateFirstAdmin(ctx, u, audit); err != nil {
@@ -383,9 +420,11 @@ func (s *Service) CreateUser(ctx context.Context, actor *Principal, username, pa
 		return storage.User{}, err
 	}
 	now := ts(s.now())
+	recDays, trDays := s.newUserRetention()
 	u := storage.User{
 		ID: newID(), Username: username, Role: role, PasswordHash: hash,
 		Active: true, CreatedAt: now, UpdatedAt: now,
+		RecordingRetentionDays: recDays, TranscriptRetentionDays: trDays,
 	}
 	if err := s.store.CreateUser(ctx, u, s.audit(actor, u.ID, "user.create", "user", u.ID, "success", fmt.Sprintf(`{"role":%q}`, role))); err != nil {
 		return storage.User{}, err

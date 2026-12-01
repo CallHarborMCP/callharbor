@@ -22,6 +22,11 @@ type User struct {
 	Active       bool
 	CreatedAt    string
 	UpdatedAt    string
+	// RecordingRetentionDays and TranscriptRetentionDays are written explicitly
+	// on insert. Zero means the caller did not choose, and the column default
+	// applies. Recording opt-in is never set here; it stays OFF.
+	RecordingRetentionDays  int
+	TranscriptRetentionDays int
 }
 
 type Session struct {
@@ -101,9 +106,16 @@ func mapConflict(err error) error {
 }
 
 func insertUser(ctx context.Context, q execer, u User) error {
+	recDays, trDays := u.RecordingRetentionDays, u.TranscriptRetentionDays
+	if recDays == 0 {
+		recDays = 30
+	}
+	if trDays == 0 {
+		trDays = 90
+	}
 	_, err := q.ExecContext(ctx,
-		`INSERT INTO users (id, username, role, password_hash, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, u.Username, u.Role, nullable(u.PasswordHash), boolInt(u.Active), u.CreatedAt, u.UpdatedAt)
+		`INSERT INTO users (id, username, role, password_hash, active, recording_retention_days, transcript_retention_days, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.Username, u.Role, nullable(u.PasswordHash), boolInt(u.Active), recDays, trDays, u.CreatedAt, u.UpdatedAt)
 	return mapConflict(err)
 }
 
