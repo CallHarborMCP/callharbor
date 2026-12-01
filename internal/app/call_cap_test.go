@@ -90,10 +90,16 @@ func TestMediaFailureEndsTheCallWithOneHangup(t *testing.T) {
 			}
 			defer func() { _ = mediaConn.Close() }()
 			sendStart(t, mediaConn, ctl)
+			sendMedia(t, mediaConn, "AAAAAAAAAAA=")
 
 			// Wait until the session is live, so the drop happens mid-call and not
 			// during setup. The instructions event is the first one the provider sees.
-			waitEvents(t, ai, 1)
+			// Caller audio is forwarded only after Dial returned and the sink was
+			// attached, so the audio event proves the session is live before the drop.
+			got := waitEvents(t, ai, 2)
+			if got[1] != aiEventAudio {
+				t.Fatalf("second provider event = %q, want caller audio", got[1])
+			}
 			ai.drop()
 
 			waitTechnicalStatus(t, env, h, callID, "ending")
