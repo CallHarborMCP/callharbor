@@ -233,6 +233,46 @@ func TestLoadAIPrivateNetworksRejectsMalformedEntries(t *testing.T) {
 	}
 }
 
+// TestLoadAIPrivateNetworksRejectsBroadEntries: the allowlist is installation
+// wide and checked before the blocked ranges, so an entry broad enough to cover
+// everything (0.0.0.0/0, ::/0, the mapped form of either) would reopen loopback,
+// cloud metadata and RFC 1918. Such entries fail at startup.
+func TestLoadAIPrivateNetworksRejectsBroadEntries(t *testing.T) {
+	for _, raw := range []string{
+		"0.0.0.0/0",
+		"10.0.0.0/7",
+		"::/0",
+		"2001::/15",
+		"::ffff:0.0.0.0/96",
+		"::ffff:0:0/80",
+		"10.0.0.0/8, ::/0",
+	} {
+		if _, err := Load(env(map[string]string{EnvAIPrivateNetworks: raw})); err == nil {
+			t.Errorf("broad entry %q accepted, want an error", raw)
+		}
+	}
+}
+
+// TestLoadAIPrivateNetworksAcceptsNarrowEntries pins the floors: /8 for IPv4,
+// /16 for IPv6, and mapped IPv4 entries judged by their IPv4 value.
+func TestLoadAIPrivateNetworksAcceptsNarrowEntries(t *testing.T) {
+	cfg, err := Load(env(map[string]string{
+		EnvAIPrivateNetworks: "10.0.0.0/8, 2001:db8::/32, ::ffff:10.20.0.0/112, 192.0.2.7",
+	}))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	want := []string{"10.0.0.0/8", "2001:db8::/32", "10.20.0.0/16", "192.0.2.7/32"}
+	if len(cfg.AIPrivateNetworks) != len(want) {
+		t.Fatalf("AIPrivateNetworks = %v, want %v", cfg.AIPrivateNetworks, want)
+	}
+	for i, p := range cfg.AIPrivateNetworks {
+		if p.String() != want[i] {
+			t.Errorf("AIPrivateNetworks[%d] = %s, want %s", i, p, want[i])
+		}
+	}
+}
+
 // TestLoadTrustedProxiesUnmapsIPv4MappedEntries: peers are compared in their
 // IPv4 form, so a mapped entry must be stored in that form too.
 func TestLoadTrustedProxiesUnmapsIPv4MappedEntries(t *testing.T) {

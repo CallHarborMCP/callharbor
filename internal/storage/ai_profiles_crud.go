@@ -47,9 +47,10 @@ func normalizeAISettings(p *AIProfile) {
 	}
 }
 
-// CreateAIProfile inserts a profile for its owner after validation. When the
-// owner has no default profile yet, the new profile becomes the default in the
-// same transaction.
+// CreateAIProfile inserts a profile for its owner after validation, in one
+// transaction with the default decision. See the transaction body for the rule:
+// the first profile becomes the default, a sole legacy profile with no default
+// is promoted, and otherwise the default changes only when the caller asks.
 func (s *Store) CreateAIProfile(ctx context.Context, p AIProfile) error {
 	if err := ValidateAIProfile(p); err != nil {
 		return err
@@ -63,16 +64,30 @@ func (s *Store) CreateAIProfile(ctx context.Context, p AIProfile) error {
 		return err
 	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		// The first profile an owner creates becomes their default. A later
-		// profile never takes the default on its own.
-		var total int
+		// The new profile becomes the default when the owner has none and this
+		// is their first profile, or when the caller asked for it. A sole
+		// existing profile that has no default is promoted, so an owner who was
+		// calling with that profile keeps calling with it. The new profile
+		// does not take the default. Among several profiles with no default,
+		// nothing is chosen: make_call reports the ambiguity instead.
+		var total, defaults int
 		if err := tx.QueryRowContext(ctx,
-			"SELECT COUNT(*) FROM ai_profiles WHERE owner_user_id = ?", p.OwnerUserID).Scan(&total); err != nil {
+			"SELECT COUNT(*), COALESCE(SUM(is_default), 0) FROM ai_profiles WHERE owner_user_id = ?",
+			p.OwnerUserID).Scan(&total, &defaults); err != nil {
 			return fmt.Errorf("storage: count ai profiles: %w", err)
 		}
 		isDefault := 0
-		if total == 0 || p.IsDefault {
+		switch {
+		case p.IsDefault, total == 0:
 			isDefault = 1
+		case total == 1 && defaults == 0:
+			// total is 1 here, so this promotes the owner's only profile.
+			if _, err := tx.ExecContext(ctx,
+				"UPDATE ai_profiles SET is_default = 1 WHERE owner_user_id = ?", p.OwnerUserID); err != nil {
+				return fmt.Errorf("storage: promote sole ai profile: %w", err)
+			}
+		}
+		if isDefault == 1 {
 			if _, err := tx.ExecContext(ctx,
 				"UPDATE ai_profiles SET is_default = 0 WHERE owner_user_id = ? AND is_default = 1", p.OwnerUserID); err != nil {
 				return fmt.Errorf("storage: clear default ai profile: %w", err)

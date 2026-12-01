@@ -73,6 +73,11 @@ func (p EndpointPolicy) Allowed(ip netip.Addr) bool {
 	if !ip.IsValid() {
 		return false
 	}
+	// Unspecified and multicast destinations are never a provider endpoint, so
+	// no policy, including AllowPrivate and the operator allowlist, can dial them.
+	if ip.IsUnspecified() || ip.IsMulticast() {
+		return false
+	}
 	if p.AllowPrivate {
 		return true
 	}

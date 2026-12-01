@@ -22,9 +22,8 @@ func TestEndpointPolicyClassifiesAddresses(t *testing.T) {
 		"10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1",
 		"169.254.169.254",
 		"100.64.0.1",
-		"0.0.0.0",
-		"224.0.0.1", "240.0.0.1",
-		"::1", "::", "fc00::1", "fd12::1", "fe80::1", "ff02::1",
+		"240.0.0.1",
+		"::1", "fc00::1", "fd12::1", "fe80::1",
 		"::ffff:10.0.0.1", "::ffff:169.254.169.254", "::ffff:127.0.0.1",
 		// NAT64, 6to4 and Teredo addresses can embed a private IPv4 address.
 		"64:ff9b::a9fe:a9fe", "64:ff9b::7f00:1", "64:ff9b:1::1",
@@ -50,6 +49,32 @@ func TestEndpointPolicyClassifiesAddresses(t *testing.T) {
 
 	if def.Allowed(netip.Addr{}) {
 		t.Error("invalid address must be refused")
+	}
+}
+
+// TestEndpointPolicyAlwaysRefusesUnspecifiedAndMulticast: the unspecified
+// addresses (0.0.0.0, ::) and multicast destinations are never a valid provider
+// endpoint. They stay refused even under AllowPrivate or an allowlist that names
+// them, so no operator setting can make them dialable.
+func TestEndpointPolicyAlwaysRefusesUnspecifiedAndMulticast(t *testing.T) {
+	always := []string{
+		"0.0.0.0", "::", "::ffff:0.0.0.0",
+		"224.0.0.1", "239.255.255.250", "::ffff:224.0.0.1",
+		"ff02::1", "ff00::1",
+	}
+	everything := netip.MustParsePrefix("0.0.0.0/0")
+	everythingV6 := netip.MustParsePrefix("::/0")
+	policies := map[string]EndpointPolicy{
+		"default":      {},
+		"allowPrivate": {AllowPrivate: true},
+		"allowlisted":  {AllowPrefixes: []netip.Prefix{everything, everythingV6}},
+	}
+	for name, pol := range policies {
+		for _, s := range always {
+			if pol.Allowed(netip.MustParseAddr(s)) {
+				t.Errorf("%s policy allowed %s", name, s)
+			}
+		}
 	}
 }
 

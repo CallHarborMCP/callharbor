@@ -197,7 +197,14 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.audit(r.Context(), p, "ai_profile.create", id, "success")
-	writeJSON(w, http.StatusCreated, view(prof))
+	// Respond with the stored row. Storage decides is_default and resets
+	// connectivity, so the in-memory struct is not what the caller should see.
+	stored, err := h.store.GetAIProfile(r.Context(), p.User.ID, id)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, view(stored))
 }
 
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
@@ -232,7 +239,13 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		h.dropKey(r.Context(), p.User.ID, existing.APISecretID)
 	}
 	h.audit(r.Context(), p, "ai_profile.update", id, "success")
-	writeJSON(w, http.StatusOK, view(prof))
+	// Respond with the stored row: storage resets connectivity on every edit.
+	stored, err := h.store.GetAIProfile(r.Context(), p.User.ID, id)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view(stored))
 }
 
 func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {

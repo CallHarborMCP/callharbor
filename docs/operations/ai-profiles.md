@@ -89,9 +89,14 @@ By default, provider endpoints may not resolve to a private, loopback, link-loca
 
 To allow a self-hosted gateway on a private network, list its address or prefix in `CALLHARBOR_AI_PRIVATE_NETWORKS`. This is an operator decision. Only list networks you control.
 
-- Format: comma-separated IPv4 or IPv6 addresses and CIDR prefixes. Example: `CALLHARBOR_AI_PRIVATE_NETWORKS=10.20.0.0/16,fd12:3456::/48`.
+- The allowlist is installation-wide. Every user's AI profile can reach anything listed, not only the user who added it.
+- List only the gateway host itself (for example `10.20.0.7/32`) or a narrow range that contains only your gateways. Do not list a broad range that also holds other services, databases or metadata endpoints.
+- Format: comma-separated IPv4 or IPv6 addresses and CIDR prefixes. Example: `CALLHARBOR_AI_PRIVATE_NETWORKS=10.20.0.7/32,fd12:3456::/48`.
 - Unset means none. Invalid or zone-scoped entries (such as `fe80::1%eth0`) stop startup and name the variable.
-- A listed prefix allows only addresses inside it. Listing `169.254.169.254` is the only way to reach a cloud metadata address, and it is the operator's responsibility.
+- Broad entries stop startup. IPv4 entries must be `/8` or narrower and IPv6 entries `/16` or narrower. An entry that covers all IPv4-mapped addresses (for example `::/0`, `0.0.0.0/0` or `::ffff:0:0/80`) is refused.
+- A listed prefix allows only addresses inside it. Listing `169.254.169.254/32` is the only way to reach a cloud metadata address, and it is the operator's responsibility.
+- Unspecified addresses (`0.0.0.0`, `::`) and multicast addresses are always refused, even when listed or when AllowPrivate applies.
+- TLS to a private gateway must use a publicly trusted certificate. The server does not trust a custom or private CA, so a private gateway over `wss://` needs a certificate that a public CA issued for its hostname. `ws://` is accepted only for loopback endpoints.
 
 ## Audit
 

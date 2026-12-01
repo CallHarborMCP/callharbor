@@ -20,12 +20,20 @@ func TestMigration0013AddsAIProfileSettings(t *testing.T) {
 		t.Fatal("ai_profiles_one_default_idx missing")
 	}
 
-	// Existing and new rows get the documented defaults and no default profile.
+	// seedTenants runs after the migration, so alice-ai has no default here. The
+	// backfill itself is covered in ai_profiles_default_test.go. Creating a second
+	// profile promotes the sole existing profile and leaves the new one unset.
+	if n := scalarInt(t, s, "SELECT is_default FROM ai_profiles WHERE id = 'alice-ai'"); n != 0 {
+		t.Fatalf("seeded profile is_default = %d, want 0 (seeded after migrate)", n)
+	}
 	if err := s.CreateAIProfile(ctx, aiProfile("alice-m13", "alice", "live_ws", "wss://ai.example.test/live")); err != nil {
 		t.Fatalf("create: %v", err)
 	}
+	if n := scalarInt(t, s, "SELECT is_default FROM ai_profiles WHERE id = 'alice-ai'"); n != 1 {
+		t.Fatalf("sole profile lost its call target when a second was added: is_default = %d", n)
+	}
 	if n := scalarInt(t, s, "SELECT is_default FROM ai_profiles WHERE id = 'alice-m13'"); n != 0 {
-		t.Fatalf("is_default = %d, want 0", n)
+		t.Fatalf("is_default = %d, want 0 for a second profile", n)
 	}
 	if n := scalarInt(t, s, "SELECT handshake_timeout_seconds FROM ai_profiles WHERE id = 'alice-m13'"); n != 10 {
 		t.Fatalf("handshake_timeout_seconds = %d, want 10", n)
@@ -47,6 +55,11 @@ func TestMigration0013Checks(t *testing.T) {
 	exec := func(q string, args ...any) error {
 		_, err := s.db.ExecContext(ctx, q, args...)
 		return err
+	}
+	// Creating alice-c1 promoted the seeded sole profile. Clear defaults so this
+	// test checks the index alone, not the create rule.
+	if err := exec("UPDATE ai_profiles SET is_default = 0 WHERE owner_user_id = 'alice'"); err != nil {
+		t.Fatal(err)
 	}
 	if err := exec("UPDATE ai_profiles SET is_default = 1 WHERE id = 'alice-c1'"); err != nil {
 		t.Fatalf("first default rejected: %v", err)

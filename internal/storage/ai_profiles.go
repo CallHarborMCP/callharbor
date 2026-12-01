@@ -7,12 +7,23 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/CallHarborMCP/callharbor/internal/realtime"
 )
 
 // MaxInstructions bounds the per-profile system instructions.
 const MaxInstructions = 8192
+
+// Field limits, matching the 0001 CHECK constraints on ai_profiles. Lengths
+// are counted in characters for the text fields, as SQLite length() does.
+const (
+	maxAIName     = 128
+	maxAIModel    = 256
+	maxAIVoice    = 128
+	minAIEndpoint = 8
+	maxAIEndpoint = 2048
+)
 
 // AIProtocol is the explicit AI voice protocol stored on a profile. It is
 // never inferred from the model or endpoint.
@@ -101,8 +112,25 @@ func validateAIProfile(p AIProfile) error {
 	default:
 		return errors.New("endpoint must use wss")
 	}
+	if strings.TrimSpace(p.Name) == "" {
+		return errors.New("name is required")
+	}
+	if utf8.RuneCountInString(p.Name) > maxAIName {
+		return fmt.Errorf("name must be at most %d characters", maxAIName)
+	}
 	if strings.TrimSpace(p.Model) == "" || strings.TrimSpace(p.Voice) == "" {
 		return errors.New("model and voice are required")
+	}
+	// These limits match the 0001 CHECK constraints. Checking here returns a
+	// client error. Left to the database, the same values would be a 500.
+	if utf8.RuneCountInString(p.Model) > maxAIModel {
+		return fmt.Errorf("model must be at most %d characters", maxAIModel)
+	}
+	if utf8.RuneCountInString(p.Voice) > maxAIVoice {
+		return fmt.Errorf("voice must be at most %d characters", maxAIVoice)
+	}
+	if n := utf8.RuneCountInString(p.EndpointURL); n < minAIEndpoint || n > maxAIEndpoint {
+		return fmt.Errorf("endpoint url must be between %d and %d characters", minAIEndpoint, maxAIEndpoint)
 	}
 	if len(p.Instructions) > MaxInstructions {
 		return fmt.Errorf("instructions exceed %d bytes", MaxInstructions)

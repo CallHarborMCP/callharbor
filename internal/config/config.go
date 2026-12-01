@@ -148,7 +148,7 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	if raw := strings.TrimSpace(getenv(EnvAIPrivateNetworks)); raw != "" {
-		prefixes, err := parseTrustedProxies(raw)
+		prefixes, err := parseAIPrivateNetworks(raw)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", EnvAIPrivateNetworks, err))
 		} else {
@@ -203,6 +203,63 @@ func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// Minimum prefix lengths for CALLHARBOR_AI_PRIVATE_NETWORKS. The allowlist is
+// installation-wide: every user's provider dial can reach anything listed. A
+// broad entry would therefore expose loopback, cloud metadata and RFC 1918 to
+// every user, so entries narrower than these floors are refused at startup.
+const (
+	minAIPrivateIPv4Bits = 8
+	minAIPrivateIPv6Bits = 16
+)
+
+// ipv4MappedBlock is the whole IPv4-mapped IPv6 range. A prefix that contains it
+// with fewer than 96 bits spans every IPv4 address, whatever its length.
+var ipv4MappedBlock = netip.MustParsePrefix("::ffff:0:0/96")
+
+// parseAIPrivateNetworks parses the AI endpoint allowlist. Entries use the same
+// syntax as trusted proxies, but the floors above apply. A mapped IPv6 entry is
+// judged by its IPv4 value, so ::ffff:10.0.0.0/104 is accepted as 10.0.0.0/8.
+func parseAIPrivateNetworks(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			return nil, errors.New("entries must be IP addresses or CIDR prefixes separated by commas, with no empty entry")
+		}
+		if strings.Contains(entry, "%") {
+			return nil, fmt.Errorf("zoned address %q is not allowed", entry)
+		}
+		p, err := parseTrustedEntry(entry)
+		if err != nil {
+			return nil, fmt.Errorf("%q must be an IP address or CIDR prefix", entry)
+		}
+		if err := checkAIPrivatePrefix(p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// checkAIPrivatePrefix refuses an entry broad enough to cover public and
+// blocked addresses alike. p is already normalized, so mapped entries of 96
+// bits or more are IPv4 here.
+func checkAIPrivatePrefix(p netip.Prefix) error {
+	if p.Addr().Is4() {
+		if p.Bits() < minAIPrivateIPv4Bits {
+			return fmt.Errorf("%q is too broad: IPv4 entries must be /%d or narrower", p, minAIPrivateIPv4Bits)
+		}
+		return nil
+	}
+	if p.Bits() < minAIPrivateIPv6Bits {
+		return fmt.Errorf("%q is too broad: IPv6 entries must be /%d or narrower", p, minAIPrivateIPv6Bits)
+	}
+	if p.Bits() < 96 && p.Contains(ipv4MappedBlock.Addr()) {
+		return fmt.Errorf("%q is too broad: it covers every IPv4-mapped address", p)
+	}
+	return nil
 }
 
 func parseTrustedEntry(entry string) (netip.Prefix, error) {

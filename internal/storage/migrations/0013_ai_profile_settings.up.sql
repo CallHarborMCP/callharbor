@@ -2,9 +2,10 @@
 -- a per-profile WebSocket handshake timeout.
 --
 -- is_default marks the profile make_call uses. At most one profile per owner
--- may be default, enforced by a partial unique index. No default is assigned
--- here: existing owners keep their rows, and the API chooses the default when
--- a first profile is created or one is chosen explicitly.
+-- may be default, enforced by a partial unique index. An owner with exactly one
+-- existing profile was already calling with it, so that profile becomes the
+-- default. An owner with several profiles gets no default here: choosing one
+-- would be arbitrary, and make_call reports the ambiguity until they choose.
 --
 -- connectivity_status is the last read-only validation result. It starts as
 -- 'unknown'. connectivity_reason is a fixed machine code, never provider text.
@@ -22,3 +23,10 @@ ALTER TABLE ai_profiles ADD COLUMN handshake_timeout_seconds INTEGER NOT NULL DE
     CHECK (handshake_timeout_seconds BETWEEN 2 AND 30);
 
 CREATE UNIQUE INDEX ai_profiles_one_default_idx ON ai_profiles (owner_user_id) WHERE is_default = 1;
+
+-- Keep the profile an upgraded single-profile owner was already calling with.
+-- Owners with two or more profiles are left without a default on purpose.
+UPDATE ai_profiles SET is_default = 1
+WHERE owner_user_id IN (
+    SELECT owner_user_id FROM ai_profiles GROUP BY owner_user_id HAVING COUNT(*) = 1
+);
