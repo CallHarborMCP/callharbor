@@ -60,6 +60,7 @@ The database snapshot is consistent while the server keeps taking writes. Record
 ```sh
 docker stop callharbor
 docker run --rm \
+  --env-file /etc/callharbor/callharbor.env \
   -v callharbor-data:/data \
   -v callharbor-backups:/backups \
   -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
@@ -67,6 +68,8 @@ docker run --rm \
   callharbor:local backup --out /backups
 docker start callharbor
 ```
+
+`backup` and `restore` read the same environment as the server, through the same configuration loader. Pass the server's env file, the same one you use to start the container, so that `CALLHARBOR_BACKUP_RETENTION_DAYS` and the other settings match. Without it, pruning uses the default of 30 days. To set the retention for one run, add `--retention-days N` (1 to 3650) to the `backup` command. The flag overrides `CALLHARBOR_BACKUP_RETENTION_DAYS` for that run only.
 
 The master key is required whenever the data holds a secret or a recording. Without it, `backup` refuses with an error that names `CALLHARBOR_MASTER_KEY_FILE`, and it publishes nothing and prunes nothing. A backup of data with no secrets and no recordings can be taken without a key. Its manifest then has no key check, and restore has no key to check.
 
@@ -117,26 +120,45 @@ Restore writes into a staging directory named `.restore-*` inside the data direc
 
 ## Restoring
 
-Restore into an empty volume. Stop the server first, and make sure you have a verified backup before you empty the volume:
+Restore into a new, empty volume, then switch the container to it. Do not remove the existing data volume first: it stays intact until the new one is verified and running. Stop the server first:
 
 ```sh
 docker stop callharbor
-docker volume rm callharbor-data
-docker volume create callharbor-data
+docker volume create callharbor-restored
 docker run --rm \
-  -v callharbor-data:/data \
+  -v callharbor-restored:/data \
   -v callharbor-backups:/backups \
   -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
   -e CALLHARBOR_MASTER_KEY_FILE=/run/secrets/master.key \
   callharbor:local restore --from /backups/callharbor-backup-<timestamp>
-docker start callharbor
 ```
 
 Replace `<timestamp>` with the backup directory name. Use the same master key that encrypted the backup. A different key is refused before any data is written.
 
+Then start the container on the restored volume. Remove the old container first, and keep the old volume until the restore is confirmed. The command below does not pass your usual env file, so `CALLHARBOR_PUBLIC_URL` stays unset for this first start. Add the env file back only after you have reviewed the restored calls:
+
+```sh
+docker rm callharbor
+docker run -d \
+  --name callharbor \
+  --restart unless-stopped \
+  -p 127.0.0.1:8080:8080 \
+  -v callharbor-restored:/data \
+  -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
+  -e CALLHARBOR_MASTER_KEY_FILE=/run/secrets/master.key \
+  callharbor:local
+```
+
+> **Warning: calls on restored data.** When `CALLHARBOR_PUBLIC_URL` is set, the server starts its call worker. At startup the worker does two things to the restored database:
+>
+> - It dials calls that were **queued** in the snapshot.
+> - It sends hangups to Telnyx for calls that were **live** when the backup was taken, and marks them ended.
+>
+> A backup taken from a running server can therefore cause calls to be placed, or ended, after a restore. Start restored data without `CALLHARBOR_PUBLIC_URL` first, review the calls, and only then set it. Without `CALLHARBOR_PUBLIC_URL` the worker and the webhook ingress are not started.
+
 ## Restore drill
 
-Test a restore before you need one. Never start the drill against the production volume:
+Test a restore before you need one. The drill must use a separate volume, never the production volume, and it must run **without** `CALLHARBOR_PUBLIC_URL`. Without that setting the call worker and the webhook ingress are not started, so the drill cannot dial or hang up any call.
 
 1. Create a new empty volume, `callharbor-drill`, and restore the newest backup into it, using the master key:
 
@@ -150,7 +172,7 @@ Test a restore before you need one. Never start the drill against the production
      callharbor:local restore --from /backups/callharbor-backup-<timestamp>
    ```
 
-2. Start a drill container from that volume on a different loopback port, for example `-p 127.0.0.1:18080:8080`, with the same master key. Keep it off the public webhook URL.
+2. Start a drill container from that volume on a different loopback port, for example `-p 127.0.0.1:18080:8080`, with the same master key. Do not pass the server's env file and do not set `CALLHARBOR_PUBLIC_URL`.
 3. Sign in as an administrator. Validate one telephony profile. Download the audio of one recording.
 4. Stop and remove the drill container, then remove `callharbor-drill`.
 
