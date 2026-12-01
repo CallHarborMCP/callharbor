@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/CallHarborMCP/callharbor/internal/recording"
+	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
 
 func entryNames(t *testing.T, dir string) []string {
@@ -59,5 +60,51 @@ func TestCreateWritesFinishedBackupWithManifest(t *testing.T) {
 	// The live data directory gains no journal or other stray file from backup.
 	if _, err := os.Stat(filepath.Join(f.dataDir, dbFileName+"-journal")); err == nil {
 		t.Fatal("live database gained a journal file")
+	}
+}
+
+// Backup runs while the server would keep writing. A writer goroutine inserts
+// transcript rows throughout Create, and the backup must still succeed and
+// produce a snapshot that opens and passes integrity.
+func TestCreateSucceedsWhileWritesContinue(t *testing.T) {
+	f := newFixture(t)
+	raw := openRaw(t, filepath.Join(f.dataDir, dbFileName))
+	defer func() { _ = raw.Close() }()
+
+	stop := make(chan struct{})
+	writerErr := make(chan error, 1)
+	go func() {
+		for seq := 2; ; seq++ {
+			select {
+			case <-stop:
+				writerErr <- nil
+				return
+			default:
+			}
+			if _, err := raw.Exec(`INSERT INTO transcript_turns (call_id, owner_user_id, seq, speaker, finality, started_ms, text, recorded_at)
+				VALUES ('alice-call', 'alice', ?, 'callee', 'final', 0, 'live', ?)`, seq, fxTime); err != nil {
+				writerErr <- err
+				return
+			}
+		}
+	}()
+
+	out := filepath.Join(t.TempDir(), "out")
+	_, createErr := Create(context.Background(), f.opts(t, out, fixedNow))
+	close(stop)
+	if err := <-writerErr; err != nil {
+		t.Fatalf("concurrent writer failed: %v", err)
+	}
+	if createErr != nil {
+		t.Fatalf("Create during writes: %v", createErr)
+	}
+
+	snap, err := storage.Open(context.Background(), filepath.Join(out, fixedBackupName, dbFileName))
+	if err != nil {
+		t.Fatalf("open snapshot: %v", err)
+	}
+	defer func() { _ = snap.Close() }()
+	if err := snap.IntegrityCheck(context.Background()); err != nil {
+		t.Fatalf("snapshot integrity: %v", err)
 	}
 }
