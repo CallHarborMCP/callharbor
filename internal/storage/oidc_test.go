@@ -139,7 +139,7 @@ func TestOIDCLoginStateIsSingleUse(t *testing.T) {
 	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-state.db"))
 	oidcUser(t, s, "u1", "alice", "hash", "", "")
 	st := oidcState(strings.Repeat("a", 64), "login", oidcNow, "2026-12-01T10:10:00.000Z")
-	if err := s.CreateOIDCLoginState(ctx, st, 10); err != nil {
+	if err := s.CreateOIDCLoginState(ctx, st, 10, 0); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.ConsumeOIDCLoginState(ctx, st.StateHash, oidcNow)
@@ -155,7 +155,7 @@ func TestOIDCLoginStateRejectsExpiredAndUnknown(t *testing.T) {
 	ctx := context.Background()
 	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-expiry.db"))
 	st := oidcState(strings.Repeat("c", 64), "login", oidcNow, "2026-12-01T10:10:00.000Z")
-	if err := s.CreateOIDCLoginState(ctx, st, 10); err != nil {
+	if err := s.CreateOIDCLoginState(ctx, st, 10, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.ConsumeOIDCLoginState(ctx, st.StateHash, "2026-12-01T10:10:00.000Z"); !errors.Is(err, ErrLoginStateUnusable) {
@@ -166,18 +166,49 @@ func TestOIDCLoginStateRejectsExpiredAndUnknown(t *testing.T) {
 	}
 }
 
+// One client address cannot use up the shared pending cap: its own flows are
+// bounded, so another address can still start a sign-in.
+func TestOIDCLoginStatePerClientCapLeavesOthersUsable(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-ip-cap.db"))
+	expires := "2026-12-01T10:10:00.000Z"
+	mk := func(i int, ip string) OIDCLoginState {
+		st := oidcState(fmt.Sprintf("%064d", i+1), "login", oidcNow, expires)
+		st.ClientIP = ip
+		return st
+	}
+	for i := range 2 {
+		if err := s.CreateOIDCLoginState(ctx, mk(i, "198.51.100.1"), 10, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.CreateOIDCLoginState(ctx, mk(2, "198.51.100.1"), 10, 2); !errors.Is(err, ErrLoginStateCapacityIP) {
+		t.Fatalf("third flow from one client = %v, want ErrLoginStateCapacityIP", err)
+	}
+	if err := s.CreateOIDCLoginState(ctx, mk(3, "198.51.100.2"), 10, 2); err != nil {
+		t.Fatalf("another client blocked by the first: %v", err)
+	}
+	// Consuming one of the first client's flows frees a slot for it.
+	if _, err := s.ConsumeOIDCLoginState(ctx, fmt.Sprintf("%064d", 1), oidcNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateOIDCLoginState(ctx, mk(4, "198.51.100.1"), 10, 2); err != nil {
+		t.Fatalf("slot not freed by consume: %v", err)
+	}
+}
+
 func TestOIDCLoginStateCapacityAndPurge(t *testing.T) {
 	ctx := context.Background()
 	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-cap.db"))
 	expires := "2026-12-01T10:10:00.000Z"
 	for i := range 2 {
 		st := oidcState(fmt.Sprintf("%064d", i+1), "login", oidcNow, expires)
-		if err := s.CreateOIDCLoginState(ctx, st, 2); err != nil {
+		if err := s.CreateOIDCLoginState(ctx, st, 2, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
 	over := oidcState(fmt.Sprintf("%064d", 3), "login", oidcNow, expires)
-	if err := s.CreateOIDCLoginState(ctx, over, 2); !errors.Is(err, ErrLoginStateCapacity) {
+	if err := s.CreateOIDCLoginState(ctx, over, 2, 0); !errors.Is(err, ErrLoginStateCapacity) {
 		t.Fatalf("third pending state = %v, want ErrLoginStateCapacity", err)
 	}
 	later := "2026-12-01T10:20:00.000Z"

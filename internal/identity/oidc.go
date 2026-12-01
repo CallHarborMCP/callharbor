@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -19,6 +20,10 @@ const (
 	// OIDCMaxPendingStates caps unfinished flows across all providers. A flood
 	// of starts gets a retryable refusal instead of unbounded rows.
 	OIDCMaxPendingStates = 256
+	// OIDCMaxPendingStatesPerIP caps unfinished flows from one client address.
+	// Without it a single client could use up the shared cap and deny sign-in
+	// to everyone else.
+	OIDCMaxPendingStatesPerIP = 8
 	// oidcBindingBytes is the entropy of the per-browser binding cookie.
 	oidcBindingBytes = 32
 )
@@ -82,12 +87,17 @@ type OIDCProviders interface {
 type OIDC struct {
 	svc       *Service
 	providers OIDCProviders
+	logger    *slog.Logger
 }
 
 // NewOIDC returns an OIDC coordinator. A nil or empty provider set is valid;
 // every entry point then reports ErrOIDCDisabled, so local sign-in is unchanged.
-func NewOIDC(svc *Service, providers OIDCProviders) *OIDC {
-	return &OIDC{svc: svc, providers: providers}
+// A nil logger discards its output.
+func NewOIDC(svc *Service, providers OIDCProviders, logger *slog.Logger) *OIDC {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return &OIDC{svc: svc, providers: providers, logger: logger}
 }
 
 // Enabled reports whether any provider is configured.
@@ -113,8 +123,8 @@ type StartResult struct {
 
 // StartLogin begins a sign-in flow for provider id. returnTo must already be
 // sanitized by SanitizeReturnTo.
-func (o *OIDC) StartLogin(ctx context.Context, providerID, returnTo string) (StartResult, error) {
-	return o.start(ctx, providerID, "login", SanitizeReturnTo(returnTo), "", "")
+func (o *OIDC) StartLogin(ctx context.Context, providerID, returnTo, clientIP string) (StartResult, error) {
+	return o.start(ctx, providerID, "login", SanitizeReturnTo(returnTo), "", "", clientIP)
 }
 
 // refuseBeforeSetup returns ErrOIDCSetupRequired while no account exists. A
@@ -133,14 +143,14 @@ func (o *OIDC) refuseBeforeSetup(ctx context.Context) error {
 // StartLink begins an account-link flow for an already signed-in user. The
 // session hash is stored so the callback can re-check the session, because the
 // session cookie is not sent on the cross-site return.
-func (o *OIDC) StartLink(ctx context.Context, providerID string, p *Principal) (StartResult, error) {
+func (o *OIDC) StartLink(ctx context.Context, providerID string, p *Principal, clientIP string) (StartResult, error) {
 	if p == nil {
 		return StartResult{}, ErrUnauthenticated
 	}
-	return o.start(ctx, providerID, "link", "/settings", p.User.ID, p.SessionID)
+	return o.start(ctx, providerID, "link", "/settings", p.User.ID, p.SessionID, clientIP)
 }
 
-func (o *OIDC) start(ctx context.Context, providerID, purpose, returnTo, linkUser, linkSession string) (StartResult, error) {
+func (o *OIDC) start(ctx context.Context, providerID, purpose, returnTo, linkUser, linkSession, clientIP string) (StartResult, error) {
 	if !o.Enabled() {
 		return StartResult{}, ErrOIDCDisabled
 	}
@@ -174,13 +184,19 @@ func (o *OIDC) start(ctx context.Context, providerID, purpose, returnTo, linkUse
 		BindingHash:  hashToken(binding),
 		CreatedAt:    ts(now),
 		ExpiresAt:    ts(expires),
+		ClientIP:     clientIP,
 	}
 	if purpose == "link" {
 		st.LinkUserID = linkUser
 		st.LinkSessionHash = linkSession
 	}
-	if err := o.svc.store.CreateOIDCLoginState(ctx, st, OIDCMaxPendingStates); err != nil {
-		if errors.Is(err, storage.ErrLoginStateCapacity) {
+	if err := o.svc.store.CreateOIDCLoginState(ctx, st, OIDCMaxPendingStates, OIDCMaxPendingStatesPerIP); err != nil {
+		switch {
+		case errors.Is(err, storage.ErrLoginStateCapacity):
+			o.logger.WarnContext(ctx, "OIDC pending sign-in cap reached", "scope", "total", "cap", OIDCMaxPendingStates)
+			return StartResult{}, ErrOIDCBusy
+		case errors.Is(err, storage.ErrLoginStateCapacityIP):
+			o.logger.WarnContext(ctx, "OIDC pending sign-in cap reached", "scope", "client", "cap", OIDCMaxPendingStatesPerIP)
 			return StartResult{}, ErrOIDCBusy
 		}
 		return StartResult{}, err

@@ -11,8 +11,11 @@ var (
 	ErrAlreadyLinked = errors.New("account already has a linked identity")
 	// ErrPasswordRequired means the change would leave an account with no way to sign in.
 	ErrPasswordRequired = errors.New("account has no password to sign in with")
-	// ErrLoginStateCapacity means too many sign-in flows are pending.
+	// ErrLoginStateCapacity means too many sign-in flows are pending in total.
 	ErrLoginStateCapacity = errors.New("too many pending sign-in flows")
+	// ErrLoginStateCapacityIP means one client address already holds its
+	// share of pending flows.
+	ErrLoginStateCapacityIP = errors.New("too many pending sign-in flows from this client")
 	// ErrLoginStateUnusable means the state is unknown, expired or already consumed.
 	ErrLoginStateUnusable = errors.New("sign-in state is unknown, expired or already used")
 )
@@ -30,9 +33,11 @@ type OIDCLoginState struct {
 	BindingHash     string
 	LinkUserID      string
 	LinkSessionHash string
-	CreatedAt       string
-	ExpiresAt       string
-	ConsumedAt      string
+	// ClientIP is the address that started the flow, used for the per-client cap.
+	ClientIP   string
+	CreatedAt  string
+	ExpiresAt  string
+	ConsumedAt string
 }
 
 // GetUserByOIDCIdentity returns the account linked to (issuer, subject).
@@ -109,9 +114,11 @@ func (s *Store) CountPendingOIDCLoginStates(ctx context.Context, now string) (in
 	return n, err
 }
 
-// CreateOIDCLoginState stores a pending flow. The count and insert share one
-// immediate transaction, so concurrent starts cannot exceed maxPending.
-func (s *Store) CreateOIDCLoginState(ctx context.Context, st OIDCLoginState, maxPending int) error {
+// CreateOIDCLoginState stores a pending flow. The counts and insert share one
+// immediate transaction, so concurrent starts cannot exceed either cap:
+// maxPending bounds all pending flows, and maxPerIP bounds the flows that one
+// client address holds. A zero maxPerIP disables the per-client check.
+func (s *Store) CreateOIDCLoginState(ctx context.Context, st OIDCLoginState, maxPending, maxPerIP int) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -125,12 +132,23 @@ func (s *Store) CreateOIDCLoginState(ctx context.Context, st OIDCLoginState, max
 	if n >= maxPending {
 		return ErrLoginStateCapacity
 	}
+	if maxPerIP > 0 {
+		var perIP int
+		if err := tx.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM oidc_login_states WHERE client_ip = ? AND consumed_at IS NULL AND expires_at > ?",
+			st.ClientIP, st.CreatedAt).Scan(&perIP); err != nil {
+			return err
+		}
+		if perIP >= maxPerIP {
+			return ErrLoginStateCapacityIP
+		}
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO oidc_login_states (state_hash, provider_id, purpose, nonce, code_verifier, return_to, binding_hash,
-		   link_user_id, link_session_hash, created_at, expires_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   link_user_id, link_session_hash, client_ip, created_at, expires_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		st.StateHash, st.ProviderID, st.Purpose, st.Nonce, st.CodeVerifier, st.ReturnTo, st.BindingHash,
-		nullable(st.LinkUserID), nullable(st.LinkSessionHash), st.CreatedAt, st.ExpiresAt); err != nil {
+		nullable(st.LinkUserID), nullable(st.LinkSessionHash), st.ClientIP, st.CreatedAt, st.ExpiresAt); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -12,6 +12,10 @@
 -- A link flow records the user and the session hash that started it. The
 -- session cookie is SameSite=Strict and is not sent on the cross-site return
 -- from the identity provider, so the callback re-checks that session instead.
+--
+-- client_ip is the address that started the flow. It bounds how many flows one
+-- client can hold open, so a single client cannot fill the global cap. It is
+-- empty for flows started by an unknown address.
 CREATE TABLE oidc_login_states (
     state_hash TEXT PRIMARY KEY CHECK (length(state_hash) = 64),
     provider_id TEXT NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 32),
@@ -22,6 +26,7 @@ CREATE TABLE oidc_login_states (
     binding_hash TEXT NOT NULL CHECK (length(binding_hash) = 64),
     link_user_id TEXT REFERENCES users (id) ON DELETE CASCADE,
     link_session_hash TEXT CHECK (link_session_hash IS NULL OR length(link_session_hash) = 64),
+    client_ip TEXT NOT NULL DEFAULT '' CHECK (length(client_ip) <= 64),
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     consumed_at TEXT,
@@ -30,3 +35,4 @@ CREATE TABLE oidc_login_states (
 );
 
 CREATE INDEX oidc_login_states_expires_idx ON oidc_login_states (expires_at);
+CREATE INDEX oidc_login_states_ip_idx ON oidc_login_states (client_ip, expires_at);

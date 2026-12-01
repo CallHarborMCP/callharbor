@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -61,8 +62,8 @@ func TestOIDCDisabledEntryPointsReportDisabled(t *testing.T) {
 	svc, _, _ := newOIDCFixture(t)
 	ctx := context.Background()
 	for name, o := range map[string]*OIDC{
-		"nil providers": NewOIDC(svc, nil),
-		"empty list":    NewOIDC(svc, &fakeProviders{}),
+		"nil providers": NewOIDC(svc, nil, nil),
+		"empty list":    NewOIDC(svc, &fakeProviders{}, nil),
 	} {
 		if o.Enabled() {
 			t.Errorf("%s: Enabled() = true", name)
@@ -70,7 +71,7 @@ func TestOIDCDisabledEntryPointsReportDisabled(t *testing.T) {
 		if got := o.Providers(); got != nil {
 			t.Errorf("%s: Providers() = %v, want nil", name, got)
 		}
-		if _, err := o.StartLogin(ctx, "sim", "/"); !errors.Is(err, ErrOIDCDisabled) {
+		if _, err := o.StartLogin(ctx, "sim", "/", "198.51.100.10"); !errors.Is(err, ErrOIDCDisabled) {
 			t.Errorf("%s: StartLogin = %v, want ErrOIDCDisabled", name, err)
 		}
 		if _, err := o.Callback(ctx, "sim", "s", "c", "", "", "b"); !errors.Is(err, ErrOIDCDisabled) {
@@ -85,16 +86,16 @@ func TestOIDCDisabledEntryPointsReportDisabled(t *testing.T) {
 
 func TestOIDCUnknownProviderIsRefusedAtStart(t *testing.T) {
 	svc, _, _ := newOIDCFixture(t)
-	o := NewOIDC(svc, oneProvider())
-	if _, err := o.StartLogin(context.Background(), "nope", "/"); !errors.Is(err, ErrOIDCUnknownProvider) {
+	o := NewOIDC(svc, oneProvider(), nil)
+	if _, err := o.StartLogin(context.Background(), "nope", "/", "198.51.100.10"); !errors.Is(err, ErrOIDCUnknownProvider) {
 		t.Fatalf("StartLogin(unknown) = %v, want ErrOIDCUnknownProvider", err)
 	}
 }
 
 func TestOIDCStartLoginReturnsURLBindingAndStoresState(t *testing.T) {
 	svc, _, _ := newOIDCFixture(t)
-	o := NewOIDC(svc, oneProvider())
-	res, err := o.StartLogin(context.Background(), "sim", "/calls")
+	o := NewOIDC(svc, oneProvider(), nil)
+	res, err := o.StartLogin(context.Background(), "sim", "/calls", "198.51.100.10")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,10 +107,34 @@ func TestOIDCStartLoginReturnsURLBindingAndStoresState(t *testing.T) {
 	}
 }
 
+// One client cannot hold every pending slot. Its flows past the per-client cap
+// are refused as busy and logged, while another client still starts a flow.
+func TestOIDCPerClientPendingCapRefusesOnlyTheFlooder(t *testing.T) {
+	svc, _, _ := newOIDCFixture(t)
+	var logs strings.Builder
+	o := NewOIDC(svc, oneProvider(), slog.New(slog.NewTextHandler(&logs, nil)))
+	ctx := context.Background()
+	const flooder, other = "198.51.100.20", "198.51.100.21"
+	for i := 0; i < OIDCMaxPendingStatesPerIP; i++ {
+		if _, err := o.StartLogin(ctx, "sim", "/", flooder); err != nil {
+			t.Fatalf("start %d within the per-client cap: %v", i, err)
+		}
+	}
+	if _, err := o.StartLogin(ctx, "sim", "/", flooder); !errors.Is(err, ErrOIDCBusy) {
+		t.Fatalf("flow past the per-client cap = %v, want ErrOIDCBusy", err)
+	}
+	if _, err := o.StartLogin(ctx, "sim", "/", other); err != nil {
+		t.Fatalf("second client refused by the first client's flood: %v", err)
+	}
+	if !strings.Contains(logs.String(), "OIDC pending sign-in cap reached") || !strings.Contains(logs.String(), "scope=client") {
+		t.Fatalf("cap hit was not logged as a warning: %q", logs.String())
+	}
+}
+
 func TestOIDCStartLinkRequiresPrincipal(t *testing.T) {
 	svc, _, _ := newOIDCFixture(t)
-	o := NewOIDC(svc, oneProvider())
-	if _, err := o.StartLink(context.Background(), "sim", nil); !errors.Is(err, ErrUnauthenticated) {
+	o := NewOIDC(svc, oneProvider(), nil)
+	if _, err := o.StartLink(context.Background(), "sim", nil, "198.51.100.10"); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("StartLink(nil) = %v, want ErrUnauthenticated", err)
 	}
 }
@@ -117,15 +142,15 @@ func TestOIDCStartLinkRequiresPrincipal(t *testing.T) {
 func TestOIDCStartPropagatesProviderFailure(t *testing.T) {
 	svc, _, _ := newOIDCFixture(t)
 	failing := &fakeProviders{list: oneProvider().list, err: oidclogin.ErrUnavailable}
-	o := NewOIDC(svc, failing)
-	if _, err := o.StartLogin(context.Background(), "sim", "/"); !errors.Is(err, oidclogin.ErrUnavailable) {
+	o := NewOIDC(svc, failing, nil)
+	if _, err := o.StartLogin(context.Background(), "sim", "/", "198.51.100.10"); !errors.Is(err, oidclogin.ErrUnavailable) {
 		t.Fatalf("StartLogin with unavailable provider = %v", err)
 	}
 }
 
 func TestOIDCCallbackRefusesMissingStateAndBinding(t *testing.T) {
 	svc, _, _ := newOIDCFixture(t)
-	o := NewOIDC(svc, oneProvider())
+	o := NewOIDC(svc, oneProvider(), nil)
 	ctx := context.Background()
 	cases := map[string][4]string{
 		"no state":   {"", "code", "", "binding"},
@@ -184,7 +209,7 @@ func TestSanitizeUsernameBoundsAndCases(t *testing.T) {
 
 func TestOIDCUnlinkRulesAndErrors(t *testing.T) {
 	svc, _, store := newFixture(t)
-	o := NewOIDC(svc, oneProvider())
+	o := NewOIDC(svc, oneProvider(), nil)
 	ctx := context.Background()
 	if err := o.Unlink(ctx, nil); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("Unlink(nil) = %v", err)
@@ -231,7 +256,7 @@ func TestOIDCRoutesWithoutProvidersAnswerNotFoundAndEmptyList(t *testing.T) {
 	svc, _, _ := newOIDCFixture(t)
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
-	NewOIDCRoutes(h, NewOIDC(svc, nil)).Register(mux)
+	NewOIDCRoutes(h, NewOIDC(svc, nil, nil)).Register(mux)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
@@ -264,7 +289,7 @@ func TestOIDCRoutesEnabledStartLoginRedirects(t *testing.T) {
 	svc, _, _ := newOIDCFixture(t)
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
-	NewOIDCRoutes(h, NewOIDC(svc, oneProvider())).Register(mux)
+	NewOIDCRoutes(h, NewOIDC(svc, oneProvider(), nil)).Register(mux)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
@@ -305,7 +330,7 @@ func TestOIDCRoutesUnavailableProviderAnswers503(t *testing.T) {
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	failing := &fakeProviders{list: oneProvider().list, err: oidclogin.ErrUnavailable}
-	NewOIDCRoutes(h, NewOIDC(svc, failing)).Register(mux)
+	NewOIDCRoutes(h, NewOIDC(svc, failing, nil)).Register(mux)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 

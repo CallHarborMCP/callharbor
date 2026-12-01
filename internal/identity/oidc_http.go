@@ -63,7 +63,7 @@ func (rt *OIDCRoutes) login(w http.ResponseWriter, r *http.Request) {
 	if !rt.enabled(w) {
 		return
 	}
-	res, err := rt.oidc.StartLogin(r.Context(), r.PathValue("id"), r.URL.Query().Get("return_to"))
+	res, err := rt.oidc.StartLogin(r.Context(), r.PathValue("id"), r.URL.Query().Get("return_to"), clientIP(r))
 	// The login is a full-page navigation, so a refusal returns to the sign-in
 	// page with a code instead of a JSON error.
 	if errors.Is(err, ErrOIDCSetupRequired) {
@@ -99,7 +99,7 @@ func (rt *OIDCRoutes) startLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "password_invalid")
 		return
 	}
-	res, err := rt.oidc.StartLink(r.Context(), r.PathValue("id"), p)
+	res, err := rt.oidc.StartLink(r.Context(), r.PathValue("id"), p, clientIP(r))
 	if !rt.startedOK(w, res, err) {
 		return
 	}

@@ -409,7 +409,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	if err != nil {
 		return fmt.Errorf("OIDC configuration: %w", err)
 	}
-	oidcRoutes := identity.NewOIDCRoutes(identityHandler, identity.NewOIDC(identitySvc, oidcProviders))
+	oidcRoutes := identity.NewOIDCRoutes(identityHandler, identity.NewOIDC(identitySvc, oidcProviders, logger))
 	profiles := aiprofile.NewHandler(identityHandler, store, time.Now)
 	secretsAPI := secrets.NewHandler(identityHandler, secretSvc, store)
 	telSvc, err := telephonyprofile.New(store, secretSvc, telnyxProvider(opts.TelnyxBaseURL), time.Now, newTelephonyProfileID, logger)

@@ -122,6 +122,17 @@ Turn signup on only if you trust the provider to control who can sign in.
 - An administrator can unlink any user's provider with `DELETE /api/users/{id}/oidc`, for example after the provider account is lost. This is recorded in the audit log as `user.oidc_unlink` with detail `{"by":"admin"}`. A refused attempt by a non-administrator is audited as a denied `user.oidc_unlink`.
 - Unlinking does not end existing sessions.
 
+## Pending sign-in limits
+
+Each sign-in or link start stores a pending flow until it is consumed or expires, which is 10 minutes. Two limits bound how many can be pending:
+
+- **Per client address:** 8 pending flows from one IP address (`OIDCMaxPendingStatesPerIP`). One client hitting this limit is refused and cannot affect other clients.
+- **Total:** 256 pending flows across all clients (`OIDCMaxPendingStates`).
+
+A refused start returns `503 busy` with `Retry-After: 30`. Both limits are logged as a warning, with `scope=client` or `scope=total`, so operators can see when they are reached.
+
+The client address is the TCP peer of the connection. `X-Forwarded-For` is not read here, even when `CALLHARBOR_TRUSTED_PROXIES` is set, because that setting currently applies only to the OAuth rate limits. Behind a reverse proxy, every sign-in therefore counts against the proxy's address, so all users share the 8-flow allowance. Under heavy concurrent use behind a proxy, the per-client limit can refuse legitimate sign-ins. Raising it or reading the forwarded address is a follow-up; the total cap still bounds the table.
+
 ## Deactivation
 
 Deactivating an account (`PATCH /api/users/{id}` with `active: false`) ends its sessions. Afterwards:
