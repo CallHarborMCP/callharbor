@@ -151,36 +151,42 @@ func TestOIDCE2EUnknownIdentityWithSignupOffIsNotLinked(t *testing.T) {
 	}
 }
 
-// An email match alone never links an existing account, with signup off or on.
+// An email match alone never links an existing account. With signup off the
+// identity is refused as not_linked. With signup on a new account is created,
+// and it is never alice.
 func TestOIDCE2EDuplicateEmailNeverLinksExistingAccount(t *testing.T) {
-	for _, signup := range []bool{false, true} {
-		name := "signup_off"
-		if signup {
-			name = "signup_on"
+	t.Run("signup_off", func(t *testing.T) {
+		e := startOIDC(t, providerSpec{id: "sim", allowSignup: false})
+		alice := createUser(t, e.admin, "alice")
+		// The simulator reports alice's exact email. Matching on email must
+		// not attach the identity to her account.
+		status, hdr, sess := e.completeLogin("subject-dup", "alice@example.test")
+		wantCallbackError(t, status, hdr, "not_linked")
+		if sess != nil {
+			t.Fatal("signup off: duplicate email produced a session")
 		}
-		t.Run(name, func(t *testing.T) {
-			e := startOIDC(t, providerSpec{id: "sim", allowSignup: signup})
-			alice := createUser(t, e.admin, "alice")
-			// The simulator reports alice's exact email. Matching on email
-			// must not attach the identity to her account.
-			status, hdr, sess := e.completeLogin("subject-dup", "alice@example.test")
-			if status != http.StatusSeeOther {
-				t.Fatalf("callback = %d", status)
-			}
-			if identityLinked(t, e, alice) {
-				t.Fatal("email match linked the existing account")
-			}
-			if sess != nil {
-				if got := usernameFor(t, e, e.sessionFromCookie(sess)); got == "alice" {
-					t.Fatal("duplicate email signed in as the existing account")
-				}
-			} else if signup {
-				t.Fatal("signup on: expected a new account session")
-			} else if got := oidcError(t, hdr); got != "not_linked" {
-				t.Fatalf("signup off: oidc_error = %q, want not_linked", got)
-			}
-		})
-	}
+		if identityLinked(t, e, alice) {
+			t.Fatal("email match linked the existing account")
+		}
+	})
+
+	t.Run("signup_on", func(t *testing.T) {
+		e := startOIDC(t, providerSpec{id: "sim", allowSignup: true})
+		alice := createUser(t, e.admin, "alice")
+		status, hdr, sess := e.completeLogin("subject-dup", "alice@example.test")
+		if status != http.StatusSeeOther || oidcError(t, hdr) != "" {
+			t.Fatalf("signup on: callback = %d oidc_error=%q, want a session", status, oidcError(t, hdr))
+		}
+		if sess == nil {
+			t.Fatal("signup on: no session for the new account")
+		}
+		if got := usernameFor(t, e, e.sessionFromCookie(sess)); got == "alice" || got == "" {
+			t.Fatalf("duplicate email signed in as %q, want a new account", got)
+		}
+		if identityLinked(t, e, alice) {
+			t.Fatal("email match linked the existing account")
+		}
+	})
 }
 
 // Signup creates a new password-less user-role account under a sanitized name,
