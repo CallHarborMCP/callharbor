@@ -79,7 +79,8 @@ func TestMediaFailureEndsTheCallWithOneHangup(t *testing.T) {
 			tpID := createTelephonyFixture(t, env, h)
 			createAIFixture(t, env, h, protocol, ai.endpoint())
 
-			callID := createCapCall(t, env, h, tpID, "drop-1")
+			// A long cap, so only the provider drop can end the call during the test.
+			callID := createCallWithCap(t, env, h, tpID, "drop-1", dropTestCapSeconds)
 			tel.waitDials(t, 1)
 			env.signedWebhook(callID, "call.initiated", "evt-drop-1", ctl)
 			env.signedWebhook(callID, "call.answered", "evt-drop-2", ctl)
@@ -93,9 +94,8 @@ func TestMediaFailureEndsTheCallWithOneHangup(t *testing.T) {
 			sendMedia(t, mediaConn, "AAAAAAAAAAA=")
 
 			// Wait until the session is live, so the drop happens mid-call and not
-			// during setup. The instructions event is the first one the provider sees.
-			// Caller audio is forwarded only after Dial returned and the sink was
-			// attached, so the audio event proves the session is live before the drop.
+			// during setup. Caller audio is forwarded only after Dial returned and the
+			// sink was attached, so the audio event proves the session is live.
 			got := waitEvents(t, ai, 2)
 			if got[1] != aiEventAudio {
 				t.Fatalf("second provider event = %q, want caller audio", got[1])
@@ -114,12 +114,22 @@ func TestMediaFailureEndsTheCallWithOneHangup(t *testing.T) {
 	}
 }
 
+// dropTestCapSeconds is the call cap for the media-failure test. It is long
+// enough that the cap cannot fire before the provider drop on a slow runner.
+const dropTestCapSeconds = 60
+
 // createCapCall queues a one-second call and returns its id.
 func createCapCall(t *testing.T, env *callTestEnv, h http.Header, tpID, key string) string {
 	t.Helper()
+	return createCallWithCap(t, env, h, tpID, key, 1)
+}
+
+// createCallWithCap queues a call with max_duration_seconds secs and returns its id.
+func createCallWithCap(t *testing.T, env *callTestEnv, h http.Header, tpID, key string, secs int) string {
+	t.Helper()
 	status, _, body := sendJSON(t, env.client, http.MethodPost, env.base+"/api/v1/calls", map[string]any{
 		"profile_id": tpID, "to": "+14155550111", "objective": "Confirm",
-		"max_duration_seconds": 1,
+		"max_duration_seconds": secs,
 	}, withIdempotency(h, key))
 	if status != http.StatusAccepted {
 		t.Fatalf("create call = %d %s", status, body)
