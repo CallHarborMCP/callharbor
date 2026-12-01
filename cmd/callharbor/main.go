@@ -48,7 +48,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	switch args[0] {
 	case "serve":
 		if len(args) > 1 {
-			fmt.Fprint(stderr, usage)
+			_, _ = fmt.Fprint(stderr, usage)
 			return exitUsage
 		}
 		return serveOrFail(getenv, stderr)
@@ -57,14 +57,14 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	case "restore":
 		return runRestore(args[1:], getenv, stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "callharbor: unknown command %q\n%s", args[0], usage)
+		_, _ = fmt.Fprintf(stderr, "callharbor: unknown command %q\n%s", args[0], usage)
 		return exitUsage
 	}
 }
 
 func serveOrFail(getenv func(string) string, stderr io.Writer) int {
 	if err := serve(getenv); err != nil {
-		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "callharbor: %v\n", err)
 		return exitFail
 	}
 	return exitOK
@@ -98,22 +98,22 @@ func runBackup(args []string, getenv func(string) string, stdout, stderr io.Writ
 		return exitUsage
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "callharbor: backup takes no positional arguments\n")
+		_, _ = fmt.Fprintf(stderr, "callharbor: backup takes no positional arguments\n")
 		return exitUsage
 	}
 	if *out == "" {
-		fmt.Fprintf(stderr, "callharbor: backup requires --out <dir>\n")
+		_, _ = fmt.Fprintf(stderr, "callharbor: backup requires --out <dir>\n")
 		return exitUsage
 	}
 
 	cfg, err := config.Load(getenv)
 	if err != nil {
-		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "callharbor: %v\n", err)
 		return exitFail
 	}
 	master, err := loadOptionalMasterKey(getenv)
 	if err != nil {
-		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "callharbor: %v\n", err)
 		return exitFail
 	}
 
@@ -127,7 +127,7 @@ func runBackup(args []string, getenv func(string) string, stdout, stderr io.Writ
 		Now:           time.Now,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "callharbor: %v\n", err)
 		// A prune failure still leaves a finished backup; report it as success
 		// with the error, so the operator can see both.
 		if sum.Backup != "" {
@@ -147,22 +147,22 @@ func runRestore(args []string, getenv func(string) string, stdout, stderr io.Wri
 		return exitUsage
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "callharbor: restore takes no positional arguments\n")
+		_, _ = fmt.Fprintf(stderr, "callharbor: restore takes no positional arguments\n")
 		return exitUsage
 	}
 	if *from == "" {
-		fmt.Fprintf(stderr, "callharbor: restore requires --from <dir>\n")
+		_, _ = fmt.Fprintf(stderr, "callharbor: restore requires --from <dir>\n")
 		return exitUsage
 	}
 
 	cfg, err := config.Load(getenv)
 	if err != nil {
-		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "callharbor: %v\n", err)
 		return exitFail
 	}
 	master, err := loadOptionalMasterKey(getenv)
 	if err != nil {
-		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "callharbor: %v\n", err)
 		return exitFail
 	}
 
@@ -174,7 +174,7 @@ func runRestore(args []string, getenv func(string) string, stdout, stderr io.Wri
 		Master:    master,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "callharbor: %v\n", err)
 		return exitFail
 	}
 	printSummary(stdout, sum)

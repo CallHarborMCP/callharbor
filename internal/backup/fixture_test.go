@@ -1,7 +1,6 @@
 package backup
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -168,7 +167,3 @@ func mustExec(t *testing.T, db *sql.DB, q string, args ...any) {
 
 // fixedNow is a stable clock for backup names: 2026-12-01 12:00:00 UTC.
 var fixedNow = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-
-// sameBytes reports whether two byte slices are equal, for assertions on
-// recovered plaintext.
-func sameBytes(a, b []byte) bool { return bytes.Equal(a, b) }
