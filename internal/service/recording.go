@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/recording"
 	"github.com/CallHarborMCP/callharbor/internal/secrets"
@@ -201,10 +202,31 @@ func (s *Service) lookupRecording(ctx context.Context, actor Actor, callID, acti
 		if rec.ByteCount == 0 {
 			return storage.Recording{}, s.refuseRecording(ctx, actor, callID, action, detail, "no_audio", "recording not available")
 		}
+		// The sweep removes expired files on its own schedule. Between sweeps an
+		// expired recording must not be served: the expiry instant is the policy.
+		if expired, err := recordingExpired(rec.ExpiresAt, s.now()); err != nil {
+			return storage.Recording{}, internal(fmt.Errorf("recording expiry: %w", err))
+		} else if expired {
+			return storage.Recording{}, s.refuseRecording(ctx, actor, callID, action, detail, "expired", "recording not available")
+		}
 		return rec, nil
 	default:
 		return storage.Recording{}, s.refuseRecording(ctx, actor, callID, action, detail, "not_servable", "recording not available")
 	}
+}
+
+// recordingExpired reports whether a finalized recording's expires_at is at or
+// before now. An empty expires_at means no expiry was recorded, so the recording
+// is not treated as expired here: the sweep still governs it.
+func recordingExpired(expiresAt string, now time.Time) (bool, error) {
+	if expiresAt == "" {
+		return false, nil
+	}
+	exp, err := time.Parse(storageTimeLayout, expiresAt)
+	if err != nil {
+		return false, fmt.Errorf("parse expires_at: %w", err)
+	}
+	return !exp.After(now.UTC()), nil
 }
 
 // refuseRecording audits a denied or unavailable read and returns the not_found
