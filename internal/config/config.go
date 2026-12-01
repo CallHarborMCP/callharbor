@@ -60,6 +60,8 @@ type Config struct {
 	MaxCallBriefBytes int
 	// CallPolicy is the installation-wide outbound call policy.
 	CallPolicy CallPolicy
+	// Retention is the installation-wide retention policy.
+	Retention RetentionPolicy
 }
 
 func Load(getenv func(string) string) (Config, error) {
@@ -134,6 +136,10 @@ func Load(getenv func(string) string) (Config, error) {
 	policy, policyErrs := loadCallPolicy(getenv)
 	errs = append(errs, policyErrs...)
 	cfg.CallPolicy = policy
+
+	retention, retentionErrs := loadRetention(getenv)
+	errs = append(errs, retentionErrs...)
+	cfg.Retention = retention
 
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, fmt.Errorf("invalid configuration: %w", err)
