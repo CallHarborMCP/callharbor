@@ -4,6 +4,7 @@ import { CallsView } from "../calls/CallsView";
 import { DashboardView } from "../dashboard/DashboardView";
 import { AIProfileForm } from "../identity/AIProfileForm";
 import { logout, type Session } from "../identity/session";
+import { SignInMethods } from "../identity/SignInMethods";
 import { UserAdmin } from "../identity/UserAdmin";
 import { AppearanceSettings } from "../design/AppearanceSettings";
 import { ConnectedApps } from "../oauth/ConnectedApps";
@@ -79,6 +80,7 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  const [oidcLinked, setOidcLinked] = useState(session.user.oidc_linked === true);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusedKey = useRef(viewKey(route));
 
@@ -152,7 +154,12 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
             </>
           ) : null}
           {route.section === "apps" ? <ConnectedApps csrfToken={session.csrf_token} /> : null}
-          {route.section === "settings" ? <AppearanceSettings /> : null}
+          {route.section === "settings" ? (
+            <>
+              <AppearanceSettings />
+              <SignInMethods csrfToken={session.csrf_token} linked={oidcLinked} onLinkedChange={setOidcLinked} />
+            </>
+          ) : null}
           {route.section === "dashboard" ? <DashboardView /> : null}
           {route.section === "calls" && route.callId === null ? (
             // Keyed by the query so back/forward between filtered lists remounts with the restored filters.

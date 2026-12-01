@@ -41,6 +41,45 @@ const port = 4173;
 // directory and master key, and no public URL, so its call worker never starts
 // and the calls specs' pending outcomes are never touched.
 const detailPort = 4174;
+// The OIDC simulator is test tooling (internal/oidcsim). It is not a production
+// identity provider. Only the main server is configured to use it.
+const oidcSimPort = 4175;
+const oidcProviderID = "sim";
+
+// Like the key directory, the OIDC client secret and provider file are created
+// once by the main process and inherited through the environment. The secret
+// is random per run. Only a directory created here is marked for removal, so
+// globalTeardown never deletes a directory the caller supplied.
+if (process.env.CALLHARBOR_E2E_OIDC_DIR) {
+  // A caller's directory is never owned here, even if an earlier run left the mark set.
+  delete process.env.CALLHARBOR_E2E_OIDC_OWNED_DIR;
+} else {
+  const oidcDir = mkdtempSync(join(tmpdir(), "callharbor-e2e-oidc-"));
+  process.env.CALLHARBOR_E2E_OIDC_OWNED_DIR = oidcDir;
+  const secret = randomBytes(32).toString("base64url");
+  const secretFile = join(oidcDir, "client-secret");
+  writeFileSync(secretFile, `${secret}\n`, { mode: 0o600 });
+  const providerFile = join(oidcDir, "oidc.json");
+  writeFileSync(
+    providerFile,
+    `${JSON.stringify({
+      providers: [
+        {
+          id: oidcProviderID,
+          display_name: "Sim",
+          issuer: `http://127.0.0.1:${oidcSimPort}`,
+          client_id: "callharbor",
+          client_secret_file: secretFile,
+          allow_signup: false,
+        },
+      ],
+    })}\n`,
+    { mode: 0o600 },
+  );
+  process.env.CALLHARBOR_E2E_OIDC_DIR = oidcDir;
+  process.env.CALLHARBOR_E2E_OIDC_SECRET = secret;
+}
+const oidcProviderFile = join(process.env.CALLHARBOR_E2E_OIDC_DIR ?? "", "oidc.json");
 
 // This config is evaluated again in every worker. The detail directories and key
 // are created once, by the main process, and inherited through the environment.
@@ -109,7 +148,7 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 240_000,
       gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
-      env: { CALLHARBOR_E2E_DATA_DIR: e2eDataDir },
+      env: { CALLHARBOR_E2E_DATA_DIR: e2eDataDir, CALLHARBOR_E2E_OIDC_CONFIG_FILE: oidcProviderFile },
     },
     {
       command: "bash ../scripts/serve-e2e.sh",
@@ -123,6 +162,22 @@ export default defineConfig({
         E2E_PORT: String(detailPort),
         E2E_PUBLIC_URL: "",
         E2E_MASTER_KEY_FILE: detailKeyFile,
+      },
+    },
+    {
+      // The simulator only answers on loopback. Its client secret comes from
+      // the environment, never from a command line.
+      command: "cd .. && go run ./scripts/oidcsim",
+      url: `http://127.0.0.1:${oidcSimPort}/.well-known/openid-configuration`,
+      reuseExistingServer: false,
+      timeout: 240_000,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
+      env: {
+        OIDCSIM_LISTEN: `127.0.0.1:${oidcSimPort}`,
+        OIDCSIM_ISSUER: `http://127.0.0.1:${oidcSimPort}`,
+        OIDCSIM_CLIENT_ID: "callharbor",
+        OIDCSIM_CLIENT_SECRET: process.env.CALLHARBOR_E2E_OIDC_SECRET ?? "",
+        OIDCSIM_REDIRECT_URIS: `http://127.0.0.1:${port}/api/oidc/${oidcProviderID}/callback`,
       },
     },
   ],

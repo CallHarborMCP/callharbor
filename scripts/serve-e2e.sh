@@ -54,6 +54,16 @@ fi
 if [[ -n "$public_url" ]]; then
   extra_env+=("CALLHARBOR_PUBLIC_URL=$public_url")
 fi
+# The main server may use the test OIDC simulator. The provider file is named
+# by the Playwright config, which owns its removal. Only an absolute path is
+# passed, so a relative value cannot point the server elsewhere.
+if [[ -n "${CALLHARBOR_E2E_OIDC_CONFIG_FILE:-}" ]]; then
+  if [[ "$CALLHARBOR_E2E_OIDC_CONFIG_FILE" != /* ]]; then
+    echo "CALLHARBOR_E2E_OIDC_CONFIG_FILE must be an absolute path" >&2
+    exit 2
+  fi
+  extra_env+=("CALLHARBOR_OIDC_CONFIG_FILE=$CALLHARBOR_E2E_OIDC_CONFIG_FILE")
+fi
 
 CGO_ENABLED=0 go build -o "$bin_dir/callharbor" ./cmd/callharbor
 env -u CALLHARBOR_PUBLIC_URL "${extra_env[@]}" CALLHARBOR_LISTEN_ADDR="127.0.0.1:$port" CALLHARBOR_DATA_DIR="$data_dir" "$bin_dir/callharbor"

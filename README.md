@@ -25,6 +25,7 @@ Dependency updates use [Renovate](https://github.com/apps/renovate). `renovate.j
 - Retention of recordings, transcripts and audit events (settings, deletion rules): `docs/operations/retention.md`
 - Backup, restore, upgrades and rollback: `docs/operations/backup-restore.md`
 - Remote MCP authorization (built-in OAuth 2.1, `CALLHARBOR_PUBLIC_URL`, verification status): `docs/operations/oauth-mcp.md`
+- Optional OpenID Connect sign-in (provider file, redirect URI, linking, logout limits, simulator-only test scope): `docs/operations/oidc.md`
 - Outbound calls, Telnyx setup, call limits, cost semantics and live-unverified behavior: `docs/operations/calls-telnyx.md`
 - Canonical product contract: `.agents/PRODUCT_SCOPE.md`
 - System design: `.agents/ARCHITECTURE.md`

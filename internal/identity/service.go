@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/netip"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/CallHarborMCP/callharbor/internal/clientip"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
 
@@ -50,6 +53,22 @@ type Service struct {
 	recordingMaxDays  int
 	transcriptMaxDays int
 	auditDays         int
+	// trustedProxies are the peers whose X-Forwarded-For selects the client
+	// address for throttles and pending-flow caps. Set through WithTrustedProxies.
+	trustedProxies []netip.Prefix
+}
+
+// WithTrustedProxies sets the proxy peers whose X-Forwarded-For is believed when
+// the client address is picked. It is the same list the OAuth limiters use, so
+// one setting governs every client-keyed limit. Empty trusts no proxy.
+func (s *Service) WithTrustedProxies(prefixes []netip.Prefix) *Service {
+	s.trustedProxies = prefixes
+	return s
+}
+
+// ClientKey is the throttle and pending-cap key for a request's client.
+func (s *Service) ClientKey(r *http.Request) string {
+	return clientip.Key(r, s.trustedProxies)
 }
 
 // Built-in new-user retention defaults, used until WithRetentionDefaults sets
@@ -291,7 +310,10 @@ func (s *Service) Login(ctx context.Context, username, password, clientIP string
 	if err == nil && u.PasswordHash != "" {
 		hash = u.PasswordHash
 	}
-	ok := VerifyPassword(password, hash)
+	// An account with no password (OIDC-only) must never verify. The dummy
+	// hash is public and its password is a known constant, so the verified
+	// result is only trusted when a real password hash was checked.
+	ok := VerifyPassword(password, hash) && err == nil && u.PasswordHash != ""
 	if err != nil || !ok || !u.Active {
 		keys := []string{ipKey}
 		if userKey != "" {
@@ -319,6 +341,52 @@ func (s *Service) Login(ctx context.Context, username, password, clientIP string
 			return LoginResult{}, err
 		}
 	}
+	return s.OpenSession(ctx, u, "{}")
+}
+
+// ReauthenticateForLink re-checks the signed-in user's password before a link
+// flow starts. It uses the same throttle as Login: a locked user is refused, a
+// wrong password counts as a failure, and a correct one clears the user's
+// failures. A password-less account never verifies. The result is ErrThrottled
+// when locked and ErrInvalidLogin for a wrong or missing password.
+func (s *Service) ReauthenticateForLink(ctx context.Context, p *Principal, password, clientIP string) error {
+	if p == nil {
+		return ErrUnauthenticated
+	}
+	now := s.now()
+	userKey := userThrottleKey(p.User.Username)
+	ipKey := ipThrottleKey(clientIP)
+	// The same two locks as Login: the user and the client address. A locked
+	// address is refused even when the user is not, so one client cannot
+	// keep guessing against the account from another address.
+	locked, err := s.isLocked(ctx, userKey, now)
+	if err != nil {
+		return err
+	}
+	ipLocked, err := s.isLocked(ctx, ipKey, now)
+	if err != nil {
+		return err
+	}
+	if locked || ipLocked {
+		_ = s.store.InsertAudit(ctx, s.audit(p, p.User.ID, "user.oidc_link", "user", p.User.ID, "denied", `{"reason":"throttled"}`))
+		return ErrThrottled
+	}
+	ok := p.User.PasswordHash != "" && VerifyPassword(password, p.User.PasswordHash)
+	if !ok {
+		if rerr := s.recordFailure(ctx, []string{ipKey, userKey}, now); rerr != nil {
+			return rerr
+		}
+		_ = s.store.InsertAudit(ctx, s.audit(p, p.User.ID, "user.oidc_link", "user", p.User.ID, "denied", `{"reason":"password_invalid"}`))
+		return ErrInvalidLogin
+	}
+	return s.clearThrottle(ctx, []string{userKey}, now)
+}
+
+// OpenSession starts a session for u and audits the sign-in. detail is the
+// audit detail JSON. Local and OIDC sign-in both call it, so the lifetime,
+// token format and CSRF rules are identical.
+func (s *Service) OpenSession(ctx context.Context, u storage.User, detail string) (LoginResult, error) {
+	now := s.now()
 	token, err := randomToken(32)
 	if err != nil {
 		return LoginResult{}, err
@@ -335,7 +403,7 @@ func (s *Service) Login(ctx context.Context, username, password, clientIP string
 		return LoginResult{}, err
 	}
 	p := &Principal{User: u}
-	_ = s.store.InsertAudit(ctx, s.audit(p, u.ID, "auth.login", "session", "", "success", "{}"))
+	_ = s.store.InsertAudit(ctx, s.audit(p, u.ID, "auth.login", "session", "", "success", detail))
 	return LoginResult{Token: token, CSRFToken: csrf, ExpiresAt: expires, User: u}, nil
 }
 
@@ -345,7 +413,13 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*Principal, e
 	if token == "" {
 		return nil, ErrUnauthenticated
 	}
-	h := hashToken(token)
+	return s.AuthenticateSessionHash(ctx, hashToken(token))
+}
+
+// AuthenticateSessionHash is Authenticate for a session named by its stored
+// hash. The OIDC link callback uses it, because the session cookie is not sent
+// on the cross-site return from the identity provider.
+func (s *Service) AuthenticateSessionHash(ctx context.Context, h string) (*Principal, error) {
 	sess, err := s.store.GetSession(ctx, h)
 	if err != nil {
 		return nil, ErrUnauthenticated

@@ -2,6 +2,8 @@ export interface SessionUser {
   readonly id: string;
   readonly username: string;
   readonly role: "admin" | "user";
+  // Absent on sessions from servers without OIDC; treated as not linked.
+  readonly oidc_linked?: boolean;
 }
 
 export interface Session {

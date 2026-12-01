@@ -30,6 +30,10 @@ const (
 	// (context, instructions, constraints and the rest). Oversized briefs are
 	// rejected with brief_too_large, never truncated. The value is in bytes.
 	EnvMaxCallBriefBytes = "CALLHARBOR_MAX_CALL_BRIEF_BYTES"
+	// EnvOIDCConfigFile names the JSON file that lists optional standard OIDC
+	// identity providers. Unset keeps OIDC off and local sign-in unchanged. The
+	// file is parsed and validated by internal/oidclogin at startup.
+	EnvOIDCConfigFile = "CALLHARBOR_OIDC_CONFIG_FILE"
 
 	defaultListenAddr      = ":8080"
 	defaultDataDir         = "/data"
@@ -62,6 +66,9 @@ type Config struct {
 	CallPolicy CallPolicy
 	// Retention is the installation-wide retention policy.
 	Retention RetentionPolicy
+	// OIDCConfigFile is the absolute path of the OIDC provider file, or empty
+	// when OIDC is off. Its contents are validated by internal/oidclogin.
+	OIDCConfigFile string
 }
 
 func Load(getenv func(string) string) (Config, error) {
@@ -109,6 +116,17 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("%s: %w", EnvPublicURL, err))
 		} else {
 			cfg.PublicURL = origin
+		}
+	}
+
+	if raw := strings.TrimSpace(getenv(EnvOIDCConfigFile)); raw != "" {
+		switch {
+		case !filepath.IsAbs(raw):
+			errs = append(errs, fmt.Errorf("%s: must be an absolute path", EnvOIDCConfigFile))
+		case cfg.PublicURL == "":
+			errs = append(errs, fmt.Errorf("%s: requires %s, because OIDC redirect URIs are built from it", EnvOIDCConfigFile, EnvPublicURL))
+		default:
+			cfg.OIDCConfigFile = filepath.Clean(raw)
 		}
 	}
 

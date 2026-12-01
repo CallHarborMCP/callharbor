@@ -388,7 +388,10 @@ test.describe("call detail, navigation and history", () => {
     await callLinks(page, false).first().click();
     await expect(page).toHaveURL(new RegExp(`/calls/${callId}$`));
     await expect(page.getByRole("heading", { level: 1, name: "Call details" })).toBeVisible();
-    await expect(page.getByText(`${fixture.token} Searchable`, { exact: true })).toBeVisible();
+    // The recipient also appears in the brief, so an unscoped text match finds
+    // two elements (strict-mode violation). Scope it to the facts region.
+    const facts = page.getByRole("region", { name: "Call facts", exact: true });
+    await expect(facts.getByText(`${fixture.token} Searchable`, { exact: true })).toBeVisible();
 
     await page.getByRole("link", { name: "Back to calls", exact: true }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Calls" })).toBeVisible();
