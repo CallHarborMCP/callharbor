@@ -445,3 +445,157 @@ func TestCreateRefusesMissingDatabase(t *testing.T) {
 		t.Fatal("backup of a missing database was accepted")
 	}
 }
+
+// A restore killed mid-run leaves a .restore-* staging directory. The next
+// restore into the same empty target removes it and succeeds.
+func TestRestoreRemovesStaleStagingBeforeRunning(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	target := t.TempDir()
+	stale := filepath.Join(target, restoreStagingPrefix+"killed")
+	if err := os.Mkdir(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stale, "callharbor.db"), []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, f.master)); err != nil {
+		t.Fatalf("Restore after a killed run: %v", err)
+	}
+	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale staging survived: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, dbFileName)); err != nil {
+		t.Fatalf("restored database missing: %v", err)
+	}
+}
+
+// A symlink with the staging prefix is never followed or removed: the Lstat
+// check leaves it alone, and the link target survives.
+func TestRemoveStaleStagingNeverFollowsSymlink(t *testing.T) {
+	outside := t.TempDir()
+	keep := filepath.Join(outside, "keep.txt")
+	if err := os.WriteFile(keep, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	link := filepath.Join(data, restoreStagingPrefix+"link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	n, err := RemoveStaleStaging(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("removed %d entries, want 0 for a symlink", n)
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("symlink removed: %v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("symlink target removed: %v", err)
+	}
+}
+
+// A regular file with the staging prefix is not a directory and is left alone.
+func TestRemoveStaleStagingLeavesFilesAlone(t *testing.T) {
+	data := t.TempDir()
+	file := filepath.Join(data, restoreStagingPrefix+"file")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := RemoveStaleStaging(data); err != nil || n != 0 {
+		t.Fatalf("RemoveStaleStaging = %d, %v; want 0, nil", n, err)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("regular file removed: %v", err)
+	}
+}
+
+// A commit killed between the recordings rename and the database rename leaves
+// a recordings tree, the marker, and no database. A restore of a valid backup
+// clears that state and completes.
+func TestRestoreResumesInterruptedCommit(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	target := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(target, "recordings", "stale"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, restoreMarker), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, f.master)); err != nil {
+		t.Fatalf("Restore after an interrupted commit: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, restoreMarker)); !os.IsNotExist(err) {
+		t.Fatalf("commit marker survived a completed restore: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "recordings", "stale")); !os.IsNotExist(err) {
+		t.Fatalf("partial recordings from the interrupted commit survived: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, dbFileName)); err != nil {
+		t.Fatalf("restored database missing: %v", err)
+	}
+}
+
+// Without the marker, a recordings tree with no database is not resumable. The
+// restore refuses it and changes nothing.
+func TestRestoreRefusesRecordingsWithoutMarker(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	target := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(target, "recordings"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before := listTree(t, target)
+	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, f.master)); err == nil {
+		t.Fatal("restore accepted a recordings tree with no marker")
+	}
+	if got := listTree(t, target); !slices.Equal(before, got) {
+		t.Fatalf("target changed: %v", got)
+	}
+}
+
+// A marker next to a database is not an interrupted commit. Restore refuses,
+// names the marker, and changes nothing.
+func TestRestoreRefusesMarkerWithDatabase(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	target := t.TempDir()
+	if err := os.WriteFile(filepath.Join(target, dbFileName), []byte("live"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, restoreMarker), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := listTree(t, target)
+	_, err := Restore(context.Background(), restoreOpts(backupDir, target, f.master))
+	if err == nil {
+		t.Fatal("restore overwrote a target holding a database")
+	}
+	if !strings.Contains(err.Error(), restoreMarker) {
+		t.Fatalf("error %q does not name the marker", err)
+	}
+	if got := listTree(t, target); !slices.Equal(before, got) {
+		t.Fatalf("target changed: %v", got)
+	}
+}
+
+// An interrupted commit is not cleared by a bad backup. The check runs first,
+// so a corrupt manifest leaves the partial recordings and marker in place.
+func TestBadBackupDoesNotClearInterruptedCommit(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	editManifest(t, backupDir, func(m *Manifest) { m.Format = "not-callharbor" })
+	target := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(target, "recordings", "stale"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, restoreMarker), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := listTree(t, target)
+	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, f.master)); err == nil {
+		t.Fatal("restore accepted a bad manifest")
+	}
+	if got := listTree(t, target); !slices.Equal(before, got) {
+		t.Fatalf("bad backup changed the interrupted target: %v", got)
+	}
+}

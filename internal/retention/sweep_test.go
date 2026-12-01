@@ -495,3 +495,40 @@ func TestNewRejectsRelativeDataDir(t *testing.T) {
 		t.Fatal("relative data dir accepted")
 	}
 }
+
+// A restore killed mid-run leaves a .restore-* staging directory in the data
+// directory. The startup sweep removes it, since the open database means any
+// staging is dead.
+func TestSweepRemovesRestoreStagingDirectories(t *testing.T) {
+	f := newFixture(t, defaultPolicy())
+	stale := filepath.Join(f.dataDir, ".restore-killed")
+	if err := os.Mkdir(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.writeFile(filepath.Join(stale, "callharbor.db"), "partial")
+	f.run()
+	if exists(stale) {
+		t.Fatal("sweep left a stale restore staging directory")
+	}
+}
+
+// A symlink with the staging prefix is never removed or followed by the sweep.
+func TestSweepLeavesRestoreStagingSymlinkAlone(t *testing.T) {
+	f := newFixture(t, defaultPolicy())
+	outside := t.TempDir()
+	keep := filepath.Join(outside, "keep.txt")
+	if err := os.WriteFile(keep, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(f.dataDir, ".restore-link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	f.run()
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("sweep removed the symlink: %v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("sweep followed the symlink: %v", err)
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CallHarborMCP/callharbor/internal/backup"
 	"github.com/CallHarborMCP/callharbor/internal/config"
 	"github.com/CallHarborMCP/callharbor/internal/recording"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
@@ -169,6 +170,7 @@ func (s *Sweeper) RunOnce(ctx context.Context) (Summary, error) {
 	}
 	s.sweepCleanup(ctx, now, &sum, note)
 	s.sweepOrphans(ctx, now, &sum, note)
+	s.sweepRestoreStaging(note)
 
 	sum.FinishedAt = now
 	s.mu.Lock()
@@ -268,6 +270,15 @@ func (s *Sweeper) sweepCleanup(ctx context.Context, now time.Time, sum *Summary,
 		note("purge login throttles", err)
 	} else {
 		sum.ThrottlesPurged = n
+	}
+}
+
+// sweepRestoreStaging removes .restore-* staging directories left by a restore
+// that was killed. The server has the database open at this point, so any
+// staging is dead. Only real directories are removed; see backup.RemoveStaleStaging.
+func (s *Sweeper) sweepRestoreStaging(note func(string, error)) {
+	if _, err := backup.RemoveStaleStaging(s.dataDir); err != nil {
+		note("restore staging", err)
 	}
 }
 
