@@ -431,12 +431,13 @@ func clientIP(r *http.Request) string {
 
 func userView(u storage.User) map[string]any {
 	return map[string]any{
-		"id":         u.ID,
-		"username":   u.Username,
-		"role":       u.Role,
-		"active":     u.Active,
-		"created_at": u.CreatedAt,
-		"updated_at": u.UpdatedAt,
+		"id":          u.ID,
+		"username":    u.Username,
+		"role":        u.Role,
+		"active":      u.Active,
+		"created_at":  u.CreatedAt,
+		"updated_at":  u.UpdatedAt,
+		"oidc_linked": u.OIDCIssuer != "",
 	}
 }
 

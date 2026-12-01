@@ -319,6 +319,14 @@ func (s *Service) Login(ctx context.Context, username, password, clientIP string
 			return LoginResult{}, err
 		}
 	}
+	return s.OpenSession(ctx, u, "{}")
+}
+
+// OpenSession starts a session for u and audits the sign-in. detail is the
+// audit detail JSON. Local and OIDC sign-in both call it, so the lifetime,
+// token format and CSRF rules are identical.
+func (s *Service) OpenSession(ctx context.Context, u storage.User, detail string) (LoginResult, error) {
+	now := s.now()
 	token, err := randomToken(32)
 	if err != nil {
 		return LoginResult{}, err
@@ -335,7 +343,7 @@ func (s *Service) Login(ctx context.Context, username, password, clientIP string
 		return LoginResult{}, err
 	}
 	p := &Principal{User: u}
-	_ = s.store.InsertAudit(ctx, s.audit(p, u.ID, "auth.login", "session", "", "success", "{}"))
+	_ = s.store.InsertAudit(ctx, s.audit(p, u.ID, "auth.login", "session", "", "success", detail))
 	return LoginResult{Token: token, CSRFToken: csrf, ExpiresAt: expires, User: u}, nil
 }
 
@@ -345,7 +353,13 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*Principal, e
 	if token == "" {
 		return nil, ErrUnauthenticated
 	}
-	h := hashToken(token)
+	return s.AuthenticateSessionHash(ctx, hashToken(token))
+}
+
+// AuthenticateSessionHash is Authenticate for a session named by its stored
+// hash. The OIDC link callback uses it, because the session cookie is not sent
+// on the cross-site return from the identity provider.
+func (s *Service) AuthenticateSessionHash(ctx context.Context, h string) (*Principal, error) {
 	sess, err := s.store.GetSession(ctx, h)
 	if err != nil {
 		return nil, ErrUnauthenticated
