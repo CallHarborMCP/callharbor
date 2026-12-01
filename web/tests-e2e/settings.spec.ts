@@ -1,0 +1,246 @@
+import { randomBytes } from "node:crypto";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+
+// Recording and retention against the real Go server. Each run creates its own
+// user, so no spec order is assumed. The admin maxima come from the server
+// (GET /api/preferences/retention), so the bound is read, not assumed.
+const ROOT_USERNAME = "root";
+const ROOT_PASSWORD = "correct horse battery root";
+
+const CONSENT_TEXT =
+  "Recording calls may require notifying or obtaining consent from the other party. Configure your AI call instructions to deliver any notice or request any consent required in your situation. You are responsible for compliance.";
+
+async function ensureAdministrator(api: APIRequestContext) {
+  const status = await api.get("/api/setup");
+  expect(status.ok()).toBeTruthy();
+  const body = (await status.json()) as { setup_required: boolean };
+  if (body.setup_required) {
+    const created = await api.post("/api/setup", { data: { username: ROOT_USERNAME, password: ROOT_PASSWORD } });
+    expect(created.status()).toBe(201);
+  }
+}
+
+async function signInAPI(api: APIRequestContext, username: string, password: string): Promise<string> {
+  const response = await api.post("/api/session", { data: { username, password } });
+  expect(response.status(), `sign in as ${username}`).toBe(200);
+  return ((await response.json()) as { csrf_token: string }).csrf_token;
+}
+
+async function createUser(api: APIRequestContext, csrf: string, username: string, password: string) {
+  const response = await api.post("/api/users", {
+    headers: { "X-CSRF-Token": csrf },
+    data: { username, password, role: "user" },
+  });
+  expect(response.status(), `create user ${username}`).toBe(201);
+}
+
+/** Creates a fresh user for this run. Its password is random, so no user is shared across runs. */
+async function freshUser(api: APIRequestContext): Promise<{ username: string; password: string }> {
+  const token = randomBytes(5).toString("hex");
+  const username = `settings-${token}`;
+  const password = `settings-pass-${token}-long`;
+  await ensureAdministrator(api);
+  const csrf = await signInAPI(api, ROOT_USERNAME, ROOT_PASSWORD);
+  await createUser(api, csrf, username, password);
+  return { username, password };
+}
+
+async function csrfFromPage(page: Page): Promise<string> {
+  const response = await page.request.get("/api/session");
+  expect(response.status()).toBe(200);
+  return ((await response.json()) as { csrf_token: string }).csrf_token;
+}
+
+async function signIn(page: Page, username: string, password: string) {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Sign in to CallHarbor" })).toBeVisible();
+  await page.getByLabel("Username", { exact: true }).fill(username);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByText(`Signed in as ${username} (user)`)).toBeVisible();
+}
+
+async function openSettings(page: Page) {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Call recording" })).toBeVisible();
+}
+
+/** The call recording card. Its heading names the region. */
+function recordingRegion(page: Page): Locator {
+  return page.getByRole("region", { name: "Call recording", exact: true });
+}
+
+/** The retention card. */
+function retentionRegion(page: Page): Locator {
+  return page.getByRole("region", { name: "Retention", exact: true });
+}
+
+function recordingSwitch(page: Page): Locator {
+  return recordingRegion(page).getByRole("switch", { name: "Record my calls", exact: true });
+}
+
+test.describe("settings: call recording and retention", () => {
+  test("recording is off by default, and turning it on requires the exact consent text", async ({ page, request }) => {
+    const user = await freshUser(request);
+    await signIn(page, user.username, user.password);
+    await openSettings(page);
+
+    await expect(recordingSwitch(page)).not.toBeChecked();
+    await expect(recordingRegion(page).getByText("Recording off", { exact: true })).toBeVisible();
+
+    await recordingSwitch(page).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText(CONSENT_TEXT);
+    await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Enable recording", exact: true })).toBeVisible();
+  });
+
+  test("Cancel keeps recording off and sends no change", async ({ page, request }) => {
+    const user = await freshUser(request);
+    await signIn(page, user.username, user.password);
+    await openSettings(page);
+
+    const puts: string[] = [];
+    page.on("request", (req) => {
+      if (req.method() === "PUT" && req.url().includes("/api/preferences/recording")) puts.push(req.url());
+    });
+
+    await recordingSwitch(page).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel", exact: true }).click();
+
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(recordingSwitch(page)).not.toBeChecked();
+    expect(puts).toHaveLength(0);
+  });
+
+  test("Enable persists recording as on after a reload", async ({ page, request }) => {
+    const user = await freshUser(request);
+    await signIn(page, user.username, user.password);
+    await openSettings(page);
+
+    await recordingSwitch(page).click();
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/preferences/recording") && r.request().method() === "PUT");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Enable recording", exact: true }).click();
+    const response = await saved;
+    expect(response.request().postDataJSON()).toEqual({ enabled: true, acknowledged: true });
+
+    await expect(recordingRegion(page).getByRole("status")).toHaveText("Call recording is on.");
+    await page.reload();
+    await openSettings(page);
+    await expect(recordingSwitch(page)).toBeChecked();
+  });
+
+  test("turning recording off needs no dialog and leaves it off after reload", async ({ page, request }) => {
+    const user = await freshUser(request);
+    await signIn(page, user.username, user.password);
+    await openSettings(page);
+
+    await recordingSwitch(page).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Enable recording", exact: true }).click();
+    await expect(recordingRegion(page).getByRole("status")).toHaveText("Call recording is on.");
+
+    await recordingSwitch(page).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(recordingRegion(page).getByRole("status")).toHaveText("Call recording is off.");
+
+    await page.reload();
+    await openSettings(page);
+    await expect(recordingSwitch(page)).not.toBeChecked();
+  });
+
+  test("the server refuses recording on without acknowledgement, and the state stays off", async ({ page, request }) => {
+    const user = await freshUser(request);
+    await signIn(page, user.username, user.password);
+    await openSettings(page);
+
+    const csrf = await csrfFromPage(page);
+    const refused = await page.request.put("/api/preferences/recording", {
+      headers: { "X-CSRF-Token": csrf },
+      data: { enabled: true, acknowledged: false },
+    });
+    expect(refused.status()).toBe(400);
+
+    const state = await page.request.get("/api/preferences/recording");
+    expect(((await state.json()) as { enabled: boolean }).enabled).toBe(false);
+    await page.reload();
+    await openSettings(page);
+    await expect(recordingSwitch(page)).not.toBeChecked();
+  });
+
+  test("retention above the admin maximum is refused and the UI shows the error", async ({ page, request }) => {
+    const user = await freshUser(request);
+    await signIn(page, user.username, user.password);
+    await openSettings(page);
+
+    const limits = (await (await page.request.get("/api/preferences/retention")).json()) as { max_recording_retention_days: number };
+    const over = limits.max_recording_retention_days + 1;
+
+    await retentionRegion(page).getByLabel("Recording retention (days)", { exact: true }).fill(String(over));
+    await retentionRegion(page).getByRole("button", { name: "Save retention", exact: true }).click();
+    await expect(retentionRegion(page).getByRole("alert")).toHaveText(
+      `Recording retention must be a whole number of days from 1 to ${limits.max_recording_retention_days}.`,
+    );
+
+    // The server refuses the same value when sent directly, and the stored value is unchanged.
+    const csrf = await csrfFromPage(page);
+    const refused = await page.request.put("/api/preferences/retention", {
+      headers: { "X-CSRF-Token": csrf },
+      data: { recording_retention_days: over, transcript_retention_days: 1 },
+    });
+    expect(refused.status()).toBe(400);
+  });
+
+  test("a valid retention saves and is shown back", async ({ page, request }) => {
+    const user = await freshUser(request);
+    await signIn(page, user.username, user.password);
+    await openSettings(page);
+
+    await retentionRegion(page).getByLabel("Recording retention (days)", { exact: true }).fill("7");
+    await retentionRegion(page).getByRole("button", { name: "Save retention", exact: true }).click();
+    await expect(retentionRegion(page).getByRole("status")).toHaveText("Retention saved.");
+
+    await page.reload();
+    await openSettings(page);
+    await expect(retentionRegion(page).getByLabel("Recording retention (days)", { exact: true })).toHaveValue("7");
+  });
+
+  test("settings have no serious accessibility violations with the consent dialog open", async ({ page, request }) => {
+    const user = await freshUser(request);
+    await signIn(page, user.username, user.password);
+    await openSettings(page);
+    await recordingSwitch(page).click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+
+    const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+    const serious = results.violations.filter((v) => v.impact === "critical" || v.impact === "serious");
+    expect(serious, JSON.stringify(serious, null, 2)).toEqual([]);
+  });
+});
+
+for (const width of [
+  { name: "390x844", viewport: { width: 390, height: 844 } },
+  { name: "820x1180", viewport: { width: 820, height: 1180 } },
+  { name: "1440x900", viewport: { width: 1440, height: 900 } },
+]) {
+  test.describe(`responsive layout ${width.name}`, () => {
+    test.use({ viewport: width.viewport });
+
+    test("settings and profiles do not scroll horizontally, and the key controls are usable", async ({ page, request }) => {
+      const user = await freshUser(request);
+      await signIn(page, user.username, user.password);
+
+      await openSettings(page);
+      await expect(recordingSwitch(page)).toBeVisible();
+      await expect(retentionRegion(page).getByLabel("Recording retention (days)", { exact: true })).toBeVisible();
+      const settingsOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(settingsOverflow).toBeLessThanOrEqual(0);
+
+      await page.getByRole("button", { name: "AI profiles", exact: true }).click();
+      await expect(page.getByRole("button", { name: "New AI profile", exact: true })).toBeVisible();
+      const profilesOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(profilesOverflow).toBeLessThanOrEqual(0);
+    });
+  });
+}

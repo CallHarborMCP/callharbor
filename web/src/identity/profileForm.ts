@@ -1,0 +1,162 @@
+import {
+  HANDSHAKE_MAX_SECONDS,
+  HANDSHAKE_MIN_SECONDS,
+  MAX_INSTRUCTIONS,
+  validateEndpoint,
+  type AIProfile,
+  type AIProfileWrite,
+  type AIProtocol,
+} from "./profiles";
+
+/** One custom header row. The value is write-only: stored values are never shown. */
+export interface HeaderDraft {
+  readonly name: string;
+  readonly value: string;
+}
+
+/**
+ * The editable state of the form. headers is null on edit when the stored
+ * header set is kept, so the request omits the field and the server keeps it.
+ */
+export interface ProfileDraft {
+  readonly name: string;
+  readonly protocol: AIProtocol;
+  readonly endpoint: string;
+  readonly model: string;
+  readonly voice: string;
+  readonly instructions: string;
+  readonly timeout: string;
+  readonly apiKey: string;
+  readonly removeKey: boolean;
+  readonly headers: readonly HeaderDraft[] | null;
+}
+
+export type ProfileDraftErrors = Partial<Record<"name" | "endpoint" | "model" | "voice" | "instructions" | "timeout" | "headers", string>>;
+
+/** The HTTP token rule for header names (RFC 9110 "token"). */
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+export function emptyDraft(protocol: AIProtocol = "realtime_ws"): ProfileDraft {
+  return {
+    name: "",
+    protocol,
+    endpoint: "",
+    model: "",
+    voice: "",
+    instructions: "",
+    timeout: "10",
+    apiKey: "",
+    removeKey: false,
+    headers: [],
+  };
+}
+
+/** The draft an edit form starts from. Stored header values are never loaded, so headers starts as "keep". */
+export function draftFromProfile(profile: AIProfile): ProfileDraft {
+  return {
+    name: profile.name,
+    protocol: profile.protocol,
+    endpoint: profile.endpoint_url,
+    model: profile.model,
+    voice: profile.voice,
+    instructions: profile.instructions,
+    timeout: String(profile.handshake_timeout_seconds),
+    apiKey: "",
+    removeKey: false,
+    headers: null,
+  };
+}
+
+/** Byte length, because the server limits instructions in bytes. */
+export function byteLength(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/** Checks the draft the way the server does, so most mistakes are caught before a request. */
+export function validateDraft(draft: ProfileDraft): ProfileDraftErrors {
+  const errors: ProfileDraftErrors = {};
+  if (draft.name.trim() === "") {
+    errors.name = "Enter a profile name.";
+  }
+  const endpointError = validateEndpoint(draft.endpoint.trim());
+  if (endpointError !== null) {
+    errors.endpoint = endpointError;
+  }
+  if (draft.model.trim() === "") {
+    errors.model = "Enter the model.";
+  }
+  if (draft.voice.trim() === "") {
+    errors.voice = "Enter the voice.";
+  }
+  if (byteLength(draft.instructions) > MAX_INSTRUCTIONS) {
+    errors.instructions = `Instructions must be at most ${MAX_INSTRUCTIONS} bytes.`;
+  }
+  const seconds = Number(draft.timeout);
+  if (draft.timeout.trim() === "" || !Number.isInteger(seconds) || seconds < HANDSHAKE_MIN_SECONDS || seconds > HANDSHAKE_MAX_SECONDS) {
+    errors.timeout = `Enter a whole number of seconds from ${HANDSHAKE_MIN_SECONDS} to ${HANDSHAKE_MAX_SECONDS}.`;
+  }
+  if (draft.headers !== null) {
+    const headerError = validateHeaders(draft.headers);
+    if (headerError !== null) {
+      errors.headers = headerError;
+    }
+  }
+  return errors;
+}
+
+function validateHeaders(headers: readonly HeaderDraft[]): string | null {
+  const seen = new Set<string>();
+  for (const header of headers) {
+    const name = header.name.trim();
+    if (name === "") {
+      return "Each header needs a name, or remove the empty row.";
+    }
+    if (!HEADER_NAME.test(name)) {
+      return `The header name "${name}" contains characters that are not allowed.`;
+    }
+    const lower = name.toLowerCase();
+    if (seen.has(lower)) {
+      return `The header "${name}" is listed more than once.`;
+    }
+    seen.add(lower);
+    if (/[\r\n\0]/.test(header.value)) {
+      return `The value of "${name}" contains a line break.`;
+    }
+  }
+  return null;
+}
+
+export function hasDraftErrors(errors: ProfileDraftErrors): boolean {
+  return Object.values(errors).some((message) => message !== undefined);
+}
+
+/**
+ * The request body for a save. Omitted fields keep the stored value on update:
+ * an empty key keeps the key, removeKey sends api_secret_id null, and headers
+ * null omits the header set.
+ */
+export function buildWrite(draft: ProfileDraft): AIProfileWrite {
+  const write: { -readonly [K in keyof AIProfileWrite]: AIProfileWrite[K] } = {
+    name: draft.name.trim(),
+    protocol: draft.protocol,
+    endpoint_url: draft.endpoint.trim(),
+    model: draft.model.trim(),
+    voice: draft.voice.trim(),
+    instructions: draft.instructions,
+    handshake_timeout_seconds: Number(draft.timeout),
+  };
+  const key = draft.apiKey.trim();
+  if (draft.removeKey) {
+    write.api_secret_id = null;
+  } else if (key !== "") {
+    write.api_key = key;
+  }
+  if (draft.headers !== null) {
+    const headers: Record<string, string> = {};
+    for (const header of draft.headers) {
+      headers[header.name.trim()] = header.value;
+    }
+    write.headers = headers;
+  }
+  return write;
+}

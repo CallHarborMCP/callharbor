@@ -45,6 +45,17 @@ const detailPort = 4174;
 // identity provider. Only the main server is configured to use it.
 const oidcSimPort = 4175;
 const oidcProviderID = "sim";
+// The voice provider simulator (internal/voicesim) stands in for Realtime and
+// GPT-Live endpoints. It listens on loopback only. The main server may dial it
+// because the AI private-network allowlist names exactly this address.
+const voiceSimPort = 4176;
+const voiceSimAllowlist = "127.0.0.1/32";
+
+// The simulator key is random per run, like the OIDC secret. It is inherited
+// through the environment and never placed on a command line.
+if (!process.env.CALLHARBOR_E2E_VOICESIM_KEY) {
+  process.env.CALLHARBOR_E2E_VOICESIM_KEY = randomBytes(32).toString("base64url");
+}
 
 // Like the key directory, the OIDC client secret and provider file are created
 // once by the main process and inherited through the environment. The secret
@@ -93,7 +104,9 @@ if (!process.env.CALLHARBOR_E2E_KEY_DIR) {
   process.env.CALLHARBOR_E2E_DETAIL_OWNED_DATA_DIR = process.env.CALLHARBOR_E2E_DETAIL_DATA_DIR;
 }
 const detailDataDir = process.env.CALLHARBOR_E2E_DETAIL_DATA_DIR ?? "";
-const detailKeyFile = join(process.env.CALLHARBOR_E2E_KEY_DIR ?? "", "master.key");
+// One per-run master key serves both app servers, so AI profile API keys can be
+// stored by the main server. globalTeardown removes the key directory.
+const keyFile = join(process.env.CALLHARBOR_E2E_KEY_DIR ?? "", "master.key");
 
 // One data directory for the whole run, shared by the server and by specs that
 // seed it. Set once at load time, so workers and the web server inherit it.
@@ -148,7 +161,13 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 240_000,
       gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
-      env: { CALLHARBOR_E2E_DATA_DIR: e2eDataDir, CALLHARBOR_E2E_OIDC_CONFIG_FILE: oidcProviderFile },
+      env: {
+        CALLHARBOR_E2E_DATA_DIR: e2eDataDir,
+        CALLHARBOR_E2E_OIDC_CONFIG_FILE: oidcProviderFile,
+        E2E_MASTER_KEY_FILE: keyFile,
+        // Allowlist only the loopback simulator. Unrestricted private networks are never enabled.
+        CALLHARBOR_AI_PRIVATE_NETWORKS: voiceSimAllowlist,
+      },
     },
     {
       command: "bash ../scripts/serve-e2e.sh",
@@ -161,7 +180,7 @@ export default defineConfig({
         CALLHARBOR_E2E_DATA_DIR: detailDataDir,
         E2E_PORT: String(detailPort),
         E2E_PUBLIC_URL: "",
-        E2E_MASTER_KEY_FILE: detailKeyFile,
+        E2E_MASTER_KEY_FILE: keyFile,
       },
     },
     {
@@ -178,6 +197,19 @@ export default defineConfig({
         OIDCSIM_CLIENT_ID: "callharbor",
         OIDCSIM_CLIENT_SECRET: process.env.CALLHARBOR_E2E_OIDC_SECRET ?? "",
         OIDCSIM_REDIRECT_URIS: `http://127.0.0.1:${port}/api/oidc/${oidcProviderID}/callback`,
+      },
+    },
+    {
+      // The voice simulator has no health route and every route needs the Bearer
+      // key, so readiness is the startup log line. The key comes from the environment only.
+      command: "cd .. && go run ./scripts/voicesim",
+      wait: { stderr: /voice simulator listening/ },
+      reuseExistingServer: false,
+      timeout: 240_000,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
+      env: {
+        VOICESIM_LISTEN: `127.0.0.1:${voiceSimPort}`,
+        VOICESIM_API_KEY: process.env.CALLHARBOR_E2E_VOICESIM_KEY ?? "",
       },
     },
   ],

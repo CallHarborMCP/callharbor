@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { CallDetailView } from "../calls/CallDetailView";
 import { CallsView } from "../calls/CallsView";
 import { DashboardView } from "../dashboard/DashboardView";
-import { AIProfileForm } from "../identity/AIProfileForm";
+import { AIProfileList } from "../identity/AIProfileList";
+import { PrivacySettings } from "../identity/PrivacySettings";
+import { TelephonyProfileSection } from "../identity/TelephonyProfileSection";
 import { logout, type Session } from "../identity/session";
 import { SignInMethods } from "../identity/SignInMethods";
 import { UserAdmin } from "../identity/UserAdmin";
@@ -79,7 +81,6 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
   const { route, search } = useLocation();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState<string | null>(null);
   const [oidcLinked, setOidcLinked] = useState(session.user.oidc_linked === true);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusedKey = useRef(viewKey(route));
@@ -149,14 +150,15 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
           ) : null}
           {route.section === "profiles" ? (
             <>
-              <AIProfileForm csrfToken={session.csrf_token} onCreated={setSaved} />
-              {saved ? <p role="status">{`Saved AI profile ${saved}.`}</p> : null}
+              <AIProfileList csrfToken={session.csrf_token} />
+              <TelephonyProfileSection csrfToken={session.csrf_token} />
             </>
           ) : null}
           {route.section === "apps" ? <ConnectedApps csrfToken={session.csrf_token} /> : null}
           {route.section === "settings" ? (
             <>
               <AppearanceSettings />
+              <PrivacySettings csrfToken={session.csrf_token} />
               <SignInMethods csrfToken={session.csrf_token} linked={oidcLinked} onLinkedChange={setOidcLinked} />
             </>
           ) : null}
