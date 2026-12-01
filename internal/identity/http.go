@@ -42,6 +42,54 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/preferences/appearance", h.setAppearance)
 	mux.HandleFunc("GET /api/preferences/recording", h.getRecordingPreference)
 	mux.HandleFunc("PUT /api/preferences/recording", h.setRecordingPreference)
+	mux.HandleFunc("GET /api/preferences/retention", h.getRetentionPreference)
+	mux.HandleFunc("PUT /api/preferences/retention", h.setRetentionPreference)
+}
+
+// retentionPreferenceRequest is the strict PUT body. Both fields are required:
+// pointers let a missing field be told apart from an explicit zero.
+type retentionPreferenceRequest struct {
+	RecordingRetentionDays  *int `json:"recording_retention_days"`
+	TranscriptRetentionDays *int `json:"transcript_retention_days"`
+}
+
+// getRetentionPreference returns the caller's own retention.
+func (h *Handler) getRetentionPreference(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	pref, err := h.svc.GetRetentionPreference(r.Context(), p)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeOK(w, http.StatusOK, pref)
+}
+
+// setRetentionPreference replaces the caller's own retention. CSRF is checked
+// first, then the strict body, then the range against the installation maximum.
+func (h *Handler) setRetentionPreference(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.authenticateMutating(w, r)
+	if !ok {
+		return
+	}
+	var in retentionPreferenceRequest
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.RecordingRetentionDays == nil || in.TranscriptRetentionDays == nil {
+		writeError(w, http.StatusBadRequest, "invalid_input")
+		return
+	}
+	pref, err := h.svc.SetRetentionPreference(r.Context(), p, RetentionPreferenceInput{
+		RecordingDays: *in.RecordingRetentionDays, TranscriptDays: *in.TranscriptRetentionDays,
+	})
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeOK(w, http.StatusOK, pref)
 }
 
 // recordingPreferenceRequest is the strict PUT body. Unknown fields are refused

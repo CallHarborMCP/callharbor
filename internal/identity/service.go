@@ -45,6 +45,11 @@ type Service struct {
 	// new user. They come from configuration through WithRetentionDefaults.
 	recordingRetentionDays  int
 	transcriptRetentionDays int
+	// Installation maximums a user's own retention may not exceed, and the
+	// audit retention shown to users. Set through WithRetentionLimits.
+	recordingMaxDays  int
+	transcriptMaxDays int
+	auditDays         int
 }
 
 // Built-in new-user retention defaults, used until WithRetentionDefaults sets
@@ -52,7 +57,26 @@ type Service struct {
 const (
 	defaultRecordingRetentionDays  = 30
 	defaultTranscriptRetentionDays = 90
+	defaultRecordingMaxDays        = 365
+	defaultTranscriptMaxDays       = 365
+	defaultAuditDays               = 365
 )
+
+// WithRetentionLimits sets the installation maximums and the audit window that
+// the retention preference API reports and enforces. Values outside 1..3650
+// are ignored and the built-in default stays.
+func (s *Service) WithRetentionLimits(recordingMaxDays, transcriptMaxDays, auditDays int) *Service {
+	if recordingMaxDays >= 1 && recordingMaxDays <= 3650 {
+		s.recordingMaxDays = recordingMaxDays
+	}
+	if transcriptMaxDays >= 1 && transcriptMaxDays <= 3650 {
+		s.transcriptMaxDays = transcriptMaxDays
+	}
+	if auditDays >= 1 && auditDays <= 3650 {
+		s.auditDays = auditDays
+	}
+	return s
+}
 
 // WithRetentionDefaults sets the retention each new user is created with.
 // Values outside 1..3650 are ignored, so a bad caller cannot write an invalid
@@ -99,7 +123,11 @@ func NewService(store *storage.Store, now func() time.Time) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{store: store, now: func() time.Time { return now().UTC() }, dummy: dummy}, nil
+	return &Service{
+		store: store, now: func() time.Time { return now().UTC() }, dummy: dummy,
+		recordingMaxDays: defaultRecordingMaxDays, transcriptMaxDays: defaultTranscriptMaxDays,
+		auditDays: defaultAuditDays,
+	}, nil
 }
 
 func ts(t time.Time) string { return t.UTC().Format(timeLayout) }

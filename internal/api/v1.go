@@ -48,6 +48,7 @@ var Routes = []Route{
 	{Method: http.MethodGet, Path: "/api/v1/call-policy"},
 	{Method: http.MethodGet, Path: "/api/v1/users/{user_id}/call-policy"},
 	{Method: http.MethodPut, Path: "/api/v1/users/{user_id}/call-policy"},
+	{Method: http.MethodGet, Path: "/api/v1/storage"},
 }
 
 // PlannedRoutes lists REST operations documented in api/openapi.json with
@@ -64,6 +65,8 @@ type Handler struct {
 	svc    *service.Service
 	tel    *telephonyprofile.Service
 	logger *slog.Logger
+	// storage is the admin storage view's sources, set through WithStorage.
+	storage *StorageDeps
 	// extraPlanned are planned answers added by tests through WithPlannedRoutes.
 	extraPlanned []Route
 }
@@ -108,6 +111,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		"GET /api/v1/call-policy":                 h.getOwnCallPolicy,
 		"GET /api/v1/users/{user_id}/call-policy": h.getUserCallPolicy,
 		"PUT /api/v1/users/{user_id}/call-policy": h.putUserCallPolicy,
+
+		"GET /api/v1/storage": h.getStorage,
 	}
 	for _, r := range Routes {
 		pattern := r.Method + " " + r.Path

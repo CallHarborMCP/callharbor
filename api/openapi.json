@@ -1010,6 +1010,39 @@
           }
         ]
       }
+    },
+    "/api/v1/storage": {
+      "get": {
+        "operationId": "getStorageUsage",
+        "summary": "Read the installation's storage usage and retention state",
+        "description": "Administrator only. Reports database and recording sizes, recording rows by status, the retention policy in effect and the last retention sweep. Never returns a filesystem path.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Storage usage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageUsage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2180,6 +2213,185 @@
           },
           "updated_by": {
             "type": "string"
+          }
+        }
+      },
+      "StorageUsage": {
+        "type": "object",
+        "required": [
+          "database_bytes",
+          "recordings_bytes",
+          "recording_files",
+          "recordings_by_status",
+          "retention_policy",
+          "last_sweep"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "database_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Size of the database file plus its -wal and -shm files. A missing file counts as zero."
+          },
+          "recordings_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Total size of regular files under the recordings tree."
+          },
+          "recording_files": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of regular files under the recordings tree."
+          },
+          "recordings_by_status": {
+            "type": "object",
+            "required": [
+              "recording",
+              "complete",
+              "partial",
+              "failed",
+              "deleted"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "recording": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "complete": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "partial": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "deleted": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "retention_policy": {
+            "type": "object",
+            "required": [
+              "recording_default_days",
+              "recording_max_days",
+              "transcript_default_days",
+              "transcript_max_days",
+              "audit_retention_days",
+              "backup_retention_days",
+              "sweep_interval_seconds"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "recording_default_days": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "recording_max_days": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "transcript_default_days": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "transcript_max_days": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "audit_retention_days": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "backup_retention_days": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "sweep_interval_seconds": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "last_sweep": {
+            "description": "The last completed retention pass, or null before the first pass has finished.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "finished_at",
+                  "recordings_deleted",
+                  "recordings_skipped",
+                  "calls_purged",
+                  "call_content_purged",
+                  "audit_purged",
+                  "sessions_purged",
+                  "receipts_purged",
+                  "throttles_purged",
+                  "orphan_files_removed",
+                  "probes_removed",
+                  "errors"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "finished_at": {
+                    "$ref": "#/components/schemas/Timestamp"
+                  },
+                  "recordings_deleted": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "recordings_skipped": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "calls_purged": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "call_content_purged": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "audit_purged": {
+                    "type": "boolean"
+                  },
+                  "sessions_purged": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "receipts_purged": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "throttles_purged": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "orphan_files_removed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "probes_removed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "errors": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            ]
           }
         }
       }

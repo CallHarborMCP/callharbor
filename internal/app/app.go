@@ -369,7 +369,8 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	if err != nil {
 		return fmt.Errorf("identity service: %w", err)
 	}
-	identitySvc.WithRetentionDefaults(cfg.Retention.RecordingDefaultDays, cfg.Retention.TranscriptDefaultDays)
+	identitySvc.WithRetentionDefaults(cfg.Retention.RecordingDefaultDays, cfg.Retention.TranscriptDefaultDays).
+		WithRetentionLimits(cfg.Retention.RecordingMaxDays, cfg.Retention.TranscriptMaxDays, cfg.Retention.AuditDays)
 
 	secretSvc, err := openSecrets(ctx, store, os.Getenv)
 	if err != nil {
@@ -441,7 +442,13 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	} else if cfg.PublicURL == "" {
 		logger.Info("calls are disabled until CALLHARBOR_PUBLIC_URL is set")
 	}
-	restV1 := api.NewHandler(identityHandler, svc, telSvc, logger)
+	restV1 := api.NewHandler(identityHandler, svc, telSvc, logger).WithStorage(api.StorageDeps{
+		DatabasePath: filepath.Join(cfg.DataDir, databaseFileName),
+		DataDir:      cfg.DataDir,
+		Counts:       store,
+		Policy:       cfg.Retention,
+		LastSweep:    sweeper.LastSummary,
+	})
 	routes := []func(*http.ServeMux){identityHandler.Register, profiles.Register, secretsAPI.Register, restV1.Register}
 	routes = append(routes, callRoutes...)
 	if cfg.PublicURL != "" {

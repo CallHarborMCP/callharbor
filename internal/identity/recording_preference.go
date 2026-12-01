@@ -28,7 +28,7 @@ func (s *Service) GetRecordingPreference(ctx context.Context, actor *Principal) 
 	if err != nil {
 		return RecordingPreference{}, err
 	}
-	return preferenceView(p), nil
+	return s.preferenceView(p), nil
 }
 
 // SetRecordingPreference changes the caller's own opt-in. Turning recording on
@@ -57,7 +57,7 @@ func (s *Service) SetRecordingPreference(ctx context.Context, actor *Principal, 
 	if err != nil {
 		return RecordingPreference{}, err
 	}
-	return preferenceView(pref), nil
+	return s.preferenceView(pref), nil
 }
 
 // auditDetail is the before and after opt-in as JSON. It holds no secret.
@@ -72,8 +72,10 @@ func boolJSON(b bool) string {
 	return "false"
 }
 
-func preferenceView(p storage.RecordingPreference) RecordingPreference {
-	v := RecordingPreference{Enabled: p.Enabled, RetentionDays: p.RetentionDays}
+// preferenceView reports the effective recording retention, the stored value
+// clamped to the installation maximum, under the existing retention_days name.
+func (s *Service) preferenceView(p storage.RecordingPreference) RecordingPreference {
+	v := RecordingPreference{Enabled: p.Enabled, RetentionDays: effectiveDays(p.RetentionDays, s.recordingMaxDays)}
 	if p.AcknowledgedAt != "" {
 		v.AcknowledgedAt = &p.AcknowledgedAt
 	}
