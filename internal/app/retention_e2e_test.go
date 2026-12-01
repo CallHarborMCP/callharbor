@@ -38,9 +38,12 @@ func retSeedCall(t *testing.T, env *callTestEnv, tpID, callID, recID string, cre
 		callID, owner, strings.Repeat("0", 64), ts); err != nil {
 		t.Fatal(err)
 	}
+	// The recording is live until its expiry, 30 days after it was made, so a
+	// read before the restart is served. The restart runs past that expiry.
+	expires := createdAt.Add(30 * 24 * time.Hour).UTC().Format(storage.TimeLayout)
 	if _, err := db.Exec(`INSERT INTO recordings (id, call_id, owner_user_id, status, storage_path, byte_count, key_version, created_at, finalized_at, expires_at)
 		VALUES (?, ?, ?, 'complete', ?, 64, 1, ?, ?, ?)`,
-		recID, callID, owner, recording.RelPath(owner, recID), ts, ts, ts); err != nil {
+		recID, callID, owner, recording.RelPath(owner, recID), ts, ts, expires); err != nil {
 		t.Fatal(err)
 	}
 	path, err := recording.Path(env.dataDir, owner, recID)
