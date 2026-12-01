@@ -392,7 +392,7 @@ Every error uses one envelope:
 | `insufficient_scope` | 403 | Token scope is too narrow (not used by session routes) |
 | `not_found` | 404 | Missing, or owned by another user. The two cases are indistinguishable. |
 | `invalid_input` | 400 | Bad query parameter or path value |
-| `conflict` | 409 | State conflict, including `idempotency_conflict` |
+| `conflict` | 409 | State conflict, including `idempotency_conflict` and `idempotency_key_expired` |
 | `unavailable` | 503 | Calls are not running (see `calls_unavailable` under [Placing calls](#placing-calls)) |
 | `internal` | 500 | Unexpected failure. The message is always `internal error`; details go to the server log only. |
 
@@ -410,6 +410,8 @@ The MCP tools use the same codes and the same `{"error":{"code","message"}}` tex
 Commands that create work take an `Idempotency-Key` header. Today that is `POST /api/v1/calls` and the `make_call` MCP tool. The key is 1 to 128 characters, must be valid UTF-8, and may not contain whitespace or non-printable characters. An invalid key is rejected with `invalid_input` before any work starts. The format check is `service.ValidateIdempotencyKey`.
 
 Keys are scoped to the owner. A repeated request with the same key and the same request returns the current call and its original `created_at`, and does not dial again. The same key with a different request is `409 idempotency_conflict`. The comparison covers the telephony profile, the number, `record`, `max_duration_seconds` and the canonical brief. It does not cover the AI profile, which the server selects from the caller's own profiles.
+
+A key is honored while its call row exists. Once retention has purged the call's brief, transcript and events (see [retention](retention.md)), the call row can remain while its recording is kept. A replay of that key then returns `409 idempotency_key_expired`. Start a new call with a new key.
 
 ## Placing calls
 
