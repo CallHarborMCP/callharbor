@@ -99,8 +99,10 @@ test.describe.serial("OIDC sign-in alongside local sign-in", () => {
     await page.getByLabel("Subject").fill("ignored");
     await page.getByRole("button", { name: "Deny" }).click();
 
-    await expect(page).toHaveURL(/\/\?oidc_error=provider_error$/);
+    // The page reads and clears oidc_error on mount, so assert the visible
+    // message first, then that the parameter no longer sits in the address bar.
     await expect(page.getByRole("alert")).toHaveText("The identity provider did not complete sign-in. Try again.");
+    await expect(page).toHaveURL(/^http:\/\/[^/]+\/$/);
     await context.close();
   });
 });
