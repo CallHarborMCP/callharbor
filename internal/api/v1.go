@@ -222,7 +222,14 @@ func (h *Handler) getCallStats(w http.ResponseWriter, r *http.Request) {
 	}
 	days := 0
 	if q := r.URL.Query(); q.Has("days") {
-		n, err := strconv.Atoi(q.Get("days"))
+		raw := q.Get("days")
+		// strconv.Atoi accepts a leading sign, so "+5" would pass. Only ASCII
+		// digits are a day count.
+		if !isASCIIDigits(raw) {
+			h.fail(w, service.AsErrorWith(service.CodeInvalidInput, "days must be an integer from 1 to 3650"))
+			return
+		}
+		n, err := strconv.Atoi(raw)
 		if err != nil {
 			h.fail(w, service.AsErrorWith(service.CodeInvalidInput, "days must be an integer from 1 to 3650"))
 			return
@@ -241,6 +248,19 @@ func (h *Handler) getCallStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// isASCIIDigits reports whether s is one or more ASCII digits and nothing else.
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func (h *Handler) getCall(w http.ResponseWriter, r *http.Request) {

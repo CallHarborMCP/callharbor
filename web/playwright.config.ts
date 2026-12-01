@@ -7,10 +7,22 @@ const port = 4173;
 
 // One data directory for the whole run, shared by the server and by specs that
 // seed it. Set once at load time, so workers and the web server inherit it.
-const e2eDataDir = (process.env.CALLHARBOR_E2E_DATA_DIR ??= mkdtempSync(join(tmpdir(), "callharbor-e2e-")));
+// A caller-provided CALLHARBOR_E2E_DATA_DIR must be a fresh directory: the
+// identity and calls specs assume a new database and the fixed root password.
+// Only a directory created here is marked for removal; globalTeardown deletes
+// that mark's directory after the web server stops.
+if (process.env.CALLHARBOR_E2E_DATA_DIR) {
+  // A caller's directory is never owned here, even if an earlier run left the mark set.
+  delete process.env.CALLHARBOR_E2E_OWNED_DATA_DIR;
+} else {
+  process.env.CALLHARBOR_E2E_DATA_DIR = mkdtempSync(join(tmpdir(), "callharbor-e2e-"));
+  process.env.CALLHARBOR_E2E_OWNED_DATA_DIR = process.env.CALLHARBOR_E2E_DATA_DIR;
+}
+const e2eDataDir = process.env.CALLHARBOR_E2E_DATA_DIR;
 
 export default defineConfig({
   testDir: "./tests-e2e",
+  globalTeardown: "./tests-e2e/global-teardown.ts",
   fullyParallel: false,
   workers: 1,
   forbidOnly: !!process.env.CI,

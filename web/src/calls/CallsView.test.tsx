@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { CallsView } from "./CallsView";
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -247,6 +247,49 @@ describe("CallsView", () => {
     const next = listRequests(fetchMock)[1];
     expect(next.searchParams.get("status")).toBe("ended");
     expect(next.searchParams.get("outcome")).toBe("success");
+  });
+
+  it("drops a Load more that resolves after the filters changed, and keeps the new list's cursor", async () => {
+    // The old Load more stays pending until the test resolves it by hand.
+    let resolveOldLoadMore: ((response: Response) => void) | null = null;
+    const fetchMock = stubList((url) => {
+      const status = url.searchParams.get("status");
+      if (url.searchParams.get("cursor") === "old") {
+        return new Promise<Response>((resolve) => {
+          resolveOldLoadMore = resolve;
+        });
+      }
+      if (status === "failed") {
+        return jsonResponse(200, { calls: [makeCall("call_new")], next_cursor: "new-cursor" });
+      }
+      return jsonResponse(200, { calls: [makeCall("call_old")], next_cursor: "old" });
+    });
+    render(<CallsView search="" />);
+
+    await screen.findByRole("link", { name: "Recipient call_old" });
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(resolveOldLoadMore).not.toBeNull());
+
+    // Change the filter while the old Load more is still pending.
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "failed" } });
+    expect(await screen.findByRole("link", { name: "Recipient call_new" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Load more" })).toBeInTheDocument();
+
+    // The old response arrives now. It must not append a row or replace the cursor.
+    await act(async () => {
+      resolveOldLoadMore?.(jsonResponse(200, { calls: [makeCall("call_stale")], next_cursor: "stale-cursor" }));
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole("link", { name: "Recipient call_stale" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Recipient call_old" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Recipient call_new" })).toBeInTheDocument();
+
+    // The Load more button now uses the new list's cursor, not the stale one.
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    expect(listRequests(fetchMock)[3].searchParams.get("cursor")).toBe("new-cursor");
+    expect(listRequests(fetchMock)[3].searchParams.get("status")).toBe("failed");
   });
 
   it("announces the count of loaded calls in a polite live region", async () => {

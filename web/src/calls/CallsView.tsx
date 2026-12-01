@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { CALL_QUERY_MAX_RUNES, CallsApiError, listCalls, type Call, type OutcomeFilter, type TechnicalStatus } from "./api";
 import { OutcomeBadge, TechnicalStatusBadge } from "./CallStatus";
 import {
@@ -42,6 +42,11 @@ function describeError(error: unknown): { code: string; message: string } {
   return { code, message: errorMessages[code] ?? errorMessages.internal };
 }
 
+/** Identifies one filter set, so a response can be matched to the filters it was made for. */
+function filterKey(filters: CallsFilters): string {
+  return JSON.stringify([filters.q, filters.status, filters.outcome]);
+}
+
 export interface CallsViewProps {
   /** The filter query string from the URL, read by the parent route. */
   readonly search: string;
@@ -59,6 +64,25 @@ export function CallsView({ search }: CallsViewProps) {
   const hintId = useId();
   const statusId = useId();
   const outcomeId = useId();
+
+  // A Load more in flight belongs to the filters it started with. Changing the
+  // filters, retrying, or unmounting aborts it, and its result is dropped if the
+  // filters changed before it resolved.
+  const loadMoreRef = useRef<AbortController | null>(null);
+  const appliedKeyRef = useRef(filterKey(applied));
+
+  function abortLoadMore() {
+    loadMoreRef.current?.abort();
+    loadMoreRef.current = null;
+  }
+
+  // The applied key is written in an effect, never during render. A response
+  // is checked against it only after its await, so the effect has always run.
+  useEffect(() => {
+    appliedKeyRef.current = filterKey(applied);
+  }, [applied]);
+
+  useEffect(() => abortLoadMore, []);
 
   // Load the first page whenever the applied filters or a retry changes.
   // Applying filters and retry both set the loading state in their handlers,
@@ -88,16 +112,21 @@ export function CallsView({ search }: CallsViewProps) {
         const described = describeError(caught);
         setState({ kind: "error", ...described });
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      abortLoadMore();
+    };
   }, [applied, retryKey]);
 
   function applyFilters(next: CallsFilters) {
+    abortLoadMore();
     setState({ kind: "loading" });
     setApplied(next);
     replaceLocation(callsPath(searchFromFilters(next)));
   }
 
   function retry() {
+    abortLoadMore();
     setState({ kind: "loading" });
     setRetryKey((key) => key + 1);
   }
@@ -115,15 +144,25 @@ export function CallsView({ search }: CallsViewProps) {
   async function loadMore() {
     if (state.kind !== "ready" || state.loadingMore || state.nextCursor === "") return;
     const cursor = state.nextCursor;
+    const key = filterKey(applied);
+    abortLoadMore();
+    const controller = new AbortController();
+    loadMoreRef.current = controller;
     setState((current) => (current.kind === "ready" ? { ...current, loadingMore: true } : current));
     try {
-      const page = await listCalls({
-        cursor,
-        limit: PAGE_SIZE,
-        q: applied.q,
-        status: applied.status === "" ? undefined : applied.status,
-        outcome: applied.outcome === "" ? undefined : applied.outcome,
-      });
+      const page = await listCalls(
+        {
+          cursor,
+          limit: PAGE_SIZE,
+          q: applied.q,
+          status: applied.status === "" ? undefined : applied.status,
+          outcome: applied.outcome === "" ? undefined : applied.outcome,
+        },
+        controller.signal,
+      );
+      // A response for filters that are no longer applied must not touch the list.
+      if (controller.signal.aborted || appliedKeyRef.current !== key) return;
+      loadMoreRef.current = null;
       setState((current) => {
         if (current.kind !== "ready") return current;
         const added = page.calls.length;
@@ -136,6 +175,8 @@ export function CallsView({ search }: CallsViewProps) {
         };
       });
     } catch (caught: unknown) {
+      if (controller.signal.aborted || appliedKeyRef.current !== key) return;
+      loadMoreRef.current = null;
       const described = describeError(caught);
       setState((current) =>
         current.kind === "ready" ? { ...current, loadingMore: false, announcement: described.message } : current,

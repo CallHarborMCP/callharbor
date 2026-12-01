@@ -134,6 +134,10 @@ func TestV1CallStatsRejectsBadDays(t *testing.T) {
 		"/api/v1/call-stats?days=3651",
 		"/api/v1/call-stats?days=abc",
 		"/api/v1/call-stats?days=",
+		"/api/v1/call-stats?days=+5",
+		"/api/v1/call-stats?days=%2B5",
+		"/api/v1/call-stats?days=5.0",
+		"/api/v1/call-stats?days=%205",
 	} {
 		rec := get(t, f.mux, path, f.aliceCk)
 		if rec.Code != http.StatusBadRequest || errCode(t, rec) != "invalid_input" {

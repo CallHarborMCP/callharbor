@@ -259,8 +259,8 @@
           "created_at": { "type": "string", "format": "date-time" },
           "updated_at": { "type": "string", "format": "date-time" },
           "ended_at": { "type": ["string", "null"], "format": "date-time" },
-              "answered_at": { "type": ["string", "null"], "format": "date-time" },
-              "duration_seconds": { "type": ["integer", "null"], "minimum": 0 }
+          "answered_at": { "type": ["string", "null"], "format": "date-time" },
+          "duration_seconds": { "type": ["integer", "null"], "minimum": 0 }
         }
       },
       "readOnly": true
