@@ -2339,6 +2339,7 @@
                   "throttles_purged",
                   "orphan_files_removed",
                   "probes_removed",
+                  "staging_dirs_removed",
                   "errors"
                 ],
                 "additionalProperties": false,
@@ -2382,6 +2383,10 @@
                     "minimum": 0
                   },
                   "probes_removed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "staging_dirs_removed": {
                     "type": "integer",
                     "minimum": 0
                   },

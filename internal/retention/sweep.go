@@ -62,6 +62,7 @@ type Summary struct {
 	ThrottlesPurged    int64     `json:"throttles_purged"`
 	OrphanFilesRemoved int       `json:"orphan_files_removed"`
 	ProbesRemoved      int       `json:"probes_removed"`
+	StagingDirsRemoved int       `json:"staging_dirs_removed"`
 	Errors             int       `json:"errors"`
 }
 
@@ -170,7 +171,7 @@ func (s *Sweeper) RunOnce(ctx context.Context) (Summary, error) {
 	}
 	s.sweepCleanup(ctx, now, &sum, note)
 	s.sweepOrphans(ctx, now, &sum, note)
-	s.sweepRestoreStaging(note)
+	s.sweepRestoreStaging(note, &sum)
 
 	sum.FinishedAt = now
 	s.mu.Lock()
@@ -182,7 +183,7 @@ func (s *Sweeper) RunOnce(ctx context.Context) (Summary, error) {
 		"calls_purged", sum.CallsPurged, "call_content_purged", sum.CallContentPurged,
 		"sessions_purged", sum.SessionsPurged, "receipts_purged", sum.ReceiptsPurged,
 		"throttles_purged", sum.ThrottlesPurged, "orphan_files_removed", sum.OrphanFilesRemoved,
-		"probes_removed", sum.ProbesRemoved, "errors", sum.Errors)
+		"probes_removed", sum.ProbesRemoved, "staging_dirs_removed", sum.StagingDirsRemoved, "errors", sum.Errors)
 	return sum, firstErr
 }
 
@@ -274,10 +275,13 @@ func (s *Sweeper) sweepCleanup(ctx context.Context, now time.Time, sum *Summary,
 }
 
 // sweepRestoreStaging removes .restore-* staging directories left by a restore
-// that was killed. The server has the database open at this point, so any
-// staging is dead. Only real directories are removed; see datadir.RemoveStaleStaging.
-func (s *Sweeper) sweepRestoreStaging(note func(string, error)) {
-	if _, err := datadir.RemoveStaleStaging(s.dataDir); err != nil {
+// that was killed. It runs on every pass, not only at startup. The database is
+// open at this point, and no restore can be running against the data directory
+// while the server is up, so any staging is dead. Only real directories are removed; see datadir.RemoveStaleStaging.
+func (s *Sweeper) sweepRestoreStaging(note func(string, error), sum *Summary) {
+	n, err := datadir.RemoveStaleStaging(s.dataDir)
+	sum.StagingDirsRemoved = n
+	if err != nil {
 		note("restore staging", err)
 	}
 }

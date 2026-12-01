@@ -532,3 +532,33 @@ func TestSweepLeavesRestoreStagingSymlinkAlone(t *testing.T) {
 		t.Fatalf("sweep followed the symlink: %v", err)
 	}
 }
+
+// Staging removal runs on every pass, not only at startup. The summary reports
+// how many directories each pass removed, so a later pass that finds new
+// staging reports it too.
+func TestSweepReportsStagingRemovedOnEveryPass(t *testing.T) {
+	f := newFixture(t, defaultPolicy())
+	stale := filepath.Join(f.dataDir, ".restore-first")
+	if err := os.Mkdir(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	first, err := f.sweeper.RunOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.StagingDirsRemoved != 1 {
+		t.Fatalf("first pass StagingDirsRemoved = %d, want 1", first.StagingDirsRemoved)
+	}
+
+	later := filepath.Join(f.dataDir, ".restore-later")
+	if err := os.Mkdir(later, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.sweeper.RunOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.StagingDirsRemoved != 1 || exists(later) {
+		t.Fatalf("second pass StagingDirsRemoved = %d, exists=%v; want 1 and removed", second.StagingDirsRemoved, exists(later))
+	}
+}

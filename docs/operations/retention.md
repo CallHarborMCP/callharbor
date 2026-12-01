@@ -28,7 +28,7 @@ New users are created with the configured default values. A user can change thei
 
 ## When the sweep runs
 
-The sweep runs once at startup, before the HTTP listener opens, so expired data is not served after a restart. It then runs every `CALLHARBOR_RETENTION_INTERVAL`. The sweep does not decrypt anything and does not need the master key.
+The sweep runs once at startup, before the HTTP listener opens, so expired data is not served after a restart. It then runs every `CALLHARBOR_RETENTION_INTERVAL`. The sweep does not decrypt anything and does not need the master key. Each pass also removes stale `.restore-*` staging directories left by a killed restore, and reports the count as `staging_dirs_removed`.
 
 Recording and transcript passes handle at most 500 rows each per pass. The audit, session, receipt and throttle cleanups are single statements that remove every row past its cutoff. A failed category is counted and logged, and the next category still runs. The pass never deletes a recording that is still in progress (`recording` status) or a call that has not reached a terminal state.
 
