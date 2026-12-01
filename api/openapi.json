@@ -286,6 +286,111 @@
         }
       }
     },
+    "/api/v1/calls/{call_id}/brief": {
+      "get": {
+        "operationId": "getCallBrief",
+        "summary": "Get the brief of a call owned by the caller",
+        "description": "Returns the call's stored brief: the instructions it was placed with. A call whose brief was purged returns 200 with available false, version, sha256 and brief null. A call owned by another user is reported as not_found, the same as a missing call. Each read is recorded in the audit log as call.brief_read. No field is truncated.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "call_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Brief, or available false when purged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallBrief"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{call_id}/events": {
+      "get": {
+        "operationId": "getCallEvents",
+        "summary": "Get one page of a call's event timeline owned by the caller",
+        "description": "Returns the call's lifecycle and provider events in seq order, up to 100 per page. Each event carries its kind, state, reason_code, provider, correlation_id and occurred_at, and a detail object. detail is an explicit allowlist of non-content scalars; raw payloads and provider event identifiers are never returned. assessment.reported exposes only whether the report was invalid. Pass next_cursor back as cursor for the next page; it is empty on the last page. A call owned by another user is reported as not_found, the same as a missing call. Each read is recorded in the audit log as call.events_read.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "call_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Event page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallEventsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/calls/{call_id}/recording": {
       "get": {
         "operationId": "getCallRecording",
@@ -1745,6 +1850,76 @@
               "type": "string"
             }
           }
+        }
+      },
+      "CallBrief": {
+        "type": "object",
+        "required": ["call_id", "available", "version", "sha256", "brief"],
+        "additionalProperties": false,
+        "properties": {
+          "call_id": {"type": "string"},
+          "available": {"type": "boolean", "description": "False when the brief was purged. The call still exists."},
+          "version": {"type": ["integer", "null"], "minimum": 1},
+          "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+          "brief": {"oneOf": [{"$ref": "#/components/schemas/Brief"}, {"type": "null"}]}
+        }
+      },
+      "Brief": {
+        "type": "object",
+        "description": "The stored call brief. Every field is present; an absent text field is an empty string and an absent list is empty. Nothing is truncated.",
+        "required": ["recipient", "language", "objective", "context", "instructions", "constraints", "fallbacks", "success_criteria"],
+        "additionalProperties": false,
+        "properties": {
+          "recipient": {"type": "string"},
+          "language": {"type": "string"},
+          "objective": {"type": "string"},
+          "context": {"type": "string"},
+          "instructions": {"type": "string"},
+          "constraints": {"type": "array", "items": {"type": "string"}},
+          "fallbacks": {"type": "array", "items": {"type": "string"}},
+          "success_criteria": {"type": "array", "items": {"type": "string"}}
+        }
+      },
+      "CallEventsPage": {
+        "type": "object",
+        "required": ["call_id", "events", "next_cursor"],
+        "additionalProperties": false,
+        "properties": {
+          "call_id": {"type": "string"},
+          "events": {"type": "array", "items": {"$ref": "#/components/schemas/CallEvent"}},
+          "next_cursor": {"type": "string", "description": "Opaque. Empty on the last page."}
+        }
+      },
+      "CallEvent": {
+        "type": "object",
+        "required": ["seq", "kind", "state", "reason_code", "provider", "correlation_id", "occurred_at", "detail"],
+        "additionalProperties": false,
+        "properties": {
+          "seq": {"type": "integer", "minimum": 1},
+          "kind": {"type": "string", "minLength": 1, "maxLength": 64},
+          "state": {"oneOf": [{"$ref": "#/components/schemas/CallStatus"}, {"type": "null"}]},
+          "reason_code": {"type": ["string", "null"]},
+          "provider": {"type": ["string", "null"]},
+          "correlation_id": {"type": ["string", "null"]},
+          "occurred_at": {"$ref": "#/components/schemas/Timestamp"},
+          "detail": {"$ref": "#/components/schemas/CallEventDetail"}
+        }
+      },
+      "CallEventDetail": {
+        "type": "object",
+        "description": "Allowlisted non-content scalars. Absent keys are omitted. Strings are at most 128 characters; flags at most 64 characters, at most 20 flags. For assessment.reported only invalid is ever present.",
+        "additionalProperties": false,
+        "properties": {
+          "code": {"type": "string", "maxLength": 128},
+          "reason": {"type": "string", "maxLength": 128},
+          "status": {"type": "string", "maxLength": 128},
+          "audible": {"type": "boolean"},
+          "played_ms": {"type": "integer"},
+          "sent_ms": {"type": "integer"},
+          "caused_by": {"type": "string", "maxLength": 128},
+          "turn_seq": {"type": "integer"},
+          "quality_flags": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 64}},
+          "invalid": {"type": "boolean"}
         }
       },
       "TranscriptPage": {

@@ -3,11 +3,14 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/CallHarborMCP/callharbor/internal/service"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -67,6 +70,71 @@ func TestREST200BodiesMatchOpenAPIComponents(t *testing.T) {
 			}
 			validateBody(t, compileComponent(t, tc.schema), rec)
 		})
+	}
+}
+
+// TestREST200CallDetailBodiesMatchOpenAPIComponents validates the call brief
+// and event timeline responses against their component schemas. Each case is a
+// real response shape: a full brief, a purged brief, a page with a cursor, and
+// a page with a non-null state, a detail allowlist and an assessment flag.
+func TestREST200CallDetailBodiesMatchOpenAPIComponents(t *testing.T) {
+	f := newFixture(t)
+	seedBrief(t, f, "alice-call", service.Brief{
+		Recipient: "Dana", Language: "cs-CZ", Objective: "Confirm the time.",
+		Context: "context", Constraints: []string{"No pricing."},
+	})
+	for seq := 1; seq <= 101; seq++ {
+		payload := `{"code":"rate_limit","quality_flags":["a"]}`
+		if seq == 2 {
+			payload = `{"invalid":false,"outcome":"success"}`
+		}
+		seedEvent(t, f, "alice-call", seq, "provider.event", payload, fmt.Sprintf("pe_%d", seq))
+	}
+	first := get(t, f.mux, "/api/v1/calls/alice-call/events", f.aliceCk)
+	if first.Code != http.StatusOK {
+		t.Fatalf("events first page = %d %s", first.Code, first.Body.String())
+	}
+	validateBody(t, compileComponent(t, "CallEventsPage"), first)
+	cursor, _ := decodeMap(t, first)["next_cursor"].(string)
+	if cursor == "" {
+		t.Fatal("first page has no next_cursor to follow")
+	}
+	second := get(t, f.mux, "/api/v1/calls/alice-call/events?cursor="+url.QueryEscape(cursor), f.aliceCk)
+	if second.Code != http.StatusOK {
+		t.Fatalf("events second page = %d %s", second.Code, second.Body.String())
+	}
+	validateBody(t, compileComponent(t, "CallEventsPage"), second)
+
+	brief := get(t, f.mux, "/api/v1/calls/alice-call/brief", f.aliceCk)
+	if brief.Code != http.StatusOK {
+		t.Fatalf("brief = %d %s", brief.Code, brief.Body.String())
+	}
+	validateBody(t, compileComponent(t, "CallBrief"), brief)
+}
+
+// TestREST200PurgedBriefMatchesOpenAPIComponent validates the purged-brief
+// shape, which carries null version, sha256 and brief.
+func TestREST200PurgedBriefMatchesOpenAPIComponent(t *testing.T) {
+	f := newFixture(t)
+	rec := get(t, f.mux, "/api/v1/calls/alice-call/brief", f.aliceCk)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("purged brief = %d %s", rec.Code, rec.Body.String())
+	}
+	validateBody(t, compileComponent(t, "CallBrief"), rec)
+}
+
+// TestREST200EventsWithStateMatchOpenAPIComponent validates an event page whose
+// rows carry non-null state values, written by the production transition path.
+func TestREST200EventsWithStateMatchOpenAPIComponent(t *testing.T) {
+	f := newFixture(t)
+	driveRealTransitions(t, f, "alice-call")
+	rec := get(t, f.mux, "/api/v1/calls/alice-call/events", f.aliceCk)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("events = %d %s", rec.Code, rec.Body.String())
+	}
+	validateBody(t, compileComponent(t, "CallEventsPage"), rec)
+	if !strings.Contains(rec.Body.String(), `"state":"ringing"`) {
+		t.Fatalf("no ringing state in %s", rec.Body.String())
 	}
 }
 

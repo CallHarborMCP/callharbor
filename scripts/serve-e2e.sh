@@ -21,5 +21,19 @@ else
   trap 'rm -rf "$bin_dir" "$data_dir"' EXIT
 fi
 
+# Optional overrides, used by a second server beside the default one. Unset
+# values keep the defaults: port 4173, public URL on that port, no master key.
+# An empty E2E_PUBLIC_URL leaves CALLHARBOR_PUBLIC_URL unset, so no call worker
+# starts. E2E_MASTER_KEY_FILE names a 0600 file holding a base64 32-byte key.
+port="${E2E_PORT:-4173}"
+public_url="${E2E_PUBLIC_URL-http://127.0.0.1:$port}"
+extra_env=()
+if [[ -n "${E2E_MASTER_KEY_FILE:-}" ]]; then
+  extra_env+=("CALLHARBOR_MASTER_KEY_FILE=$E2E_MASTER_KEY_FILE")
+fi
+if [[ -n "$public_url" ]]; then
+  extra_env+=("CALLHARBOR_PUBLIC_URL=$public_url")
+fi
+
 CGO_ENABLED=0 go build -o "$bin_dir/callharbor" ./cmd/callharbor
-CALLHARBOR_LISTEN_ADDR=127.0.0.1:4173 CALLHARBOR_PUBLIC_URL=http://127.0.0.1:4173 CALLHARBOR_DATA_DIR="$data_dir" "$bin_dir/callharbor"
+env -u CALLHARBOR_PUBLIC_URL "${extra_env[@]}" CALLHARBOR_LISTEN_ADDR="127.0.0.1:$port" CALLHARBOR_DATA_DIR="$data_dir" "$bin_dir/callharbor"

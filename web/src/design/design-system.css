@@ -433,6 +433,127 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-empty p { margin: 0; }
 .ch-empty .ch-link-button { padding-inline: 0; }
 
+/* ---------------------------------------------------------------------------
+ * Call detail: brief, outcome, timeline, transcript and recording (issue #85).
+ * One column on phones; two columns from 960px. Colors come from tokens only.
+ * ------------------------------------------------------------------------- */
+
+.ch-detail-layout { display: grid; gap: 0; min-width: 0; }
+.ch-detail-main,
+.ch-detail-side { min-width: 0; }
+.ch-detail-section h2 { font-size: 1.05rem; margin-bottom: var(--space-3); }
+.ch-detail-section h3 { font-size: 0.9rem; font-weight: 600; margin: 0 0 var(--space-1); }
+.ch-detail-section ol,
+.ch-detail-section ul { margin: 0; padding-left: 1.25rem; }
+.ch-outcome-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); margin-bottom: var(--space-2); overflow-wrap: anywhere; }
+.ch-outcome-block { display: grid; gap: var(--space-2); padding-top: var(--space-3); margin-top: var(--space-3); border-top: 1px solid var(--line); }
+.ch-outcome-facts { margin-top: var(--space-3); }
+.ch-reason-list,
+.ch-evidence-list { list-style: none; padding: 0; display: grid; gap: var(--space-2); }
+.ch-evidence-item,
+.ch-reason-list li { overflow-wrap: anywhere; }
+.ch-detail-section code,
+.ch-hash { overflow-wrap: anywhere; word-break: break-all; }
+.ch-hash { font-size: 0.8em; }
+.ch-immutable { font-size: 0.82rem; margin: var(--space-3) 0 0; }
+
+/* Brief: the full text, always visible. Pre-wrap keeps the author's line breaks; no clipping. */
+.ch-brief { display: grid; gap: var(--space-3); }
+.ch-brief-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--space-2) var(--space-3); margin: 0; }
+.ch-brief-meta > div { display: grid; gap: 0.1rem; min-width: 0; }
+.ch-brief-meta dt { color: var(--muted); font-size: 0.85rem; font-weight: 600; }
+.ch-brief-meta dd { margin: 0; overflow-wrap: anywhere; }
+.ch-brief-block { display: grid; gap: var(--space-1); padding-top: var(--space-3); border-top: 1px solid var(--line); min-width: 0; }
+.ch-brief-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.ch-brief-list { display: grid; gap: var(--space-2); }
+.ch-criteria { list-style: decimal; }
+
+/* Banners for in-progress transcripts and partial recordings. Text first, color second. */
+.ch-banner {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-md);
+  color: var(--text);
+}
+.ch-banner p { margin: 0 0 var(--space-1); }
+.ch-banner ul { margin: 0; padding-left: 1.25rem; display: grid; gap: var(--space-1); }
+.ch-banner--flags { border-color: var(--line); }
+
+/* Timeline. Problems get a text marker and a left rule; color is secondary. */
+.ch-timeline { list-style: none; padding: 0; margin: 0; display: grid; gap: 0; }
+.ch-timeline-item {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) 0 var(--space-3) var(--space-3);
+  border-top: 1px solid var(--line);
+  border-left: 3px solid transparent;
+  min-width: 0;
+}
+.ch-timeline-item:first-child { border-top: none; padding-top: 0; }
+.ch-timeline-item--problem { border-left-color: var(--fail); }
+.ch-timeline-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-2); min-width: 0; }
+.ch-timeline-label { font-weight: 600; overflow-wrap: anywhere; }
+.ch-problem-mark { color: var(--fail); }
+.ch-timeline-kind { font-size: 0.78rem; color: var(--muted); }
+.ch-timeline-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.ch-timeline-reason { margin: 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+.ch-timeline-detail { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; font-size: 0.85rem; }
+.ch-timeline-detail > div { display: flex; gap: var(--space-1); min-width: 0; }
+.ch-timeline-detail dt { color: var(--muted); }
+.ch-timeline-detail dt::after { content: ":"; }
+.ch-timeline-detail dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Transcript. Speaker, time and seek control sit on one row; text keeps its line breaks. */
+.ch-turns { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-3); }
+.ch-turn {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+.ch-turn:focus { outline: none; box-shadow: inset 3px 0 0 var(--focus); background: var(--accent-soft); }
+.ch-turn:focus-visible { outline: var(--focus-ring-width) solid var(--focus); outline-offset: 2px; }
+.ch-turn-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-variant-numeric: tabular-nums; }
+.ch-turn-speaker { font-weight: 600; }
+.ch-turn-time { font-size: 0.88rem; }
+.ch-seek {
+  min-height: var(--control-min);
+  min-width: var(--control-min);
+  padding: 0 var(--space-2);
+  color: var(--accent-ink);
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ch-turn-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.ch-turn-notes { display: grid; gap: var(--space-1); font-size: 0.86rem; }
+.ch-turn-note { margin: 0; overflow-wrap: anywhere; }
+.ch-fidelity { font-weight: 600; }
+.ch-turn-flags { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.15rem; color: var(--muted); }
+
+/* Partial transcript turns: a text badge, same shape as the other badges. */
+.ch-badge--partial { color: var(--warn); border-color: var(--warn); }
+
+/* Recording. The native player fills the card width and never overflows it. */
+.ch-recording { display: grid; gap: var(--space-3); min-width: 0; }
+.ch-recording-facts { grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); }
+.ch-audio { width: 100%; min-width: 0; min-height: var(--control-min); }
+.ch-recording-download { margin: 0; }
+.ch-recording-download a { color: var(--accent); font-weight: 600; text-underline-offset: 3px; display: inline-flex; align-items: center; min-height: var(--control-min); }
+
+@media (min-width: 960px) {
+  .ch-detail-layout { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+}
+
+@media (max-width: 360px) {
+  .ch-turn,
+  .ch-panel { padding: var(--space-3); }
+  .ch-timeline-item { padding-left: var(--space-2); }
+}
+
 /* Phone and tablet layout: the bottom bar, 44px targets, no horizontal page scroll. */
 @media (max-width: 768px) {
   .ch-nav button { min-height: var(--control-min); }

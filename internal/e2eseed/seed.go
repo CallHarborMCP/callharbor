@@ -54,6 +54,13 @@ type Options struct {
 	Token string
 	// Now is the clock. Calls are spread over the five days before it.
 	Now time.Time
+	// Scenario selects the calls written. The empty value is the history
+	// scenario, unchanged. ScenarioDetail seeds only the call-detail fixtures,
+	// for the first owner, and needs Ring and DataDir: the recording is
+	// encrypted under the master key and written into the data directory.
+	Scenario string
+	Ring     *secrets.Keyring
+	DataDir  string
 }
 
 // Manifest is the JSON report of one run. It holds ids and aggregates only; it
@@ -75,6 +82,9 @@ type OwnerManifest struct {
 	// Expect is the owner's all-time statistics as GET /api/v1/call-stats
 	// computes them, read back after seeding.
 	Expect service.CallStatsResult `json:"expect"`
+	// Detail names the call-detail fixtures. It is set for the first owner of
+	// the detail scenario only.
+	Detail *DetailManifest `json:"detail,omitempty"`
 }
 
 // plan describes one call before it is written.
@@ -138,15 +148,26 @@ func Seed(ctx context.Context, store *storage.Store, opts Options) (Manifest, er
 			return Manifest{}, fmt.Errorf("e2eseed: owner %q: %w", u.Username, err)
 		}
 		om := OwnerManifest{Username: u.Username, UserID: u.ID, CallIDs: []string{}}
-		for j, p := range scenarioFor(i, opts.Token) {
-			id, err := seedCall(ctx, store, ids, p, j, opts.Now)
-			if err != nil {
-				return Manifest{}, fmt.Errorf("e2eseed: owner %q call %d: %w", u.Username, j, err)
+		if opts.Scenario == ScenarioDetail {
+			if i == 0 {
+				dm, err := SeedDetail(ctx, store, opts.Ring, opts.DataDir, ids, opts.Now)
+				if err != nil {
+					return Manifest{}, fmt.Errorf("e2eseed: owner %q detail: %w", u.Username, err)
+				}
+				om.Detail = &dm
+				om.CallIDs = append(om.CallIDs, dm.Recorded, dm.PartialRecording, dm.NoRecording, dm.Failed)
 			}
-			om.CallIDs = append(om.CallIDs, id)
-		}
-		if i == 0 {
-			om.SearchNumber = searchNumber
+		} else {
+			for j, p := range scenarioFor(i, opts.Token) {
+				id, err := seedCall(ctx, store, ids, p, j, opts.Now)
+				if err != nil {
+					return Manifest{}, fmt.Errorf("e2eseed: owner %q call %d: %w", u.Username, j, err)
+				}
+				om.CallIDs = append(om.CallIDs, id)
+			}
+			if i == 0 {
+				om.SearchNumber = searchNumber
+			}
 		}
 		stats, err := service.New(store).CallStats(ctx, service.Actor{UserID: u.ID, Scopes: []string{service.ScopeRead}}, 0)
 		if err != nil {
@@ -182,6 +203,15 @@ func validate(o Options) error {
 	}
 	if o.Now.IsZero() {
 		return errors.New("e2eseed: clock is required")
+	}
+	switch o.Scenario {
+	case "":
+	case ScenarioDetail:
+		if o.Ring == nil || o.DataDir == "" {
+			return errors.New("e2eseed: detail scenario needs the master key (CALLHARBOR_MASTER_KEY_FILE or CALLHARBOR_MASTER_KEY) and a data directory")
+		}
+	default:
+		return fmt.Errorf("e2eseed: unknown scenario %q", o.Scenario)
 	}
 	return nil
 }
