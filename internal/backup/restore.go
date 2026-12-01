@@ -506,6 +506,20 @@ func commit(staging, dataDir string) error {
 		_ = os.Remove(markerPath)
 		return fmt.Errorf("restore: create commit marker: %w", err)
 	}
+	// Checked after the marker exists, so a concurrent writer cannot slip in
+	// between the check and the first rename. Any live database or recordings
+	// tree makes the commit unsafe. Refuse and leave the target untouched.
+	for _, name := range []string{datadir.DatabaseFile, datadir.DatabaseFile + "-wal", datadir.DatabaseFile + "-shm", "recordings"} {
+		exists, err := entryExists(dataDir, name)
+		if err != nil {
+			_ = os.Remove(markerPath)
+			return err
+		}
+		if exists {
+			_ = os.Remove(markerPath)
+			return fmt.Errorf("restore: data directory gained %s after the checks; refusing to commit over it", name)
+		}
+	}
 	if err := datadir.SyncDir(dataDir); err != nil {
 		_ = os.Remove(markerPath)
 		return err

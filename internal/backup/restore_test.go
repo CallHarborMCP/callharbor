@@ -638,3 +638,64 @@ func TestRestoreRefusesRecordingWithUnsupportedKeyVersion(t *testing.T) {
 		t.Fatalf("error %q does not name the unsupported key version", err)
 	}
 }
+
+// A database that appears between staging and commit must not be overwritten.
+// commit refuses, names the file, removes its marker, and leaves the target and
+// the staged files as they were.
+func TestCommitRefusesTargetThatGainedDatabaseAfterStaging(t *testing.T) {
+	staging := t.TempDir()
+	if err := os.WriteFile(filepath.Join(staging, datadir.DatabaseFile), []byte("staged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	// The race: a live database appears after staging, before commit.
+	if err := os.WriteFile(filepath.Join(target, datadir.DatabaseFile), []byte("live"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := listTree(t, target)
+	err := commit(staging, target)
+	if err == nil {
+		t.Fatal("commit overwrote a database that appeared after staging")
+	}
+	if !strings.Contains(err.Error(), datadir.DatabaseFile) {
+		t.Fatalf("error %q does not name the database", err)
+	}
+	if got := listTree(t, target); !slices.Equal(before, got) {
+		t.Fatalf("target changed: %v", got)
+	}
+	live, err := os.ReadFile(filepath.Join(target, datadir.DatabaseFile))
+	if err != nil || string(live) != "live" {
+		t.Fatalf("live database = %q, %v; want unchanged", live, err)
+	}
+	if _, err := os.Stat(filepath.Join(staging, datadir.DatabaseFile)); err != nil {
+		t.Fatalf("staged database removed: %v", err)
+	}
+}
+
+// The same guard covers a recordings tree and the sidecar files.
+func TestCommitRefusesTargetWithRecordingsOrSidecars(t *testing.T) {
+	for _, name := range []string{datadir.DatabaseFile + "-wal", datadir.DatabaseFile + "-shm", "recordings"} {
+		t.Run(name, func(t *testing.T) {
+			staging := t.TempDir()
+			if err := os.WriteFile(filepath.Join(staging, datadir.DatabaseFile), []byte("staged"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			target := t.TempDir()
+			path := filepath.Join(target, name)
+			if name == "recordings" {
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(path, []byte("live"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before := listTree(t, target)
+			if err := commit(staging, target); err == nil {
+				t.Fatalf("commit proceeded with %s present", name)
+			}
+			if got := listTree(t, target); !slices.Equal(before, got) {
+				t.Fatalf("target changed with %s present: %v", name, got)
+			}
+		})
+	}
+}
