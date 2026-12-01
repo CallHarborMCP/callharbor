@@ -7,7 +7,6 @@ import { expect, test, type APIRequestContext, type Locator, type Page } from "@
 // playwright.config.ts. Telnyx profiles are created, edited and deleted only.
 // Validate is never clicked for Telnyx, because the binary hard-codes the real
 // Telnyx API base URL. Each run creates its own users, so no order is assumed.
-const ORIGIN = "http://127.0.0.1:4173";
 const SIM_ORIGIN = "http://127.0.0.1:4176";
 const ROOT_USERNAME = "root";
 const ROOT_PASSWORD = "correct horse battery root";
@@ -349,7 +348,7 @@ test.describe("AI profiles", () => {
     await openProfiles(page);
     await createProfile(page, { name: "Private to A", protocol: "Realtime (WebSocket)", endpoint: REALTIME_ENDPOINT, model: "gpt-realtime-sim", voice: "marin", apiKey: acceptedKey() });
 
-    const other = await browser.newContext({ baseURL: ORIGIN });
+    const other = await browser.newContext();
     try {
       const otherPage = await other.newPage();
       await signIn(otherPage, users.b, users.password);
