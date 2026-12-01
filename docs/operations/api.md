@@ -128,7 +128,12 @@ Do not treat a transcript from this path as a complete record of both parties un
 
 `GET /api/v1/calls/{call_id}/events?cursor=` returns one page of the call's timeline, in `seq` order, up to 100 events. The page is `{"call_id", "events", "next_cursor"}`. Each event is `{"seq", "kind", "state", "reason_code", "provider", "correlation_id", "occurred_at", "detail"}`, where the nullable fields are `null` when unknown.
 
-- **Detail.** `detail` is an allowlist of non-content scalars: `code`, `reason`, `status`, `audible`, `played_ms`, `sent_ms`, `caused_by`, `turn_seq`, `quality_flags` and `invalid`. Strings over 128 characters and flags over 64 characters are dropped, not truncated, and at most 20 flags are kept. Keys outside the allowlist, nested objects and transcript text never appear.
+- **Detail.** `detail` is an allowlist of non-content scalars: `code`, `reason`, `status`, `audible`, `played_ms`, `sent_ms`, `caused_by`, `turn_seq`, `quality_flags` and `invalid`. Values are dropped, never truncated, when they break their bound:
+  - `code`, `reason` and `status` are provider tokens. They keep only letters, digits, `_`, `.` and `-`, up to 128 characters. Free text with spaces, quotes or other punctuation is dropped.
+  - `caused_by` is either a local caller turn, `caller_turn:N` with `N` a positive number, or the fixed value `provider_speech_start`, which stands for a barge-in triggered by the provider's speech start. Provider event ids are never returned, in any field.
+  - Flags are at most 64 characters, and at most 20 flags are kept.
+
+  Keys outside the allowlist, nested objects and transcript text never appear.
 - **Assessments.** For `assessment.reported`, `detail` holds only `invalid`. The report's canonical payload is never returned.
 - **Never returned.** `payload_json` and `provider_event_id` are not exposed.
 - **Cursor.** `next_cursor` is opaque and empty on the last page. A transcript cursor, a malformed cursor or one over 512 bytes returns `400 invalid_input`.

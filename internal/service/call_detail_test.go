@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -105,6 +106,61 @@ func TestSanitizeEventDetailDropsOversizedAndWrongTypes(t *testing.T) {
 	}
 	if len(d.QualityFlags) != 1 || d.QualityFlags[0] != "ok" {
 		t.Fatalf("flags = %v, want only ok", d.QualityFlags)
+	}
+}
+
+// A provider event id is the value the recorder stores in lastCut when no caller
+// turn exists. It must never reach the API, in any position.
+func TestSanitizeEventDetailNeverReturnsProviderEventIDAsCause(t *testing.T) {
+	providerIDs := []string{
+		"evt_9f3c2a7b1d",
+		"event_01HZX8Y3Q4R5S6T7U8V9W0XYZ",
+		"caller_turn:0",
+		"caller_turn:-3",
+		"caller_turn:04",
+		"caller_turn:12x",
+		"ch_oob_caller_turn:4",
+		"item_123",
+	}
+	for _, id := range providerIDs {
+		raw, err := json.Marshal(map[string]string{"caused_by": id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := sanitizeEventDetail("provider.speech_started", string(raw))
+		if d.CausedBy == nil || *d.CausedBy != causedByProviderSpeech {
+			t.Fatalf("caused_by for %q = %v, want %q", id, d.CausedBy, causedByProviderSpeech)
+		}
+	}
+	// A real local caller-turn cause passes unchanged.
+	d := sanitizeEventDetail("provider.event", `{"caused_by":"caller_turn:12"}`)
+	if d.CausedBy == nil || *d.CausedBy != "caller_turn:12" {
+		t.Fatalf("local caller-turn cause = %v, want caller_turn:12", d.CausedBy)
+	}
+	// A cut with no cause carries no caused_by at all.
+	none := sanitizeEventDetail("provider.event", `{"audible":true}`)
+	if none.CausedBy != nil {
+		t.Fatalf("absent cause = %v, want nil", *none.CausedBy)
+	}
+}
+
+// Free text in provider strings is dropped, not sanitised: spaces, quotes and
+// other punctuation mean the value is not a token.
+func TestSanitizeEventDetailDropsFreeTextProviderStrings(t *testing.T) {
+	payload := `{"code":"rate limit exceeded","reason":"caller said \"hello\"","status":"it's <b>bad</b>",` +
+		`"quality_flags":["ok"]}`
+	d := sanitizeEventDetail("provider.error", payload)
+	if d.Code != nil || d.Reason != nil || d.Status != nil {
+		t.Fatalf("free text kept: code=%v reason=%v status=%v", d.Code, d.Reason, d.Status)
+	}
+	if len(d.QualityFlags) != 1 || d.QualityFlags[0] != "ok" {
+		t.Fatalf("flags = %v, want only ok", d.QualityFlags)
+	}
+
+	// Token values, including the separators providerCode allows, are kept.
+	kept := sanitizeEventDetail("provider.error", `{"code":"response.failed-429_x","reason":"busy","status":"completed"}`)
+	if kept.Code == nil || *kept.Code != "response.failed-429_x" || kept.Reason == nil || kept.Status == nil {
+		t.Fatalf("token values dropped: %+v", kept)
 	}
 }
 

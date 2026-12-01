@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/CallHarborMCP/callharbor/internal/storage"
@@ -26,6 +27,15 @@ const (
 	// eventCursorKind tags event cursors so a transcript cursor is rejected here.
 	eventCursorKind = "events"
 )
+
+// causedByProviderSpeech is the fixed cause shown for a barge-in that the
+// provider's speech start triggered, with no local caller turn. The stored
+// cause for that case is a provider event id, which is never exposed.
+const causedByProviderSpeech = "provider_speech_start"
+
+// callerTurnCausePrefix starts a local caller-turn cause, as the transcript
+// recorder writes it: "caller_turn:" followed by a positive decimal number.
+const callerTurnCausePrefix = "caller_turn:"
 
 // CallDetailStore is the read and audit repository of the call brief and the
 // call event timeline. It is kept apart from Store so the call paths do not
@@ -269,13 +279,13 @@ func sanitizeEventDetail(kind, payload string) CallEventDetail {
 		return CallEventDetail{Invalid: &invalid}
 	}
 	return CallEventDetail{
-		Code:         boundedString(raw["code"]),
-		Reason:       boundedString(raw["reason"]),
-		Status:       boundedString(raw["status"]),
+		Code:         providerToken(raw["code"]),
+		Reason:       providerToken(raw["reason"]),
+		Status:       providerToken(raw["status"]),
 		Audible:      decodeAs[bool](raw["audible"]),
 		PlayedMS:     decodeAs[int64](raw["played_ms"]),
 		SentMS:       decodeAs[int64](raw["sent_ms"]),
-		CausedBy:     boundedString(raw["caused_by"]),
+		CausedBy:     causeOf(raw["caused_by"]),
 		TurnSeq:      decodeAs[int](raw["turn_seq"]),
 		QualityFlags: boundedFlags(raw["quality_flags"]),
 	}
@@ -294,17 +304,54 @@ func decodeAs[T any](raw json.RawMessage) *T {
 	return &v
 }
 
-// boundedString returns the value when it is a non-empty string within the
-// detail bound, and nil otherwise.
-func boundedString(raw json.RawMessage) *string {
+// providerToken returns a provider string when it is a safe token: 1 to
+// maxDetailStringRunes of [A-Za-z0-9_.-]. Anything else, including free text
+// with spaces or quotes, is dropped rather than sanitised. The rule matches the
+// providerCode bound in internal/realtime/realtimews.
+func providerToken(raw json.RawMessage) *string {
 	s := decodeAs[string](raw)
-	if s == nil {
+	if s == nil || *s == "" || utf8.RuneCountInString(*s) > maxDetailStringRunes {
 		return nil
 	}
-	if *s == "" || utf8.RuneCountInString(*s) > maxDetailStringRunes {
-		return nil
+	for i := 0; i < len(*s); i++ {
+		c := (*s)[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_', c == '.', c == '-':
+		default:
+			return nil
+		}
 	}
 	return s
+}
+
+// causeOf keeps only a local caller-turn cause, "caller_turn:N" with N a
+// positive decimal number. The recorder also stores a provider event id here
+// when no caller turn exists. Any other value becomes the fixed
+// causedByProviderSpeech, so no provider id is ever returned.
+func causeOf(raw json.RawMessage) *string {
+	s := decodeAs[string](raw)
+	if s == nil || *s == "" {
+		return nil
+	}
+	if n, ok := strings.CutPrefix(*s, callerTurnCausePrefix); ok && isPositiveDecimal(n) {
+		return s
+	}
+	fixed := causedByProviderSpeech
+	return &fixed
+}
+
+// isPositiveDecimal reports whether s is one or more digits with no leading zero
+// and a value above zero.
+func isPositiveDecimal(s string) bool {
+	if s == "" || s[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // boundedFlags returns the string flags that fit the bounds, or nil when none

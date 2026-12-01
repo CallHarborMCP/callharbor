@@ -1907,16 +1907,16 @@
       },
       "CallEventDetail": {
         "type": "object",
-        "description": "Allowlisted non-content scalars. Absent keys are omitted. Strings are at most 128 characters; flags at most 64 characters, at most 20 flags. For assessment.reported only invalid is ever present.",
+        "description": "Allowlisted non-content scalars. Absent keys are omitted. code, reason and status are provider tokens: 1 to 128 characters of letters, digits, '_', '.' and '-'. A value that does not match is dropped, not shortened. Flags are at most 64 characters, at most 20 flags. caused_by is either a local caller turn, 'caller_turn:N' with N a positive number, or the fixed value 'provider_speech_start' when a provider speech start caused the cut; provider event ids are never returned. For assessment.reported only invalid is ever present.",
         "additionalProperties": false,
         "properties": {
-          "code": {"type": "string", "maxLength": 128},
-          "reason": {"type": "string", "maxLength": 128},
-          "status": {"type": "string", "maxLength": 128},
+          "code": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_.-]{1,128}$"},
+          "reason": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_.-]{1,128}$"},
+          "status": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_.-]{1,128}$"},
           "audible": {"type": "boolean"},
           "played_ms": {"type": "integer"},
           "sent_ms": {"type": "integer"},
-          "caused_by": {"type": "string", "maxLength": 128},
+          "caused_by": {"type": "string", "maxLength": 128, "pattern": "^(caller_turn:[1-9][0-9]*|provider_speech_start)$"},
           "turn_seq": {"type": "integer"},
           "quality_flags": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 64}},
           "invalid": {"type": "boolean"}

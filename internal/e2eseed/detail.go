@@ -61,11 +61,10 @@ type DetailManifest struct {
 
 // detailCall describes one call of the detail scenario before it is written.
 type detailCall struct {
-	recipient string
-	to        string
-	brief     string
-	briefSHA  string
-	record    bool
+	to       string
+	brief    string
+	briefSHA string
+	record   bool
 	// ago is how long before now the call was created.
 	ago      time.Duration
 	answered bool
@@ -148,7 +147,11 @@ func encodeBrief(b service.Brief) (string, string, error) {
 	return string(raw), hex.EncodeToString(sum[:]), nil
 }
 
-// SeedDetail writes the detail scenario for one owner. It needs the master key:
+// SeedDetail writes the detail scenario for one owner. The fixtures are written
+// through the production storage and recording writers (InsertCall, the
+// recording store and the audio encryption path), not through the live Recorder
+// pipeline. The browser test therefore proves playback of a writer-produced WAV,
+// and does not prove the live capture path. It needs the master key:
 // the recording is encrypted under a key derived from it, the same key the
 // server uses to serve audio. Without a ring it writes nothing and returns an
 // error, so the run fails rather than skipping the scenario.
@@ -172,7 +175,7 @@ func SeedDetail(ctx context.Context, store *storage.Store, ring *secrets.Keyring
 
 	turns := detailTurns()
 	recorded := detailCall{
-		recipient: "Detail Recorded", to: "+14155550166", brief: longJSON, briefSHA: longSHA,
+		to: "+14155550166", brief: longJSON, briefSHA: longSHA,
 		record: true, ago: 2 * time.Hour, answered: true, talk: detailTalkRecorded,
 		turns: turns, flags: []string{"agent_playout_estimated"},
 		result: outcome.Result{Outcome: outcome.Partial, Source: outcome.SourceVoiceSession,
@@ -199,7 +202,7 @@ func SeedDetail(ctx context.Context, store *storage.Store, ring *secrets.Keyring
 		return DetailManifest{}, err
 	}
 	partial := detailCall{
-		recipient: "Detail Partial", to: "+14155550167", brief: partialBrief, briefSHA: partialSHA,
+		to: "+14155550167", brief: partialBrief, briefSHA: partialSHA,
 		record: true, ago: 3 * time.Hour, answered: true, talk: detailTalkPartial,
 		result: outcome.Result{Outcome: outcome.Unknown, Source: outcome.SourceVoiceSession,
 			ReasonCodes: []string{outcome.CodeTranscriptUnavailable}},
@@ -221,7 +224,7 @@ func SeedDetail(ctx context.Context, store *storage.Store, ring *secrets.Keyring
 		return DetailManifest{}, err
 	}
 	noRec := detailCall{
-		recipient: "Detail No Recording", to: "+14155550168", brief: noRecBrief, briefSHA: noRecSHA,
+		to: "+14155550168", brief: noRecBrief, briefSHA: noRecSHA,
 		record: false, ago: 4 * time.Hour, answered: true, talk: detailTalkNoRec,
 		turns: detailTurns()[:2], flags: []string{},
 		result: outcome.Result{Outcome: outcome.Failed, Source: outcome.SourceVoiceSession,
@@ -236,7 +239,7 @@ func SeedDetail(ctx context.Context, store *storage.Store, ring *secrets.Keyring
 		return DetailManifest{}, err
 	}
 	failed := detailCall{
-		recipient: "Detail Failed", to: "+14155550169", brief: failedBrief, briefSHA: failedSHA,
+		to: "+14155550169", brief: failedBrief, briefSHA: failedSHA,
 		ago: 5 * time.Hour, reason: call.ReasonBusy,
 		// The provider reported the far end busy: an error-ish provider event.
 		events: []storage.CallEvent{{Kind: "provider.error", Provider: "telnyx", ReasonCode: string(call.ReasonBusy),

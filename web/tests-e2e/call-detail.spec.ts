@@ -14,7 +14,9 @@ const ROOT_USERNAME = "root";
 // from web/, the same assumption playwright.config.ts makes for serve-e2e.sh.
 const REPO_ROOT = resolve(process.cwd(), "..");
 const SEED_TIMEOUT_MS = 180_000;
-const SHOTS_DIR = "/tmp/opencode/callharbor-85-shots";
+// Screenshots are committed review evidence in the design folder, as the
+// existing screenshots.spec.ts writes them. Resolved from the repository root.
+const DOCS_SCREENSHOTS_DIR = resolve(REPO_ROOT, "docs/design/screenshots");
 // The administrator of the call-detail data directory. The directory is fresh
 // for each run, so a fixed password is safe, as in calls.spec.ts.
 const ROOT_PASSWORD = "correct horse battery root";
@@ -136,14 +138,14 @@ async function prepareFixture(playwright: { request: { newContext(options: { bas
   return { detail: owner.detail, aName, bName, password };
 }
 
-/** Signs a browser context in as a user through the real sign-in form. */
-async function signIn(page: Page, username: string, password: string) {
+/** Signs a browser context in through the real sign-in form. */
+async function signIn(page: Page, username: string, password: string, role: "user" | "administrator" = "user") {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Sign in to CallHarbor" })).toBeVisible();
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByText(`Signed in as ${username} (user)`)).toBeVisible();
+  await expect(page.getByText(`Signed in as ${username} (${role})`)).toBeVisible();
 }
 
 /**
@@ -157,6 +159,17 @@ async function openCallFromList(page: Page, phone: boolean, callId: string) {
   const selector = phone ? ".ch-card-link" : ".ch-row-link";
   await page.locator(`${selector}[href="/calls/${callId}"]`).click();
   await expect(page).toHaveURL(new RegExp(`/calls/${callId}$`));
+}
+
+/**
+ * Waits until no detail section is still loading. Each section shows its own
+ * loading text with role status; they must all be gone before a capture or an
+ * assertion relies on the page.
+ */
+async function waitForDetailSettled(page: Page) {
+  const loading = page.getByRole("status").filter({ hasText: /^Loading / });
+  await expect(loading).toHaveCount(0);
+  await expect(page.getByText("Loading…", { exact: true })).toHaveCount(0);
 }
 
 function region(page: Page, name: string): Locator {
@@ -257,14 +270,21 @@ function viewportSuite(label: keyof typeof viewports) {
       expect(media.readyState).toBeGreaterThanOrEqual(1);
       expect(Math.abs(media.duration - detail.recording_duration_ms / 1000)).toBeLessThanOrEqual(0.1);
 
-      // Seek through the transcript: the button is offered once audio can play.
+      // Pause, then seek while paused: no playback runs between the seek and the check,
+      // so currentTime can be compared to the turn start exactly rather than within a window.
+      await audio.evaluate((el: HTMLAudioElement) => el.play().catch(() => undefined));
+      await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0);
+      await audio.evaluate((el: HTMLAudioElement) => el.pause());
+      await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
+
       await expect(transcript.getByRole("button", { name: /^Play recording from / })).toHaveCount(detail.transcript_turns);
       await transcript.getByRole("button", { name: "Play recording from 0:04, assistant turn 3", exact: true }).click();
-      // Turn 3 starts at 4.2 s. Playback moves on after the seek, so the bound
-      // allows a small margin rather than requiring an exact value.
+      // The seek button calls play after it sets currentTime. Pause again so the
+      // position is the seek position, then assert it against turn 3's start (4.2 s).
+      await audio.evaluate((el: HTMLAudioElement) => el.pause());
+      await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
       const seeked = await audio.evaluate((el: HTMLAudioElement) => el.currentTime);
-      expect(seeked).toBeGreaterThanOrEqual(4.1);
-      expect(seeked).toBeLessThan(4.7);
+      expect(Math.abs(seeked - 4.2)).toBeLessThanOrEqual(0.05);
 
       // Range requests through the same session cookies as the page.
       const src = await audio.getAttribute("src");
@@ -296,6 +316,9 @@ function viewportSuite(label: keyof typeof viewports) {
       const outcome = region(page, "Task outcome");
       await expect(outcome).toContainText("Unknown");
       await expect(outcome).toContainText("There was not enough evidence to decide the outcome.");
+      // The reason is shown as its label and as its raw code.
+      await expect(outcome.getByText("No transcript was available", { exact: true })).toBeVisible();
+      await expect(outcome.locator("code", { hasText: "transcript_unavailable" })).toBeVisible();
     });
 
     test("call without a recording says so, has a failed outcome and no audio", async ({ page }) => {
@@ -319,12 +342,20 @@ function viewportSuite(label: keyof typeof viewports) {
       await signIn(page, aName, password);
       await openCallFromList(page, phone, detail.failed);
 
-      await expect(region(page, "Task outcome")).toContainText("Line busy");
+      // The failed outcome lists the busy reason, shown as its label and its code.
+      const outcome = region(page, "Task outcome");
+      await expect(outcome).toContainText("Failed");
+      await expect(outcome.getByText("Line busy", { exact: true })).toBeVisible();
+      await expect(outcome.locator("code", { hasText: /^busy$/ })).toBeVisible();
 
+      // The provider.error event is a Problem row. Its code is the busy code, and
+      // its reason is shown with the same label.
       const timeline = region(page, "Timeline");
-      const problem = timeline.locator("li.ch-timeline-item--problem").first();
+      const problem = timeline.locator("li.ch-timeline-item--problem").filter({ hasText: "provider.error" });
+      await expect(problem).toHaveCount(1);
       await expect(problem).toContainText("Problem:");
-      await expect(problem).toContainText("busy");
+      await expect(problem.locator("code", { hasText: /^busy$/ })).toHaveCount(1);
+      await expect(problem).toContainText("Line busy");
     });
 
     test("another user gets Call not found, and identical API errors for foreign and missing calls", async ({ page }) => {
@@ -342,6 +373,23 @@ function viewportSuite(label: keyof typeof viewports) {
         const foreignBody = await foreign.text();
         expect(foreignBody, `body ${suffix}`).toContain('"not_found"');
         expect(foreignBody, `identical body ${suffix}`).toBe(await absent.text());
+      }
+    });
+
+    test("the administrator cannot open another user's call either", async ({ page }) => {
+      const { detail } = fx();
+      // The administrator is the root account. An administrator gets no owner access to
+      // another user's call, so the page and the API match a missing call exactly.
+      await signIn(page, ROOT_USERNAME, ROOT_PASSWORD, "administrator");
+      await page.goto(`/calls/${detail.recorded}`);
+      await expect(page.getByText("Call not found.", { exact: true })).toBeVisible();
+
+      const missing = absentCallID(detail.recorded);
+      for (const suffix of CALL_API_SUFFIXES) {
+        const foreign = await page.request.get(`/api/v1/calls/${detail.recorded}${suffix}`);
+        const absent = await page.request.get(`/api/v1/calls/${missing}${suffix}`);
+        expect(foreign.status(), `admin foreign ${suffix}`).toBe(404);
+        expect(await foreign.text(), `admin body ${suffix}`).toBe(await absent.text());
       }
     });
 
@@ -364,18 +412,49 @@ function viewportSuite(label: keyof typeof viewports) {
       await expectNoSeriousA11y(page);
     });
 
-    if (process.env.CALLHARBOR_CAPTURE_DETAIL_SCREENSHOTS) {
-      for (const theme of ["light", "dark"] as const) {
-        test(`captures the recorded call, ${theme} theme`, async ({ page }) => {
-          const { detail, aName, password } = fx();
-          mkdirSync(SHOTS_DIR, { recursive: true });
-          await signIn(page, aName, password);
-          await setTheme(page, theme);
-          await openCallFromList(page, phone, detail.recorded);
-          await waitForMetadata(audioElement(page));
-          await page.screenshot({ path: join(SHOTS_DIR, `recorded-${label}-${theme}.png`), fullPage: true });
-        });
-      }
+  });
+}
+
+// Review evidence, not regression baselines. Gated behind CALLHARBOR_CAPTURE_DETAIL_SCREENSHOTS
+// so a normal run never writes into the repository. Each image is a production-build
+// full-page capture of synthetic seeded data, written to docs/design/screenshots/
+// next to the existing design screenshots.
+const captureEnabled = Boolean(process.env.CALLHARBOR_CAPTURE_DETAIL_SCREENSHOTS);
+
+interface Capture {
+  readonly file: string;
+  readonly viewport: keyof typeof viewports;
+  readonly theme: "light" | "dark";
+  readonly call: "recorded" | "partial_recording" | "no_recording";
+}
+
+const captures: readonly Capture[] = [
+  { file: "call-detail-recorded-desktop-light.png", viewport: "desktop", theme: "light", call: "recorded" },
+  { file: "call-detail-recorded-desktop-dark.png", viewport: "desktop", theme: "dark", call: "recorded" },
+  { file: "call-detail-recorded-phone-light.png", viewport: "phone", theme: "light", call: "recorded" },
+  { file: "call-detail-recorded-phone-dark.png", viewport: "phone", theme: "dark", call: "recorded" },
+  { file: "call-detail-partial-desktop-light.png", viewport: "desktop", theme: "light", call: "partial_recording" },
+  { file: "call-detail-no-recording-phone-dark.png", viewport: "phone", theme: "dark", call: "no_recording" },
+];
+
+// One describe per viewport, because test.use must sit at describe level.
+for (const viewport of ["desktop", "phone"] as const) {
+  test.describe(`call detail screenshots, ${viewport}`, () => {
+    test.skip(!captureEnabled, "set CALLHARBOR_CAPTURE_DETAIL_SCREENSHOTS to capture");
+    test.use(viewports[viewport]);
+
+    for (const capture of captures.filter((c) => c.viewport === viewport)) {
+      test(`captures ${capture.file}`, async ({ page }) => {
+        const { detail, aName, password } = fx();
+        mkdirSync(DOCS_SCREENSHOTS_DIR, { recursive: true });
+        await signIn(page, aName, password);
+        await setTheme(page, capture.theme);
+        await openCallFromList(page, viewport === "phone", detail[capture.call]);
+        await waitForDetailSettled(page);
+        // Audio is awaited only where the call has one. The no-recording call has no player.
+        if (capture.call !== "no_recording") await waitForMetadata(audioElement(page));
+        await page.screenshot({ path: join(DOCS_SCREENSHOTS_DIR, capture.file), fullPage: true });
+      });
     }
   });
 }

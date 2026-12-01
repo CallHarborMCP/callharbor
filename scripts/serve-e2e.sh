@@ -8,7 +8,23 @@ if [[ ! -f web/static/index.html ]]; then
 fi
 
 bin_dir="$(mktemp -d)"
-trap 'rm -rf "$bin_dir"' EXIT
+# One EXIT trap removes everything this script owns. Bash keeps only one EXIT
+# trap, so the removals are collected here rather than set in several places.
+owned_dirs=("$bin_dir")
+
+# The master key file's directory is removed when the server exits, so an
+# aborted run does not leave a key behind. Only a directory that
+# web/playwright.config.ts created is removed: its name starts with
+# callharbor-e2e-key- and it holds master.key, directly under the temp dir.
+# Any other path is left alone.
+if [[ -n "${E2E_MASTER_KEY_FILE:-}" ]]; then
+  key_dir="$(dirname "$E2E_MASTER_KEY_FILE")"
+  if [[ "$(basename "$E2E_MASTER_KEY_FILE")" == "master.key" \
+    && "$(basename "$key_dir")" == callharbor-e2e-key-* \
+    && "$(dirname "$key_dir")" == "$(dirname "$(mktemp -u)")" ]]; then
+    owned_dirs+=("$key_dir")
+  fi
+fi
 
 # A caller may name the data directory so other tools can seed it. The caller
 # owns that directory, so it is created if missing and never removed here.
@@ -18,8 +34,10 @@ if [[ -n "${CALLHARBOR_E2E_DATA_DIR:-}" ]]; then
   mkdir -p "$data_dir"
 else
   data_dir="$(mktemp -d)"
-  trap 'rm -rf "$bin_dir" "$data_dir"' EXIT
+  owned_dirs+=("$data_dir")
 fi
+
+trap 'rm -rf "${owned_dirs[@]}"' EXIT
 
 # Optional overrides, used by a second server beside the default one. Unset
 # values keep the defaults: port 4173, public URL on that port, no master key.
