@@ -8,15 +8,14 @@ import (
 	"errors"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/CallHarborMCP/callharbor/internal/clientip"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
 
@@ -125,83 +124,10 @@ func (l *registrationLimiter) evictOldest() {
 	delete(l.windows, oldestKey)
 }
 
-// registrationClientIP returns the rate-limit key for a request's client.
-//
-// The peer is the host of RemoteAddr. X-Forwarded-For is read only when the
-// peer is in trusted (CALLHARBOR_TRUSTED_PROXIES). Then the chain is walked
-// from the right, and the first entry that is not itself trusted is the client.
-// A peer outside trusted, a missing header, a malformed or zoned entry, or a
-// chain made only of trusted hops all fall back to the peer. X-Real-IP and
-// Forwarded are never read. An IPv6 client keys on its /64, since one host
-// usually controls a whole /64; an IPv4 client, including an IPv4-mapped one,
-// keys on its full address.
+// registrationClientIP returns the rate-limit key for a request's client. The
+// resolution is shared with the identity throttles; see internal/clientip.
 func registrationClientIP(r *http.Request, trusted []netip.Prefix) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	peer, err := netip.ParseAddr(host)
-	if err != nil {
-		return host
-	}
-	peer = peer.Unmap()
-	if inTrustedPrefixes(peer, trusted) {
-		if client, ok := forwardedClient(r.Header.Values("X-Forwarded-For"), trusted); ok {
-			return limiterKey(client)
-		}
-	}
-	return limiterKey(peer)
-}
-
-// forwardedClient returns the rightmost forwarded entry that is not a trusted
-// proxy. Entries are comma-split across all header values, in order. It
-// reports false when the chain has no such entry or any entry it reaches is
-// empty, zoned, or not an IP address. Those entries are refused rather than
-// skipped: a broken chain from a trusted proxy is a configuration fault, and
-// the peer is the conservative key.
-func forwardedClient(values []string, trusted []netip.Prefix) (netip.Addr, bool) {
-	var hops []string
-	for _, v := range values {
-		hops = append(hops, strings.Split(v, ",")...)
-	}
-	for i := len(hops) - 1; i >= 0; i-- {
-		hop := strings.TrimSpace(hops[i])
-		if hop == "" || strings.Contains(hop, "%") {
-			return netip.Addr{}, false
-		}
-		addr, err := netip.ParseAddr(hop)
-		if err != nil {
-			return netip.Addr{}, false
-		}
-		addr = addr.Unmap()
-		if !inTrustedPrefixes(addr, trusted) {
-			return addr, true
-		}
-	}
-	return netip.Addr{}, false
-}
-
-// inTrustedPrefixes reports whether addr is inside one of the trusted prefixes.
-func inTrustedPrefixes(addr netip.Addr, trusted []netip.Prefix) bool {
-	for _, p := range trusted {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	return false
-}
-
-// limiterKey is the bucket for a client address: the full address for IPv4, and
-// the /64 for IPv6.
-func limiterKey(addr netip.Addr) string {
-	if addr.Is4() {
-		return addr.String()
-	}
-	prefix, err := addr.Prefix(64)
-	if err != nil {
-		return addr.String()
-	}
-	return prefix.String()
+	return clientip.Key(r, trusted)
 }
 
 // writeRegistrationError writes an RFC 7591 error with status 400, or the

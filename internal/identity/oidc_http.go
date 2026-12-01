@@ -63,7 +63,7 @@ func (rt *OIDCRoutes) login(w http.ResponseWriter, r *http.Request) {
 	if !rt.enabled(w) {
 		return
 	}
-	res, err := rt.oidc.StartLogin(r.Context(), r.PathValue("id"), r.URL.Query().Get("return_to"), clientIP(r))
+	res, err := rt.oidc.StartLogin(r.Context(), r.PathValue("id"), r.URL.Query().Get("return_to"), rt.h.svc.ClientKey(r))
 	// The login is a full-page navigation, so a refusal returns to the sign-in
 	// page with a code instead of a JSON error.
 	if errors.Is(err, ErrOIDCSetupRequired) {
@@ -96,7 +96,7 @@ func (rt *OIDCRoutes) startLink(w http.ResponseWriter, r *http.Request) {
 	// The password check shares the sign-in throttle. A locked user is refused,
 	// and a wrong password counts toward the lockout. An account with no
 	// password can never verify.
-	if err := rt.h.svc.ReauthenticateForLink(r.Context(), p, in.Password, clientIP(r)); err != nil {
+	if err := rt.h.svc.ReauthenticateForLink(r.Context(), p, in.Password, rt.h.svc.ClientKey(r)); err != nil {
 		switch {
 		case errors.Is(err, ErrThrottled):
 			w.Header().Set("Retry-After", "900")
@@ -108,7 +108,7 @@ func (rt *OIDCRoutes) startLink(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	res, err := rt.oidc.StartLink(r.Context(), r.PathValue("id"), p, clientIP(r))
+	res, err := rt.oidc.StartLink(r.Context(), r.PathValue("id"), p, rt.h.svc.ClientKey(r))
 	if !rt.startedOK(w, res, err) {
 		return
 	}

@@ -397,7 +397,8 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 		return fmt.Errorf("identity service: %w", err)
 	}
 	identitySvc.WithRetentionDefaults(cfg.Retention.RecordingDefaultDays, cfg.Retention.TranscriptDefaultDays).
-		WithRetentionLimits(cfg.Retention.RecordingMaxDays, cfg.Retention.TranscriptMaxDays, cfg.Retention.AuditDays)
+		WithRetentionLimits(cfg.Retention.RecordingMaxDays, cfg.Retention.TranscriptMaxDays, cfg.Retention.AuditDays).
+		WithTrustedProxies(cfg.TrustedProxies)
 
 	secretSvc, err := openSecrets(ctx, store, os.Getenv)
 	if err != nil {

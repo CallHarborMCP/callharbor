@@ -3,7 +3,6 @@ package identity
 import (
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -201,7 +200,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	res, err := h.svc.Login(r.Context(), in.Username, in.Password, clientIP(r))
+	res, err := h.svc.Login(r.Context(), in.Username, in.Password, h.svc.ClientKey(r))
 	switch {
 	case errors.Is(err, ErrThrottled):
 		w.Header().Set("Retry-After", "900")
@@ -419,14 +418,6 @@ func sessionCookie(token string, expires time.Time) *http.Cookie {
 		Name: SessionCookieName, Value: token, Path: "/", Expires: expires,
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
 	}
-}
-
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 func userView(u storage.User) map[string]any {

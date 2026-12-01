@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -138,6 +140,75 @@ func TestOIDCPerClientPendingCapRefusesOnlyTheFlooder(t *testing.T) {
 	}
 }
 
+// Behind a trusted proxy, the forwarded client is the key, so one flooder does
+// not share an allowance with everyone behind the proxy. An untrusted peer's
+// X-Forwarded-For is ignored and cannot pick a fresh key.
+func TestOIDCClientKeyBehindTrustedProxy(t *testing.T) {
+	svc, _, _ := newOIDCFixture(t)
+	svc.WithTrustedProxies([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")})
+	o := NewOIDC(svc, oneProvider(), nil)
+	ctx := context.Background()
+
+	flood := func(peer, xff string, n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.RemoteAddr = peer
+			r.Header.Set("X-Forwarded-For", xff)
+			if _, err := o.StartLogin(ctx, "sim", "/", svc.ClientKey(r)); err != nil {
+				t.Fatalf("start %d from %s: %v", i, xff, err)
+			}
+		}
+	}
+	// Client A fills its allowance through the trusted proxy.
+	flood("10.0.0.2:4000", "198.51.100.30", OIDCMaxPendingStatesPerIP)
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.RemoteAddr = "10.0.0.2:4000"
+	r.Header.Set("X-Forwarded-For", "198.51.100.30")
+	if _, err := o.StartLogin(ctx, "sim", "/", svc.ClientKey(r)); !errors.Is(err, ErrOIDCBusy) {
+		t.Fatalf("client A past its allowance = %v, want ErrOIDCBusy", err)
+	}
+	// Client B behind the same proxy is not affected.
+	flood("10.0.0.2:4000", "198.51.100.31", 1)
+
+	// An untrusted peer sending X-Forwarded-For is keyed on its own address,
+	// so the forged header cannot pick a fresh allowance for each request.
+	for i := 0; i < OIDCMaxPendingStatesPerIP; i++ {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = "203.0.113.50:4000"
+		r.Header.Set("X-Forwarded-For", fmt.Sprintf("192.0.2.%d", i+1))
+		if key := svc.ClientKey(r); key != "203.0.113.50" {
+			t.Fatalf("untrusted peer keyed on %q, want its own address", key)
+		}
+	}
+}
+
+// Two IPv6 addresses in the same /64 share one pending allowance, so a host
+// that rotates its low 64 bits cannot multiply its allowance.
+func TestOIDCIPv6SameSlash64SharesAllowance(t *testing.T) {
+	svc, _, _ := newOIDCFixture(t)
+	o := NewOIDC(svc, oneProvider(), nil)
+	ctx := context.Background()
+	a := "2001:db8:1:2::aaaa"
+	b := "2001:db8:1:2:ffff:ffff:ffff:ffff"
+	for i := 0; i < OIDCMaxPendingStatesPerIP; i++ {
+		addr := a
+		if i%2 == 1 {
+			addr = b
+		}
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = "[" + addr + "]:4000"
+		if _, err := o.StartLogin(ctx, "sim", "/", svc.ClientKey(r)); err != nil {
+			t.Fatalf("start %d from %s: %v", i, addr, err)
+		}
+	}
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.RemoteAddr = "[2001:db8:1:2:1234::1]:4000"
+	if _, err := o.StartLogin(ctx, "sim", "/", svc.ClientKey(r)); !errors.Is(err, ErrOIDCBusy) {
+		t.Fatalf("third address in the same /64 = %v, want ErrOIDCBusy", err)
+	}
+}
+
 // A callback without iss is refused when the provider advertises iss support.
 // When it does not advertise it, the iss rule allows the callback through to
 // the token exchange. When discovery cannot be read, the flow is unavailable,
@@ -204,6 +275,36 @@ func TestReauthenticateForLinkLocksOnWrongPasswordAndClearsOnSuccess(t *testing.
 	}
 	if err := svc.ReauthenticateForLink(ctx, nil, pwAdmin, ip); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("nil principal = %v, want ErrUnauthenticated", err)
+	}
+}
+
+// N-a: a locked client address is refused for link re-auth even when the user
+// is not locked. Failures from one address cannot be used to keep guessing
+// against the account from that address.
+func TestReauthenticateForLinkRefusesLockedAddress(t *testing.T) {
+	svc, _, _ := newOIDCFixture(t)
+	ctx := context.Background()
+	u, err := svc.store.GetUserByUsername(ctx, "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Principal{User: u, SessionID: "sess"}
+	// Failures come from several different accounts, all from one address. No
+	// single user reaches its lock, but the address does. Only the IP lock can
+	// refuse the correct password for root from this address.
+	const bad = "198.51.100.41"
+	const other = "198.51.100.42"
+	for i := 0; i < throttleIPMaxFails; i++ {
+		// Each attempt names a different user so no user key accrues.
+		fake := &Principal{User: storage.User{Username: fmt.Sprintf("ghost%d", i), ID: u.ID}, SessionID: "sess"}
+		_ = svc.ReauthenticateForLink(ctx, fake, "wrong wrong wrong", bad)
+	}
+	if err := svc.ReauthenticateForLink(ctx, p, pwAdmin, bad); !errors.Is(err, ErrThrottled) {
+		t.Fatalf("correct password from locked address = %v, want ErrThrottled", err)
+	}
+	// Another address is not locked, so the correct password succeeds for root.
+	if err := svc.ReauthenticateForLink(ctx, p, pwAdmin, other); err != nil {
+		t.Fatalf("correct password from another address = %v, want nil", err)
 	}
 }
 

@@ -131,7 +131,9 @@ Each sign-in or link start stores a pending flow until it is consumed or expires
 
 A refused start returns `503 busy` with `Retry-After: 30`. Both limits are logged as a warning, with `scope=client` or `scope=total`, so operators can see when they are reached.
 
-The client address is the TCP peer of the connection. `X-Forwarded-For` is not read here, even when `CALLHARBOR_TRUSTED_PROXIES` is set, because that setting currently applies only to the OAuth rate limits. Behind a reverse proxy, every sign-in therefore counts against the proxy's address, so all users share the 8-flow allowance. Under heavy concurrent use behind a proxy, the per-client limit can refuse legitimate sign-ins. Raising it or reading the forwarded address is a follow-up; the total cap still bounds the table.
+The client address is resolved the same way as the OAuth rate limits, using `CALLHARBOR_TRUSTED_PROXIES` (see `docs/operations/oauth-mcp.md`, "Behind a reverse proxy"). With the variable unset, the client is the TCP peer and `X-Forwarded-For` is ignored. When the connecting peer is a trusted proxy, the rightmost `X-Forwarded-For` entry that is not itself trusted is the client. An IPv6 client is keyed on its /64, so one host that rotates addresses within its /64 shares one allowance. The same client address keys the sign-in pending limit and the link re-auth password throttle.
+
+Only list proxies that you control. A wrong list lets a client choose its own address and so its own allowance.
 
 ## Deactivation
 
