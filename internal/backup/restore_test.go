@@ -1,0 +1,447 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CallHarborMCP/callharbor/internal/recording"
+	"github.com/CallHarborMCP/callharbor/internal/secrets"
+	"github.com/CallHarborMCP/callharbor/internal/storage"
+)
+
+const fixedBackupName = "callharbor-backup-20261201T120000Z"
+
+// makeBackup runs Create against a fresh fixture and returns the fixture and
+// the finished backup directory.
+func makeBackup(t *testing.T) (*fixture, string) {
+	t.Helper()
+	f := newFixture(t)
+	out := filepath.Join(t.TempDir(), "out")
+	if _, err := Create(context.Background(), f.opts(t, out, fixedNow)); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	return f, filepath.Join(out, fixedBackupName)
+}
+
+func restoreOpts(backupDir, dataDir string, master []byte) RestoreOptions {
+	return RestoreOptions{BackupDir: backupDir, DataDir: dataDir, Master: master}
+}
+
+// editManifest rewrites the manifest in dir through edit. It removes the old
+// file first, because writeManifest creates exclusively.
+func editManifest(t *testing.T, dir string, edit func(*Manifest)) {
+	t.Helper()
+	m, err := readManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit(&m)
+	if err := os.Remove(filepath.Join(dir, manifestName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeManifest(dir, m); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// refreshEntry recomputes one manifest entry's size and digest from the file on
+// disk, so a test can tamper with a file and still pass the checksum step, to
+// exercise the authentication step on its own.
+func refreshEntry(t *testing.T, dir, rel string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	editManifest(t, dir, func(m *Manifest) {
+		for i := range m.Files {
+			if m.Files[i].Path == rel {
+				m.Files[i].Size = int64(len(data))
+				m.Files[i].SHA256 = hex.EncodeToString(sum[:])
+			}
+		}
+	})
+}
+
+// listTree returns every entry under dir, relative and sorted, for checking that
+// a refused restore left the target exactly as it was.
+func listTree(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		if rel != "." {
+			out = append(out, rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// readPlainRecording decrypts a recording file under dataDir through the
+// production reader and returns its plaintext.
+func readPlainRecording(t *testing.T, dataDir string, ring *secrets.Keyring, id, owner string, plainLen int) []byte {
+	t.Helper()
+	rel := recording.RelPath(owner, id)
+	data, err := os.ReadFile(filepath.Join(dataDir, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := recording.DecodeHeader(data[:recording.HeaderSize])
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ring.DeriveRecordingKey(h.KeyVersion, h.Salt[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := recording.NewReader(bytes.NewReader(data), int64(len(data)), data[:recording.HeaderSize],
+		h, key, id, owner, int64(plainLen))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestRestoreRoundTripRestoresSecretRecordingAndTranscript(t *testing.T) {
+	ctx := context.Background()
+	f, backupDir := makeBackup(t)
+	target := t.TempDir()
+
+	sum, err := Restore(ctx, restoreOpts(backupDir, target, f.master))
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if sum.Backup != fixedBackupName || sum.Files == 0 {
+		t.Fatalf("summary = %+v", sum)
+	}
+	// Nothing is left in the target but the restored tree.
+	for _, e := range listTree(t, target) {
+		if strings.HasPrefix(filepath.Base(e), ".restore-") {
+			t.Fatalf("staging directory left behind: %s", e)
+		}
+	}
+
+	st, err := storage.Open(ctx, filepath.Join(target, dbFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	box, err := secrets.NewBox(f.ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := secrets.NewService(box, st, time.Now, func() string { return "unused" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Resolve(ctx, "alice", f.secretID, "telnyx_api_key")
+	if err != nil {
+		t.Fatalf("resolve restored secret: %v", err)
+	}
+	if !bytes.Equal(got, f.secretVal) {
+		t.Fatal("restored secret does not resolve to its plaintext")
+	}
+
+	rec, err := st.GetRecordingForCall(ctx, "alice", "alice-call")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != storage.RecordingStatusComplete {
+		t.Fatalf("restored recording status = %q", rec.Status)
+	}
+	if pt := readPlainRecording(t, target, f.ring, f.recID, "alice", len(f.plain)); !bytes.Equal(pt, f.plain) {
+		t.Fatal("restored recording does not read back the original audio")
+	}
+
+	turns, err := st.ListTranscriptTurns(ctx, "alice", "alice-call", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 1 || turns[0].Text != "hello there" {
+		t.Fatalf("restored transcript = %+v", turns)
+	}
+}
+
+func TestRestoreRefusesWrongKeyAndLeavesTargetUntouched(t *testing.T) {
+	_, backupDir := makeBackup(t)
+	target := t.TempDir()
+	before := listTree(t, target)
+
+	wrong := bytes.Repeat([]byte{0x77}, secrets.KeySize)
+	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, wrong)); err == nil {
+		t.Fatal("wrong key accepted")
+	}
+	if got := listTree(t, target); !slices.Equal(before, got) {
+		t.Fatalf("target changed after refusal: %v", got)
+	}
+}
+
+func TestRestoreRefusesMissingKeyWhenSecretsPresent(t *testing.T) {
+	_, backupDir := makeBackup(t)
+	target := t.TempDir()
+	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, nil)); err == nil {
+		t.Fatal("restore without a key accepted a backup with secrets")
+	}
+	if got := listTree(t, target); len(got) != 0 {
+		t.Fatalf("target changed: %v", got)
+	}
+}
+
+func TestRestoreRefusesTamperedRecordingByte(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	path := filepath.Join(backupDir, filepath.FromSlash(recording.RelPath("alice", f.recID)))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[recording.HeaderSize+5] ^= 0x80
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, f.master)); err == nil {
+		t.Fatal("tampered recording accepted")
+	}
+	if got := listTree(t, target); len(got) != 0 {
+		t.Fatalf("target changed: %v", got)
+	}
+}
+
+// A recording whose manifest checksum was recomputed to match the tampered
+// bytes passes the checksum step. Only authentication can refuse it, so this
+// test proves the authenticate step runs.
+func TestRestoreRefusesRehashedButUnauthenticatedRecording(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	rel := recording.RelPath("alice", f.recID)
+	path := filepath.Join(backupDir, filepath.FromSlash(rel))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[recording.HeaderSize+(recording.SegmentSize+recording.TagSize)+5] ^= 0x80
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refreshEntry(t, backupDir, rel)
+
+	target := t.TempDir()
+	_, err = Restore(context.Background(), restoreOpts(backupDir, target, f.master))
+	if err == nil || !strings.Contains(err.Error(), "does not authenticate") {
+		t.Fatalf("err = %v, want an authentication refusal", err)
+	}
+	if got := listTree(t, target); len(got) != 0 {
+		t.Fatalf("target changed: %v", got)
+	}
+}
+
+func TestRestoreRefusesTamperedDatabase(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	path := filepath.Join(backupDir, dbFileName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)/2] ^= 0xff
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, f.master)); err == nil {
+		t.Fatal("tampered database accepted")
+	}
+	if got := listTree(t, target); len(got) != 0 {
+		t.Fatalf("target changed: %v", got)
+	}
+}
+
+func TestRestoreRefusesUnlistedFile(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	if err := os.WriteFile(filepath.Join(backupDir, "extra.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, f.master)); err == nil || !strings.Contains(err.Error(), "unlisted") {
+		t.Fatalf("err = %v, want an unlisted-file refusal", err)
+	}
+}
+
+func TestRestoreRefusesPathTraversalInManifest(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	editManifest(t, backupDir, func(m *Manifest) {
+		m.Files = append(m.Files, ManifestFile{Path: "../escape.txt", Size: 1, SHA256: strings.Repeat("0", 64)})
+	})
+	target := t.TempDir()
+	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, f.master)); err == nil || !strings.Contains(err.Error(), "safe relative path") {
+		t.Fatalf("err = %v, want a path refusal", err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(target), "escape.txt")); err == nil {
+		t.Fatal("traversal wrote outside the target")
+	}
+}
+
+func TestRestoreRefusesNonEmptyTarget(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	target := t.TempDir()
+	if err := os.WriteFile(filepath.Join(target, dbFileName), []byte("live"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := listTree(t, target)
+	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, f.master)); err == nil {
+		t.Fatal("restore overwrote an existing database")
+	}
+	if got := listTree(t, target); !slices.Equal(before, got) {
+		t.Fatalf("target changed: %v", got)
+	}
+}
+
+func TestRestoreRefusesNewerManifestSchema(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	latest, err := storage.LatestSchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editManifest(t, backupDir, func(m *Manifest) { m.SchemaVersion = latest + 1 })
+	target := t.TempDir()
+	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, f.master)); err == nil || !strings.Contains(err.Error(), "not supported") {
+		t.Fatalf("err = %v, want a schema refusal", err)
+	}
+}
+
+// The database itself claims a newer schema than the manifest. The checksum
+// matches, so only the staged-schema check can refuse it.
+func TestRestoreRefusesDatabaseNewerThanManifest(t *testing.T) {
+	ctx := context.Background()
+	f, backupDir := makeBackup(t)
+	latest, err := storage.LatestSchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(backupDir, dbFileName)
+	raw := openRaw(t, dbPath)
+	mustExec(t, raw, `INSERT INTO schema_migrations (version, name) VALUES (?, 'future')`, latest+1)
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	refreshEntry(t, backupDir, dbFileName)
+
+	target := t.TempDir()
+	if _, err := Restore(ctx, restoreOpts(backupDir, target, f.master)); err == nil || !strings.Contains(err.Error(), "does not match manifest") {
+		t.Fatalf("err = %v, want a database-schema refusal", err)
+	}
+	if got := listTree(t, target); len(got) != 0 {
+		t.Fatalf("target changed: %v", got)
+	}
+}
+
+// A backup taken at an older schema restores without migrating, and a later
+// Migrate brings it to the latest version.
+func TestRestoreOlderSchemaThenMigrate(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if err := f.store.MigrateDown(ctx, 9); err != nil {
+		t.Fatalf("MigrateDown: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	if _, err := Create(ctx, f.opts(t, out, fixedNow)); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if _, err := Restore(ctx, restoreOpts(filepath.Join(out, fixedBackupName), target, f.master)); err != nil {
+		t.Fatalf("Restore older schema: %v", err)
+	}
+
+	st, err := storage.Open(ctx, filepath.Join(target, dbFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	if v, _ := st.SchemaVersion(ctx); v != 9 {
+		t.Fatalf("restore migrated the database: schema = %d, want 9", v)
+	}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate after restore: %v", err)
+	}
+	latest, _ := storage.LatestSchemaVersion()
+	if v, _ := st.SchemaVersion(ctx); v != latest {
+		t.Fatalf("schema after Migrate = %d, want %d", v, latest)
+	}
+}
+
+// A recording whose file vanished before backup is marked deleted in the
+// snapshot. The backup still succeeds, and restore does not expect the file.
+func TestBackupMarksVanishedRecordingDeletedInSnapshot(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if err := os.Remove(filepath.Join(f.dataDir, recording.RelPath("alice", f.recID))); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	sum, err := Create(ctx, f.opts(t, out, fixedNow))
+	if err != nil {
+		t.Fatalf("Create with vanished file: %v", err)
+	}
+	backupDir := filepath.Join(out, sum.Backup)
+	m, err := readManifest(backupDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.RecordingsCount != 0 {
+		t.Fatalf("recordings_count = %d, want 0", m.RecordingsCount)
+	}
+
+	target := t.TempDir()
+	if _, err := Restore(ctx, restoreOpts(backupDir, target, f.master)); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	st, err := storage.Open(ctx, filepath.Join(target, dbFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	rec, err := st.GetRecordingForCall(ctx, "alice", "alice-call")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != storage.RecordingStatusDeleted {
+		t.Fatalf("status = %q, want deleted", rec.Status)
+	}
+}
+
+func TestCreateRefusesOutputInsideDataDir(t *testing.T) {
+	f := newFixture(t)
+	inside := filepath.Join(f.dataDir, "backups")
+	if _, err := Create(context.Background(), f.opts(t, inside, fixedNow)); err == nil {
+		t.Fatal("backup into the data directory was accepted")
+	}
+}
+
+func TestCreateRefusesMissingDatabase(t *testing.T) {
+	dataDir := t.TempDir()
+	opts := Options{DataDir: dataDir, OutDir: filepath.Join(t.TempDir(), "out"), RetentionDays: 30,
+		Now: func() time.Time { return fixedNow }}
+	if _, err := Create(context.Background(), opts); err == nil {
+		t.Fatal("backup of a missing database was accepted")
+	}
+}
