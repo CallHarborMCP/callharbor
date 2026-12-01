@@ -2,8 +2,10 @@ package backup
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -195,5 +197,19 @@ func TestCreateRefusesSymlinkedOutputIntoData(t *testing.T) {
 		if strings.HasPrefix(e.Name(), dirPrefix) || strings.HasPrefix(e.Name(), partialPrefix) {
 			t.Fatalf("backup artifact %s written into the data directory", e.Name())
 		}
+	}
+
+	// A path that does not exist yet, below the symlink, must be refused
+	// before MkdirAll creates it. Nothing new may appear in the data directory.
+	before := listTree(t, f.dataDir)
+	missing := filepath.Join(link, "sub")
+	if _, err := Create(context.Background(), f.opts(t, missing, fixedNow)); err == nil {
+		t.Fatal("Create accepted a missing output path below a symlink into the data directory")
+	}
+	if got := listTree(t, f.dataDir); !slices.Equal(before, got) {
+		t.Fatalf("refused output left entries in the data directory: %v", got)
+	}
+	if _, err := os.Lstat(filepath.Join(inside, "sub")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused output created sub inside the data directory: %v", err)
 	}
 }

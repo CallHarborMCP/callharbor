@@ -145,17 +145,29 @@ func checkOptions(opts Options) error {
 	// The output directory must sit outside the data directory, or a backup
 	// would copy its own output and prune could touch live data. A relative path
 	// that starts with ".." is outside; "..name" is an ordinary inside name.
-	// Check the path as given first. The directory may not exist yet, so its
-	// symlinks cannot be resolved here.
+	// Check the path as given first.
 	if err := refuseOutputInsideData(opts.DataDir, opts.OutDir); err != nil {
+		return err
+	}
+	// Symlinks are resolved before anything is created. The directory may not
+	// exist yet, so resolve its nearest existing ancestor and append the rest.
+	// Then a path such as link/sub, where link points into the data directory,
+	// is refused without MkdirAll leaving sub behind.
+	dataResolved, err := filepath.EvalSymlinks(opts.DataDir)
+	if err != nil {
+		return fmt.Errorf("backup: resolve data directory: %w", err)
+	}
+	outResolved, err := resolveNearestExisting(opts.OutDir)
+	if err != nil {
+		return err
+	}
+	if err := refuseOutputInsideData(dataResolved, outResolved); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(opts.OutDir, 0o700); err != nil {
 		return fmt.Errorf("backup: create output directory: %w", err)
 	}
-	// The directory now exists. Resolve its symlinks and check again, so a
-	// symlink that points into the data directory is refused.
-	return refuseOutputInsideDataResolved(opts.DataDir, opts.OutDir)
+	return nil
 }
 
 // refuseOutputInsideData refuses an output path that is the data directory or
@@ -168,18 +180,31 @@ func refuseOutputInsideData(dataDir, outDir string) error {
 	return nil
 }
 
-// refuseOutputInsideDataResolved is refuseOutputInsideData after symlinks are
-// resolved on both sides. It is used once the output directory exists.
-func refuseOutputInsideDataResolved(dataDir, outDir string) error {
-	dataResolved, err := filepath.EvalSymlinks(dataDir)
-	if err != nil {
-		return fmt.Errorf("backup: resolve data directory: %w", err)
+// resolveNearestExisting returns path with symlinks resolved in its longest
+// existing prefix. The components after that prefix do not exist yet, so they
+// are appended lexically. A dangling symlink is an error, not a missing path.
+func resolveNearestExisting(path string) (string, error) {
+	cur := filepath.Clean(path)
+	rest := ""
+	for {
+		_, err := os.Lstat(cur)
+		if err == nil {
+			resolved, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				return "", fmt.Errorf("backup: resolve output directory: %w", err)
+			}
+			return filepath.Join(resolved, rest), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("backup: stat output directory: %w", err)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", errors.New("backup: output directory has no existing ancestor")
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
 	}
-	outResolved, err := filepath.EvalSymlinks(outDir)
-	if err != nil {
-		return fmt.Errorf("backup: resolve output directory: %w", err)
-	}
-	return refuseOutputInsideData(dataResolved, outResolved)
 }
 
 // stage fills dir with the database snapshot, the recording files, and the
