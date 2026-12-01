@@ -291,7 +291,10 @@ func (s *Service) Login(ctx context.Context, username, password, clientIP string
 	if err == nil && u.PasswordHash != "" {
 		hash = u.PasswordHash
 	}
-	ok := VerifyPassword(password, hash)
+	// An account with no password (OIDC-only) must never verify. The dummy
+	// hash is public and its password is a known constant, so the verified
+	// result is only trusted when a real password hash was checked.
+	ok := VerifyPassword(password, hash) && err == nil && u.PasswordHash != ""
 	if err != nil || !ok || !u.Active {
 		keys := []string{ipKey}
 		if userKey != "" {
