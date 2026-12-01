@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/datadir"
+	"github.com/CallHarborMCP/callharbor/internal/secrets"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
 
@@ -47,6 +48,7 @@ func Run(args []string, getenv func(string) string, stdout, stderr io.Writer, no
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data-dir", "", "data directory holding "+datadir.DatabaseFile+" (default $"+EnvDataDir+")")
 	token := fs.String("token", "", "letters or digits placed in every seeded recipient")
+	scenario := fs.String("scenario", "", "seed scenario: empty for the call history, or \"detail\" for the call-detail fixtures (needs "+secrets.EnvKey+" or "+secrets.EnvKeyFile+")")
 	var owners ownerList
 	fs.Var(&owners, "owner", "existing username to seed; repeat for each owner")
 	if err := fs.Parse(args); err != nil {
@@ -54,6 +56,10 @@ func Run(args []string, getenv func(string) string, stdout, stderr io.Writer, no
 	}
 	if fs.NArg() > 0 {
 		_, _ = fmt.Fprintf(stderr, "e2eseed: unexpected argument %q\n", fs.Arg(0))
+		return ExitUsage
+	}
+	if *scenario != "" && *scenario != ScenarioDetail {
+		_, _ = fmt.Fprintf(stderr, "e2eseed: unknown --scenario %q (want \"\" or %q)\n", *scenario, ScenarioDetail)
 		return ExitUsage
 	}
 
@@ -78,7 +84,18 @@ func Run(args []string, getenv func(string) string, stdout, stderr io.Writer, no
 		return ExitUsage
 	}
 
-	man, err := SeedDataDir(context.Background(), dir, owners, *token, now())
+	var (
+		ring *secrets.Keyring
+		err  error
+	)
+	if *scenario == ScenarioDetail {
+		ring, err = masterKeyring(getenv)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "e2eseed: %v\n", err)
+			return ExitFail
+		}
+	}
+	man, err := SeedDataDirWith(context.Background(), dir, owners, *token, now(), Scenario{Name: *scenario, Ring: ring})
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "e2eseed: %v\n", err)
 		return ExitFail
@@ -92,10 +109,36 @@ func Run(args []string, getenv func(string) string, stdout, stderr io.Writer, no
 	return ExitOK
 }
 
+// Scenario selects the calls one run writes. The zero value is the history
+// scenario. ScenarioDetail needs Ring, the master-key keyring.
+type Scenario struct {
+	Name string
+	Ring *secrets.Keyring
+}
+
+// masterKeyring builds the keyring from the master key the server reads, so a
+// recording written here is served by the server. A missing key is an error.
+func masterKeyring(getenv func(string) string) (*secrets.Keyring, error) {
+	key, err := secrets.LoadMasterKey(getenv)
+	if err != nil {
+		return nil, fmt.Errorf("detail scenario needs the master key: %w", err)
+	}
+	ring, err := secrets.NewKeyring(1, map[int][]byte{1: key})
+	if err != nil {
+		return nil, fmt.Errorf("detail scenario keyring: %w", err)
+	}
+	return ring, nil
+}
+
 // SeedDataDir opens the existing database in dir and seeds it. It refuses a
 // directory with no database, and a database whose schema is not current.
 // Seeding never migrates: the server owns migrations.
 func SeedDataDir(ctx context.Context, dir string, owners []string, token string, now time.Time) (Manifest, error) {
+	return SeedDataDirWith(ctx, dir, owners, token, now, Scenario{})
+}
+
+// SeedDataDirWith is SeedDataDir for one scenario.
+func SeedDataDirWith(ctx context.Context, dir string, owners []string, token string, now time.Time, sc Scenario) (Manifest, error) {
 	path := filepath.Join(dir, datadir.DatabaseFile)
 	if _, err := os.Stat(path); err != nil {
 		return Manifest{}, fmt.Errorf("no database at %s: %w", path, err)
@@ -108,7 +151,10 @@ func SeedDataDir(ctx context.Context, dir string, owners []string, token string,
 	if err := requireSchema(ctx, store); err != nil {
 		return Manifest{}, err
 	}
-	return Seed(ctx, store, Options{Usernames: owners, Token: token, Now: now})
+	return Seed(ctx, store, Options{
+		Usernames: owners, Token: token, Now: now,
+		Scenario: sc.Name, Ring: sc.Ring, DataDir: dir,
+	})
 }
 
 // requireSchema refuses a database that has no migrations applied. It reads the

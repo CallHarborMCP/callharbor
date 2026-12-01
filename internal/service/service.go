@@ -45,6 +45,7 @@ type Service struct {
 	store       Store
 	calls       *CallOperator
 	transcripts TranscriptStore
+	details     CallDetailStore
 	recordings  *recordingDeps
 	policies    PolicyStore
 	// policyInstall is the installation call policy the per-user overrides

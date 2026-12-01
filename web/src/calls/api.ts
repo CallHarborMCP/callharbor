@@ -107,7 +107,7 @@ export const CALL_QUERY_MAX_RUNES = 100;
 export const CALL_PAGE_MAX_LIMIT = 100;
 export const CALL_STATS_MAX_DAYS = 3650;
 
-export type CallsApiErrorCode = "network" | "internal" | "invalid_input" | "not_found" | "unauthenticated";
+export type CallsApiErrorCode = "network" | "internal" | "invalid_input" | "not_found" | "unauthenticated" | "unavailable";
 
 export class CallsApiError extends Error {
   readonly code: CallsApiErrorCode;
@@ -160,7 +160,7 @@ function withQuery(params: URLSearchParams): string {
   return encoded === "" ? "" : `?${encoded}`;
 }
 
-async function getJSON<T>(path: string, isExpected: (body: unknown) => body is T, signal?: AbortSignal): Promise<T> {
+export async function getJSON<T>(path: string, isExpected: (body: unknown) => body is T, signal?: AbortSignal): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -184,7 +184,7 @@ async function getJSON<T>(path: string, isExpected: (body: unknown) => body is T
   return body;
 }
 
-const serverErrorCodes: readonly string[] = ["invalid_input", "not_found", "unauthenticated", "internal"];
+const serverErrorCodes: readonly string[] = ["invalid_input", "not_found", "unauthenticated", "internal", "unavailable"];
 
 /**
  * Prefers the server's error code when it is one the client handles. Otherwise
@@ -202,6 +202,8 @@ function errorCode(status: number, body: unknown): CallsApiErrorCode {
       return "unauthenticated";
     case 404:
       return "not_found";
+    case 503:
+      return "unavailable";
     default:
       return "internal";
   }

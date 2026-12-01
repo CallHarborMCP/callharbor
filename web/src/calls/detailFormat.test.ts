@@ -1,0 +1,19 @@
+import { describe, expect, it } from "vitest";
+import { causeLabel } from "./detailFormat";
+
+describe("causeLabel", () => {
+  it("names the provider speech start in plain words", () => {
+    expect(causeLabel("provider_speech_start")).toBe("Recipient started speaking");
+  });
+
+  it("numbers a local caller turn", () => {
+    expect(causeLabel("caller_turn:1")).toBe("Recipient turn 1");
+    expect(causeLabel("caller_turn:12")).toBe("Recipient turn 12");
+  });
+
+  it("returns any other value unchanged rather than hiding it", () => {
+    expect(causeLabel("caller_turn:0")).toBe("caller_turn:0");
+    expect(causeLabel("caller_turn:04")).toBe("caller_turn:04");
+    expect(causeLabel("something_new")).toBe("something_new");
+  });
+});

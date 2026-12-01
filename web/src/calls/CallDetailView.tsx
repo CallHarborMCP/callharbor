@@ -1,10 +1,17 @@
-// Call detail stub. Transcript, recording and timeline belong to issue #85 and
-// are deliberately not shown here.
+// Call detail page. The call record is required for the page to render. Brief,
+// timeline, transcript and recording each load on their own, so one failing
+// section shows its own error and Retry, and the rest of the page still works.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CallsApiError, getCall, type Call } from "./api";
-import { OutcomeBadge, TechnicalStatusBadge } from "./CallStatus";
-import { costLabel, durationLabel, formatTimestamp, technicalStatusLabel } from "./format";
+import { CallFacts } from "./CallFacts";
+import { BriefPanel } from "./BriefPanel";
+import { OutcomePanel } from "./OutcomePanel";
+import { EventTimeline } from "./EventTimeline";
+import { TranscriptPanel } from "./TranscriptPanel";
+import { RecordingPlayer } from "./RecordingPlayer";
+import { getCallBrief, type CallBrief } from "./detailApi";
+import { useSectionLoad, type SectionState } from "./sectionHooks";
 import { AppLink } from "../shell/AppLink";
 import { callsPath } from "../shell/routes";
 
@@ -77,66 +84,48 @@ export function CallDetailView({ callId }: CallDetailViewProps) {
         </div>
       ) : null}
 
-      {state.kind === "ready" ? <CallFacts call={state.call} /> : null}
+      {state.kind === "ready" ? <CallBody call={state.call} /> : null}
     </div>
   );
 }
 
-function CallFacts({ call }: { readonly call: Call }) {
-  const created = formatTimestamp(call.created_at);
-  const answered = formatTimestamp(call.answered_at);
-  const ended = formatTimestamp(call.ended_at);
-  const reason = call.details.outcome_reason_code;
+function CallBody({ call }: { readonly call: Call }) {
+  const brief = useSectionLoad<CallBrief>(call.call_id, (signal) => getCallBrief(call.call_id, signal));
+  const briefState: SectionState<CallBrief> = brief.state;
+
+  // The recording player reports whether audio can play, and the transcript then
+  // offers seeking. The audio element is reached through a ref owned here.
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playable, setPlayable] = useState(false);
+  const onPlayableChange = useCallback((value: boolean) => setPlayable(value), []);
+  const seek = useCallback((seconds: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.currentTime = seconds;
+    // Autoplay can be refused. The seek still applies, and the user can press play.
+    const playing = audio.play() as Promise<void> | undefined;
+    playing?.catch(() => undefined);
+  }, []);
+
+  const criteria = briefState.kind === "ready" && briefState.value.brief !== null ? briefState.value.brief.success_criteria : null;
 
   return (
-    <section aria-label="Call facts" className="ch-panel">
-      <dl className="ch-facts">
-        <div>
-          <dt>Recipient</dt>
-          <dd>{call.recipient ?? "No recipient recorded"}</dd>
-        </div>
-        <div>
-          <dt>Number</dt>
-          <dd className="ch-nums">{call.to_number}</dd>
-        </div>
-        <div>
-          <dt>Created</dt>
-          <dd>{created ? <time dateTime={created.iso}>{created.text}</time> : "Unknown"}</dd>
-        </div>
-        <div>
-          <dt>Answered</dt>
-          <dd>{answered ? <time dateTime={answered.iso}>{answered.text}</time> : "Not answered"}</dd>
-        </div>
-        <div>
-          <dt>Ended</dt>
-          <dd>{ended ? <time dateTime={ended.iso}>{ended.text}</time> : "Not ended yet"}</dd>
-        </div>
-        <div>
-          <dt>Connected time</dt>
-          <dd>{durationLabel(call.duration_seconds, call.technical_status)}</dd>
-        </div>
-        <div>
-          <dt>Technical status</dt>
-          <dd>
-            <TechnicalStatusBadge status={call.technical_status} />
-            <span className="ch-muted ch-inline-note"> {technicalStatusLabel(call.technical_status)} is the call's state, not its result.</span>
-          </dd>
-        </div>
-        <div>
-          <dt>Task outcome</dt>
-          <dd>
-            <OutcomeBadge outcome={call.task_outcome} />
-            {reason ? <span className="ch-muted ch-inline-note"> Reason: <code>{reason}</code></span> : null}
-          </dd>
-        </div>
-        <div>
-          <dt>Cost</dt>
-          <dd>{costLabel(call.details.cost)}</dd>
-        </div>
-      </dl>
-      <p className="ch-muted ch-hint">
-        A connected call reached the recipient. Only the task outcome shows whether the goal was met.
-      </p>
-    </section>
+    <div className="ch-detail-layout">
+      <div className="ch-detail-main">
+        <CallFacts call={call} brief={briefState} />
+        <OutcomePanel call={call} criteria={criteria} />
+        <TranscriptPanel callId={call.call_id} canSeek={playable} onSeek={seek} />
+      </div>
+      <aside className="ch-detail-side" aria-label="Call record">
+        <BriefPanel state={briefState} onRetry={brief.retry} />
+        <RecordingPlayer
+          callId={call.call_id}
+          recordEffective={call.details.record_effective}
+          onPlayableChange={onPlayableChange}
+          audioRef={audioRef}
+        />
+        <EventTimeline callId={call.call_id} />
+      </aside>
+    </div>
   );
 }

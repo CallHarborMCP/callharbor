@@ -401,7 +401,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	// never be dialed.
 	// Recording reads need the same master key as the recorder. Without it the
 	// audio path is unavailable, and metadata still answers from the row.
-	svc := service.New(store).WithTranscripts(store).WithCallPolicy(store, cfg.CallPolicy).
+	svc := service.New(store).WithTranscripts(store).WithCallDetails(store).WithCallPolicy(store, cfg.CallPolicy).
 		WithRecordings(store, recordingRing(os.Getenv), cfg.DataDir)
 	var worker *callworker.Worker
 	var legResolver callworker.LegResolver

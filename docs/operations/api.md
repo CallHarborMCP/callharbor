@@ -16,6 +16,8 @@ MCP and OAuth tokens are not accepted on `/api/v1`. The MCP endpoint has its own
 | `GET` | `/api/v1/calls` | The caller's calls, newest first, one page at a time |
 | `POST` | `/api/v1/calls` | Queue one outbound call; returns `202` (requires `Idempotency-Key`). See [Placing calls](#placing-calls) |
 | `GET` | `/api/v1/calls/{call_id}` | One call owned by the caller |
+| `GET` | `/api/v1/calls/{call_id}/brief` | The call's stored brief, or `available: false` once purged (see [Call brief and events](#call-brief-and-events)) |
+| `GET` | `/api/v1/calls/{call_id}/events` | One page of the call's sanitized event timeline (see [Call brief and events](#call-brief-and-events)) |
 | `GET` | `/api/v1/call-stats` | The caller's call counts, connected calls, task outcomes and cost (see [Call statistics](#call-statistics)) |
 | `POST` | `/api/v1/calls/{call_id}/hangup` | End a call the caller owns, or any call for an administrator; returns `200` with the current state (see [Ending calls](#ending-calls)) |
 | `GET` | `/api/v1/call-policy` | The caller's effective call policy (see [Call policy](#call-policy)) |
@@ -116,6 +118,28 @@ Every failure keeps the transcript incomplete (`two_party_incomplete`). A caller
 
 Do not treat a transcript from this path as a complete record of both parties unless the page carries no `two_party_incomplete` flag.
 - **Audit.** Every read that returns a page, and every refused read of a foreign or missing call, writes a `transcript.read` event to the audit log. The event records the actor and the call. A read whose audit write fails returns `500 internal` and no transcript.
+
+## Call brief and events
+
+`GET /api/v1/calls/{call_id}/brief` returns the instructions a call was placed with. Its JSON is `{"call_id", "available", "version", "sha256", "brief"}`. `brief` is `{"recipient", "language", "objective", "context", "instructions", "constraints", "fallbacks", "success_criteria"}`. Every field is present: an absent text field is `""` and an absent list is `[]`. No field is truncated. `sha256` is the digest of the stored canonical brief.
+
+- **Purged brief.** The call exists but its brief was purged by retention. The response is `200` with `available: false` and `version`, `sha256` and `brief` all `null`.
+- **Ownership.** A call owned by another user and a missing call both return `404 not_found` with the same body.
+
+`GET /api/v1/calls/{call_id}/events?cursor=` returns one page of the call's timeline, in `seq` order, up to 100 events. The page is `{"call_id", "events", "next_cursor"}`. Each event is `{"seq", "kind", "state", "reason_code", "provider", "correlation_id", "occurred_at", "detail"}`, where the nullable fields are `null` when unknown.
+
+- **Detail.** `detail` is an allowlist of non-content scalars: `code`, `reason`, `status`, `audible`, `played_ms`, `sent_ms`, `caused_by`, `turn_seq`, `quality_flags` and `invalid`. Values are dropped, never truncated, when they break their bound:
+  - `code`, `reason` and `status` are provider tokens. They keep only letters, digits, `_`, `.` and `-`, up to 128 characters. Free text with spaces, quotes or other punctuation is dropped.
+  - `caused_by` is either a local caller turn, `caller_turn:N` with `N` a positive number, or the fixed value `provider_speech_start`, which stands for a barge-in triggered by the provider's speech start. Provider event ids are never returned, in any field.
+  - Flags are at most 64 characters, and at most 20 flags are kept.
+
+  Keys outside the allowlist, nested objects and transcript text never appear.
+- **Assessments.** For `assessment.reported`, `detail` holds only `invalid`. The report's canonical payload is never returned.
+- **Never returned.** `payload_json` and `provider_event_id` are not exposed.
+- **Cursor.** `next_cursor` is opaque and empty on the last page. A transcript cursor, a malformed cursor or one over 512 bytes returns `400 invalid_input`.
+- **Ownership.** As for the brief: a foreign or missing call returns the same `404 not_found`.
+
+**Audit.** Every read writes one audit event: `call.brief_read` for the brief and `call.events_read` for the timeline. Success is recorded with `outcome` `success`, and a refused foreign or missing call with `denied` and the detail `{"reason":"not_found"}`. A failed audit write returns `500 internal` and no content.
 
 ## Telephony profiles
 
