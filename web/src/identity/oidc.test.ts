@@ -28,6 +28,9 @@ describe("oidcErrorMessage", () => {
       "This identity provider account is already linked to another CallHarbor user.",
     );
     expect(oidcErrorMessage("unavailable")).toBe("The identity provider could not be reached. Try again later.");
+    expect(oidcErrorMessage("setup_required")).toBe(
+      "Finish creating the first administrator account before signing in with a provider.",
+    );
   });
 
   it("falls back to a generic message for unknown codes, including prototype keys", () => {

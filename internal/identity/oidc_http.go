@@ -45,8 +45,14 @@ func (rt *OIDCRoutes) Register(mux *http.ServeMux) {
 
 // listProviders returns the public, non-secret provider list. Client secrets
 // and issuers are never included.
-func (rt *OIDCRoutes) listProviders(w http.ResponseWriter, _ *http.Request) {
+func (rt *OIDCRoutes) listProviders(w http.ResponseWriter, r *http.Request) {
 	out := []map[string]string{}
+	// While setup is pending no provider is offered. A failed check also
+	// hides them, so the list fails closed.
+	if rt.oidc.refuseBeforeSetup(r.Context()) != nil {
+		writeOK(w, http.StatusOK, out)
+		return
+	}
 	for _, p := range rt.oidc.Providers() {
 		out = append(out, map[string]string{"id": p.ID, "display_name": p.DisplayName})
 	}
@@ -58,6 +64,12 @@ func (rt *OIDCRoutes) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := rt.oidc.StartLogin(r.Context(), r.PathValue("id"), r.URL.Query().Get("return_to"))
+	// The login is a full-page navigation, so a refusal returns to the sign-in
+	// page with a code instead of a JSON error.
+	if errors.Is(err, ErrOIDCSetupRequired) {
+		http.Redirect(w, r, "/?oidc_error="+OIDCErrSetupRequired, http.StatusSeeOther)
+		return
+	}
 	if !rt.startedOK(w, res, err) {
 		return
 	}
@@ -198,6 +210,8 @@ func (rt *OIDCRoutes) startedOK(w http.ResponseWriter, _ StartResult, err error)
 	case errors.Is(err, ErrOIDCBusy):
 		w.Header().Set("Retry-After", "30")
 		writeError(w, http.StatusServiceUnavailable, "busy")
+	case errors.Is(err, ErrOIDCSetupRequired):
+		writeError(w, http.StatusConflict, OIDCErrSetupRequired)
 	case errors.Is(err, ErrUnauthenticated):
 		writeError(w, http.StatusUnauthorized, "unauthenticated")
 	case isUnavailable(err):

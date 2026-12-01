@@ -34,6 +34,10 @@ const (
 	OIDCErrIdentityInUse = "identity_in_use"
 	OIDCErrAlreadyLinked = "already_linked"
 	OIDCErrUnavailable   = "unavailable"
+	// OIDCErrSetupRequired means no account exists yet. Sign-in through a
+	// provider must not create the first account, so first-time setup comes
+	// first.
+	OIDCErrSetupRequired = "setup_required"
 )
 
 var (
@@ -49,6 +53,9 @@ var (
 	// ErrPasswordRequired means an unlink would leave the account with no
 	// password and no identity, so it is refused.
 	ErrPasswordRequired = errors.New("set a password before removing the linked sign-in")
+	// ErrOIDCSetupRequired means first-time setup has not run, so provider
+	// sign-in is refused and no account is created.
+	ErrOIDCSetupRequired = errors.New("first-time setup must finish before sign-in with a provider")
 )
 
 // OIDCCallbackError carries the stable error code for the redirect.
@@ -110,6 +117,19 @@ func (o *OIDC) StartLogin(ctx context.Context, providerID, returnTo string) (Sta
 	return o.start(ctx, providerID, "login", SanitizeReturnTo(returnTo), "", "")
 }
 
+// refuseBeforeSetup returns ErrOIDCSetupRequired while no account exists. A
+// store error is returned as is, so the caller reports it as internal.
+func (o *OIDC) refuseBeforeSetup(ctx context.Context) error {
+	required, err := o.svc.SetupRequired(ctx)
+	if err != nil {
+		return err
+	}
+	if required {
+		return ErrOIDCSetupRequired
+	}
+	return nil
+}
+
 // StartLink begins an account-link flow for an already signed-in user. The
 // session hash is stored so the callback can re-check the session, because the
 // session cookie is not sent on the cross-site return.
@@ -123,6 +143,9 @@ func (o *OIDC) StartLink(ctx context.Context, providerID string, p *Principal) (
 func (o *OIDC) start(ctx context.Context, providerID, purpose, returnTo, linkUser, linkSession string) (StartResult, error) {
 	if !o.Enabled() {
 		return StartResult{}, ErrOIDCDisabled
+	}
+	if err := o.refuseBeforeSetup(ctx); err != nil {
+		return StartResult{}, err
 	}
 	if _, ok := o.providers.Provider(providerID); !ok {
 		return StartResult{}, ErrOIDCUnknownProvider
@@ -183,6 +206,14 @@ type CallbackOutcome struct {
 func (o *OIDC) Callback(ctx context.Context, providerID, state, code, iss, providerErr, bindingToken string) (out CallbackOutcome, err error) {
 	if !o.Enabled() {
 		return CallbackOutcome{}, ErrOIDCDisabled
+	}
+	// Checked before the state is consumed, so a refused callback leaves the
+	// flow untouched and creates nothing.
+	if err := o.refuseBeforeSetup(ctx); err != nil {
+		if errors.Is(err, ErrOIDCSetupRequired) {
+			return CallbackOutcome{}, callbackErr(OIDCErrSetupRequired)
+		}
+		return CallbackOutcome{}, err
 	}
 	// purpose is set once the state is consumed. Failures after that point
 	// report it, so the browser returns to the page that started the flow.

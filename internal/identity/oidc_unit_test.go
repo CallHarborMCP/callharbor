@@ -46,8 +46,19 @@ func oneProvider() *fakeProviders {
 	return &fakeProviders{list: []oidclogin.Provider{{ID: "sim", DisplayName: "Sim", Issuer: "https://idp.example.test", ClientID: "callharbor"}}}
 }
 
+// newOIDCFixture is newFixture after first-time setup. Provider sign-in is
+// refused while setup is pending, so these tests must start with an admin.
+func newOIDCFixture(t *testing.T) (*Service, *clock, *storage.Store) {
+	t.Helper()
+	svc, clk, store := newFixture(t)
+	if _, err := svc.Setup(context.Background(), "root", pwAdmin); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	return svc, clk, store
+}
+
 func TestOIDCDisabledEntryPointsReportDisabled(t *testing.T) {
-	svc, _, _ := newFixture(t)
+	svc, _, _ := newOIDCFixture(t)
 	ctx := context.Background()
 	for name, o := range map[string]*OIDC{
 		"nil providers": NewOIDC(svc, nil),
@@ -73,7 +84,7 @@ func TestOIDCDisabledEntryPointsReportDisabled(t *testing.T) {
 }
 
 func TestOIDCUnknownProviderIsRefusedAtStart(t *testing.T) {
-	svc, _, _ := newFixture(t)
+	svc, _, _ := newOIDCFixture(t)
 	o := NewOIDC(svc, oneProvider())
 	if _, err := o.StartLogin(context.Background(), "nope", "/"); !errors.Is(err, ErrOIDCUnknownProvider) {
 		t.Fatalf("StartLogin(unknown) = %v, want ErrOIDCUnknownProvider", err)
@@ -81,7 +92,7 @@ func TestOIDCUnknownProviderIsRefusedAtStart(t *testing.T) {
 }
 
 func TestOIDCStartLoginReturnsURLBindingAndStoresState(t *testing.T) {
-	svc, _, _ := newFixture(t)
+	svc, _, _ := newOIDCFixture(t)
 	o := NewOIDC(svc, oneProvider())
 	res, err := o.StartLogin(context.Background(), "sim", "/calls")
 	if err != nil {
@@ -96,7 +107,7 @@ func TestOIDCStartLoginReturnsURLBindingAndStoresState(t *testing.T) {
 }
 
 func TestOIDCStartLinkRequiresPrincipal(t *testing.T) {
-	svc, _, _ := newFixture(t)
+	svc, _, _ := newOIDCFixture(t)
 	o := NewOIDC(svc, oneProvider())
 	if _, err := o.StartLink(context.Background(), "sim", nil); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("StartLink(nil) = %v, want ErrUnauthenticated", err)
@@ -104,7 +115,7 @@ func TestOIDCStartLinkRequiresPrincipal(t *testing.T) {
 }
 
 func TestOIDCStartPropagatesProviderFailure(t *testing.T) {
-	svc, _, _ := newFixture(t)
+	svc, _, _ := newOIDCFixture(t)
 	failing := &fakeProviders{list: oneProvider().list, err: oidclogin.ErrUnavailable}
 	o := NewOIDC(svc, failing)
 	if _, err := o.StartLogin(context.Background(), "sim", "/"); !errors.Is(err, oidclogin.ErrUnavailable) {
@@ -113,7 +124,7 @@ func TestOIDCStartPropagatesProviderFailure(t *testing.T) {
 }
 
 func TestOIDCCallbackRefusesMissingStateAndBinding(t *testing.T) {
-	svc, _, _ := newFixture(t)
+	svc, _, _ := newOIDCFixture(t)
 	o := NewOIDC(svc, oneProvider())
 	ctx := context.Background()
 	cases := map[string][4]string{
@@ -217,7 +228,7 @@ func TestMapUnlinkErrCovers(t *testing.T) {
 }
 
 func TestOIDCRoutesWithoutProvidersAnswerNotFoundAndEmptyList(t *testing.T) {
-	svc, _, _ := newFixture(t)
+	svc, _, _ := newOIDCFixture(t)
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	NewOIDCRoutes(h, NewOIDC(svc, nil)).Register(mux)
@@ -250,7 +261,7 @@ func TestOIDCRoutesWithoutProvidersAnswerNotFoundAndEmptyList(t *testing.T) {
 }
 
 func TestOIDCRoutesEnabledStartLoginRedirects(t *testing.T) {
-	svc, _, _ := newFixture(t)
+	svc, _, _ := newOIDCFixture(t)
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	NewOIDCRoutes(h, NewOIDC(svc, oneProvider())).Register(mux)
@@ -290,7 +301,7 @@ func TestOIDCRoutesEnabledStartLoginRedirects(t *testing.T) {
 }
 
 func TestOIDCRoutesUnavailableProviderAnswers503(t *testing.T) {
-	svc, _, _ := newFixture(t)
+	svc, _, _ := newOIDCFixture(t)
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	failing := &fakeProviders{list: oneProvider().list, err: oidclogin.ErrUnavailable}

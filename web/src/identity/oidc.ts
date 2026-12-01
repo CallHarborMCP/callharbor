@@ -15,9 +15,11 @@ export type OIDCErrorCode =
   | "signin_failed"
   | "identity_in_use"
   | "already_linked"
-  | "unavailable";
+  | "unavailable"
+  | "setup_required";
 
 const oidcErrorMessages: Record<OIDCErrorCode, string> = {
+  setup_required: "Finish creating the first administrator account before signing in with a provider.",
   state_invalid: "The sign-in attempt expired or was already used. Start again.",
   provider_error: "The identity provider did not complete sign-in. Try again.",
   token_invalid: "The identity provider's response could not be verified. Try again.",

@@ -68,6 +68,13 @@ type providerSpec struct {
 // its public URL is known when each simulator registers the app's callback.
 func startOIDC(t *testing.T, providers ...providerSpec) *oidcEnv {
 	t.Helper()
+	return startOIDCEnv(t, true, providers...)
+}
+
+// startOIDCEnv is startOIDC with first-time setup optional. Without setup the
+// app has no accounts, which is the state the setup guard must refuse.
+func startOIDCEnv(t *testing.T, runSetup bool, providers ...providerSpec) *oidcEnv {
+	t.Helper()
 	if len(providers) == 0 {
 		providers = []providerSpec{{id: "sim"}}
 	}
@@ -108,9 +115,13 @@ func startOIDC(t *testing.T, providers ...providerSpec) *oidcEnv {
 	waitForStatus(t, newE2EClient(), base+"/readyz", http.StatusOK)
 
 	c := newE2EClient()
+	var admin *session
+	if runSetup {
+		admin = setupAdmin(t, c, base)
+	}
 	first := sims[providers[0].id]
 	return &oidcEnv{
-		t: t, base: base, client: c, admin: setupAdmin(t, c, base),
+		t: t, base: base, client: c, admin: admin,
 		providerID: providers[0].id,
 		sims:       sims,
 		sim:        first.sim,
