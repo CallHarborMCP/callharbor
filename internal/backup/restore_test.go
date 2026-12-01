@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CallHarborMCP/callharbor/internal/datadir"
 	"github.com/CallHarborMCP/callharbor/internal/recording"
 	"github.com/CallHarborMCP/callharbor/internal/secrets"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
@@ -451,7 +452,7 @@ func TestCreateRefusesMissingDatabase(t *testing.T) {
 func TestRestoreRemovesStaleStagingBeforeRunning(t *testing.T) {
 	f, backupDir := makeBackup(t)
 	target := t.TempDir()
-	stale := filepath.Join(target, restoreStagingPrefix+"killed")
+	stale := filepath.Join(target, datadir.StagingPrefix+"killed")
 	if err := os.Mkdir(stale, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -478,11 +479,11 @@ func TestRemoveStaleStagingNeverFollowsSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := t.TempDir()
-	link := filepath.Join(data, restoreStagingPrefix+"link")
+	link := filepath.Join(data, datadir.StagingPrefix+"link")
 	if err := os.Symlink(outside, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	n, err := RemoveStaleStaging(data)
+	n, err := datadir.RemoveStaleStaging(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,11 +501,11 @@ func TestRemoveStaleStagingNeverFollowsSymlink(t *testing.T) {
 // A regular file with the staging prefix is not a directory and is left alone.
 func TestRemoveStaleStagingLeavesFilesAlone(t *testing.T) {
 	data := t.TempDir()
-	file := filepath.Join(data, restoreStagingPrefix+"file")
+	file := filepath.Join(data, datadir.StagingPrefix+"file")
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := RemoveStaleStaging(data); err != nil || n != 0 {
+	if n, err := datadir.RemoveStaleStaging(data); err != nil || n != 0 {
 		t.Fatalf("RemoveStaleStaging = %d, %v; want 0, nil", n, err)
 	}
 	if _, err := os.Stat(file); err != nil {
@@ -521,13 +522,13 @@ func TestRestoreResumesInterruptedCommit(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(target, "recordings", "stale"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(target, restoreMarker), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(target, datadir.RestoreMarker), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, f.master)); err != nil {
 		t.Fatalf("Restore after an interrupted commit: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(target, restoreMarker)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(target, datadir.RestoreMarker)); !os.IsNotExist(err) {
 		t.Fatalf("commit marker survived a completed restore: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(target, "recordings", "stale")); !os.IsNotExist(err) {
@@ -563,7 +564,7 @@ func TestRestoreRefusesMarkerWithDatabase(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(target, dbFileName), []byte("live"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(target, restoreMarker), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(target, datadir.RestoreMarker), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	before := listTree(t, target)
@@ -571,7 +572,7 @@ func TestRestoreRefusesMarkerWithDatabase(t *testing.T) {
 	if err == nil {
 		t.Fatal("restore overwrote a target holding a database")
 	}
-	if !strings.Contains(err.Error(), restoreMarker) {
+	if !strings.Contains(err.Error(), datadir.RestoreMarker) {
 		t.Fatalf("error %q does not name the marker", err)
 	}
 	if got := listTree(t, target); !slices.Equal(before, got) {
@@ -588,7 +589,7 @@ func TestBadBackupDoesNotClearInterruptedCommit(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(target, "recordings", "stale"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(target, restoreMarker), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(target, datadir.RestoreMarker), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	before := listTree(t, target)

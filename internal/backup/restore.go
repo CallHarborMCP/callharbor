@@ -9,8 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
+	"github.com/CallHarborMCP/callharbor/internal/datadir"
 	"github.com/CallHarborMCP/callharbor/internal/recording"
 	"github.com/CallHarborMCP/callharbor/internal/secrets"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
@@ -66,11 +66,11 @@ func Restore(ctx context.Context, opts RestoreOptions) (Summary, error) {
 		}
 	}
 	// Staging left by a killed restore is dead: the target holds no database.
-	if _, err := RemoveStaleStaging(opts.DataDir); err != nil {
+	if _, err := datadir.RemoveStaleStaging(opts.DataDir); err != nil {
 		return Summary{}, err
 	}
 
-	staging, err := os.MkdirTemp(opts.DataDir, restoreStagingPrefix)
+	staging, err := os.MkdirTemp(opts.DataDir, datadir.StagingPrefix)
 	if err != nil {
 		return Summary{}, fmt.Errorf("restore: create staging directory: %w", err)
 	}
@@ -96,16 +96,6 @@ func Restore(ctx context.Context, opts RestoreOptions) (Summary, error) {
 	return Summary{Backup: filepath.Base(opts.BackupDir), Files: len(m.Files), Bytes: bytes}, nil
 }
 
-// restoreStagingPrefix names the staging directories a restore creates inside
-// the data directory. Only directories with this prefix are ever removed as
-// stale staging.
-const restoreStagingPrefix = ".restore-"
-
-// restoreMarker is a file written before the first commit rename and removed
-// after the last one. A marker with no database means a commit was interrupted
-// between its renames, so the target holds a partial recordings tree.
-const restoreMarker = ".restore-in-progress"
-
 // checkTarget refuses a data directory that is not a directory, or that already
 // holds a database or a recordings tree. The one exception is a directory left
 // by an interrupted commit: a restore marker with no database. It reports that
@@ -119,18 +109,18 @@ func checkTarget(dataDir string) (interrupted bool, err error) {
 	if !info.IsDir() {
 		return false, errors.New("restore: data directory is not a directory")
 	}
-	markerPresent, err := entryExists(dataDir, restoreMarker)
+	markerPresent, err := entryExists(dataDir, datadir.RestoreMarker)
 	if err != nil {
 		return false, err
 	}
-	for _, name := range []string{dbFileName, dbFileName + "-wal", dbFileName + "-shm"} {
+	for _, name := range []string{datadir.DatabaseFile, datadir.DatabaseFile + "-wal", datadir.DatabaseFile + "-shm"} {
 		exists, err := entryExists(dataDir, name)
 		if err != nil {
 			return false, err
 		}
 		if exists {
 			if markerPresent {
-				return false, fmt.Errorf("restore: data directory already holds %s and a %s marker; if the restore finished, remove the marker by hand", name, restoreMarker)
+				return false, fmt.Errorf("restore: data directory already holds %s and a %s marker; if the restore finished, remove the marker by hand", name, datadir.RestoreMarker)
 			}
 			return false, fmt.Errorf("restore: data directory already holds %s; restore needs an empty data directory", name)
 		}
@@ -164,48 +154,10 @@ func clearInterrupted(dataDir string) error {
 	if err := os.RemoveAll(filepath.Join(dataDir, "recordings")); err != nil {
 		return fmt.Errorf("restore: clear interrupted commit: %w", err)
 	}
-	if err := os.Remove(filepath.Join(dataDir, restoreMarker)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(filepath.Join(dataDir, datadir.RestoreMarker)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("restore: clear interrupted commit marker: %w", err)
 	}
-	return syncDir(dataDir)
-}
-
-// RemoveStaleStaging removes every directory in dataDir whose name starts with
-// the restore staging prefix. Such a directory is left only by a restore that
-// was killed before it could clean up. Entries are checked with Lstat: only
-// real directories are removed, and a symlink or a file is left alone. The
-// function returns how many directories it removed. Callers must only run it
-// when no restore is active on dataDir. It is safe to run at startup, where
-// the database is already open and any staging is dead.
-func RemoveStaleStaging(dataDir string) (int, error) {
-	entries, err := os.ReadDir(dataDir)
-	if err != nil {
-		return 0, fmt.Errorf("restore: list data directory: %w", err)
-	}
-	removed := 0
-	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), restoreStagingPrefix) {
-			continue
-		}
-		path := filepath.Join(dataDir, e.Name())
-		info, err := os.Lstat(path)
-		if err != nil {
-			return removed, fmt.Errorf("restore: stat staging: %w", err)
-		}
-		if !info.IsDir() {
-			continue
-		}
-		if err := os.RemoveAll(path); err != nil {
-			return removed, fmt.Errorf("restore: remove stale staging: %w", err)
-		}
-		removed++
-	}
-	if removed > 0 {
-		if err := syncDir(dataDir); err != nil {
-			return removed, err
-		}
-	}
-	return removed, nil
+	return datadir.SyncDir(dataDir)
 }
 
 // checkManifest validates the manifest's paths and schema before any file is
@@ -235,7 +187,7 @@ func checkManifest(m Manifest) error {
 		if f.Size < 0 {
 			return fmt.Errorf("restore: manifest size for %q is negative", f.Path)
 		}
-		if f.Path == dbFileName {
+		if f.Path == datadir.DatabaseFile {
 			hasDB = true
 		}
 	}
@@ -378,7 +330,7 @@ func copyVerified(backupDir, staging string, mf ManifestFile) error {
 // are kept as evidence and never served, and startup recovery settles
 // 'recording' rows.
 func verifyStaged(ctx context.Context, staging string, m Manifest, master []byte) error {
-	dbPath := filepath.Join(staging, dbFileName)
+	dbPath := filepath.Join(staging, datadir.DatabaseFile)
 	st, err := storage.Open(ctx, dbPath)
 	if err != nil {
 		return fmt.Errorf("restore: open staged database: %w", err)
@@ -472,7 +424,7 @@ func verifyRecordings(ctx context.Context, st *storage.Store, staging string, m 
 		inManifest[f.Path] = true
 	}
 
-	allowed := map[string]bool{dbFileName: true}
+	allowed := map[string]bool{datadir.DatabaseFile: true}
 	withFile := 0
 	for _, r := range rows {
 		if r.StoragePath != recording.RelPath(r.OwnerUserID, r.ID) {
@@ -542,7 +494,7 @@ func requireKeyVersionOne(version int, what string) error {
 // its presence marks a committed restore. If a rename fails, the moves already
 // made are undone and the marker is removed, so the target is left as it was.
 func commit(staging, dataDir string) error {
-	markerPath := filepath.Join(dataDir, restoreMarker)
+	markerPath := filepath.Join(dataDir, datadir.RestoreMarker)
 	// O_EXCL: the marker must not already exist, so a leftover one is never
 	// silently reused.
 	// #nosec G304 -- the path is a fixed name inside the data directory.
@@ -554,7 +506,7 @@ func commit(staging, dataDir string) error {
 		_ = os.Remove(markerPath)
 		return fmt.Errorf("restore: create commit marker: %w", err)
 	}
-	if err := syncDir(dataDir); err != nil {
+	if err := datadir.SyncDir(dataDir); err != nil {
 		_ = os.Remove(markerPath)
 		return err
 	}
@@ -568,7 +520,7 @@ func commit(staging, dataDir string) error {
 		}
 		movedRec = true
 	}
-	if err := os.Rename(filepath.Join(staging, dbFileName), filepath.Join(dataDir, dbFileName)); err != nil {
+	if err := os.Rename(filepath.Join(staging, datadir.DatabaseFile), filepath.Join(dataDir, datadir.DatabaseFile)); err != nil {
 		if movedRec {
 			// Undo the recordings move so the target is unchanged.
 			_ = os.Rename(filepath.Join(dataDir, "recordings"), stagedRec)
@@ -581,5 +533,5 @@ func commit(staging, dataDir string) error {
 		// is left, and checkTarget reports that case with a clear message.
 		return fmt.Errorf("restore: remove commit marker: %w", err)
 	}
-	return syncDir(dataDir)
+	return datadir.SyncDir(dataDir)
 }

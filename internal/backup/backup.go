@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CallHarborMCP/callharbor/internal/datadir"
 	"github.com/CallHarborMCP/callharbor/internal/recording"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
@@ -89,14 +90,14 @@ func Create(ctx context.Context, opts Options) (Summary, error) {
 	if err := writeManifest(partialDir, m); err != nil {
 		return Summary{}, err
 	}
-	if err := syncDir(partialDir); err != nil {
+	if err := datadir.SyncDir(partialDir); err != nil {
 		return Summary{}, err
 	}
 	if err := os.Rename(partialDir, finalDir); err != nil {
 		return Summary{}, fmt.Errorf("backup: publish: %w", err)
 	}
 	renamed = true
-	if err := syncDir(opts.OutDir); err != nil {
+	if err := datadir.SyncDir(opts.OutDir); err != nil {
 		return summaryOf(finalName, m, 0), err
 	}
 
@@ -389,20 +390,6 @@ func sealFile(dir, name string) (ManifestFile, error) {
 		return ManifestFile{}, fmt.Errorf("backup: sync %s: %w", name, err)
 	}
 	return ManifestFile{Path: name, Size: n, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
-}
-
-// syncDir makes directory entry changes durable.
-func syncDir(path string) error {
-	// #nosec G304 -- path is a directory the backup code created or was given as the output directory.
-	d, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("backup: open directory: %w", err)
-	}
-	defer func() { _ = d.Close() }()
-	if err := d.Sync(); err != nil {
-		return fmt.Errorf("backup: sync directory: %w", err)
-	}
-	return nil
 }
 
 // appVersion reports the module version, as the server does, or "dev".

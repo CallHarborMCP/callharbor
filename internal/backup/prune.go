@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/CallHarborMCP/callharbor/internal/datadir"
 )
 
 // prune removes old backups from outDir and returns how many it removed. It
@@ -63,7 +65,7 @@ func prune(outDir string, retentionDays int, now time.Time, keep string) (int, e
 		return removed, errors.Join(errs...)
 	}
 	if removed > 0 {
-		if err := syncDir(outDir); err != nil {
+		if err := datadir.SyncDir(outDir); err != nil {
 			return removed, err
 		}
 	}

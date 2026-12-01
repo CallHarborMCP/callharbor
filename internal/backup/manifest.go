@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/CallHarborMCP/callharbor/internal/datadir"
 )
 
 const (
@@ -18,8 +20,8 @@ const (
 	formatName    = "callharbor-backup"
 	formatVersion = 1
 
-	// dbFileName is the database file, the same name the server uses.
-	dbFileName = "callharbor.db"
+	// dbFileName is the database file within a backup and the data directory.
+	dbFileName = datadir.DatabaseFile
 	// manifestName is written last, after every file it describes.
 	manifestName = "manifest.json"
 	// damagedSuffix marks the preserved copy of a damaged recording.
