@@ -434,6 +434,9 @@ func verifySecrets(ctx context.Context, st *storage.Store, m Manifest, master []
 	if len(rows) == 0 {
 		return nil
 	}
+	// Only key version 1 exists: rotation is not implemented. Restore holds a
+	// keyring with only version 1, so refuse any other version with a clear
+	// error rather than a decrypt failure.
 	ring, err := secrets.NewKeyring(1, map[int][]byte{1: master})
 	if err != nil {
 		return err
@@ -443,6 +446,9 @@ func verifySecrets(ctx context.Context, st *storage.Store, m Manifest, master []
 		return err
 	}
 	for _, r := range rows {
+		if err := requireKeyVersionOne(r.KeyVersion, "secret "+r.ID); err != nil {
+			return err
+		}
 		_, err := box.Open(r.ID, r.OwnerUserID, r.Purpose, secrets.Sealed{
 			Ciphertext: r.Ciphertext, Nonce: r.Nonce, KeyVersion: r.KeyVersion,
 		})
@@ -497,6 +503,7 @@ func verifyRecordings(ctx context.Context, st *storage.Store, staging string, m 
 	if len(master) == 0 {
 		return errors.New("restore: recordings need the master key to authenticate")
 	}
+	// Only key version 1 exists: rotation is not implemented. See verifySecrets.
 	ring, err := secrets.NewKeyring(1, map[int][]byte{1: master})
 	if err != nil {
 		return err
@@ -505,12 +512,25 @@ func verifyRecordings(ctx context.Context, st *storage.Store, staging string, m 
 		if r.Status != storage.RecordingStatusComplete && r.Status != storage.RecordingStatusPartial {
 			continue
 		}
+		if err := requireKeyVersionOne(r.KeyVersion, "recording "+r.ID); err != nil {
+			return err
+		}
 		if _, err := recording.Authenticate(recording.RecoverInput{
 			DataDir: staging, RelPath: r.StoragePath, RecordingID: r.ID,
 			OwnerID: r.OwnerUserID, KeyVersion: r.KeyVersion, Ring: ring,
 		}); err != nil {
 			return fmt.Errorf("restore: recording %s does not authenticate: %w", r.ID, err)
 		}
+	}
+	return nil
+}
+
+// requireKeyVersionOne refuses a secret or recording encrypted under any key
+// version other than 1. Key rotation is not implemented, so restore holds only
+// version 1. The refusal names the item and the version.
+func requireKeyVersionOne(version int, what string) error {
+	if version != 1 {
+		return fmt.Errorf("restore: %s uses key version %d; only key version 1 is supported (key rotation is not implemented)", what, version)
 	}
 	return nil
 }

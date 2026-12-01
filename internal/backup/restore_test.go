@@ -599,3 +599,41 @@ func TestBadBackupDoesNotClearInterruptedCommit(t *testing.T) {
 		t.Fatalf("bad backup changed the interrupted target: %v", got)
 	}
 }
+
+// Key rotation is not implemented, so a secret under another key version is
+// refused with a clear error, not a decrypt failure.
+func TestRestoreRefusesSecretWithUnsupportedKeyVersion(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	// Re-point the stored secret at key version 2 and refresh the backup.
+	backupRaw := openRaw(t, filepath.Join(backupDir, dbFileName))
+	mustExec(t, backupRaw, `UPDATE secrets SET key_version = 2`)
+	if err := backupRaw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	refreshEntry(t, backupDir, dbFileName)
+	_, err := Restore(context.Background(), restoreOpts(backupDir, t.TempDir(), f.master))
+	if err == nil {
+		t.Fatal("restore accepted a secret under key version 2")
+	}
+	if !strings.Contains(err.Error(), "key version 2") || !strings.Contains(err.Error(), "rotation") {
+		t.Fatalf("error %q does not name the unsupported key version", err)
+	}
+}
+
+// A recording under another key version is refused the same way.
+func TestRestoreRefusesRecordingWithUnsupportedKeyVersion(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	backupRaw := openRaw(t, filepath.Join(backupDir, dbFileName))
+	mustExec(t, backupRaw, `UPDATE recordings SET key_version = 2`)
+	if err := backupRaw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	refreshEntry(t, backupDir, dbFileName)
+	_, err := Restore(context.Background(), restoreOpts(backupDir, t.TempDir(), f.master))
+	if err == nil {
+		t.Fatal("restore accepted a recording under key version 2")
+	}
+	if !strings.Contains(err.Error(), "key version 2") {
+		t.Fatalf("error %q does not name the unsupported key version", err)
+	}
+}
