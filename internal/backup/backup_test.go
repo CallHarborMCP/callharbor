@@ -168,3 +168,32 @@ func TestCreateWithoutKeyAllowsDataWithoutSecretsOrRecordings(t *testing.T) {
 		t.Fatalf("manifest = %+v, want no secrets, recordings or key check", m)
 	}
 }
+
+// An output path that is a symlink into the data directory must be refused,
+// even though its textual path is outside the data directory.
+func TestCreateRefusesSymlinkedOutputIntoData(t *testing.T) {
+	f := newFixture(t)
+	// The link text is outside the data directory, but its target is a
+	// directory inside it. Only the check after MkdirAll, which resolves
+	// symlinks, can see that.
+	inside := filepath.Join(f.dataDir, "inside")
+	if err := os.Mkdir(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "out-link")
+	if err := os.Symlink(inside, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := Create(context.Background(), f.opts(t, link, fixedNow)); err == nil {
+		t.Fatal("Create wrote into the data directory through a symlink")
+	}
+	entries, err := os.ReadDir(f.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), dirPrefix) || strings.HasPrefix(e.Name(), partialPrefix) {
+			t.Fatalf("backup artifact %s written into the data directory", e.Name())
+		}
+	}
+}

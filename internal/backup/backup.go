@@ -144,14 +144,41 @@ func checkOptions(opts Options) error {
 	// The output directory must sit outside the data directory, or a backup
 	// would copy its own output and prune could touch live data. A relative path
 	// that starts with ".." is outside; "..name" is an ordinary inside name.
-	rel, err := filepath.Rel(opts.DataDir, opts.OutDir)
-	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return errors.New("backup: output directory must not be the data directory or inside it")
+	// Check the path as given first. The directory may not exist yet, so its
+	// symlinks cannot be resolved here.
+	if err := refuseOutputInsideData(opts.DataDir, opts.OutDir); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(opts.OutDir, 0o700); err != nil {
 		return fmt.Errorf("backup: create output directory: %w", err)
 	}
+	// The directory now exists. Resolve its symlinks and check again, so a
+	// symlink that points into the data directory is refused.
+	return refuseOutputInsideDataResolved(opts.DataDir, opts.OutDir)
+}
+
+// refuseOutputInsideData refuses an output path that is the data directory or
+// sits inside it, comparing the paths as given.
+func refuseOutputInsideData(dataDir, outDir string) error {
+	rel, err := filepath.Rel(dataDir, outDir)
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("backup: output directory must not be the data directory or inside it")
+	}
 	return nil
+}
+
+// refuseOutputInsideDataResolved is refuseOutputInsideData after symlinks are
+// resolved on both sides. It is used once the output directory exists.
+func refuseOutputInsideDataResolved(dataDir, outDir string) error {
+	dataResolved, err := filepath.EvalSymlinks(dataDir)
+	if err != nil {
+		return fmt.Errorf("backup: resolve data directory: %w", err)
+	}
+	outResolved, err := filepath.EvalSymlinks(outDir)
+	if err != nil {
+		return fmt.Errorf("backup: resolve output directory: %w", err)
+	}
+	return refuseOutputInsideData(dataResolved, outResolved)
 }
 
 // stage fills dir with the database snapshot, the recording files, and the
