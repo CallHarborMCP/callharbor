@@ -10,7 +10,7 @@ A backup is a directory named `callharbor-backup-<UTC timestamp>`, for example `
 
 - `callharbor.db`: a consistent snapshot taken with SQLite `VACUUM INTO`. The live server can keep running while it is taken.
 - The recording files for every recording row that is not `deleted`, including any `.damaged` copy.
-- `manifest.json`: the format name and version, the schema version, the app version, the creation time, and a SHA-256 and size for every file. It also has the secret and recording counts and, when a master key is configured, a key check value.
+- `manifest.json`: the format name and version, the schema version, the app version, the creation time, and a SHA-256 and size for every file. It also has the secret and recording counts and, when a master key is configured, a key check value. A backup of data that holds secrets or recordings always has a key check, because `backup` refuses to run without the key.
 
 The backup does **not** contain the master key. Store the key separately from the backup. A backup that holds secrets or recordings cannot be restored without the key that encrypted them.
 
@@ -53,7 +53,7 @@ Then take a backup:
 docker exec callharbor /usr/local/bin/callharbor backup --out /backups
 ```
 
-The database snapshot is consistent while the server keeps taking writes. Recording files that are still in progress are copied, and startup recovery settles them on the next start. Without `CALLHARBOR_MASTER_KEY_FILE` (or `CALLHARBOR_MASTER_KEY`) in the container, the manifest has no key check. For a backup with no writes in progress, use the offline form.
+The database snapshot is consistent while the server keeps taking writes. Recording files that are still in progress are copied, and startup recovery settles them on the next start. The key is required: without `CALLHARBOR_MASTER_KEY_FILE` (or `CALLHARBOR_MASTER_KEY`) in the container, the backup is refused when the data holds any secret or recording. For a backup with no writes in progress, use the offline form.
 
 ### Offline, with the server stopped
 
@@ -68,7 +68,7 @@ docker run --rm \
 docker start callharbor
 ```
 
-Pass the master key so the manifest records a key check. Without a key, the manifest has no key check, and restore cannot confirm the key before it writes.
+The master key is required whenever the data holds a secret or a recording. Without it, `backup` refuses with an error that names `CALLHARBOR_MASTER_KEY_FILE`, and it publishes nothing and prunes nothing. A backup of data with no secrets and no recordings can be taken without a key. Its manifest then has no key check, and restore has no key to check.
 
 ### Pruning
 

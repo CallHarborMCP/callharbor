@@ -80,6 +80,12 @@ func Create(ctx context.Context, opts Options) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
+	// Restore refuses a backup that holds secrets or recordings and has no key
+	// check. Refuse here, before publish and prune, so no unrestorable backup
+	// is written and no older good backup is pruned on its account.
+	if len(opts.Master) == 0 && (m.SecretsCount > 0 || m.RecordingsCount > 0) {
+		return Summary{}, errNoKeyForBackup
+	}
 	if err := writeManifest(partialDir, m); err != nil {
 		return Summary{}, err
 	}
@@ -101,6 +107,11 @@ func Create(ctx context.Context, opts Options) (Summary, error) {
 	}
 	return summary, nil
 }
+
+// errNoKeyForBackup is returned when the data holds secrets or recordings and
+// no master key is configured. Such a backup could never be restored, so it is
+// not written.
+var errNoKeyForBackup = errors.New("backup: this data holds secrets or recordings, so the backup needs the master key; set CALLHARBOR_MASTER_KEY_FILE (or CALLHARBOR_MASTER_KEY) and run the backup again")
 
 func summaryOf(name string, m Manifest, pruned int) Summary {
 	var bytes int64

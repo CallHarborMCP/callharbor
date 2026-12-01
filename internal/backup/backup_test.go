@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/recording"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
@@ -106,5 +108,63 @@ func TestCreateSucceedsWhileWritesContinue(t *testing.T) {
 	defer func() { _ = snap.Close() }()
 	if err := snap.IntegrityCheck(context.Background()); err != nil {
 		t.Fatalf("snapshot integrity: %v", err)
+	}
+}
+
+// A backup of data that holds secrets or recordings cannot be restored without
+// the master key. Create must refuse it when no key is configured, publish
+// nothing, leave no staging directory, and prune nothing.
+func TestCreateWithoutKeyRefusesDataWithSecrets(t *testing.T) {
+	f := newFixture(t)
+	out := filepath.Join(t.TempDir(), "out")
+	if err := os.MkdirAll(out, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// An old, valid backup that a successful run would prune at 30 days.
+	old := seedFinished(t, out, fixedNow.Add(-40*24*time.Hour))
+
+	opts := f.opts(t, out, fixedNow)
+	opts.Master = nil
+	_, err := Create(context.Background(), opts)
+	if err == nil {
+		t.Fatal("Create without a master key succeeded for data with secrets")
+	}
+	if !strings.Contains(err.Error(), "CALLHARBOR_MASTER_KEY_FILE") {
+		t.Fatalf("error %q does not name the key setting", err)
+	}
+	if got := entryNames(t, out); len(got) != 1 || got[0] != old {
+		t.Fatalf("output entries = %v, want only the older backup %s", got, old)
+	}
+}
+
+// Without secrets or recordings there is nothing a key could decrypt, so a
+// keyless backup is valid and must still succeed.
+func TestCreateWithoutKeyAllowsDataWithoutSecretsOrRecordings(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	st, err := storage.Open(ctx, filepath.Join(dataDir, dbFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	out := filepath.Join(t.TempDir(), "out")
+	sum, err := Create(ctx, Options{
+		DataDir: dataDir, OutDir: out, RetentionDays: 30, Master: nil, Now: func() time.Time { return fixedNow },
+	})
+	if err != nil {
+		t.Fatalf("keyless Create on data with no secrets or recordings: %v", err)
+	}
+	m, err := readManifest(filepath.Join(out, sum.Backup))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.SecretsCount != 0 || m.RecordingsCount != 0 || m.KeyCheck != "" {
+		t.Fatalf("manifest = %+v, want no secrets, recordings or key check", m)
 	}
 }
