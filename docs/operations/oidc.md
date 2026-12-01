@@ -63,7 +63,7 @@ Your provider must:
 - Support the authorization code flow with PKCE (S256) and the `nonce` parameter.
 - Publish discovery metadata at `{issuer}/.well-known/openid-configuration`, including a `jwks_uri`.
 - Issue an ID token with `iss`, `sub`, `aud` (containing `client_id`), `exp`, and a `nonce` matching the request.
-- Send an `iss` parameter on the callback when it supports RFC 9207 (`authorization_response_iss_parameter_supported`). If present, CallHarbor requires it to equal the configured issuer.
+- Send an `iss` parameter on the callback when it supports RFC 9207 (`authorization_response_iss_parameter_supported`). If present, CallHarbor requires it to equal the configured issuer. If the provider advertises that support, CallHarbor also refuses a callback without `iss`, because such a provider always sends it.
 - Give each user a stable `sub`. CallHarbor keys identities on the pair (issuer, subject), not on email.
 
 Discovery is lazy: the server starts even when a provider is down. The first sign-in attempt contacts the provider. A failed discovery is not cached, so the next attempt retries.
@@ -151,6 +151,7 @@ Signing out uses the existing `DELETE /api/session`. It ends the CallHarbor sess
 - State, nonce and PKCE verifier are server-side and single-use. A replayed state, a replayed code, a forged or expired state, a missing or mismatched binding cookie, and a wrong nonce are all refused.
 - RFC 9207 mix-up protection: a callback `iss` that differs from the configured issuer is refused.
 - ID token signature, issuer, audience and expiry are verified by the zitadel library. CallHarbor does not implement its own token verification.
+- Accepted ID token signing algorithm: **RS256 only**. The verifier is pinned to RS256 and does not take the algorithm list from discovery. A provider that signs with another algorithm, such as ES256 or PS256, is refused as `token_invalid`. Discovery's `id_token_signing_alg_values_supported` is read by the library only when the verifier is configured to use it, and this build does not.
 - Provider error text is never shown to users or logged. Callback failures redirect with a fixed code: `/?oidc_error=<code>` for sign-in, `/settings?oidc_error=<code>` for linking. A state that is refused before it is consumed always goes to `/`.
 - Client secrets are never returned by any API and never logged.
 - The binding cookie is `HttpOnly`, `Secure` and `SameSite=Lax`, so it is sent on the provider's return redirect.
