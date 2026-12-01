@@ -145,13 +145,14 @@ func recWaitAgentFrames(t *testing.T, media *atomic.Int64, n int64) {
 func recRunMedia(t *testing.T, env *callTestEnv, tel *fakeTelnyx, ai *fakeAI, protocol realtime.Protocol, callID string) recAgentTiming {
 	t.Helper()
 	tel.waitDials(t, 1)
-	env.signedWebhook(callID, "call.initiated", "evt-init-"+callID, recControlID)
-	env.signedWebhook(callID, "call.answered", "evt-ans-"+callID, recControlID)
-	stream, err := env.signedMediaDial(env.dialedStreamURL())
+	ctl := tel.controlIDFor(t, callID)
+	env.signedWebhook(callID, "call.initiated", "evt-init-"+callID, ctl)
+	env.signedWebhook(callID, "call.answered", "evt-ans-"+callID, ctl)
+	stream, err := env.signedMediaDial(tel.streamURLFor(t, callID))
 	if err != nil {
 		t.Fatalf("media dial: %v", err)
 	}
-	sendStart(t, stream, recControlID)
+	sendStart(t, stream, ctl)
 	var media atomic.Int64
 	// mediaAt is large enough for every outbound frame of the run, so no
 	// arrival is dropped before the first one after the baseline is read.

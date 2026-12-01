@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -54,6 +55,61 @@ type fakeTelnyx struct {
 	alive map[string]bool
 	// gone marks control ids whose status read answers 404.
 	gone map[string]bool
+	// uniqueControlIDs, when set, gives each dial its own control id, the
+	// base controlID plus "-<n>" for the n-th dial. The control id is then
+	// tied to the call id the dial carried in client_state, so the media and
+	// webhook helpers can read it back with controlIDFor. Off by default, so
+	// every existing caller keeps the single fixed id.
+	uniqueControlIDs bool
+	// controlByCall maps a call id to the control id its dial was given. It is
+	// only filled when uniqueControlIDs is set.
+	controlByCall map[string]string
+}
+
+// withUniqueControlIDs makes the fake hand each dial its own control id. It is
+// opt-in: use it only when two calls must be live in one database at once.
+func withUniqueControlIDs() fakeOption {
+	return func(f *fakeTelnyx) { f.uniqueControlIDs = true }
+}
+
+// fakeOption adjusts a fake before it starts serving.
+type fakeOption func(*fakeTelnyx)
+
+// streamURLFor returns the stream_url of the dial that carried callID in its
+// client_state. Unlike dialedStreamURL it does not assume the call is the
+// newest dial, so two live calls each get their own stream. It fails the test
+// when no dial carried the call id.
+func (f *fakeTelnyx) streamURLFor(t *testing.T, callID string) string {
+	t.Helper()
+	for _, d := range f.dialBodies() {
+		cs, _ := d["client_state"].(string)
+		raw, err := base64.StdEncoding.DecodeString(cs)
+		if err != nil || string(raw) != callID {
+			continue
+		}
+		if s, _ := d["stream_url"].(string); s != "" {
+			return s
+		}
+	}
+	t.Fatalf("no dial with a stream_url carried call %s", callID)
+	return ""
+}
+
+// controlIDFor returns the control id the fake gave the dial for callID. It
+// fails the test when no dial carried that call id. With the default fixed id,
+// every call answers with the fake's base control id.
+func (f *fakeTelnyx) controlIDFor(t *testing.T, callID string) string {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.uniqueControlIDs {
+		return f.controlID
+	}
+	id, ok := f.controlByCall[callID]
+	if !ok {
+		t.Fatalf("fake Telnyx has no control id for call %s", callID)
+	}
+	return id
 }
 
 // setCallAlive scripts the is_alive answer for one control id.
@@ -124,9 +180,12 @@ func (f *fakeTelnyx) hangupKeysSeen() []string {
 
 // newFakeTelnyx starts the fake. The base URL it serves includes /v2, the
 // production prefix, so the app's client paths resolve unchanged.
-func newFakeTelnyx(t *testing.T, controlID string) *fakeTelnyx {
+func newFakeTelnyx(t *testing.T, controlID string, opts ...fakeOption) *fakeTelnyx {
 	t.Helper()
 	f := &fakeTelnyx{controlID: controlID}
+	for _, opt := range opts {
+		opt(f)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v2/call_control_applications/{id}", func(w http.ResponseWriter, r *http.Request) {
 		writeFakeJSON(w, map[string]any{"data": map[string]any{"id": r.PathValue("id"), "active": true}})
@@ -146,6 +205,20 @@ func newFakeTelnyx(t *testing.T, controlID string) *fakeTelnyx {
 		f.dials = append(f.dials, body)
 		bad := f.badDialBody
 		gate := f.dialGate
+		controlID := f.controlID
+		if f.uniqueControlIDs {
+			// The n-th dial gets controlID-n, and the call id it carried is
+			// remembered so the webhook helpers can find that id later.
+			controlID = fmt.Sprintf("%s-%d", f.controlID, len(f.dials))
+			if callID, _ := body["client_state"].(string); callID != "" {
+				if raw, err := base64.StdEncoding.DecodeString(callID); err == nil {
+					if f.controlByCall == nil {
+						f.controlByCall = map[string]string{}
+					}
+					f.controlByCall[string(raw)] = controlID
+				}
+			}
+		}
 		f.mu.Unlock()
 		// The dial is recorded before the gate, so a test can see it was sent
 		// while the provider has not yet answered.
@@ -157,7 +230,7 @@ func newFakeTelnyx(t *testing.T, controlID string) *fakeTelnyx {
 			return
 		}
 		writeFakeJSON(w, map[string]any{"data": map[string]any{
-			"call_control_id": f.controlID, "call_leg_id": "leg-1", "call_session_id": "sess-1",
+			"call_control_id": controlID, "call_leg_id": "leg-1", "call_session_id": "sess-1",
 		}})
 	})
 	// GET /v2/calls/{id} is the status read reconciliation uses. Its answer is
