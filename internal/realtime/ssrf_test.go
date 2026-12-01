@@ -53,6 +53,106 @@ func TestEndpointPolicyClassifiesAddresses(t *testing.T) {
 	}
 }
 
+// TestEndpointPolicyAllowPrefixesIsNarrow proves the operator allowlist
+// permits exactly the listed private prefixes. Other private, link-local and
+// cloud-metadata addresses stay refused, and IPv4-mapped IPv6 addresses are
+// judged by their IPv4 value.
+func TestEndpointPolicyAllowPrefixesIsNarrow(t *testing.T) {
+	pol := EndpointPolicy{AllowPrefixes: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16")}}
+	allowed := []string{"10.20.0.5", "10.20.255.255", "::ffff:10.20.1.1"}
+	for _, s := range allowed {
+		if !pol.Allowed(netip.MustParseAddr(s)) {
+			t.Errorf("allowlisted %s refused", s)
+		}
+	}
+	refused := []string{
+		"10.21.0.1", "10.0.0.1", "192.168.1.1", "127.0.0.1",
+		"169.254.169.254", "::ffff:169.254.169.254", "fe80::1", "::1",
+	}
+	for _, s := range refused {
+		if pol.Allowed(netip.MustParseAddr(s)) {
+			t.Errorf("non-allowlisted %s allowed", s)
+		}
+	}
+	if !(EndpointPolicy{}).Allowed(netip.MustParseAddr("8.8.8.8")) {
+		t.Error("public address refused by default policy")
+	}
+}
+
+// TestEndpointPolicyMetadataRequiresExplicitListing: 169.254.169.254 is refused
+// unless an operator lists it, and a listing of its /32 admits only that host.
+func TestEndpointPolicyMetadataRequiresExplicitListing(t *testing.T) {
+	meta := netip.MustParseAddr("169.254.169.254")
+	if (EndpointPolicy{}).Allowed(meta) {
+		t.Fatal("metadata address allowed by default")
+	}
+	listed := EndpointPolicy{AllowPrefixes: []netip.Prefix{netip.MustParsePrefix("169.254.169.254/32")}}
+	if !listed.Allowed(meta) {
+		t.Fatal("explicitly listed metadata address refused")
+	}
+	if listed.Allowed(netip.MustParseAddr("169.254.169.253")) {
+		t.Fatal("neighbouring link-local address allowed by a /32 listing")
+	}
+}
+
+// TestEndpointPolicyAllowPrefixesDialTime checks the allowlist at connect time,
+// on the dialed address, and not on the hostname. A non-allowlisted loopback
+// server must still be refused under an allowlist that does not cover it.
+func TestEndpointPolicyAllowPrefixesDialTime(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	pol := EndpointPolicy{AllowPrefixes: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16")}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := pol.HTTPClient().Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("loopback dialed under an allowlist that does not cover it")
+	}
+	if !errors.Is(err, ErrSSRFBlocked) || hits != 0 {
+		t.Fatalf("want ErrSSRFBlocked with no hit, got %v (hits %d)", err, hits)
+	}
+}
+
+// TestEndpointPolicyDNSRebindingRefused: a hostname whose answer moves to a
+// private address is refused at connect time. The Control hook checks the
+// address actually dialed, so a name that resolves to loopback cannot reach it.
+func TestEndpointPolicyDNSRebindingRefused(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost:"+strconv.Itoa(port)+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (EndpointPolicy{}).HTTPClient().Do(req); !errors.Is(err, ErrSSRFBlocked) {
+		t.Fatalf("rebinding-style hostname: want ErrSSRFBlocked, got %v", err)
+	}
+}
+
+// TestEndpointPolicyClientHonoursHandshakeTimeout: a per-profile timeout bounds
+// the client, and zero falls back to the shared default.
+func TestEndpointPolicyClientHonoursHandshakeTimeout(t *testing.T) {
+	if got := (EndpointPolicy{}).HTTPClientWithTimeout(5 * time.Second).Timeout; got != 5*time.Second {
+		t.Fatalf("client timeout = %v, want 5s", got)
+	}
+	if got := (EndpointPolicy{}).HTTPClientWithTimeout(0).Timeout; got != HandshakeTimeout {
+		t.Fatalf("zero timeout = %v, want default %v", got, HandshakeTimeout)
+	}
+}
+
 // TestEndpointPolicyRefusesZonedAddresses: a scoped IPv6 address never matches
 // the blocked prefixes (its zone breaks Contains), so it must be refused by
 // an explicit zone check under both policies, and at dial time.

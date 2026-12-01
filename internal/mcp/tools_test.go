@@ -58,7 +58,7 @@ func fixtureStore() *fakeStore {
 			{ID: "tel-b", OwnerUserID: "bob", Name: "Bob line", Provider: "telnyx", CallerNumber: "+14155550200", ConnectionID: "conn-secret-b", CreatedAt: tsOlder, UpdatedAt: tsOlder},
 		},
 		ai: []storage.AIProfile{
-			{ID: "ai-a", OwnerUserID: "alice", Name: "Alice voice", Protocol: storage.AIProtocolRealtime, EndpointURL: "wss://alice.example/secret", Model: "m1", Voice: "v1", Instructions: "alice secret instructions", Headers: map[string]string{"X-Hidden": "h"}, APISecretID: "sec-a", CreatedAt: tsOlder, UpdatedAt: tsOlder},
+			{ID: "ai-a", OwnerUserID: "alice", Name: "Alice voice", Protocol: storage.AIProtocolRealtime, EndpointURL: "wss://alice.example/secret", Model: "m1", Voice: "v1", Instructions: "alice secret instructions", Headers: map[string]string{"X-Hidden": "h"}, APISecretID: "sec-a", CreatedAt: tsOlder, UpdatedAt: tsOlder, IsDefault: true, ConnectivityStatus: storage.AIConnectivityUnknown},
 		},
 		calls: []storage.Call{
 			{ID: "c-a1", OwnerUserID: "alice", TelephonyProfileID: "tel-a", AIProfileID: "ai-a", ToNumber: "+14155550111", Status: "ended", Outcome: "success",
@@ -193,6 +193,11 @@ func TestToolSuccessReturnsOwnedDataOnly(t *testing.T) {
 	}
 	if prof.TelephonyProfiles[0].ConnectivityStatus != "unknown" {
 		t.Fatalf("connectivity_status = %q, want unknown", prof.TelephonyProfiles[0].ConnectivityStatus)
+	}
+	// The additive AI fields reach the MCP output with their values.
+	ai := prof.AIProfiles[0]
+	if ai.ConnectivityStatus != "unknown" || ai.ConnectivityReason != "" || !ai.IsDefault {
+		t.Fatalf("ai profile view = %+v, want unknown, no reason, default", ai)
 	}
 
 	list := decodeStructured[ListCallsOutput](t, call(t, sess, ToolListCalls, map[string]any{}))

@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +29,24 @@ var ErrAIProfileNotFound = errors.New("storage: ai profile not found")
 // ErrInvalidAIProfile reports a profile that failed ValidateAIProfile.
 var ErrInvalidAIProfile = errors.New("storage: invalid ai profile")
 
+// ErrAIProfileChanged reports that a guarded connectivity write found the
+// profile's updated_at had moved on, so the result is for an older version.
+var ErrAIProfileChanged = errors.New("storage: ai profile changed")
+
+// ErrAIProfileInUse reports a delete blocked because calls reference the profile.
+var ErrAIProfileInUse = errors.New("storage: ai profile is referenced by calls")
+
+// ErrAIProfileConflict reports a name already used by another profile of the
+// same owner.
+var ErrAIProfileConflict = errors.New("storage: ai profile name already exists")
+
+// Connectivity values stored on an AI profile. They match the telephony set.
+const (
+	AIConnectivityUnknown  = "unknown"
+	AIConnectivityVerified = "verified"
+	AIConnectivityFailed   = "failed"
+)
+
 // AIProfile is one user-owned AI voice configuration. APISecretID references
 // an owner-scoped secret; the secret value is never stored here.
 type AIProfile struct {
@@ -45,6 +62,15 @@ type AIProfile struct {
 	APISecretID  string
 	CreatedAt    string
 	UpdatedAt    string
+	// IsDefault marks the profile make_call uses. An owner has at most one.
+	IsDefault bool
+	// ConnectivityStatus, ConnectivityReason and ConnectivityCheckedAt hold the
+	// last read-only validation. A profile starts unknown.
+	ConnectivityStatus    string
+	ConnectivityReason    string
+	ConnectivityCheckedAt string
+	// HandshakeTimeoutSeconds bounds the provider dial, in [2, 30].
+	HandshakeTimeoutSeconds int
 }
 
 // ValidateAIProfile fails closed on an unknown protocol or an endpoint that
@@ -119,111 +145,6 @@ func encodeHeaders(h map[string]string) (string, error) {
 
 func isLoopbackHost(h string) bool {
 	return h == "localhost" || h == "127.0.0.1" || h == "::1"
-}
-
-// CreateAIProfile inserts a profile for its owner after validation.
-func (s *Store) CreateAIProfile(ctx context.Context, p AIProfile) error {
-	if err := ValidateAIProfile(p); err != nil {
-		return err
-	}
-	if err := s.checkAISecret(ctx, p.OwnerUserID, p.APISecretID); err != nil {
-		return err
-	}
-	hdr, err := encodeHeaders(p.Headers)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO ai_profiles
-		(id, owner_user_id, name, protocol, endpoint_url, model, voice, instructions, headers_json, api_secret_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.OwnerUserID, p.Name, string(p.Protocol), p.EndpointURL, p.Model, p.Voice,
-		p.Instructions, hdr, nullableString(p.APISecretID), p.CreatedAt, p.UpdatedAt)
-	if err != nil {
-		return fmt.Errorf("storage: create ai profile: %w", err)
-	}
-	return nil
-}
-
-// GetAIProfile returns a profile only when it belongs to ownerUserID.
-func (s *Store) GetAIProfile(ctx context.Context, ownerUserID, id string) (AIProfile, error) {
-	var p AIProfile
-	var proto, hdr string
-	var secret sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT id, owner_user_id, name, protocol, endpoint_url, model, voice, instructions, headers_json, api_secret_id, created_at, updated_at
-		FROM ai_profiles WHERE id = ? AND owner_user_id = ?`, id, ownerUserID).
-		Scan(&p.ID, &p.OwnerUserID, &p.Name, &proto, &p.EndpointURL, &p.Model, &p.Voice, &p.Instructions, &hdr, &secret, &p.CreatedAt, &p.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return AIProfile{}, ErrAIProfileNotFound
-	}
-	if err != nil {
-		return AIProfile{}, fmt.Errorf("storage: get ai profile: %w", err)
-	}
-	if err := json.Unmarshal([]byte(hdr), &p.Headers); err != nil {
-		return AIProfile{}, fmt.Errorf("storage: decode headers: %w", err)
-	}
-	p.Protocol = AIProtocol(proto)
-	p.APISecretID = secret.String
-	return p, nil
-}
-
-// ListAIProfiles returns the owner's profiles, oldest first.
-func (s *Store) ListAIProfiles(ctx context.Context, ownerUserID string) ([]AIProfile, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, owner_user_id, name, protocol, endpoint_url, model, voice, instructions, headers_json, api_secret_id, created_at, updated_at
-		FROM ai_profiles WHERE owner_user_id = ? ORDER BY created_at, id`, ownerUserID)
-	if err != nil {
-		return nil, fmt.Errorf("storage: list ai profiles: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []AIProfile
-	for rows.Next() {
-		var p AIProfile
-		var proto, hdr string
-		var secret sql.NullString
-		if err := rows.Scan(&p.ID, &p.OwnerUserID, &p.Name, &proto, &p.EndpointURL, &p.Model, &p.Voice, &p.Instructions, &hdr, &secret, &p.CreatedAt, &p.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("storage: scan ai profile: %w", err)
-		}
-		if err := json.Unmarshal([]byte(hdr), &p.Headers); err != nil {
-			return nil, fmt.Errorf("storage: decode headers: %w", err)
-		}
-		p.Protocol = AIProtocol(proto)
-		p.APISecretID = secret.String
-		out = append(out, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("storage: list ai profiles: %w", err)
-	}
-	return out, nil
-}
-
-// UpdateAIProfile replaces the mutable fields of a profile owned by
-// p.OwnerUserID. It returns ErrAIProfileNotFound for another owner's profile.
-func (s *Store) UpdateAIProfile(ctx context.Context, p AIProfile) error {
-	if err := ValidateAIProfile(p); err != nil {
-		return err
-	}
-	if err := s.checkAISecret(ctx, p.OwnerUserID, p.APISecretID); err != nil {
-		return err
-	}
-	hdr, err := encodeHeaders(p.Headers)
-	if err != nil {
-		return err
-	}
-	res, err := s.db.ExecContext(ctx, `UPDATE ai_profiles SET name = ?, protocol = ?, endpoint_url = ?, model = ?, voice = ?,
-		instructions = ?, headers_json = ?, api_secret_id = ?, updated_at = ?
-		WHERE id = ? AND owner_user_id = ?`,
-		p.Name, string(p.Protocol), p.EndpointURL, p.Model, p.Voice, p.Instructions, hdr,
-		nullableString(p.APISecretID), p.UpdatedAt, p.ID, p.OwnerUserID)
-	if err != nil {
-		return fmt.Errorf("storage: update ai profile: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("storage: update ai profile: %w", err)
-	}
-	if n == 0 {
-		return ErrAIProfileNotFound
-	}
-	return nil
 }
 
 func nullableString(s string) any {

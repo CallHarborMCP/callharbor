@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/audio"
 )
@@ -21,6 +22,9 @@ type Profile struct {
 	Headers      map[string]string
 	Format       audio.Format
 	HTTPClient   *http.Client
+	// HandshakeTimeout bounds the startup exchange. Zero means the shared
+	// HandshakeTimeout default. HTTPClient must be built with the same bound.
+	HandshakeTimeout time.Duration
 }
 
 // ErrNoAdapter reports a protocol with no registered adapter. Selection never

@@ -141,6 +141,24 @@ Do not treat a transcript from this path as a complete record of both parties un
 
 **Audit.** Every read writes one audit event: `call.brief_read` for the brief and `call.events_read` for the timeline. Success is recorded with `outcome` `success`, and a refused foreign or missing call with `denied` and the detail `{"reason":"not_found"}`. A failed audit write returns `500 internal` and no content.
 
+## AI profiles
+
+AI profiles are session routes under `/api/ai-profiles`, not part of `/api/v1`. They use the browser session, and mutations also need the CSRF token. Another user's profile returns `404 not_found`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/ai-profiles` | The caller's AI profiles |
+| `POST` | `/api/ai-profiles` | Create a profile (the first one becomes the default) |
+| `GET` | `/api/ai-profiles/{id}` | One profile |
+| `PUT` | `/api/ai-profiles/{id}` | Replace fields; resets connectivity to `unknown` |
+| `DELETE` | `/api/ai-profiles/{id}` | Delete a profile no call references (`409 in_use` otherwise) |
+| `PUT` | `/api/ai-profiles/{id}/default` | Make this profile the default |
+| `POST` | `/api/ai-profiles/{id}/validate` | Read-only connectivity check; returns `connectivity_status` and a fixed `connectivity_reason` |
+
+The profile fields, key and header rules, reason codes and the private-network setting are in [ai-profiles.md](ai-profiles.md).
+
+`get_profiles` (REST `GET /api/v1/profiles` and the MCP tool) includes each AI profile's `is_default`, `connectivity_status` and `connectivity_reason`. These fields were added without removing any existing field.
+
 ## Telephony profiles
 
 Every telephony route needs a valid session. Each write also needs the session's CSRF token in the `X-CSRF-Token` header; a missing or wrong token returns `403 forbidden`.

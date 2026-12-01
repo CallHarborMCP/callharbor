@@ -108,6 +108,14 @@ func startCallAppWith(t *testing.T, tel *fakeTelnyx, aiDialers realtime.Dialers,
 // production default for that setting.
 func startCallAppTuned(t *testing.T, tel *fakeTelnyx, aiDialers realtime.Dialers, adjust func(*config.Config), logger *slog.Logger, poll, grace time.Duration) *callTestEnv {
 	t.Helper()
+	return startCallAppPolicy(t, tel, aiDialers, adjust, logger, poll, grace, realtime.EndpointPolicy{AllowPrivate: true})
+}
+
+// startCallAppPolicy is startCallAppTuned with the AI endpoint policy as a
+// parameter. A zero policy is the production policy: private, loopback and
+// link-local addresses are refused unless the config's allowlist lists them.
+func startCallAppPolicy(t *testing.T, tel *fakeTelnyx, aiDialers realtime.Dialers, adjust func(*config.Config), logger *slog.Logger, poll, grace time.Duration, policy realtime.EndpointPolicy) *callTestEnv {
+	t.Helper()
 	t.Setenv(secrets.EnvKey, validKeyB64())
 	ln, roots := newTLSListener(t)
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -121,7 +129,7 @@ func startCallAppTuned(t *testing.T, tel *fakeTelnyx, aiDialers realtime.Dialers
 	}
 	opts := runOptions{
 		TelnyxBaseURL:  tel.baseURL(),
-		EndpointPolicy: realtime.EndpointPolicy{AllowPrivate: true},
+		EndpointPolicy: policy,
 		AIDialers:      aiDialers,
 		WorkerPoll:     poll,
 		OutcomeGrace:   grace,

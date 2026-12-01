@@ -26,6 +26,11 @@ const (
 	// believed when rate limits pick a client address. Entries are IP addresses
 	// or CIDR prefixes separated by commas. Unset trusts no proxy.
 	EnvTrustedProxies = "CALLHARBOR_TRUSTED_PROXIES"
+	// EnvAIPrivateNetworks lists the non-public IP addresses or CIDR prefixes
+	// that AI provider endpoints may reach, for a self-hosted gateway on a
+	// private network. Entries are separated by commas. Unset allows none, so
+	// every private, loopback and link-local address stays refused.
+	EnvAIPrivateNetworks = "CALLHARBOR_AI_PRIVATE_NETWORKS"
 	// EnvMaxCallBriefBytes bounds the canonical JSON size of one call brief
 	// (context, instructions, constraints and the rest). Oversized briefs are
 	// rejected with brief_too_large, never truncated. The value is in bytes.
@@ -60,6 +65,9 @@ type Config struct {
 	// TrustedProxies are the peer prefixes whose X-Forwarded-For entries are
 	// used to find the client for rate limiting. Empty trusts no peer.
 	TrustedProxies []netip.Prefix
+	// AIPrivateNetworks are the non-public prefixes AI provider endpoints may
+	// reach. Empty allows none.
+	AIPrivateNetworks []netip.Prefix
 	// MaxCallBriefBytes is the largest accepted canonical call brief, in bytes.
 	MaxCallBriefBytes int
 	// CallPolicy is the installation-wide outbound call policy.
@@ -136,6 +144,15 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("%s: %w", EnvTrustedProxies, err))
 		} else {
 			cfg.TrustedProxies = prefixes
+		}
+	}
+
+	if raw := strings.TrimSpace(getenv(EnvAIPrivateNetworks)); raw != "" {
+		prefixes, err := parseTrustedProxies(raw)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", EnvAIPrivateNetworks, err))
+		} else {
+			cfg.AIPrivateNetworks = prefixes
 		}
 	}
 

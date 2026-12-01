@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -265,6 +266,36 @@ func TestSchemasCompileAndValidateOutputs(t *testing.T) {
 	}
 	if err := profOut.Validate(decodeArgs(t, `{"ai_profiles":[],"telephony_profiles":[{"id":"t","name":"n","provider":"telnyx","caller_number":"+14155550100","connectivity_status":"healthy"}]}`)); err == nil {
 		t.Fatal("connectivity_status other than unknown accepted")
+	}
+}
+
+// TestGetProfilesAISchemaAdditiveFields pins the additive AI fields on
+// get_profiles: a complete AI profile with the new fields is valid, and each
+// field is checked for its type and bound. The fields are additive, so the
+// older required set still stands.
+func TestGetProfilesAISchemaAdditiveFields(t *testing.T) {
+	embedded, err := loadToolSchemas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profOut := compileSchema(t, "get_profiles.output", embedded[ToolGetProfiles].OutputSchema)
+	base := func(ai string) string {
+		return `{"ai_profiles":[` + ai + `],"telephony_profiles":[]}`
+	}
+	valid := `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":true,"connectivity_status":"verified","connectivity_reason":"auth_rejected"}`
+	if err := profOut.Validate(decodeArgs(t, base(valid))); err != nil {
+		t.Fatalf("complete AI profile refused: %v", err)
+	}
+	for name, ai := range map[string]string{
+		"is_default not boolean":      `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":"yes","connectivity_status":"unknown","connectivity_reason":""}`,
+		"status outside the enum":     `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"healthy","connectivity_reason":""}`,
+		"reason over the bound":       `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"failed","connectivity_reason":"` + strings.Repeat("x", 65) + `"}`,
+		"missing is_default":          `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","connectivity_status":"unknown","connectivity_reason":""}`,
+		"missing connectivity_reason": `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"unknown"}`,
+	} {
+		if err := profOut.Validate(decodeArgs(t, base(ai))); err == nil {
+			t.Fatalf("%s accepted: %s", name, ai)
+		}
 	}
 }
 

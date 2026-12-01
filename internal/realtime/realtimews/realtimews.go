@@ -30,6 +30,9 @@ type Config struct {
 	Format       audio.Format
 	Headers      map[string]string
 	HTTPClient   *http.Client
+	// HandshakeTimeout bounds the startup exchange. Zero means the shared
+	// default.
+	HandshakeTimeout time.Duration
 	// Now is the clock for out-of-band timeouts. Nil means time.Now.
 	Now func() time.Time
 }
@@ -112,15 +115,18 @@ func Connect(ctx context.Context, c Config) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, realtime.HandshakeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, realtime.EffectiveHandshakeTimeout(c.HandshakeTimeout))
 	defer cancel()
 	h, err := realtime.ValidateHeaders(c.Headers)
 	if err != nil {
 		return nil, err
 	}
 	h.Set("Authorization", "Bearer "+c.APIKey)
-	conn, _, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{HTTPHeader: h, HTTPClient: c.HTTPClient})
+	conn, resp, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{HTTPHeader: h, HTTPClient: c.HTTPClient})
 	if err != nil {
+		if resp != nil {
+			return nil, &realtime.HandshakeError{Status: resp.StatusCode}
+		}
 		return nil, fmt.Errorf("realtimews: dial: %w", err)
 	}
 	conn.SetReadLimit(realtime.MaxServerMessage)
@@ -160,7 +166,7 @@ func Connect(ctx context.Context, c Config) (*Session, error) {
 			return s, nil
 		case "error":
 			ev, _ := ParseServerEvent(m.raw)
-			return nil, s.fail(fmt.Errorf("realtimews: session.update rejected: %s: %s", ev.ErrCode, ev.ErrMessage))
+			return nil, s.fail(fmt.Errorf("realtimews: session.update rejected: %s: %s: %w", ev.ErrCode, ev.ErrMessage, realtime.ErrProviderRejected))
 		}
 	}
 }

@@ -61,7 +61,7 @@ When a rotation procedure is available, this section will be updated with the ex
 
 ## AI profile fields
 
-Each AI voice profile has these fields. Only the API key is secret. The rest is stored and returned in plain text.
+Each AI voice profile has these fields. The API key and the header values are write-only. The rest is stored and returned in plain text.
 
 | Field | Stored | Notes |
 | --- | --- | --- |
@@ -71,11 +71,14 @@ Each AI voice profile has these fields. Only the API key is secret. The rest is 
 | `voice` | plain | Voice identifier sent to the provider. |
 | `instructions` | plain | Up to 8192 bytes. Do not put secrets here. |
 | `headers` | plain | Non-secret custom headers. **Do not put credentials here** (see below). |
-| `api_secret_id` | reference | Points to the encrypted `ai_api_key` secret. The key value is never in the profile. |
+| `api_key` | write-only | The provider key, sent on create or update. It is sealed with the master key under the purpose `ai_api_key` and is never returned. Responses report only `has_api_key`. |
+| `api_secret_id` | reference | Points to an existing `ai_api_key` secret you own. Responses do not return it. The key value is never in the profile. |
+
+The same rule covers AI key values and header values: they are write-only. A profile read returns `has_api_key` and the sorted `header_names`, never a value. Replacing or clearing a key deletes the old secret when nothing else references it. Details and the full field list: [ai-profiles.md](ai-profiles.md).
 
 ### Custom headers are not secret
 
-Headers are stored and returned in plain text. Use them only for non-secret values such as a tenant or routing label. Do not put an API key, token or password in a header.
+Header names are returned, but header values are write-only and are stored in plain text, not encrypted. Use them only for non-secret values such as a tenant or routing label. Do not put an API key, token or password in a header.
 
 The API refuses `Authorization` and the WebSocket and hop-by-hop headers. That guard does not catch every credential, so the rule is still yours to follow: put the provider key in the secret field, never in a header.
 
@@ -83,13 +86,14 @@ The API refuses `Authorization` and the WebSocket and hop-by-hop headers. That g
 
 Provider endpoints are checked at connection time against the resolved IP address, not only the name in the URL. By default, connections to private, loopback, link-local and cloud-metadata addresses are refused, and redirects are not followed. This blocks an owner from pointing a profile at an internal host.
 
-A self-hosted gateway on a private network needs an explicit, admin-approved deployment policy. No setting for that exists in this release, so such endpoints will not connect yet.
+A self-hosted gateway on a private network is allowed only when the operator lists its address or prefix in `CALLHARBOR_AI_PRIVATE_NETWORKS` (see [docker.md](docker.md#configuration)). That setting is an admin decision made at deployment time, not something a profile owner can change.
 
 ## What the API will never do
 
 - No endpoint returns a stored secret value. `GET /api/secrets` returns metadata only (id, name, purpose, timestamps).
 - Secrets are created with `POST /api/secrets` and require the session CSRF token.
-- AI profile headers are not encrypted and are returned on read. Keep credentials out of them.
+- AI profile headers are not encrypted. Their values are write-only: reads return only the header names. Keep credentials out of them.
+- AI provider key values are never returned. Validation reports fixed reason codes and never provider error text.
 - Users can only see and use their own secrets. Another user's secret id returns not-found.
 - Telephony profile keys are stored as secrets with the purposes `telnyx_api_key` and `telnyx_webhook_public_key`. They are sealed like any other secret, and they are never returned by the telephony API.
 

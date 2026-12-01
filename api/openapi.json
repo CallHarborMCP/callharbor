@@ -1301,7 +1301,10 @@
           "protocol",
           "primary_transport",
           "model",
-          "voice"
+          "voice",
+          "is_default",
+          "connectivity_status",
+          "connectivity_reason"
         ],
         "additionalProperties": false,
         "properties": {
@@ -1328,6 +1331,20 @@
             "type": "string"
           },
           "voice": {
+            "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "connectivity_status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "verified",
+              "failed"
+            ]
+          },
+          "connectivity_reason": {
             "type": "string"
           }
         }

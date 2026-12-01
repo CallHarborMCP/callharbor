@@ -248,12 +248,19 @@ func checkTelephonyReady(p telephonyprofile.Resolved) error {
 	return nil
 }
 
-// selectAIProfile returns the caller's only AI profile. Zero or several are
-// refused. No input field selects one in this version.
+// selectAIProfile applies the selection rule in order. The owner's default
+// profile wins. Otherwise the only profile is used. Zero profiles, or several
+// with no default, are refused. No input field selects a profile in this
+// version.
 func (o *CallOperator) selectAIProfile(ctx context.Context, userID string) (storage.AIProfile, error) {
 	profiles, err := o.store.ListAIProfiles(ctx, userID)
 	if err != nil {
 		return storage.AIProfile{}, internal(fmt.Errorf("list ai profiles: %w", err))
+	}
+	for _, p := range profiles {
+		if p.IsDefault {
+			return p, nil
+		}
 	}
 	switch len(profiles) {
 	case 0:
@@ -261,7 +268,7 @@ func (o *CallOperator) selectAIProfile(ctx context.Context, userID string) (stor
 	case 1:
 		return profiles[0], nil
 	default:
-		return storage.AIProfile{}, newError(CodeConflict, ReasonAIProfileAmbiguous+": more than one AI profile exists; keep exactly one")
+		return storage.AIProfile{}, newError(CodeConflict, ReasonAIProfileAmbiguous+": more than one AI profile exists; choose a default AI profile")
 	}
 }
 

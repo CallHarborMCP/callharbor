@@ -329,6 +329,11 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	// Production AI endpoints get the operator's private-network allowlist.
+	// Without it, every private, loopback and link-local address is refused.
+	if opts.EndpointPolicy.AllowPrefixes == nil && !opts.EndpointPolicy.AllowPrivate {
+		opts.EndpointPolicy.AllowPrefixes = cfg.AIPrivateNetworks
+	}
 	// An unset retention policy takes the defaults. A zero window would expire
 	// every terminal call at startup.
 	cfg.Retention = cfg.Retention.Resolved()
@@ -411,7 +416,21 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 		return fmt.Errorf("OIDC configuration: %w", err)
 	}
 	oidcRoutes := identity.NewOIDCRoutes(identityHandler, identity.NewOIDC(identitySvc, oidcProviders, logger))
-	profiles := aiprofile.NewHandler(identityHandler, store, time.Now)
+	// The connectivity probe reuses the call path's resolver and production
+	// dialers. It needs no public origin, so validation works before calls are
+	// enabled.
+	aiResolver, err := voicecall.NewResolver(store, secretSvc, mediaFormat, opts.EndpointPolicy)
+	if err != nil {
+		return fmt.Errorf("ai profile resolver: %w", err)
+	}
+	aiDialers := opts.AIDialers
+	if aiDialers == nil {
+		aiDialers = realtime.Dialers{
+			realtime.ProtocolRealtime: realtimews.Dialer,
+			realtime.ProtocolLive:     livews.Dialer,
+		}
+	}
+	profiles := aiprofile.NewHandler(identityHandler, store, secretSvc, aiprofile.ProbeFor(aiResolver, aiDialers), time.Now)
 	secretsAPI := secrets.NewHandler(identityHandler, secretSvc, store)
 	telSvc, err := telephonyprofile.New(store, secretSvc, telnyxProvider(opts.TelnyxBaseURL), time.Now, newTelephonyProfileID, logger)
 	if err != nil {

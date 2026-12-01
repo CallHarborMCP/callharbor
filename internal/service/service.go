@@ -121,6 +121,10 @@ type AIProfileView struct {
 	PrimaryTransport string `json:"primary_transport"`
 	Model            string `json:"model"`
 	Voice            string `json:"voice"`
+	// IsDefault marks the profile make_call uses when the owner has several.
+	IsDefault          bool   `json:"is_default"`
+	ConnectivityStatus string `json:"connectivity_status"`
+	ConnectivityReason string `json:"connectivity_reason"`
 }
 
 // ProfilesResult is the response of GetProfiles.
@@ -228,6 +232,8 @@ func (s *Service) GetProfiles(ctx context.Context, actor Actor) (ProfilesResult,
 		out.AIProfiles = append(out.AIProfiles, AIProfileView{
 			ID: p.ID, Name: p.Name, Protocol: string(p.Protocol),
 			PrimaryTransport: PrimaryTransportWebSocket, Model: p.Model, Voice: p.Voice,
+			IsDefault: p.IsDefault, ConnectivityStatus: p.ConnectivityStatus,
+			ConnectivityReason: p.ConnectivityReason,
 		})
 	}
 	return out, nil

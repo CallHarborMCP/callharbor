@@ -44,7 +44,7 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["id", "name", "protocol", "primary_transport", "model", "voice"],
+              "required": ["id", "name", "protocol", "primary_transport", "model", "voice", "is_default", "connectivity_status", "connectivity_reason"],
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string" },
@@ -52,7 +52,10 @@
                 "protocol": { "type": "string", "enum": ["realtime_ws", "live_ws"] },
                 "primary_transport": { "type": "string", "enum": ["websocket"] },
                 "model": { "type": "string" },
-                "voice": { "type": "string" }
+                "voice": { "type": "string" },
+                "is_default": { "type": "boolean" },
+                "connectivity_status": { "type": "string", "enum": ["unknown", "verified", "failed"] },
+                "connectivity_reason": { "type": "string", "maxLength": 64 }
               }
             }
           },

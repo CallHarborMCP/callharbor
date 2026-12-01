@@ -214,6 +214,15 @@ func TestV1ProfilesAreOwnerScopedAndNonSecret(t *testing.T) {
 	if !strings.Contains(body, `"primary_transport":"websocket"`) || !strings.Contains(body, `"connectivity_status":"unknown"`) {
 		t.Fatalf("profiles missing required fields: %s", body)
 	}
+	// The additive AI fields are present, with their wire types. The seeded
+	// profile is not the default and has no connectivity reason.
+	ai := decodeAIProfiles(t, body)
+	if len(ai) != 1 {
+		t.Fatalf("ai_profiles = %d, want 1: %s", len(ai), body)
+	}
+	if ai[0]["is_default"] != false || ai[0]["connectivity_status"] != "unknown" || ai[0]["connectivity_reason"] != "" {
+		t.Fatalf("ai profile fields = %v", ai[0])
+	}
 	if rec.Header().Get("Cache-Control") != "no-store" || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
 		t.Fatalf("headers = %v", rec.Header())
 	}
@@ -334,4 +343,16 @@ func TestV1CallsCursorBoundaries(t *testing.T) {
 // base64url encodes s as an unpadded base64url token, the cursor wire form.
 func base64url(s string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(s))
+}
+
+// decodeAIProfiles returns the ai_profiles array of a /api/v1/profiles body.
+func decodeAIProfiles(t *testing.T, body string) []map[string]any {
+	t.Helper()
+	var out struct {
+		AIProfiles []map[string]any `json:"ai_profiles"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatalf("decode profiles: %v: %s", err, body)
+	}
+	return out.AIProfiles
 }

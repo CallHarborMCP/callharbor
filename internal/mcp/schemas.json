@@ -304,6 +304,21 @@
               },
               "voice": {
                 "type": "string"
+              },
+              "is_default": {
+                "type": "boolean"
+              },
+              "connectivity_status": {
+                "enum": [
+                  "unknown",
+                  "verified",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "connectivity_reason": {
+                "maxLength": 64,
+                "type": "string"
               }
             },
             "required": [
@@ -312,7 +327,10 @@
               "protocol",
               "primary_transport",
               "model",
-              "voice"
+              "voice",
+              "is_default",
+              "connectivity_status",
+              "connectivity_reason"
             ],
             "type": "object"
           },

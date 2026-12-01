@@ -8,7 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
+	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/audio"
 	"github.com/CallHarborMCP/callharbor/internal/realtime"
@@ -37,7 +37,7 @@ type Resolver struct {
 	profiles ProfileStore
 	secrets  SecretResolver
 	format   audio.Format
-	client   *http.Client
+	policy   realtime.EndpointPolicy
 }
 
 // NewResolver builds a resolver. format is the provider wire format. policy
@@ -52,7 +52,7 @@ func NewResolver(profiles ProfileStore, sec SecretResolver, format audio.Format,
 	if err := format.Validate(); err != nil {
 		return nil, err
 	}
-	return &Resolver{profiles: profiles, secrets: sec, format: format, client: policy.HTTPClient()}, nil
+	return &Resolver{profiles: profiles, secrets: sec, format: format, policy: policy}, nil
 }
 
 // Resolve returns the provider profile for ownerUserID's AI profile profileID.
@@ -73,15 +73,22 @@ func (r *Resolver) Resolve(ctx context.Context, ownerUserID, profileID string) (
 		}
 		return realtime.Profile{}, fmt.Errorf("voicecall: resolve api key: %w", err)
 	}
+	// The handshake bound is the profile's own. The client gets the same bound,
+	// so the dial, the upgrade and the socket all stop at one deadline.
+	timeout := time.Duration(p.HandshakeTimeoutSeconds) * time.Second
+	if p.HandshakeTimeoutSeconds == 0 {
+		timeout = realtime.HandshakeTimeout
+	}
 	return realtime.Profile{
-		Protocol:     realtime.Protocol(p.Protocol),
-		Endpoint:     p.EndpointURL,
-		APIKey:       string(key),
-		Model:        p.Model,
-		Voice:        p.Voice,
-		Instructions: p.Instructions,
-		Headers:      p.Headers,
-		Format:       r.format,
-		HTTPClient:   r.client,
+		Protocol:         realtime.Protocol(p.Protocol),
+		Endpoint:         p.EndpointURL,
+		APIKey:           string(key),
+		Model:            p.Model,
+		Voice:            p.Voice,
+		Instructions:     p.Instructions,
+		Headers:          p.Headers,
+		Format:           r.format,
+		HTTPClient:       r.policy.HTTPClientWithTimeout(timeout),
+		HandshakeTimeout: timeout,
 	}, nil
 }

@@ -333,6 +333,63 @@ func TestMakeCallAIProfileSelection(t *testing.T) {
 	}
 }
 
+// TestMakeCallAISelectsDefaultOverOthers: with several profiles, the owner's
+// default is used and the call is not refused as ambiguous.
+func TestMakeCallAISelectsDefaultOverOthers(t *testing.T) {
+	ctx := context.Background()
+	def := storage.AIProfile{ID: "ai-def", OwnerUserID: "alice", IsDefault: true, Protocol: storage.AIProtocolRealtime}
+	other := storage.AIProfile{ID: "ai-other", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime}
+	op := newOperator(t, newFakeCallStore(other, def), fakeResolver{p: readyProfile()})
+	res, err := op.MakeCall(ctx, callerAlice, validInput())
+	if err != nil {
+		t.Fatalf("MakeCall with a default among several profiles: %v", err)
+	}
+	_ = res
+}
+
+// TestMakeCallAIProfileSelectionRules covers each branch of the selection rule:
+// default wins; a sole profile is used; zero profiles and several without a
+// default are refused with the stable reason codes.
+func TestMakeCallAIProfileSelectionRules(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name    string
+		profs   []storage.AIProfile
+		wantErr string
+	}{
+		{"zero profiles", nil, ReasonAIProfileRequired},
+		{"one profile no default", []storage.AIProfile{oneAI()}, ""},
+		{"one profile default", []storage.AIProfile{{ID: "ai-1", OwnerUserID: "alice", IsDefault: true, Protocol: storage.AIProtocolRealtime}}, ""},
+		{"several no default", []storage.AIProfile{oneAI(), {ID: "ai-2", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime}}, ReasonAIProfileAmbiguous},
+		{"several with default", []storage.AIProfile{oneAI(), {ID: "ai-2", OwnerUserID: "alice", IsDefault: true, Protocol: storage.AIProtocolRealtime}}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			op := newOperator(t, newFakeCallStore(c.profs...), fakeResolver{p: readyProfile()})
+			_, err := op.MakeCall(ctx, callerAlice, validInput())
+			if c.wantErr == "" {
+				if err != nil {
+					t.Fatalf("MakeCall: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("err = %v, want %s", err, c.wantErr)
+			}
+		})
+	}
+}
+
+// TestMakeCallAmbiguousMessageAsksForDefault: the ambiguity message tells the
+// caller how to resolve it.
+func TestMakeCallAmbiguousMessageAsksForDefault(t *testing.T) {
+	op := newOperator(t, newFakeCallStore(oneAI(), storage.AIProfile{ID: "ai-2", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime}), fakeResolver{p: readyProfile()})
+	_, err := op.MakeCall(context.Background(), callerAlice, validInput())
+	if err == nil || !strings.Contains(err.Error(), "choose a default AI profile") {
+		t.Fatalf("ambiguous message = %v, want it to say to choose a default AI profile", err)
+	}
+}
+
 func TestMakeCallForeignOrMissingProfileIsNotFound(t *testing.T) {
 	op := newOperator(t, newFakeCallStore(oneAI()), fakeResolver{err: telephonyprofile.ErrNotFound})
 	_, err := op.MakeCall(context.Background(), callerAlice, validInput())
