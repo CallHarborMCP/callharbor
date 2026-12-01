@@ -128,30 +128,36 @@ func TestRelyingPartyRejectsWrongVerifier(t *testing.T) {
 	}
 }
 
+// Each fault corrupts only the ID token, while the token endpoint still answers
+// 200. Every one of them must therefore surface as ErrTokenInvalid, never as
+// ErrProviderRejected (that is reserved for a refused code) or ErrUnavailable.
 func TestRelyingPartyFaultsAreRejected(t *testing.T) {
-	cases := map[string]oidcsim.Fault{
-		"wrong nonce":           oidcsim.FaultWrongNonce,
-		"wrong issuer":          oidcsim.FaultWrongIssuer,
-		"wrong audience":        oidcsim.FaultWrongAudience,
-		"expired":               oidcsim.FaultExpired,
-		"bad signature":         oidcsim.FaultBadSignature,
-		"alternate issuer name": oidcsim.FaultAlternateIssuerClaim,
-		"missing id_token":      oidcsim.FaultMissingIDToken,
+	cases := []struct {
+		name  string
+		fault oidcsim.Fault
+	}{
+		{"wrong nonce", oidcsim.FaultWrongNonce},
+		{"wrong issuer claim", oidcsim.FaultWrongIssuer},
+		{"wrong audience", oidcsim.FaultWrongAudience},
+		{"expired", oidcsim.FaultExpired},
+		{"bad signature", oidcsim.FaultBadSignature},
+		{"issuer under alternate claim name", oidcsim.FaultAlternateIssuerClaim},
+		{"missing id_token", oidcsim.FaultMissingIDToken},
 	}
-	for name, fault := range cases {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			reg, sim, _ := relFixture(t)
 			a, _ := NewAttempt()
 			code, _ := driveAuth(t, reg, sim, a, "subject-1")
-			if err := sim.SetFault(fault); err != nil {
+			if err := sim.SetFault(tc.fault); err != nil {
 				t.Fatal(err)
 			}
 			_, err := reg.Exchange(context.Background(), "corp", code, a)
-			if err == nil {
-				t.Fatalf("fault %s accepted", fault)
+			if !errors.Is(err, ErrTokenInvalid) {
+				t.Fatalf("fault %s error = %v, want ErrTokenInvalid", tc.fault, err)
 			}
-			if !errors.Is(err, ErrTokenInvalid) && !errors.Is(err, ErrProviderRejected) {
-				t.Fatalf("fault %s error = %v, want invalid token or rejection", fault, err)
+			if errors.Is(err, ErrProviderRejected) || errors.Is(err, ErrUnavailable) {
+				t.Fatalf("fault %s error = %v, must not be classed as rejection or outage", tc.fault, err)
 			}
 		})
 	}
