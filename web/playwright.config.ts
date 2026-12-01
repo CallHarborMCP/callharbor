@@ -48,9 +48,14 @@ const oidcProviderID = "sim";
 
 // Like the key directory, the OIDC client secret and provider file are created
 // once by the main process and inherited through the environment. The secret
-// is random per run and is removed in globalTeardown.
-if (!process.env.CALLHARBOR_E2E_OIDC_DIR) {
+// is random per run. Only a directory created here is marked for removal, so
+// globalTeardown never deletes a directory the caller supplied.
+if (process.env.CALLHARBOR_E2E_OIDC_DIR) {
+  // A caller's directory is never owned here, even if an earlier run left the mark set.
+  delete process.env.CALLHARBOR_E2E_OIDC_OWNED_DIR;
+} else {
   const oidcDir = mkdtempSync(join(tmpdir(), "callharbor-e2e-oidc-"));
+  process.env.CALLHARBOR_E2E_OIDC_OWNED_DIR = oidcDir;
   const secret = randomBytes(32).toString("base64url");
   const secretFile = join(oidcDir, "client-secret");
   writeFileSync(secretFile, `${secret}\n`, { mode: 0o600 });
