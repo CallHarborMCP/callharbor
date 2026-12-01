@@ -393,8 +393,15 @@ func SanitizeReturnTo(raw string) string {
 	}
 	// A single leading slash rules out absolute URLs and schemes, since those
 	// must start with a scheme rather than "/". "//" is protocol-relative.
-	if raw[0] != '/' || strings.HasPrefix(raw, "//") || strings.ContainsAny(raw, "\\\r\n\t\x00") {
+	if raw[0] != '/' || strings.HasPrefix(raw, "//") {
 		return "/"
+	}
+	for i := 0; i < len(raw); i++ {
+		// Reject backslashes (browsers treat them as slashes) and every ASCII
+		// control character, including DEL.
+		if c := raw[i]; c == '\\' || c < 0x20 || c == 0x7f {
+			return "/"
+		}
 	}
 	return raw
 }
