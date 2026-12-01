@@ -46,7 +46,7 @@ type RecoverResult struct {
 	DiscardedBytes int64
 	// DamagedCopy is the path of the preserved original, set only when Damaged
 	// and the damage was not confined to the tail. The copy is never served and
-	// is purged by the retention work tracked in #72.
+	// is removed by the retention sweep with the recording's other files.
 	DamagedCopy string
 	SampleRate  int
 }
@@ -71,23 +71,10 @@ func Recover(in RecoverInput) (RecoverResult, error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	head := make([]byte, HeaderSize)
-	if _, err := io.ReadFull(f, head); err != nil {
-		return RecoverResult{}, ErrBadHeader
-	}
-	h, err := DecodeHeader(head)
+	h, aead, aad, err := openSegments(f, in)
 	if err != nil {
 		return RecoverResult{}, err
 	}
-	key, err := in.Ring.DeriveRecordingKey(in.KeyVersion, h.Salt[:])
-	if err != nil {
-		return RecoverResult{}, err
-	}
-	aead, err := streamAEAD(key)
-	if err != nil {
-		return RecoverResult{}, err
-	}
-	aad := segmentAAD(head, in.RecordingID, in.OwnerID)
 
 	st, err := f.Stat()
 	if err != nil {
@@ -133,6 +120,29 @@ func Recover(in RecoverInput) (RecoverResult, error) {
 		}
 	}
 	return res, nil
+}
+
+// openSegments decodes the header of an open recording file, derives its key,
+// and returns the segment AEAD and AAD. It reads only the header and writes
+// nothing, so Recover and Authenticate share the same key and header rules.
+func openSegments(f *os.File, in RecoverInput) (Header, cipher.AEAD, []byte, error) {
+	head := make([]byte, HeaderSize)
+	if _, err := io.ReadFull(f, head); err != nil {
+		return Header{}, nil, nil, ErrBadHeader
+	}
+	h, err := DecodeHeader(head)
+	if err != nil {
+		return Header{}, nil, nil, err
+	}
+	key, err := in.Ring.DeriveRecordingKey(in.KeyVersion, h.Salt[:])
+	if err != nil {
+		return Header{}, nil, nil, err
+	}
+	aead, err := streamAEAD(key)
+	if err != nil {
+		return Header{}, nil, nil, err
+	}
+	return h, aead, segmentAAD(head, in.RecordingID, in.OwnerID), nil
 }
 
 // preserveDamaged copies the original file to <path>.damaged before any

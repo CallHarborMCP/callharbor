@@ -29,6 +29,7 @@ MCP and OAuth tokens are not accepted on `/api/v1`. The MCP endpoint has its own
 | `GET` | `/api/v1/telephony-profiles/{profile_id}/grants` | List grants on a profile (admin owner) |
 | `PUT` | `/api/v1/telephony-profiles/{profile_id}/grants/{user_id}` | Grant a user use of a profile (admin owner) |
 | `DELETE` | `/api/v1/telephony-profiles/{profile_id}/grants/{user_id}` | Revoke a grant (admin owner) |
+| `GET` | `/api/v1/storage` | Storage usage, recording rows by status, retention policy and last sweep (admin) |
 
 Only these operations are implemented. Other methods on these paths are not routed. The recording endpoints are described in [Call recordings](#call-recordings) below.
 
@@ -70,7 +71,23 @@ Both need a session and are owner-scoped. A call owned by another user, and a ca
 
 **Preference endpoints.** The owner controls recording with `GET` and `PUT /api/preferences/recording`. These are session-authenticated and self-only. `PUT` requires the CSRF header. The body is strict JSON, `{"enabled": bool, "acknowledged": bool}`, and unknown fields are refused with `400`. Turning recording on needs `acknowledged: true`, or the request gets `400` `invalid_input`. Turning it off never needs an acknowledgement. The response is `{"enabled", "acknowledged_at", "retention_days"}`. Each change writes a `recording.preference_changed` audit event whose detail holds only `from_enabled` and `to_enabled`. An administrator cannot change another user's recording setting: the admin user update refuses the recording fields.
 
+In the recording preference response, `retention_days` is the effective recording retention: the owner's stored value clamped to the installation maximum.
+
+**Retention endpoints.** `GET` and `PUT /api/preferences/retention` control the owner's recording and transcript windows. `PUT` takes both fields, `{"recording_retention_days", "transcript_retention_days"}`, each from 1 to the installation maximum. The response reports the stored values, the effective values and the maximums. They are session-authenticated and self-only, and `PUT` requires the CSRF header. Retention never changes the recording opt-in. See [retention.md](retention.md#preference-api).
+
 These preference paths are not part of the OpenAPI document.
+
+## Storage usage
+
+`GET /api/v1/storage` is administrator-only. It returns:
+
+- `database_bytes`: the database file plus its `-wal` and `-shm` files.
+- `recordings_bytes` and `recording_files`: the size and count of regular files under the recordings tree.
+- `recordings_by_status`: recording rows counted for each of `recording`, `complete`, `partial`, `failed` and `deleted`.
+- `retention_policy`: the defaults and maximums, `audit_retention_days`, `backup_retention_days` and `sweep_interval_seconds`.
+- `last_sweep`: the last retention pass, with its finish time and counts only, or `null` before the first pass has finished.
+
+A non-administrator gets `403`, and an anonymous request gets `401`. The response never includes a filesystem path. The schema is `StorageUsage` in `api/openapi.json`. See [retention.md](retention.md).
 
 ## Call transcripts
 
@@ -375,7 +392,7 @@ Every error uses one envelope:
 | `insufficient_scope` | 403 | Token scope is too narrow (not used by session routes) |
 | `not_found` | 404 | Missing, or owned by another user. The two cases are indistinguishable. |
 | `invalid_input` | 400 | Bad query parameter or path value |
-| `conflict` | 409 | State conflict, including `idempotency_conflict` |
+| `conflict` | 409 | State conflict, including `idempotency_conflict` and `idempotency_key_expired` |
 | `unavailable` | 503 | Calls are not running (see `calls_unavailable` under [Placing calls](#placing-calls)) |
 | `internal` | 500 | Unexpected failure. The message is always `internal error`; details go to the server log only. |
 
@@ -393,6 +410,8 @@ The MCP tools use the same codes and the same `{"error":{"code","message"}}` tex
 Commands that create work take an `Idempotency-Key` header. Today that is `POST /api/v1/calls` and the `make_call` MCP tool. The key is 1 to 128 characters, must be valid UTF-8, and may not contain whitespace or non-printable characters. An invalid key is rejected with `invalid_input` before any work starts. The format check is `service.ValidateIdempotencyKey`.
 
 Keys are scoped to the owner. A repeated request with the same key and the same request returns the current call and its original `created_at`, and does not dial again. The same key with a different request is `409 idempotency_conflict`. The comparison covers the telephony profile, the number, `record`, `max_duration_seconds` and the canonical brief. It does not cover the AI profile, which the server selects from the caller's own profiles.
+
+A key is honored while its call row exists. Once retention has purged the call's brief, transcript and events (see [retention](retention.md)), the call row can remain while its recording is kept. A replay of that key then returns `409 idempotency_key_expired`. Start a new call with a new key.
 
 ## Placing calls
 

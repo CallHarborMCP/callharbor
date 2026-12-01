@@ -36,6 +36,13 @@ type RecoveryStore interface {
 // It returns the number of rows settled. An error on one row is logged and the
 // sweep continues, so one bad row cannot block startup.
 func RecoverInterrupted(ctx context.Context, store RecoveryStore, ring *secrets.Keyring, dataDir string, now func() time.Time, logger *slog.Logger) (int, error) {
+	return RecoverInterruptedWithMax(ctx, store, ring, dataDir, now, logger, 0)
+}
+
+// RecoverInterruptedWithMax is RecoverInterrupted with the installation's
+// recording retention maximum. A non-zero maxDays clamps the owner's retention
+// in expires_at, as the live recorder does. Zero means no clamp.
+func RecoverInterruptedWithMax(ctx context.Context, store RecoveryStore, ring *secrets.Keyring, dataDir string, now func() time.Time, logger *slog.Logger, maxDays int) (int, error) {
 	rows, err := store.ListRecordingsByStatus(ctx, storage.RecordingStatusRecording)
 	if err != nil {
 		return 0, fmt.Errorf("list interrupted recordings: %w", err)
@@ -51,7 +58,7 @@ func RecoverInterrupted(ctx context.Context, store RecoveryStore, ring *secrets.
 	}
 	settled := 0
 	for _, r := range rows {
-		if err := recoverOne(ctx, store, ring, dataDir, now, logger, r); err != nil {
+		if err := recoverOne(ctx, store, ring, dataDir, now, logger, maxDays, r); err != nil {
 			if logger != nil {
 				logger.Error("recording recovery failed", "recording_id", r.ID, "error", err.Error())
 			}
@@ -72,7 +79,7 @@ func logDamaged(logger *slog.Logger, id string, res recording.RecoverResult) {
 		"recording_id", id, "bytes_kept", res.PlainBytes, "bytes_discarded", res.DiscardedBytes)
 }
 
-func recoverOne(ctx context.Context, store RecoveryStore, ring *secrets.Keyring, dataDir string, now func() time.Time, logger *slog.Logger, r storage.Recording) error {
+func recoverOne(ctx context.Context, store RecoveryStore, ring *secrets.Keyring, dataDir string, now func() time.Time, logger *slog.Logger, maxDays int, r storage.Recording) error {
 	// The stored path must be the one the id derives. A row that names any
 	// other file is skipped and left untouched: the sweep never recovers or
 	// finalizes a file it cannot place.
@@ -113,7 +120,7 @@ func recoverOne(ctx context.Context, store RecoveryStore, ring *secrets.Keyring,
 			duration = bytes / 4 * 1000 / int64(sampleRate)
 		}
 	}
-	days, err := store.OwnerRecordingRetentionDays(ctx, r.OwnerUserID)
+	days, err := retentionDays(ctx, store, r.OwnerUserID, maxDays)
 	if err != nil {
 		return err
 	}

@@ -23,6 +23,9 @@ const (
 	ReasonTelephonyNoConnID    = "telephony_connection_missing"
 	ReasonTelephonyNoWebhook   = "telephony_webhook_key_missing"
 	ReasonIdempotencyConflict  = "idempotency_conflict"
+	// ReasonIdempotencyKeyExpired is returned when a key matches a call whose
+	// content was purged by retention, so the request can no longer be compared.
+	ReasonIdempotencyKeyExpired = "idempotency_key_expired"
 )
 
 // MakeCallResult is the accepted-call response. It is returned after the call
@@ -275,6 +278,14 @@ func (o *CallOperator) selectAIProfile(ctx context.Context, userID string) (stor
 // refused instead), so it is compared exactly.
 func (o *CallOperator) replay(ctx context.Context, actor Actor, existing storage.Call, profileID string, r RenderedBrief, explicitDuration bool) (MakeCallResult, error) {
 	stored, err := o.store.GetCallBrief(ctx, actor.UserID, existing.ID)
+	if errors.Is(err, storage.ErrCallNotFound) {
+		// Retention purges a call's content (its brief included) once the
+		// transcript window passes. The call row can outlive that content while
+		// its recording is kept, so the key still matches a call that no longer
+		// has a brief. The request cannot be compared, so it is a conflict, not a
+		// server error.
+		return MakeCallResult{}, newError(CodeConflict, ReasonIdempotencyKeyExpired+": idempotency key expired: call content purged by retention")
+	}
 	if err != nil {
 		return MakeCallResult{}, internal(fmt.Errorf("read original brief: %w", err))
 	}

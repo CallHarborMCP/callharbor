@@ -28,10 +28,11 @@ type RecordingStore interface {
 
 // callRecording is one call's recorder with the storage state it finishes.
 type callRecording struct {
-	rec   *recording.Recorder
-	store RecordingStore
-	row   storage.Recording
-	start time.Time
+	rec     *recording.Recorder
+	store   RecordingStore
+	row     storage.Recording
+	start   time.Time
+	maxDays int
 }
 
 // Recording configures per-call recording. A nil Ring disables recording, and
@@ -42,6 +43,25 @@ type Recording struct {
 	// DataDir is the root holding the recordings tree.
 	DataDir string
 	Now     func() time.Time
+	// MaxDays is the installation's recording retention maximum. A non-zero value
+	// clamps the owner's retention so expires_at never exceeds it. Zero means no
+	// clamp, which is for callers that predate the setting.
+	MaxDays int
+}
+
+// retentionDays is the owner's recording retention, clamped to maxDays when it
+// is set.
+func retentionDays(ctx context.Context, store interface {
+	OwnerRecordingRetentionDays(ctx context.Context, ownerUserID string) (int, error)
+}, owner string, maxDays int) (int, error) {
+	days, err := store.OwnerRecordingRetentionDays(ctx, owner)
+	if err != nil {
+		return 0, err
+	}
+	if maxDays > 0 && days > maxDays {
+		days = maxDays
+	}
+	return days, nil
 }
 
 // startRecording opens the recorder for a call whose media stream is attaching.
@@ -114,7 +134,7 @@ func startRecording(ctx context.Context, cfg *Recording, st storage.MediaCall, l
 		failRecordingRow(ctx, cfg, row, now)
 		return nil, fmt.Errorf("set recording format: %w", err)
 	}
-	return &callRecording{rec: rec, store: cfg.Store, row: row, start: now}, nil
+	return &callRecording{rec: rec, store: cfg.Store, row: row, start: now, maxDays: cfg.MaxDays}, nil
 }
 
 // Finish seals the recording and writes its terminal row. The caller passes the
@@ -130,7 +150,7 @@ func (c *callRecording) Finish(ctx context.Context, end time.Time, unconfirmed b
 		// No audio reached the file, so there is nothing to serve.
 		status = storage.RecordingStatusFailed
 	}
-	days, err := c.store.OwnerRecordingRetentionDays(ctx, c.row.OwnerUserID)
+	days, err := retentionDays(ctx, c.store, c.row.OwnerUserID, c.maxDays)
 	if err != nil {
 		return err
 	}
@@ -151,7 +171,7 @@ func (c *callRecording) Finish(ctx context.Context, end time.Time, unconfirmed b
 // served. A finalize error is only logged: the row is then left for the startup
 // sweep, which settles any 'recording' row.
 func failRecordingRow(ctx context.Context, cfg *Recording, row storage.Recording, now time.Time) {
-	days, err := cfg.Store.OwnerRecordingRetentionDays(ctx, row.OwnerUserID)
+	days, err := retentionDays(ctx, cfg.Store, row.OwnerUserID, cfg.MaxDays)
 	if err != nil {
 		return
 	}

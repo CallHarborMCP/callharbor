@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/CallHarborMCP/callharbor/internal/config"
 )
 
 var (
@@ -22,6 +24,11 @@ type User struct {
 	Active       bool
 	CreatedAt    string
 	UpdatedAt    string
+	// RecordingRetentionDays and TranscriptRetentionDays are written explicitly
+	// on insert. Zero means the caller did not choose, and the column default
+	// applies. Recording opt-in is never set here; it stays OFF.
+	RecordingRetentionDays  int
+	TranscriptRetentionDays int
 }
 
 type Session struct {
@@ -101,9 +108,18 @@ func mapConflict(err error) error {
 }
 
 func insertUser(ctx context.Context, q execer, u User) error {
+	// A zero value means the caller did not choose, so the configured defaults
+	// apply. They are the same constants config.Load uses, so the two never drift.
+	recDays, trDays := u.RecordingRetentionDays, u.TranscriptRetentionDays
+	if recDays == 0 {
+		recDays = config.DefaultRecordingRetentionDays
+	}
+	if trDays == 0 {
+		trDays = config.DefaultTranscriptRetentionDays
+	}
 	_, err := q.ExecContext(ctx,
-		`INSERT INTO users (id, username, role, password_hash, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, u.Username, u.Role, nullable(u.PasswordHash), boolInt(u.Active), u.CreatedAt, u.UpdatedAt)
+		`INSERT INTO users (id, username, role, password_hash, active, recording_retention_days, transcript_retention_days, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.Username, u.Role, nullable(u.PasswordHash), boolInt(u.Active), recDays, trDays, u.CreatedAt, u.UpdatedAt)
 	return mapConflict(err)
 }
 

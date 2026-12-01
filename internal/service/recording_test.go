@@ -438,3 +438,60 @@ func TestRecordingAvailableRule(t *testing.T) {
 		}
 	}
 }
+
+// A finalized recording whose expires_at has passed is not served, even before
+// the sweep removes its file. The refusal is audited as denied with reason
+// expired and returns the same not_found as other unavailable recordings.
+func TestOpenRecordingAudioRefusesExpiredRecording(t *testing.T) {
+	f := newRecordingFixture(t)
+	row := f.writeRecording(t, "c-alice", "rec_expired", []byte("expired-audio"))
+	row.ExpiresAt = "2026-11-27T08:59:59.000Z" // one second before the fixture clock
+	f.store.rows["c-alice"] = row
+
+	_, err := f.svc.OpenRecordingAudio(context.Background(), aliceActor(), "c-alice", "")
+	if errorCodeOf(t, err) != CodeNotFound || AsError(err).Message != "recording not available" {
+		t.Fatalf("err = %v, want not_found recording not available", err)
+	}
+	if len(f.store.audits) != 1 || f.store.audits[0].Outcome != "denied" {
+		t.Fatalf("audits = %+v, want one denied event", f.store.audits)
+	}
+	if !strings.Contains(f.store.audits[0].DetailJSON, `"reason":"expired"`) {
+		t.Fatalf("audit detail %q does not carry reason expired", f.store.audits[0].DetailJSON)
+	}
+}
+
+// The expiry instant is inclusive: a recording whose expires_at equals now is
+// expired. A recording that expires later is still served.
+func TestOpenRecordingAudioExpiryBoundaryAndFuture(t *testing.T) {
+	t.Run("expires exactly now", func(t *testing.T) {
+		f := newRecordingFixture(t)
+		row := f.writeRecording(t, "c-alice", "rec_now", make([]byte, 4096))
+		row.ExpiresAt = "2026-11-27T09:00:00.000Z"
+		f.store.rows["c-alice"] = row
+		if _, err := f.svc.OpenRecordingAudio(context.Background(), aliceActor(), "c-alice", ""); errorCodeOf(t, err) != CodeNotFound {
+			t.Fatalf("err = %v, want not_found at the expiry instant", err)
+		}
+	})
+	t.Run("expires later is served", func(t *testing.T) {
+		f := newRecordingFixture(t)
+		row := f.writeRecording(t, "c-alice", "rec_later", make([]byte, 4096))
+		row.ExpiresAt = "2026-12-27T09:00:00.000Z"
+		f.store.rows["c-alice"] = row
+		a, err := f.svc.OpenRecordingAudio(context.Background(), aliceActor(), "c-alice", "")
+		if err != nil {
+			t.Fatalf("unexpired recording refused: %v", err)
+		}
+		_ = a.Close()
+	})
+	t.Run("no expiry recorded is not refused here", func(t *testing.T) {
+		f := newRecordingFixture(t)
+		row := f.writeRecording(t, "c-alice", "rec_none", make([]byte, 4096))
+		row.ExpiresAt = ""
+		f.store.rows["c-alice"] = row
+		a, err := f.svc.OpenRecordingAudio(context.Background(), aliceActor(), "c-alice", "")
+		if err != nil {
+			t.Fatalf("recording without expires_at refused: %v", err)
+		}
+		_ = a.Close()
+	})
+}

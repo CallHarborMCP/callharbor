@@ -5,6 +5,8 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+
+	"github.com/CallHarborMCP/callharbor/internal/config"
 )
 
 const idTS = "2026-11-24T00:00:00.000Z"
@@ -182,5 +184,36 @@ func TestIdentityAuditInsertAndCount(t *testing.T) {
 	}
 	if n, err := s.CountAuditEvents(ctx, "auth.login", "denied"); err != nil || n != 1 {
 		t.Fatalf("CountAuditEvents = %d, %v", n, err)
+	}
+}
+
+// A user created without retention values gets the configured defaults, read
+// from the same constants config.Load uses, and an explicit value is kept.
+func TestCreateUserRetentionDefaultsFromConfig(t *testing.T) {
+	ctx := context.Background()
+	s := newIdentityStore(t)
+	if err := s.CreateFirstAdmin(ctx, User{ID: "a1", Username: "root", Role: "admin", PasswordHash: "h", Active: true, CreatedAt: idTS, UpdatedAt: idTS}, idAudit("setup.first_admin")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateUser(ctx, User{ID: "d1", Username: "defaults", Role: "user", PasswordHash: "h", Active: true, CreatedAt: idTS, UpdatedAt: idTS}, idAudit("user.create")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateUser(ctx, User{ID: "x1", Username: "explicit", Role: "user", PasswordHash: "h", Active: true,
+		RecordingRetentionDays: 7, TranscriptRetentionDays: 14, CreatedAt: idTS, UpdatedAt: idTS}, idAudit("user.create")); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.GetRetentionPreference(ctx, "d1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.RecordingRetentionDays != config.DefaultRecordingRetentionDays || d.TranscriptRetentionDays != config.DefaultTranscriptRetentionDays {
+		t.Fatalf("default retention = %+v, want config defaults %d/%d", d, config.DefaultRecordingRetentionDays, config.DefaultTranscriptRetentionDays)
+	}
+	x, err := s.GetRetentionPreference(ctx, "x1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x.RecordingRetentionDays != 7 || x.TranscriptRetentionDays != 14 {
+		t.Fatalf("explicit retention = %+v, want 7/14", x)
 	}
 }

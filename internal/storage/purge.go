@@ -23,6 +23,20 @@ func (s *Store) PurgeCall(ctx context.Context, callID, now string) error {
 	}, callID)
 }
 
+// PurgeCallContent deletes a call's transcript, event timeline and brief while
+// keeping the call row and its recording. It is used when the recording is
+// still retained and only the text outlives its transcript window.
+func (s *Store) PurgeCallContent(ctx context.Context, callID, now string) error {
+	if callID == "" {
+		return errors.New("purge call content: empty call id")
+	}
+	return s.withPurgeMarker(ctx, "call", callID, "", now, []string{
+		"DELETE FROM transcript_turns WHERE call_id = ?",
+		"DELETE FROM call_events WHERE call_id = ?",
+		"DELETE FROM call_briefs WHERE call_id = ?",
+	}, callID)
+}
+
 // PurgeAudit deletes audit events that occurred strictly before cutoff. Only rows
 // older than the cutoff can be removed while the marker is present.
 func (s *Store) PurgeAudit(ctx context.Context, cutoff, now string) error {

@@ -31,7 +31,7 @@ Because each segment is authenticated on its own, a read can decrypt any segment
 - Files are created with mode `0600`. The recording directory for each owner is created with mode `0700` and is re-chmodded on creation.
 - Every decryption check is an AES-GCM tag check. A corrupted, truncated, moved or re-keyed file fails the tag check. The reader returns an error and never returns the unauthenticated bytes.
 - If a read fails after the HTTP response has started, the REST handler aborts the connection. The client sees a truncated download and no success status for the rest of the body. This is documented in `docs/operations/api.md`.
-- If no master key is configured, the audio endpoint returns `unavailable` and nothing is decrypted. The metadata endpoint does not decrypt and still answers. Recordings are not deleted in that case.
+- If no master key is configured, the audio endpoint returns `unavailable` and nothing is decrypted. The metadata endpoint does not decrypt and still answers. Retention deletes expired recording files without decrypting them, so it still runs without a key.
 
 ## Crash recovery
 
@@ -49,7 +49,7 @@ A file whose first segment does not authenticate under the configured key (a wro
 
 Damage after segment 0 settles the row as `partial` with two flags: `recovered_after_restart`, and `recording_damaged`, which says the audio ends where the damage starts. Recovery also logs one warning with the recording id, the bytes kept and the bytes discarded. The log carries no content and no paths.
 
-When more than one segment's worth of bytes follows the damage, the damage is not a torn tail. Those bytes may be authentic audio that cannot be read past the damaged segment. Recovery then copies the original file to `<id>.chrec.damaged` in the same directory, mode `0600`, and syncs the copy before it truncates the working file. The copy is never served. Its removal belongs to the retention and purge work in #72, which is not part of this change, so a damaged copy stays on disk until that work lands. A torn tail of one segment or less is truncated without a copy.
+When more than one segment's worth of bytes follows the damage, the damage is not a torn tail. Those bytes may be authentic audio that cannot be read past the damaged segment. Recovery then copies the original file to `<id>.chrec.damaged` in the same directory, mode `0600`, and syncs the copy before it truncates the working file. The copy is never served. The retention sweep removes it together with its recording, once the recording expires (see [retention.md](../operations/retention.md)). A torn tail of one segment or less is truncated without a copy.
 
 Cost of the recovery search: the walk authenticates each full segment once. The torn window, or the first damaged segment, is searched for a final by trying every length up to one segment with two flags, so that step is roughly `SegmentSize × 2` AEAD opens. It runs at most once per recovery, so the cost is bounded by one segment and does not grow with the file.
 
@@ -65,7 +65,11 @@ Replacing or removing the master key makes every existing recording unreadable. 
 
 ## Retention and deletion
 
-Recordings have an expiry set from the owner's retention policy at finalize time. Purging expired recordings, and deleting their files, is tracked in issue #72. Until that lands, expired recordings are not removed automatically.
+Each recording has an `expires_at`, set from the owner's effective recording retention when the recording is finalized. A change to the owner's retention recomputes `expires_at` for their finalized recordings. The retention sweep runs at startup and then every `CALLHARBOR_RETENTION_INTERVAL`. It removes a recording's `.chrec` file and its `.damaged` copy once `expires_at` has passed, or once the recording is older than the installation maximum. The row then becomes `deleted`. The row keeps its byte count, duration and digest while its call is retained. Once the call's transcript window has also passed, the whole call is purged, and the `deleted` row goes with it.
+
+The sweep deletes files only. It does not decrypt them and does not need the master key. It never deletes a recording that is still in progress. Orphan recording files with no row are removed after 24 hours.
+
+Expired recordings remain in backups taken before they expired, until those backups are pruned. A restore removes anything already expired at its first startup. See [retention.md](../operations/retention.md) and [backup-restore.md](../operations/backup-restore.md).
 
 ## Limits
 

@@ -41,6 +41,65 @@ type Service struct {
 	store *storage.Store
 	now   func() time.Time
 	dummy string
+	// recordingRetentionDays and transcriptRetentionDays are written to every
+	// new user. They come from configuration through WithRetentionDefaults.
+	recordingRetentionDays  int
+	transcriptRetentionDays int
+	// Installation maximums a user's own retention may not exceed, and the
+	// audit retention shown to users. Set through WithRetentionLimits.
+	recordingMaxDays  int
+	transcriptMaxDays int
+	auditDays         int
+}
+
+// Built-in new-user retention defaults, used until WithRetentionDefaults sets
+// the configured values. They match the config package defaults.
+const (
+	defaultRecordingRetentionDays  = 30
+	defaultTranscriptRetentionDays = 90
+	defaultRecordingMaxDays        = 365
+	defaultTranscriptMaxDays       = 365
+	defaultAuditDays               = 365
+)
+
+// WithRetentionLimits sets the installation maximums and the audit window that
+// the retention preference API reports and enforces. Values outside 1..3650
+// are ignored and the built-in default stays.
+func (s *Service) WithRetentionLimits(recordingMaxDays, transcriptMaxDays, auditDays int) *Service {
+	if recordingMaxDays >= 1 && recordingMaxDays <= 3650 {
+		s.recordingMaxDays = recordingMaxDays
+	}
+	if transcriptMaxDays >= 1 && transcriptMaxDays <= 3650 {
+		s.transcriptMaxDays = transcriptMaxDays
+	}
+	if auditDays >= 1 && auditDays <= 3650 {
+		s.auditDays = auditDays
+	}
+	return s
+}
+
+// WithRetentionDefaults sets the retention each new user is created with.
+// Values outside 1..3650 are ignored, so a bad caller cannot write an invalid
+// row. Recording opt-in is not affected: it is always created OFF.
+func (s *Service) WithRetentionDefaults(recordingDays, transcriptDays int) *Service {
+	if recordingDays >= 1 && recordingDays <= 3650 {
+		s.recordingRetentionDays = recordingDays
+	}
+	if transcriptDays >= 1 && transcriptDays <= 3650 {
+		s.transcriptRetentionDays = transcriptDays
+	}
+	return s
+}
+
+func (s *Service) newUserRetention() (int, int) {
+	rec, tr := s.recordingRetentionDays, s.transcriptRetentionDays
+	if rec == 0 {
+		rec = defaultRecordingRetentionDays
+	}
+	if tr == 0 {
+		tr = defaultTranscriptRetentionDays
+	}
+	return rec, tr
 }
 
 type Principal struct {
@@ -64,7 +123,11 @@ func NewService(store *storage.Store, now func() time.Time) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{store: store, now: func() time.Time { return now().UTC() }, dummy: dummy}, nil
+	return &Service{
+		store: store, now: func() time.Time { return now().UTC() }, dummy: dummy,
+		recordingMaxDays: defaultRecordingMaxDays, transcriptMaxDays: defaultTranscriptMaxDays,
+		auditDays: defaultAuditDays,
+	}, nil
 }
 
 func ts(t time.Time) string { return t.UTC().Format(timeLayout) }
@@ -105,9 +168,11 @@ func (s *Service) Setup(ctx context.Context, username, password string) (storage
 		return storage.User{}, err
 	}
 	now := ts(s.now())
+	recDays, trDays := s.newUserRetention()
 	u := storage.User{
 		ID: newID(), Username: username, Role: RoleAdmin, PasswordHash: hash,
 		Active: true, CreatedAt: now, UpdatedAt: now,
+		RecordingRetentionDays: recDays, TranscriptRetentionDays: trDays,
 	}
 	audit := s.audit(nil, u.ID, "setup.first_admin", "user", u.ID, "success", "{}")
 	if err := s.store.CreateFirstAdmin(ctx, u, audit); err != nil {
@@ -383,9 +448,11 @@ func (s *Service) CreateUser(ctx context.Context, actor *Principal, username, pa
 		return storage.User{}, err
 	}
 	now := ts(s.now())
+	recDays, trDays := s.newUserRetention()
 	u := storage.User{
 		ID: newID(), Username: username, Role: role, PasswordHash: hash,
 		Active: true, CreatedAt: now, UpdatedAt: now,
+		RecordingRetentionDays: recDays, TranscriptRetentionDays: trDays,
 	}
 	if err := s.store.CreateUser(ctx, u, s.audit(actor, u.ID, "user.create", "user", u.ID, "success", fmt.Sprintf(`{"role":%q}`, role))); err != nil {
 		return storage.User{}, err

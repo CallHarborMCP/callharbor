@@ -517,3 +517,48 @@ func TestMakeCallQueuesWhenRenderedTextFits(t *testing.T) {
 		t.Fatalf("inserts = %d, want 1", store.inserts)
 	}
 }
+
+// Retention purges a call's brief after the transcript window, but the call row
+// can remain while its recording is kept. A replay of its key cannot be
+// compared, so it is a conflict and never a server error.
+func TestReplayAfterBriefPurgedIsConflictNotInternal(t *testing.T) {
+	store := newFakeCallStore(oneAI())
+	op := newOperator(t, store, &countingResolver{inner: fakeResolver{p: readyProfile()}})
+	orig, err := op.MakeCall(context.Background(), callerAlice, validInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(store.briefs, orig.CallID)
+
+	_, err = op.MakeCall(context.Background(), callerAlice, validInput())
+	if err == nil {
+		t.Fatal("replay after purge succeeded, want a conflict")
+	}
+	if got := CodeOf(err); got != CodeConflict {
+		t.Fatalf("code = %s, want %s (not internal)", got, CodeConflict)
+	}
+	if !strings.Contains(err.Error(), ReasonIdempotencyKeyExpired) {
+		t.Fatalf("error %q does not carry the expiry reason", err)
+	}
+	if !strings.Contains(err.Error(), "purged by retention") {
+		t.Fatalf("error %q does not explain the purge", err)
+	}
+}
+
+// A replay whose brief is still stored keeps returning the original call. The
+// purge path must not change the normal replay.
+func TestReplayWithBriefStillReturnsOriginal(t *testing.T) {
+	store := newFakeCallStore(oneAI())
+	op := newOperator(t, store, &countingResolver{inner: fakeResolver{p: readyProfile()}})
+	orig, err := op.MakeCall(context.Background(), callerAlice, validInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := op.MakeCall(context.Background(), callerAlice, validInput())
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if again.CallID != orig.CallID {
+		t.Fatalf("replay call id = %s, want %s", again.CallID, orig.CallID)
+	}
+}
