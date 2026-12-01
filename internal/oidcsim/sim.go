@@ -517,7 +517,7 @@ func writeTokenError(w http.ResponseWriter, status int, code string) {
 func writeHTMLError(w http.ResponseWriter, err error) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusBadRequest)
-	fmt.Fprintf(w, "<!doctype html><title>Simulated identity provider</title><h1>Request refused</h1><p>%s</p>",
+	_, _ = fmt.Fprintf(w, "<!doctype html><title>Simulated identity provider</title><h1>Request refused</h1><p>%s</p>",
 		template.HTMLEscapeString(err.Error()))
 }
 

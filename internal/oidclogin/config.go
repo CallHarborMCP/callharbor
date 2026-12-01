@@ -254,7 +254,7 @@ func normalizeIssuer(raw string) (string, error) {
 		return "", errors.New("scheme must be https")
 	}
 	port := u.Port()
-	if port != "" && !(u.Scheme == "https" && port == "443") && !(u.Scheme == "http" && port == "80") {
+	if port != "" && (u.Scheme != "https" || port != "443") && (u.Scheme != "http" || port != "80") {
 		checked, err := parsePort(port)
 		if err != nil {
 			return "", err
