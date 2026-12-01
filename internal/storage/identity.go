@@ -310,10 +310,12 @@ func (s *Store) GetSession(ctx context.Context, tokenHash string) (Session, erro
 	var active int
 	err := s.db.QueryRowContext(ctx,
 		`SELECT s.token_hash, s.csrf_token, s.user_id, s.created_at, s.last_seen_at, s.expires_at, COALESCE(s.revoked_at, ''),
-		        u.id, u.username, u.role, COALESCE(u.password_hash, ''), u.active, u.created_at, u.updated_at
+		        u.id, u.username, u.role, COALESCE(u.password_hash, ''), u.active, u.created_at, u.updated_at,
+		        COALESCE(u.oidc_issuer, ''), COALESCE(u.oidc_subject, '')
 		 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`, tokenHash).Scan(
 		&sess.TokenHash, &sess.CSRFToken, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt, &sess.RevokedAt,
-		&sess.User.ID, &sess.User.Username, &sess.User.Role, &sess.User.PasswordHash, &active, &sess.User.CreatedAt, &sess.User.UpdatedAt)
+		&sess.User.ID, &sess.User.Username, &sess.User.Role, &sess.User.PasswordHash, &active, &sess.User.CreatedAt, &sess.User.UpdatedAt,
+		&sess.User.OIDCIssuer, &sess.User.OIDCSubject)
 	if err != nil {
 		return Session{}, notFound(err)
 	}

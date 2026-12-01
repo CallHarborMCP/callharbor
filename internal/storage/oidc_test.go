@@ -41,6 +41,26 @@ func TestOIDCLinkAndLookupByIdentity(t *testing.T) {
 	}
 }
 
+// A session must carry the linked identity of its user. Without it, every
+// session-authenticated request sees the account as unlinked.
+func TestGetSessionCarriesLinkedOIDCIdentity(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-session.db"))
+	oidcUser(t, s, "u-link", "linked", "hash", "https://idp.example", "sub-1")
+	hash := strings.Repeat("a", 64)
+	if err := s.CreateSession(ctx, Session{TokenHash: hash, CSRFToken: "csrf-token-0123456789-abcdefghijkl",
+		UserID: "u-link", CreatedAt: oidcNow, LastSeenAt: oidcNow, ExpiresAt: "2026-12-30T00:00:00.000Z"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetSession(ctx, hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.User.OIDCIssuer != "https://idp.example" || got.User.OIDCSubject != "sub-1" {
+		t.Fatalf("session user identity = (%q, %q), want the linked identity", got.User.OIDCIssuer, got.User.OIDCSubject)
+	}
+}
+
 func TestOIDCLinkRefusesIdentityOwnedByAnotherUser(t *testing.T) {
 	ctx := context.Background()
 	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-conflict.db"))
