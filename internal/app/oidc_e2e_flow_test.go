@@ -143,6 +143,37 @@ func TestOIDCE2ELinkRefusesWrongPasswordMissingCSRFAndNoSession(t *testing.T) {
 	}
 }
 
+// The link start re-checks the password through the same lockout as sign-in.
+// Repeated wrong passwords lock the account even for a correct one, and the
+// failures are audited.
+func TestOIDCE2ELinkPasswordGuessesAreThrottled(t *testing.T) {
+	e := startOIDC(t)
+	alice := createUser(t, e.admin, "alice")
+
+	for i := 0; i < 5; i++ {
+		if status, _, _ := linkStart(t, e, alice, e.providerID, "wrong password here"); status != http.StatusForbidden {
+			t.Fatalf("wrong guess %d = %d, want 403", i+1, status)
+		}
+	}
+	status, hdr, body := sendJSON(t, alice.client, http.MethodPost,
+		e.base+"/api/oidc/"+e.providerID+"/link", map[string]string{"password": e2ePassword}, alice.headers(true))
+	if status != http.StatusTooManyRequests {
+		t.Fatalf("correct password while locked = %d %s, want 429", status, body)
+	}
+	if hdr.Get("Retry-After") == "" {
+		t.Fatal("throttled link start has no Retry-After")
+	}
+	if got := decodeObject(t, body)["error"].(map[string]any)["code"]; got != "throttled" {
+		t.Fatalf("error code = %v, want throttled", got)
+	}
+	if identityLinked(t, e, alice) {
+		t.Fatal("locked link start linked the account")
+	}
+	if n := auditCount(t, e, "user.oidc_link", "denied"); n == 0 {
+		t.Fatal("throttled and failed link attempts were not audited")
+	}
+}
+
 func TestOIDCE2ELinkCallbackFailsWhenSessionEnds(t *testing.T) {
 	e := startOIDC(t)
 	alice := createUser(t, e.admin, "alice")

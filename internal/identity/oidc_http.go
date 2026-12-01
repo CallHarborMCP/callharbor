@@ -93,10 +93,19 @@ func (rt *OIDCRoutes) startLink(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	// An account with no password cannot re-authenticate, so it cannot link.
-	// Checking the hash first keeps an empty string from ever verifying.
-	if p.User.PasswordHash == "" || !VerifyPassword(in.Password, p.User.PasswordHash) {
-		writeError(w, http.StatusForbidden, "password_invalid")
+	// The password check shares the sign-in throttle. A locked user is refused,
+	// and a wrong password counts toward the lockout. An account with no
+	// password can never verify.
+	if err := rt.h.svc.ReauthenticateForLink(r.Context(), p, in.Password, clientIP(r)); err != nil {
+		switch {
+		case errors.Is(err, ErrThrottled):
+			w.Header().Set("Retry-After", "900")
+			writeError(w, http.StatusTooManyRequests, "throttled")
+		case errors.Is(err, ErrInvalidLogin):
+			writeError(w, http.StatusForbidden, "password_invalid")
+		default:
+			writeError(w, http.StatusInternalServerError, "internal")
+		}
 		return
 	}
 	res, err := rt.oidc.StartLink(r.Context(), r.PathValue("id"), p, clientIP(r))

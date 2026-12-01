@@ -131,6 +131,37 @@ func TestOIDCPerClientPendingCapRefusesOnlyTheFlooder(t *testing.T) {
 	}
 }
 
+// The link re-authentication shares the sign-in lockout: wrong passwords lock
+// the user, and a correct password is refused while locked.
+func TestReauthenticateForLinkLocksOnWrongPasswordAndClearsOnSuccess(t *testing.T) {
+	svc, _, _ := newOIDCFixture(t)
+	ctx := context.Background()
+	u, err := svc.store.GetUserByUsername(ctx, "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Principal{User: u, SessionID: "sess"}
+	const ip = "198.51.100.40"
+	for i := 0; i < throttleMaxFails-1; i++ {
+		if err := svc.ReauthenticateForLink(ctx, p, "wrong wrong wrong", ip); !errors.Is(err, ErrInvalidLogin) {
+			t.Fatalf("wrong password %d = %v, want ErrInvalidLogin", i+1, err)
+		}
+	}
+	// A correct password clears the failures before the lock is reached.
+	if err := svc.ReauthenticateForLink(ctx, p, pwAdmin, ip); err != nil {
+		t.Fatalf("correct password before lock: %v", err)
+	}
+	for i := 0; i < throttleMaxFails; i++ {
+		_ = svc.ReauthenticateForLink(ctx, p, "wrong wrong wrong", ip)
+	}
+	if err := svc.ReauthenticateForLink(ctx, p, pwAdmin, ip); !errors.Is(err, ErrThrottled) {
+		t.Fatalf("correct password while locked = %v, want ErrThrottled", err)
+	}
+	if err := svc.ReauthenticateForLink(ctx, nil, pwAdmin, ip); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("nil principal = %v, want ErrUnauthenticated", err)
+	}
+}
+
 func TestOIDCStartLinkRequiresPrincipal(t *testing.T) {
 	svc, _, _ := newOIDCFixture(t)
 	o := NewOIDC(svc, oneProvider(), nil)
