@@ -143,6 +143,20 @@ const FLAG_LABELS: Readonly<Record<string, string>> = {
   caller_text_empty: "Recipient speech was empty",
 };
 
+const CALLER_TURN_CAUSE = /^caller_turn:([1-9][0-9]*)$/;
+
+/**
+ * Readable label for a cause reference: "Recipient started speaking" for the
+ * provider speech start, "Recipient turn N" for a local caller turn. Any other
+ * value is returned unchanged, so the server's raw text is never hidden.
+ */
+export function causeLabel(cause: string): string {
+  if (cause === "provider_speech_start") return "Recipient started speaking";
+  const turn = CALLER_TURN_CAUSE.exec(cause);
+  if (turn) return `Recipient turn ${turn[1]}`;
+  return cause;
+}
+
 /** Readable sentence for a quality flag. Unknown flags keep their raw text, so nothing is hidden. */
 export function flagLabel(flag: string): string {
   return FLAG_LABELS[flag] ?? flag.replace(/_/g, " ");

@@ -4,7 +4,7 @@
 
 import type { CallEvent, CallEventsPage } from "./detailApi";
 import { getCallEvents } from "./detailApi";
-import { eventLabel, flagLabel, isProblemEvent, reasonLabel } from "./detailFormat";
+import { causeLabel, eventLabel, flagLabel, isProblemEvent, reasonLabel } from "./detailFormat";
 import { formatTimestamp, technicalStatusLabel, TECHNICAL_STATUSES } from "./format";
 import type { TechnicalStatus } from "./api";
 import { SectionError } from "./SectionError";
@@ -103,7 +103,7 @@ function detailPairs(event: CallEvent): readonly (readonly [string, string])[] {
   if (d.audible !== undefined) pairs.push(["Audible", d.audible ? "yes" : "no"]);
   if (d.played_ms !== undefined) pairs.push(["Played", `${d.played_ms} ms`]);
   if (d.sent_ms !== undefined) pairs.push(["Sent", `${d.sent_ms} ms`]);
-  if (d.caused_by !== undefined) pairs.push(["Caused by", d.caused_by]);
+  if (d.caused_by !== undefined) pairs.push(["Caused by", causeLabel(d.caused_by)]);
   if (d.turn_seq !== undefined) pairs.push(["Turn", String(d.turn_seq)]);
   if (d.quality_flags !== undefined && d.quality_flags.length > 0) {
     pairs.push(["Quality", d.quality_flags.map(flagLabel).join("; ")]);

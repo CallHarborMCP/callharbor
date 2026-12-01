@@ -12,11 +12,13 @@ bin_dir="$(mktemp -d)"
 # trap, so the removals are collected here rather than set in several places.
 owned_dirs=("$bin_dir")
 
-# The master key file's directory is removed when the server exits, so an
-# aborted run does not leave a key behind. Only a directory that
-# web/playwright.config.ts created is removed: its name starts with
-# callharbor-e2e-key- and it holds master.key, directly under the temp dir.
-# Any other path is left alone.
+# The master key file's directory is removed when this script exits normally or
+# on SIGTERM. Playwright sends SIGTERM because the webServer sets
+# gracefulShutdown (web/playwright.config.ts). A SIGKILL cannot be trapped, so a
+# key directory can survive a killed run; the config removes stale ones on the
+# next run. Only a directory that web/playwright.config.ts created is removed:
+# its name starts with callharbor-e2e-key- and it holds master.key, directly
+# under the temp dir. Any other path is left alone.
 if [[ -n "${E2E_MASTER_KEY_FILE:-}" ]]; then
   key_dir="$(dirname "$E2E_MASTER_KEY_FILE")"
   if [[ "$(basename "$E2E_MASTER_KEY_FILE")" == "master.key" \

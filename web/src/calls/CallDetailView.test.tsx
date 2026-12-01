@@ -18,7 +18,7 @@ const found = {
   technical_status: "ended",
   task_outcome: "partial",
   details: {
-    outcome_reason_code: "alternative_accepted",
+    outcome_reason_code: "hangup",
     max_duration_seconds: 300,
     record_requested: false,
     record_effective: false,
@@ -49,7 +49,9 @@ describe("CallDetailView", () => {
     expect(within(facts).getByText("+14155550111")).toBeInTheDocument();
     expect(within(facts).getByText("2 min 32 s")).toBeInTheDocument();
     expect(within(facts).getByText("Partial success")).toBeInTheDocument();
-    expect(within(facts).getByText("alternative_accepted")).toBeInTheDocument();
+    expect(within(facts).getByText("hangup")).toBeInTheDocument();
+    expect(within(facts).getByText(/Technical reason: Call ended normally/)).toBeInTheDocument();
+    expect(within(facts).queryByText(/^Reason:/)).toBeNull();
     expect(within(facts).getByText("Confirmed USD 1.25")).toBeInTheDocument();
     expect(within(facts).getByText("Ended", { selector: ".ch-badge" })).toBeInTheDocument();
   });

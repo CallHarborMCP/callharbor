@@ -21,7 +21,7 @@ export function buildCall(overrides: Partial<Call> = {}): Call {
     technical_status: "ended",
     task_outcome: "partial",
     details: {
-      outcome_reason_code: "alternative_accepted",
+      outcome_reason_code: "hangup",
       max_duration_seconds: 300,
       record_requested: true,
       record_effective: true,

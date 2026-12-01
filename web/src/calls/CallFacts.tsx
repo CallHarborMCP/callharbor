@@ -4,6 +4,7 @@
 import type { Call } from "./api";
 import { OutcomeBadge, TechnicalStatusBadge } from "./CallStatus";
 import { costLabel, durationLabel, formatTimestamp, technicalStatusLabel } from "./format";
+import { reasonLabel } from "./detailFormat";
 import type { CallBrief } from "./detailApi";
 import type { SectionState } from "./sectionHooks";
 
@@ -16,7 +17,9 @@ export function CallFacts({ call, brief }: CallFactsProps) {
   const created = formatTimestamp(call.created_at);
   const answered = formatTimestamp(call.answered_at);
   const ended = formatTimestamp(call.ended_at);
-  const reason = call.details.outcome_reason_code;
+  // The technical reason is the call's cause (busy, hangup, media_failed). It is
+  // not the task outcome's reason, so it sits in the technical status row.
+  const technicalReason = call.details.outcome_reason_code;
 
   return (
     <section aria-labelledby="facts-heading" className="ch-panel">
@@ -57,18 +60,18 @@ export function CallFacts({ call, brief }: CallFactsProps) {
           <dd>
             <TechnicalStatusBadge status={call.technical_status} />
             <span className="ch-muted ch-inline-note"> {technicalStatusLabel(call.technical_status)} is the call's state, not its result.</span>
+            {technicalReason ? (
+              <span className="ch-muted ch-inline-note">
+                {" "}
+                Technical reason: {reasonLabel(technicalReason)} (<code>{technicalReason}</code>)
+              </span>
+            ) : null}
           </dd>
         </div>
         <div>
           <dt>Task outcome</dt>
           <dd>
             <OutcomeBadge outcome={call.task_outcome} />
-            {reason ? (
-              <span className="ch-muted ch-inline-note">
-                {" "}
-                Reason: <code>{reason}</code>
-              </span>
-            ) : null}
           </dd>
         </div>
         <div>

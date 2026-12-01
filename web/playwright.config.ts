@@ -1,9 +1,32 @@
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+
+// A key directory older than this, holding only master.key, is left by a run that
+// was killed before its cleanup could run. Younger ones may belong to a live run.
+const STALE_KEY_DIR_MS = 60 * 60 * 1000;
+const KEY_DIR_PREFIX = "callharbor-e2e-key-";
+
+/** Removes key directories a killed run left in the temp dir. Only directories holding exactly master.key are touched. */
+function removeStaleKeyDirs(now: number): void {
+  const root = tmpdir();
+  for (const name of readdirSync(root)) {
+    if (!name.startsWith(KEY_DIR_PREFIX)) continue;
+    const dir = join(root, name);
+    try {
+      const stat = lstatSync(dir);
+      if (!stat.isDirectory() || now - stat.mtimeMs < STALE_KEY_DIR_MS) continue;
+      const entries = readdirSync(dir);
+      if (entries.length !== 1 || entries[0] !== "master.key") continue;
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Another run may be removing the same directory. Leaving it is safe.
+    }
+  }
+}
 
 // Both web servers run serve-e2e.sh, and each would build web/static when it is
 // missing. Two builds at once delete and copy the same directory, so the assets
@@ -23,7 +46,8 @@ const detailPort = 4174;
 // are created once, by the main process, and inherited through the environment.
 // The key directory lives outside the data directory; globalTeardown removes both.
 if (!process.env.CALLHARBOR_E2E_KEY_DIR) {
-  const keyDir = mkdtempSync(join(tmpdir(), "callharbor-e2e-key-"));
+  removeStaleKeyDirs(Date.now());
+  const keyDir = mkdtempSync(join(tmpdir(), KEY_DIR_PREFIX));
   writeFileSync(join(keyDir, "master.key"), `${randomBytes(32).toString("base64")}\n`, { mode: 0o600 });
   process.env.CALLHARBOR_E2E_KEY_DIR = keyDir;
   process.env.CALLHARBOR_E2E_DETAIL_DATA_DIR = mkdtempSync(join(tmpdir(), "callharbor-e2e-detail-"));
@@ -76,12 +100,15 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"] },
     },
   ],
+  // gracefulShutdown makes Playwright send SIGTERM before any SIGKILL. Without it,
+  // the EXIT traps in serve-e2e.sh never run, and the key and data directories remain.
   webServer: [
     {
       command: "bash ../scripts/serve-e2e.sh",
       url: `http://127.0.0.1:${port}/healthz`,
       reuseExistingServer: false,
       timeout: 240_000,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
       env: { CALLHARBOR_E2E_DATA_DIR: e2eDataDir },
     },
     {
@@ -89,6 +116,7 @@ export default defineConfig({
       url: `http://127.0.0.1:${detailPort}/healthz`,
       reuseExistingServer: false,
       timeout: 240_000,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
       // E2E_PUBLIC_URL is set empty on purpose: no CALLHARBOR_PUBLIC_URL, no worker.
       env: {
         CALLHARBOR_E2E_DATA_DIR: detailDataDir,

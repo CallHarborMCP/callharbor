@@ -278,13 +278,32 @@ function viewportSuite(label: keyof typeof viewports) {
       await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
 
       await expect(transcript.getByRole("button", { name: /^Play recording from / })).toHaveCount(detail.transcript_turns);
+      // Listen for the seek before clicking. The handler pauses and reads currentTime
+      // inside the seeked event, so no playback runs between the seek and the read.
+      // The seek button calls play() right after it sets currentTime; the pause in the
+      // handler stops that playback before it advances.
+      await audio.evaluate((el: HTMLAudioElement) => {
+        (window as unknown as { seekedAt: Promise<{ time: number; paused: boolean }> }).seekedAt = new Promise((resolve) => {
+          el.addEventListener(
+            "seeked",
+            () => {
+              el.pause();
+              resolve({ time: el.currentTime, paused: el.paused });
+            },
+            { once: true },
+          );
+        });
+      });
       await transcript.getByRole("button", { name: "Play recording from 0:04, assistant turn 3", exact: true }).click();
-      // The seek button calls play after it sets currentTime. Pause again so the
-      // position is the seek position, then assert it against turn 3's start (4.2 s).
-      await audio.evaluate((el: HTMLAudioElement) => el.pause());
-      await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
-      const seeked = await audio.evaluate((el: HTMLAudioElement) => el.currentTime);
-      expect(Math.abs(seeked - 4.2)).toBeLessThanOrEqual(0.05);
+      const seeked = await audio.evaluate(
+        () => (window as unknown as { seekedAt: Promise<{ time: number; paused: boolean }> }).seekedAt,
+      );
+      expect(seeked.paused).toBe(true);
+      // Turn 3 starts at 4.2 s. The recording is PCM WAV, so the seek lands on a sample,
+      // and the 50 ms tolerance is for the browser's float time rounding and the
+      // seeked event's delivery. Playback is stopped inside the handler, so the read
+      // cannot include more than that delivery delay.
+      expect(Math.abs(seeked.time - 4.2)).toBeLessThanOrEqual(0.05);
 
       // Range requests through the same session cookies as the page.
       const src = await audio.getAttribute("src");
@@ -341,6 +360,10 @@ function viewportSuite(label: keyof typeof viewports) {
       const { detail, aName, password } = fx();
       await signIn(page, aName, password);
       await openCallFromList(page, phone, detail.failed);
+
+      // The call's technical reason sits in Call facts, as label and code.
+      const facts = region(page, "Call facts");
+      await expect(facts).toContainText("Technical reason: Line busy (busy)");
 
       // The failed outcome lists the busy reason, shown as its label and its code.
       const outcome = region(page, "Task outcome");
@@ -453,7 +476,19 @@ for (const viewport of ["desktop", "phone"] as const) {
         await waitForDetailSettled(page);
         // Audio is awaited only where the call has one. The no-recording call has no player.
         if (capture.call !== "no_recording") await waitForMetadata(audioElement(page));
-        await page.screenshot({ path: join(DOCS_SCREENSHOTS_DIR, capture.file), fullPage: true });
+        // The phone navigation is fixed to the bottom of the viewport. In a full-page
+        // capture it would be drawn over the middle of the page, so it is hidden for
+        // this capture only. The app itself is unchanged.
+        // The app's CSP forbids inline style tags, so the element's own style is set instead.
+        await page.evaluate(() => {
+          document.querySelectorAll<HTMLElement>(".ch-sidebar").forEach((el) => {
+            el.style.setProperty("display", "none", "important");
+          });
+        });
+        // Phone captures are taken at 1x. At the 2.6x device scale used for interaction,
+        // a full-page phone capture is about 1.6 MB each; at 1x it stays small and
+        // still shows every section at a legible size.
+        await page.screenshot({ path: join(DOCS_SCREENSHOTS_DIR, capture.file), fullPage: true, type: "png", scale: "css" });
       });
     }
   });
