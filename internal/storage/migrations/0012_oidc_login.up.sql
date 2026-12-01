@@ -16,12 +16,16 @@
 -- client_ip is the address that started the flow. It bounds how many flows one
 -- client can hold open, so a single client cannot fill the global cap. It is
 -- empty for flows started by an unknown address.
+--
+-- nonce and code_verifier are needed only for the token exchange. Consuming a
+-- flow clears both, so a consumed row keeps no secret material. The CHECK ties
+-- NULL to consumption: a pending row must still hold both values.
 CREATE TABLE oidc_login_states (
     state_hash TEXT PRIMARY KEY CHECK (length(state_hash) = 64),
     provider_id TEXT NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 32),
     purpose TEXT NOT NULL CHECK (purpose IN ('login', 'link')),
-    nonce TEXT NOT NULL CHECK (length(nonce) BETWEEN 32 AND 128),
-    code_verifier TEXT NOT NULL CHECK (length(code_verifier) BETWEEN 43 AND 128),
+    nonce TEXT CHECK (nonce IS NULL OR length(nonce) BETWEEN 32 AND 128),
+    code_verifier TEXT CHECK (code_verifier IS NULL OR length(code_verifier) BETWEEN 43 AND 128),
     return_to TEXT NOT NULL CHECK (length(return_to) BETWEEN 1 AND 512),
     binding_hash TEXT NOT NULL CHECK (length(binding_hash) = 64),
     link_user_id TEXT REFERENCES users (id) ON DELETE CASCADE,
@@ -31,7 +35,9 @@ CREATE TABLE oidc_login_states (
     expires_at TEXT NOT NULL,
     consumed_at TEXT,
     CHECK ((purpose = 'link') = (link_user_id IS NOT NULL)),
-    CHECK ((purpose = 'link') = (link_session_hash IS NOT NULL))
+    CHECK ((purpose = 'link') = (link_session_hash IS NOT NULL)),
+    CHECK ((consumed_at IS NULL) = (nonce IS NOT NULL)),
+    CHECK ((consumed_at IS NULL) = (code_verifier IS NOT NULL))
 );
 
 CREATE INDEX oidc_login_states_expires_idx ON oidc_login_states (expires_at);

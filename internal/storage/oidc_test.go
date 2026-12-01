@@ -134,6 +134,45 @@ func oidcState(hash, purpose, now, expires string) OIDCLoginState {
 	return st
 }
 
+// Consuming a flow clears the nonce and PKCE verifier from the row. The caller
+// still receives them for the token exchange, but nothing is left in the table.
+func TestOIDCLoginStateConsumeClearsSecretMaterial(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-clear.db"))
+	st := oidcState(strings.Repeat("c", 64), "login", oidcNow, "2026-12-01T10:10:00.000Z")
+	if err := s.CreateOIDCLoginState(ctx, st, 10, 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ConsumeOIDCLoginState(ctx, st.StateHash, oidcNow)
+	if err != nil || got.Nonce != st.Nonce || got.CodeVerifier != st.CodeVerifier {
+		t.Fatalf("consume = nonce %q verifier %q err=%v, want the stored values", got.Nonce, got.CodeVerifier, err)
+	}
+	if n := scalarInt(t, s, "SELECT COUNT(*) FROM oidc_login_states WHERE nonce IS NULL AND code_verifier IS NULL AND consumed_at IS NOT NULL"); n != 1 {
+		t.Fatalf("consumed row still holds nonce or verifier (matches=%d)", n)
+	}
+}
+
+// The schema refuses a pending row without its nonce and verifier, and a
+// consumed row that still has them.
+func TestOIDCLoginStateSecretsTieToConsumption(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-tie.db"))
+	pending := oidcState(strings.Repeat("d", 64), "login", oidcNow, "2026-12-01T10:10:00.000Z")
+	pending.Nonce = ""
+	if err := s.CreateOIDCLoginState(ctx, pending, 10, 0); err == nil {
+		t.Fatal("pending flow without a nonce was accepted")
+	}
+	st := oidcState(strings.Repeat("e", 64), "login", oidcNow, "2026-12-01T10:10:00.000Z")
+	if err := s.CreateOIDCLoginState(ctx, st, 10, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.db.ExecContext(ctx,
+		"UPDATE oidc_login_states SET consumed_at = ? WHERE state_hash = ?", oidcNow, st.StateHash)
+	if err == nil {
+		t.Fatal("consumed row that still holds its nonce was accepted")
+	}
+}
+
 func TestOIDCLoginStateIsSingleUse(t *testing.T) {
 	ctx := context.Background()
 	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-state.db"))

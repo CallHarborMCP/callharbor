@@ -163,8 +163,28 @@ func (s *Store) ConsumeOIDCLoginState(ctx context.Context, stateHash, now string
 		return OIDCLoginState{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Read the row while it is still unconsumed, then consume it and clear the
+	// nonce and PKCE verifier in the same transaction. The caller receives the
+	// values it needs for the token exchange; the database keeps none of them
+	// after use. A row that is not usable reads as ErrLoginStateUnusable.
+	var st OIDCLoginState
+	var linkUser, linkSession sql.NullString
+	err = tx.QueryRowContext(ctx,
+		`SELECT state_hash, provider_id, purpose, nonce, code_verifier, return_to, binding_hash,
+		        link_user_id, link_session_hash, created_at, expires_at
+		 FROM oidc_login_states WHERE state_hash = ? AND consumed_at IS NULL AND expires_at > ?`,
+		stateHash, now).Scan(
+		&st.StateHash, &st.ProviderID, &st.Purpose, &st.Nonce, &st.CodeVerifier, &st.ReturnTo, &st.BindingHash,
+		&linkUser, &linkSession, &st.CreatedAt, &st.ExpiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return OIDCLoginState{}, ErrLoginStateUnusable
+	}
+	if err != nil {
+		return OIDCLoginState{}, err
+	}
 	res, err := tx.ExecContext(ctx,
-		"UPDATE oidc_login_states SET consumed_at = ? WHERE state_hash = ? AND consumed_at IS NULL AND expires_at > ?",
+		`UPDATE oidc_login_states SET consumed_at = ?, nonce = NULL, code_verifier = NULL
+		 WHERE state_hash = ? AND consumed_at IS NULL AND expires_at > ?`,
 		now, stateHash, now)
 	if err != nil {
 		return OIDCLoginState{}, err
@@ -172,20 +192,9 @@ func (s *Store) ConsumeOIDCLoginState(ctx context.Context, stateHash, now string
 	if n, _ := res.RowsAffected(); n != 1 {
 		return OIDCLoginState{}, ErrLoginStateUnusable
 	}
-	var st OIDCLoginState
-	var linkUser, linkSession, consumed sql.NullString
-	err = tx.QueryRowContext(ctx,
-		`SELECT state_hash, provider_id, purpose, nonce, code_verifier, return_to, binding_hash,
-		        link_user_id, link_session_hash, created_at, expires_at, consumed_at
-		 FROM oidc_login_states WHERE state_hash = ?`, stateHash).Scan(
-		&st.StateHash, &st.ProviderID, &st.Purpose, &st.Nonce, &st.CodeVerifier, &st.ReturnTo, &st.BindingHash,
-		&linkUser, &linkSession, &st.CreatedAt, &st.ExpiresAt, &consumed)
-	if err != nil {
-		return OIDCLoginState{}, notFound(err)
-	}
+	st.ConsumedAt = now
 	st.LinkUserID = linkUser.String
 	st.LinkSessionHash = linkSession.String
-	st.ConsumedAt = consumed.String
 	if err := tx.Commit(); err != nil {
 		return OIDCLoginState{}, err
 	}
