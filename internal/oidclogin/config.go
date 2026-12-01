@@ -72,7 +72,7 @@ type providerEntry struct {
 // installation origin; the redirect URI of each provider is built from it, so
 // an empty publicURL is an error when any provider is configured.
 func LoadFile(path, publicURL string) ([]Provider, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is the operator-set CALLHARBOR_OIDC_CONFIG_FILE, an absolute path chosen by the installation owner
 	if err != nil {
 		return nil, fmt.Errorf("read OIDC configuration: %w", err)
 	}
