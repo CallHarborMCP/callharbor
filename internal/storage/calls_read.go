@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/CallHarborMCP/callharbor/internal/outcome"
 )
@@ -49,7 +50,34 @@ type Call struct {
 	OutcomeEvidence    []outcome.Evidence
 	OutcomeSource      string
 	OutcomeAssessedAt  string
+	// Recipient is the brief's recipient, or "" when there is no brief (after a
+	// retention content purge) or the brief has none.
+	Recipient string
+	// AnsweredAt is the earliest answered event's time, or "" when the call was
+	// never answered.
+	AnsweredAt string
 }
+
+// CallFilter narrows ListCalls. Each empty field matches everything.
+//   - Status matches calls.status exactly.
+//   - Outcome matches calls.outcome exactly; OutcomePending matches calls with no
+//     outcome recorded yet.
+//   - Query is a case-insensitive literal substring match against the call's
+//     to_number and brief recipient. It matches the query as given and, for
+//     to_number, also with spaces, dashes and parentheses removed from the query,
+//     so "+1 415 555" finds "+1415555...". The caller trims it.
+type CallFilter struct {
+	Status  string
+	Outcome string
+	Query   string
+}
+
+// OutcomePending is the CallFilter.Outcome value that selects calls whose task
+// outcome is not yet recorded.
+const OutcomePending = "pending"
+
+// phoneQueryStrip removes the separators users type into phone numbers.
+var phoneQueryStrip = strings.NewReplacer(" ", "", "-", "", "(", "", ")", "")
 
 // CostFigure is one stored cost figure. Amount is nil when none is known.
 type CostFigure struct {
@@ -73,21 +101,49 @@ const callReadColumns = `c.id, c.owner_user_id, c.telephony_profile_id, c.ai_pro
 	(SELECT r.byte_count FROM recordings r WHERE r.call_id = c.id AND r.owner_user_id = c.owner_user_id),
 	c.cost_status, c.cost_amount_micros, c.cost_currency,
 	c.provider_cost_status, c.provider_cost_amount_micros, c.provider_cost_currency,
-	c.outcome_reason_codes, c.outcome_evidence, c.outcome_source, c.outcome_assessed_at`
+	c.outcome_reason_codes, c.outcome_evidence, c.outcome_source, c.outcome_assessed_at,
+	(SELECT NULLIF(json_extract(b.content_json, '$.recipient'), '') FROM call_briefs b WHERE b.call_id = c.id AND b.owner_user_id = c.owner_user_id),
+	(SELECT MIN(e.occurred_at) FROM call_events e WHERE e.call_id = c.id AND e.owner_user_id = c.owner_user_id AND e.kind = 'answered')`
 
-// ListCalls returns up to limit of the owner's calls, newest first. An empty
-// status matches every status; otherwise the caller must have validated it
-// against the call state set. When after is non-nil, only calls strictly after
-// that keyset position are returned.
-func (s *Store) ListCalls(ctx context.Context, ownerUserID, status string, after *CallCursor, limit int) ([]Call, error) {
+// ListCalls returns up to limit of the owner's calls, newest first, that match
+// filter. The caller must have validated the filter values. When after is
+// non-nil, only calls strictly after that keyset position are returned.
+func (s *Store) ListCalls(ctx context.Context, ownerUserID string, filter CallFilter, after *CallCursor, limit int) ([]Call, error) {
 	if limit < 1 {
 		return nil, fmt.Errorf("storage: list calls: limit must be positive")
 	}
 	query := `SELECT ` + callReadColumns + ` FROM calls c WHERE c.owner_user_id = ?`
 	args := []any{ownerUserID}
-	if status != "" {
+	if filter.Status != "" {
 		query += ` AND c.status = ?`
-		args = append(args, status)
+		args = append(args, filter.Status)
+	}
+	switch filter.Outcome {
+	case "":
+	case OutcomePending:
+		query += ` AND c.outcome IS NULL`
+	default:
+		query += ` AND c.outcome = ?`
+		args = append(args, filter.Outcome)
+	}
+	if filter.Query != "" {
+		// instr over lower() is a literal, case-insensitive substring test, so
+		// % and _ in the query are ordinary characters, unlike LIKE. A query
+		// that is only separators strips to "", which would match everything,
+		// so the stripped form is used only when it is non-empty.
+		digits := phoneQueryStrip.Replace(filter.Query)
+		if digits != "" && digits != filter.Query {
+			query += ` AND (instr(lower(c.to_number), lower(?)) > 0
+				OR instr(lower(COALESCE((SELECT json_extract(b.content_json, '$.recipient') FROM call_briefs b
+				WHERE b.call_id = c.id AND b.owner_user_id = c.owner_user_id), '')), lower(?)) > 0
+				OR instr(lower(c.to_number), lower(?)) > 0)`
+			args = append(args, filter.Query, filter.Query, digits)
+		} else {
+			query += ` AND (instr(lower(c.to_number), lower(?)) > 0
+				OR instr(lower(COALESCE((SELECT json_extract(b.content_json, '$.recipient') FROM call_briefs b
+				WHERE b.call_id = c.id AND b.owner_user_id = c.owner_user_id), '')), lower(?)) > 0)`
+			args = append(args, filter.Query, filter.Query)
+		}
 	}
 	if after != nil {
 		query += ` AND (c.created_at < ? OR (c.created_at = ? AND c.id < ?))`
@@ -140,13 +196,14 @@ func scanCall(r rowScanner) (Call, error) {
 		estStatus, estCur, provStatus, provCur  sql.NullString
 		estAmt, provAmt                         sql.NullInt64
 		reasonCodes, evidence, source, assessed sql.NullString
+		recipient, answeredAt                   sql.NullString
 	)
 	err := r.Scan(&c.ID, &c.OwnerUserID, &c.TelephonyProfileID, &c.AIProfileID, &c.ToNumber,
 		&c.Status, &outcomeCol, &reason, &recordRequested, &recordEffective,
 		&c.MaxDurationSeconds, &c.CreatedAt, &c.UpdatedAt, &endedAt,
 		&hasTranscript, &recStatus, &recBytes,
 		&estStatus, &estAmt, &estCur, &provStatus, &provAmt, &provCur,
-		&reasonCodes, &evidence, &source, &assessed)
+		&reasonCodes, &evidence, &source, &assessed, &recipient, &answeredAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Call{}, err
@@ -159,6 +216,8 @@ func scanCall(r rowScanner) (Call, error) {
 	c.Outcome = outcomeCol.String
 	c.OutcomeReasonCode = reason.String
 	c.EndedAt = endedAt.String
+	c.Recipient = recipient.String
+	c.AnsweredAt = answeredAt.String
 	c.RecordingStatus = recStatus.String
 	c.RecordingBytes = recBytes.Int64
 	c.RecordRequested = recordRequested == 1

@@ -14,6 +14,8 @@ CallHarbor is an autonomous outbound-calling product with a responsive React web
 
 ## Development
 
+**Browser end-to-end tests** (`web/tests-e2e`) run against the production binary and a real SQLite data directory. `calls.spec.ts` seeds synthetic call history with `go run ./scripts/e2eseed --data-dir <dir> --token <token> --owner <username>`. The seeder is test-only: it writes fake calls, recipients and costs through the production storage, secret and call-state code, never calls a provider, and refuses a database that has not been migrated by the server. Run `bash scripts/build-web.sh` before Playwright so the embedded web assets match the current source.
+
 Developer tool versions are pinned in `.mise.toml`. Install [mise](https://mise.jdx.dev/) once if it is missing (`curl -fsSL https://mise.run | sh`; binary defaults to `~/.local/bin/mise`), then use `mise install` and `mise exec -- bash scripts/verify-local.sh --quick` for quick tests. Use `mise exec -- bash scripts/verify-local.sh` for full production Docker/browser E2E (also used by GitHub CI). In GitHub Actions, the official `jdx/mise-action` supplies the same Go and Node versions. Go modules and npm manage project dependencies; do not install a custom toolchain manager.
 
 Dependency updates use [Renovate](https://github.com/apps/renovate). `renovate.json` monitors Go modules, npm, `.mise.toml`, Docker and GitHub Actions without custom managers or scripts. The GitHub organization owner must grant the Renovate GitHub App access to this repository (or choose all repositories). Renovate proposes PRs; developers/agents review and merge them after required CI.

@@ -46,7 +46,9 @@ type ListCallsInput struct {
 
 // CallFilters narrows list_calls.
 type CallFilters struct {
-	Status string `json:"status,omitempty"`
+	Status  string `json:"status,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
+	Query   string `json:"query,omitempty"`
 }
 
 // MakeCallInput is the make_call argument object. Its fields are the public
@@ -141,11 +143,17 @@ func registerTools(srv *mcp.Server, svc *service.Service, logger *slog.Logger) {
 		if err != nil {
 			return nil, ListCallsOutput{}, toolFailure(logger, err)
 		}
-		status := ""
+		var filters CallFilters
 		if in.Filters != nil {
-			status = in.Filters.Status
+			filters = *in.Filters
 		}
-		res, err := svc.ListCalls(ctx, actor, service.ListCallsInput{Cursor: in.Cursor, Limit: in.Limit, Status: status})
+		res, err := svc.ListCalls(ctx, actor, service.ListCallsInput{
+			Cursor:  in.Cursor,
+			Limit:   in.Limit,
+			Status:  filters.Status,
+			Outcome: filters.Outcome,
+			Query:   filters.Query,
+		})
 		if err != nil {
 			return nil, ListCallsOutput{}, toolFailure(logger, err)
 		}

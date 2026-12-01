@@ -62,7 +62,7 @@ func (f *fakeStore) ListAIProfiles(_ context.Context, owner string) ([]storage.A
 	return out, nil
 }
 
-func (f *fakeStore) ListCalls(_ context.Context, owner, status string, after *storage.CallCursor, limit int) ([]storage.Call, error) {
+func (f *fakeStore) ListCalls(_ context.Context, owner string, filter storage.CallFilter, after *storage.CallCursor, limit int) ([]storage.Call, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.listErr != nil {
@@ -70,7 +70,7 @@ func (f *fakeStore) ListCalls(_ context.Context, owner, status string, after *st
 	}
 	var out []storage.Call
 	for _, c := range f.calls {
-		if c.OwnerUserID != owner || (status != "" && c.Status != status) {
+		if c.OwnerUserID != owner || (filter.Status != "" && c.Status != filter.Status) {
 			continue
 		}
 		if after != nil && (c.CreatedAt > after.CreatedAt || (c.CreatedAt == after.CreatedAt && c.ID >= after.ID)) {
@@ -187,3 +187,7 @@ func captureLogger() (*slog.Logger, *syncBuffer) {
 
 // errInjected is a store failure whose text must never reach a client.
 var errInjected = errors.New("pq: secret connection string user=svc password=hunter2")
+
+func (f *fakeStore) CallStats(context.Context, storage.CallStatsFilter) (storage.CallStats, error) {
+	return storage.CallStats{}, nil
+}

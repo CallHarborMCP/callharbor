@@ -26,9 +26,9 @@ func openMigrated(t *testing.T, path string) *Store {
 	return s
 }
 
-func seedTenants(t *testing.T, s *Store) {
+// seedProfiles inserts two users (alice, bob) with their profiles and no calls.
+func seedProfiles(t *testing.T, s *Store) {
 	t.Helper()
-	ctx := context.Background()
 	stmts := []string{
 		`INSERT INTO users (id, username, role, password_hash, created_at, updated_at) VALUES
 			('alice', 'alice', 'user', 'hash', '` + testTime + `', '` + testTime + `'),
@@ -44,9 +44,21 @@ func seedTenants(t *testing.T, s *Store) {
 		`INSERT INTO ai_profiles (id, owner_user_id, name, protocol, endpoint_url, model, voice, created_at, updated_at) VALUES
 			('alice-ai', 'alice', 'live', 'live_ws', 'https://ai.example.test', 'm', 'v', '` + testTime + `', '` + testTime + `'),
 			('bob-ai', 'bob', 'live', 'live_ws', 'https://ai.example.test', 'm', 'v', '` + testTime + `', '` + testTime + `')`,
-		`INSERT INTO calls (id, owner_user_id, telephony_profile_id, ai_profile_id, idempotency_key, to_number, status, max_duration_seconds, created_at, updated_at) VALUES
-			('alice-call', 'alice', 'alice-tel', 'alice-ai', 'k1', '+14155550111', 'queued', 300, '` + testTime + `', '` + testTime + `')`,
 	}
+	execSeed(t, s, stmts...)
+}
+
+// seedTenants is seedProfiles plus one queued call for alice.
+func seedTenants(t *testing.T, s *Store) {
+	t.Helper()
+	seedProfiles(t, s)
+	execSeed(t, s, `INSERT INTO calls (id, owner_user_id, telephony_profile_id, ai_profile_id, idempotency_key, to_number, status, max_duration_seconds, created_at, updated_at) VALUES
+			('alice-call', 'alice', 'alice-tel', 'alice-ai', 'k1', '+14155550111', 'queued', 300, '`+testTime+`', '`+testTime+`')`)
+}
+
+func execSeed(t *testing.T, s *Store, stmts ...string) {
+	t.Helper()
+	ctx := context.Background()
 	for _, stmt := range stmts {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 			t.Fatalf("seed: %v\n%s", err, stmt)

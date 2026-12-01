@@ -36,6 +36,7 @@ var Routes = []Route{
 	{Method: http.MethodGet, Path: "/api/v1/calls/{call_id}/recording"},
 	{Method: http.MethodGet, Path: "/api/v1/calls/{call_id}/recording/audio"},
 	{Method: http.MethodPost, Path: "/api/v1/calls/{call_id}/hangup"},
+	{Method: http.MethodGet, Path: "/api/v1/call-stats"},
 	{Method: http.MethodGet, Path: "/api/v1/telephony-profiles"},
 	{Method: http.MethodPost, Path: "/api/v1/telephony-profiles"},
 	{Method: http.MethodGet, Path: "/api/v1/telephony-profiles/{profile_id}"},
@@ -97,6 +98,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		"GET /api/v1/calls/{call_id}/recording":       h.getCallRecording,
 		"GET /api/v1/calls/{call_id}/recording/audio": h.getCallRecordingAudio,
 		"POST /api/v1/calls/{call_id}/hangup":         h.hangupCall,
+		"GET /api/v1/call-stats":                      h.getCallStats,
 
 		"GET /api/v1/telephony-profiles":                                  h.listTelephonyProfiles,
 		"POST /api/v1/telephony-profiles":                                 h.createTelephonyProfile,
@@ -187,7 +189,12 @@ func (h *Handler) listCalls(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	in := service.ListCallsInput{Cursor: q.Get("cursor"), Status: q.Get("status")}
+	in := service.ListCallsInput{
+		Cursor:  q.Get("cursor"),
+		Status:  q.Get("status"),
+		Outcome: q.Get("outcome"),
+		Query:   q.Get("q"),
+	}
 	if q.Has("limit") {
 		n, err := strconv.Atoi(q.Get("limit"))
 		if err != nil || n < service.MinLimit {
@@ -199,6 +206,36 @@ func (h *Handler) listCalls(w http.ResponseWriter, r *http.Request) {
 		in.Limit = n
 	}
 	res, err := h.svc.ListCalls(r.Context(), actor, in)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// getCallStats serves the owner's call statistics. days is optional; absent means
+// all time. A present value must be an integer, and the service bounds it.
+func (h *Handler) getCallStats(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.actor(w, r)
+	if !ok {
+		return
+	}
+	days := 0
+	if q := r.URL.Query(); q.Has("days") {
+		n, err := strconv.Atoi(q.Get("days"))
+		if err != nil {
+			h.fail(w, service.AsErrorWith(service.CodeInvalidInput, "days must be an integer from 1 to 3650"))
+			return
+		}
+		days = n
+		if days == 0 {
+			// 0 is the service's all-time sentinel, so an explicit days=0 must be
+			// rejected here rather than silently treated as all time.
+			h.fail(w, service.AsErrorWith(service.CodeInvalidInput, "days must be an integer from 1 to 3650"))
+			return
+		}
+	}
+	res, err := h.svc.CallStats(r.Context(), actor, days)
 	if err != nil {
 		h.fail(w, err)
 		return

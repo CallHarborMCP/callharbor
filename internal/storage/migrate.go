@@ -113,6 +113,24 @@ func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 	return version, nil
 }
 
+// ReadSchemaVersion returns the highest applied migration, or 0 when none is
+// recorded. Unlike SchemaVersion it writes nothing, so it is safe on a database
+// the caller must not change.
+func (s *Store) ReadSchemaVersion(ctx context.Context) (int, error) {
+	var exists int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").Scan(&exists); err != nil {
+		return 0, fmt.Errorf("look up schema_migrations: %w", err)
+	}
+	if exists == 0 {
+		return 0, nil
+	}
+	var version int
+	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&version); err != nil {
+		return 0, fmt.Errorf("read schema version: %w", err)
+	}
+	return version, nil
+}
+
 // Migrate applies every pending up migration in its own immediate transaction.
 // It refuses to run against a database created by a newer binary.
 func (s *Store) Migrate(ctx context.Context) error {

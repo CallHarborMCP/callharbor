@@ -1,0 +1,263 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AppShell } from "./AppShell";
+import type { Session } from "../identity/session";
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(body === undefined ? null : JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+const adminSession: Session = {
+  user: { id: "admin-1", username: "root", role: "admin" },
+  csrf_token: "csrf-admin",
+};
+
+const userSession: Session = {
+  user: { id: "user-1", username: "alice", role: "user" },
+  csrf_token: "csrf-user",
+};
+
+/** Sets the URL before rendering, the way a page load would. */
+function setPath(path: string) {
+  window.history.replaceState(null, "", path);
+}
+
+/** Routes fetch by URL so each view gets an empty but valid response. */
+function stubApi(overrides: Record<string, () => Response> = {}) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    for (const [prefix, respond] of Object.entries(overrides)) {
+      if (url.startsWith(prefix)) return respond();
+    }
+    if (url.startsWith("/api/v1/call-stats")) {
+      return jsonResponse(200, emptyStats);
+    }
+    if (url.startsWith("/api/v1/calls")) {
+      return jsonResponse(200, { calls: [], next_cursor: "" });
+    }
+    if (url.startsWith("/api/users")) {
+      return jsonResponse(200, { users: [] });
+    }
+    if (url.startsWith("/api/oauth/grants")) {
+      return jsonResponse(200, { grants: [] });
+    }
+    return jsonResponse(200, {});
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+const emptyStats = {
+  days: 7,
+  since: null,
+  total_calls: 0,
+  technical_status: { queued: 0, initiating: 0, ringing: 0, active: 0, ending: 0, ended: 0, failed: 0 },
+  connected_calls: 0,
+  task_outcome: { success: 0, partial: 0, failed: 0, unknown: 0, pending: 0 },
+  cost: { confirmed: [], estimated: [], unavailable_calls: 0 },
+};
+
+describe("AppShell", () => {
+  beforeEach(() => {
+    setPath("/");
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    setPath("/");
+  });
+
+  describe("navigation by role", () => {
+    it("hides user administration from non-admins", () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      expect(screen.getByText("Signed in as alice (user)")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Users" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Users" })).not.toBeInTheDocument();
+    });
+
+    it("shows the admin section and the signed-in role for administrators", () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={adminSession} onSignedOut={() => {}} />);
+
+      expect(screen.getByText("Signed in as root (administrator)")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Users" })).toBeInTheDocument();
+    });
+
+    it("shows Connected apps to every role", async () => {
+      const fetchMock = stubApi();
+      setPath("/apps");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      expect(await screen.findByRole("heading", { level: 1, name: "Connected apps" })).toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledWith("/api/oauth/grants", expect.objectContaining({ method: "GET" }));
+    });
+
+    it("shows a clear unavailable state when a non-admin opens /users", () => {
+      const fetchMock = stubApi();
+      setPath("/users");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      expect(screen.getByRole("heading", { level: 1, name: "Users" })).toBeInTheDocument();
+      expect(screen.getByText("Users is available to administrators only.")).toBeInTheDocument();
+      expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContain("/api/users");
+    });
+  });
+
+  describe("URL routing", () => {
+    it("renders the section for the current URL and marks it as the current page", () => {
+      stubApi();
+      setPath("/settings");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("button", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
+      expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    });
+
+    it("navigates with pushState when a nav button is clicked", async () => {
+      stubApi();
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+      const pushSpy = vi.spyOn(window.history, "pushState");
+
+      fireEvent.click(screen.getByRole("button", { name: "Connected apps" }));
+
+      expect(pushSpy).toHaveBeenCalledWith(null, "", "/apps");
+      expect(window.location.pathname).toBe("/apps");
+      expect(await screen.findByRole("heading", { level: 1, name: "Connected apps" })).toBeInTheDocument();
+      pushSpy.mockRestore();
+    });
+
+    it("follows back and forward through popstate", async () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+
+      act(() => {
+        window.history.replaceState(null, "", "/");
+        window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+      });
+      expect(screen.getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
+    });
+
+    it("moves focus to the new view heading after navigation", () => {
+      stubApi();
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+      expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toHaveFocus();
+    });
+
+    it("shows a not-found view for unknown paths instead of redirecting", () => {
+      stubApi();
+      setPath("/nope");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      expect(screen.getByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+      expect(window.location.pathname).toBe("/nope");
+    });
+
+    it("hands the filter query string to the calls list", async () => {
+      const fetchMock = stubApi();
+      setPath("/calls?status=failed");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      await waitFor(() =>
+        expect(fetchMock.mock.calls.map(([url]) => String(url))).toContainEqual(expect.stringContaining("status=failed")),
+      );
+    });
+
+    it("shows the call detail view for /calls/{id}", async () => {
+      stubApi({
+        "/api/v1/calls/call_1": () => jsonResponse(404, { error: { code: "not_found" } }),
+      });
+      setPath("/calls/call_1");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      expect(await screen.findByText("Call not found.")).toBeInTheDocument();
+    });
+  });
+
+  it("signs out through the logout endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onSignedOut = vi.fn();
+    render(<AppShell session={userSession} onSignedOut={onSignedOut} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+    await waitFor(() => expect(onSignedOut).toHaveBeenCalled());
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/session",
+      expect.objectContaining({ method: "DELETE", headers: expect.objectContaining({ "X-CSRF-Token": "csrf-user" }) }),
+    );
+  });
+
+  it("lists users for administrators and marks their own row", async () => {
+    const users = [
+      { id: "admin-1", username: "root", role: "admin", active: true, created_at: "x", updated_at: "x" },
+      { id: "user-1", username: "alice", role: "user", active: true, created_at: "x", updated_at: "x" },
+    ];
+    stubApi({ "/api/users": () => jsonResponse(200, { users }) });
+    setPath("/users");
+    render(<AppShell session={adminSession} onSignedOut={() => {}} />);
+
+    expect(await screen.findByText("alice")).toBeInTheDocument();
+    expect(screen.getByText("root (you)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Deactivate alice" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Deactivate root" })).toBeDisabled();
+  });
+
+  it("sends CSRF on user mutations and reloads the list", async () => {
+    const users = [{ id: "user-1", username: "alice", role: "user", active: true, created_at: "x", updated_at: "x" }];
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/users" && init?.method === "GET") return jsonResponse(200, { users });
+        if (url === "/api/users/user-1" && init?.method === "PATCH") return new Response(null, { status: 204 });
+        return jsonResponse(200, { users: [{ ...users[0], active: false }] });
+      });
+    vi.stubGlobal("fetch", fetchMock);
+    setPath("/users");
+    render(<AppShell session={adminSession} onSignedOut={() => {}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Deactivate alice" }));
+
+    expect(await screen.findByText("alice deactivated.")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/users/user-1",
+      expect.objectContaining({ method: "PATCH", headers: expect.objectContaining({ "X-CSRF-Token": "csrf-admin" }) }),
+    );
+  });
+
+  it("surfaces last-admin rejection from the server", async () => {
+    const users = [{ id: "other", username: "bob", role: "admin", active: true, created_at: "x", updated_at: "x" }];
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(200, { users }))
+        .mockResolvedValueOnce(jsonResponse(409, { error: { code: "last_admin" } }))
+        .mockResolvedValueOnce(jsonResponse(200, { users })),
+    );
+    setPath("/users");
+    render(<AppShell session={adminSession} onSignedOut={() => {}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Make bob a user" }));
+
+    expect(await screen.findByText("At least one active administrator must remain.")).toBeInTheDocument();
+  });
+});

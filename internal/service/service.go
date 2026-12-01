@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/CallHarborMCP/callharbor/internal/config"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
@@ -32,8 +34,9 @@ func CallStates() []string {
 type Store interface {
 	ListUsableTelephonyProfiles(ctx context.Context, userID string) ([]storage.UsableTelephonyProfile, error)
 	ListAIProfiles(ctx context.Context, ownerUserID string) ([]storage.AIProfile, error)
-	ListCalls(ctx context.Context, ownerUserID, status string, after *storage.CallCursor, limit int) ([]storage.Call, error)
+	ListCalls(ctx context.Context, ownerUserID string, filter storage.CallFilter, after *storage.CallCursor, limit int) ([]storage.Call, error)
 	GetCall(ctx context.Context, ownerUserID, id string) (storage.Call, error)
+	CallStats(ctx context.Context, f storage.CallStatsFilter) (storage.CallStats, error)
 }
 
 // Service implements the shared operations. It holds no caller state: every
@@ -142,10 +145,13 @@ type CallDetails struct {
 // CallView is one call as the API exposes it. The same shape is used for
 // get_call and for list_calls summaries, so clients parse both identically.
 type CallView struct {
-	CallID              string      `json:"call_id"`
-	TelephonyProfileID  string      `json:"telephony_profile_id"`
-	AIProfileID         string      `json:"ai_profile_id"`
-	ToNumber            string      `json:"to_number"`
+	CallID             string `json:"call_id"`
+	TelephonyProfileID string `json:"telephony_profile_id"`
+	AIProfileID        string `json:"ai_profile_id"`
+	ToNumber           string `json:"to_number"`
+	// Recipient is the brief's recipient, null when there is no brief (after a
+	// content purge) or it is empty.
+	Recipient           *string     `json:"recipient"`
 	TechnicalStatus     string      `json:"technical_status"`
 	TaskOutcome         *string     `json:"task_outcome"`
 	Details             CallDetails `json:"details"`
@@ -154,13 +160,30 @@ type CallView struct {
 	CreatedAt           string      `json:"created_at"`
 	UpdatedAt           string      `json:"updated_at"`
 	EndedAt             *string     `json:"ended_at"`
+	// AnsweredAt is the callee-answered time, null when the call was never
+	// answered. It is connected time, not task success.
+	AnsweredAt *string `json:"answered_at"`
+	// DurationSeconds is whole seconds from answered_at to ended_at, null when
+	// either is missing. It is connected talk time, not billed time.
+	DurationSeconds *int `json:"duration_seconds"`
 }
 
 // ListCallsInput is the validated-at-the-edge input of ListCalls.
 type ListCallsInput struct {
-	Cursor string
-	Limit  int
-	Status string
+	Cursor  string
+	Limit   int
+	Status  string
+	Outcome string
+	Query   string
+}
+
+// MaxQueryRunes bounds the free-text call search query.
+const MaxQueryRunes = 100
+
+// validOutcomeFilters are the accepted list outcome filter values. pending
+// selects calls with no task outcome recorded yet.
+var validOutcomeFilters = map[string]struct{}{
+	"success": {}, "partial": {}, "failed": {}, "unknown": {}, storage.OutcomePending: {},
 }
 
 // CallsResult is one page of calls. NextCursor is empty on the last page.
@@ -227,8 +250,18 @@ func (s *Service) ListCalls(ctx context.Context, actor Actor, in ListCallsInput)
 			return CallsResult{}, invalidInput("unknown status filter %q", in.Status)
 		}
 	}
+	if in.Outcome != "" {
+		if _, ok := validOutcomeFilters[in.Outcome]; !ok {
+			return CallsResult{}, invalidInput("unknown outcome filter %q", in.Outcome)
+		}
+	}
+	query := strings.TrimSpace(in.Query)
+	if utf8.RuneCountInString(query) > MaxQueryRunes {
+		return CallsResult{}, invalidInput("q must be at most %d characters", MaxQueryRunes)
+	}
+	filter := storage.CallFilter{Status: in.Status, Outcome: in.Outcome, Query: query}
 	// Fetch one extra row to learn whether another page exists.
-	rows, err := s.store.ListCalls(ctx, actor.UserID, in.Status, after, limit+1)
+	rows, err := s.store.ListCalls(ctx, actor.UserID, filter, after, limit+1)
 	if err != nil {
 		return CallsResult{}, internal(fmt.Errorf("list calls: %w", err))
 	}
@@ -307,6 +340,10 @@ func toCallView(c storage.Call) (CallView, error) {
 		return CallView{}, err
 	}
 	view.Details.TaskAssessment = ta
+	if c.Recipient != "" {
+		r := c.Recipient
+		view.Recipient = &r
+	}
 	if c.EndedAt != "" {
 		ended, err := formatTimestamp(c.EndedAt)
 		if err != nil {
@@ -314,7 +351,33 @@ func toCallView(c storage.Call) (CallView, error) {
 		}
 		view.EndedAt = &ended
 	}
+	if c.AnsweredAt != "" {
+		answered, err := formatTimestamp(c.AnsweredAt)
+		if err != nil {
+			return CallView{}, err
+		}
+		view.AnsweredAt = &answered
+		view.DurationSeconds = talkSeconds(c.AnsweredAt, c.EndedAt)
+	}
 	return view, nil
+}
+
+// talkSeconds is whole seconds from answered to ended, or nil when the call has
+// no end. A negative span (clock skew in stored data) is reported as 0.
+func talkSeconds(answered, ended string) *int {
+	if ended == "" {
+		return nil
+	}
+	a, errA := time.Parse(time.RFC3339Nano, answered)
+	e, errE := time.Parse(time.RFC3339Nano, ended)
+	if errA != nil || errE != nil {
+		return nil
+	}
+	secs := int(e.Sub(a) / time.Second)
+	if secs < 0 {
+		secs = 0
+	}
+	return &secs
 }
 
 // recordingAvailable reports whether the call has audio the recording endpoints

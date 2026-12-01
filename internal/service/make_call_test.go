@@ -121,7 +121,7 @@ func (f *fakeCallStore) ListUsableTelephonyProfiles(context.Context, string) ([]
 func (f *fakeCallStore) ListAIProfiles(context.Context, string) ([]storage.AIProfile, error) {
 	return f.ais, nil
 }
-func (f *fakeCallStore) ListCalls(context.Context, string, string, *storage.CallCursor, int) ([]storage.Call, error) {
+func (f *fakeCallStore) ListCalls(context.Context, string, storage.CallFilter, *storage.CallCursor, int) ([]storage.Call, error) {
 	return nil, nil
 }
 func (f *fakeCallStore) GetCall(context.Context, string, string) (storage.Call, error) {
@@ -561,4 +561,8 @@ func TestReplayWithBriefStillReturnsOriginal(t *testing.T) {
 	if again.CallID != orig.CallID {
 		t.Fatalf("replay call id = %s, want %s", again.CallID, orig.CallID)
 	}
+}
+
+func (f *fakeCallStore) CallStats(context.Context, storage.CallStatsFilter) (storage.CallStats, error) {
+	return storage.CallStats{}, nil
 }

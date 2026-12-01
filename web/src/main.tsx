@@ -3,12 +3,12 @@ import { createRoot } from "react-dom/client";
 import { AppearanceProvider } from "./design/AppearanceProvider";
 import "./design/design-system.css";
 import { getSetupStatus } from "./identity/api";
-import { Dashboard } from "./identity/Dashboard";
 import { FirstAdminWizard } from "./identity/FirstAdminWizard";
 import { LoginForm } from "./identity/LoginForm";
 import { getSession, type Session } from "./identity/session";
 import { ConsentScreen } from "./oauth/ConsentScreen";
 import { isConsentPath, requestIdFromSearch } from "./oauth/route";
+import { AppShell } from "./shell/AppShell";
 
 type Gate = "loading" | "error" | "setup" | "login" | "signed-in";
 
@@ -101,7 +101,7 @@ function Screen({ gate, session, onCreated, onSignedIn, onSignedOut }: ScreenPro
         />
       );
     }
-    return <Dashboard session={session} onSignedOut={onSignedOut} />;
+    return <AppShell session={session} onSignedOut={onSignedOut} />;
   }
   if (gate === "error") {
     return (

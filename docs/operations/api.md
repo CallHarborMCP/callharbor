@@ -16,6 +16,7 @@ MCP and OAuth tokens are not accepted on `/api/v1`. The MCP endpoint has its own
 | `GET` | `/api/v1/calls` | The caller's calls, newest first, one page at a time |
 | `POST` | `/api/v1/calls` | Queue one outbound call; returns `202` (requires `Idempotency-Key`). See [Placing calls](#placing-calls) |
 | `GET` | `/api/v1/calls/{call_id}` | One call owned by the caller |
+| `GET` | `/api/v1/call-stats` | The caller's call counts, connected calls, task outcomes and cost (see [Call statistics](#call-statistics)) |
 | `POST` | `/api/v1/calls/{call_id}/hangup` | End a call the caller owns, or any call for an administrator; returns `200` with the current state (see [Ending calls](#ending-calls)) |
 | `GET` | `/api/v1/call-policy` | The caller's effective call policy (see [Call policy](#call-policy)) |
 | `GET` | `/api/v1/users/{user_id}/call-policy` | A user's stored overrides and effective policy (admin) |
@@ -139,8 +140,50 @@ Every telephony route needs a valid session. Each write also needs the session's
 - `cursor`: the opaque `next_cursor` from the previous page. A missing or empty cursor means the first page. A malformed or tampered cursor returns `invalid_input`. A cursor longer than 512 bytes returns `invalid_input` and is never decoded or sent to the database. An empty `next_cursor` means the last page.
 - A cursor timestamp with a non-UTC offset, such as `+02:00`, names the same instant and is normalized to UTC. Sub-millisecond digits are truncated to milliseconds.
 - `status`: optional. One of `queued`, `initiating`, `ringing`, `active`, `ending`, `ended`, `failed`. Any other value returns `invalid_input`.
+- `outcome`: optional. One of `success`, `partial`, `failed`, `unknown`, or `pending`. `pending` matches calls whose `task_outcome` is not yet recorded (`null`). Any other value returns `invalid_input`.
+- `q`: optional free-text search over the call's `to_number` and its brief `recipient`. It is trimmed, and more than 100 characters returns `invalid_input`. The match is a case-insensitive literal substring test, so `%` and `_` are ordinary characters. Spaces, dashes and parentheses are also removed from `q` when it is matched against `to_number`, so `+1 415 555` finds `+14155550111`. A `q` that is only separators matches nothing. A call whose brief was removed by a retention purge matches only on `to_number`.
+
+Filters combine with AND, and the keyset cursor stays valid across filtered pages. Only the caller's own calls are searched.
 
 Cursors are opaque and should not be parsed or constructed by clients.
+
+## Call statistics
+
+`GET /api/v1/call-stats` returns aggregates over the caller's own calls. It needs a session and the read scope. It is REST only; no MCP tool exposes it.
+
+- `days`: optional integer from 1 to 3650. When present, only calls created in the last `days` days (measured from the server clock, as `created_at >= now - days`) are counted. A missing value means all time. `0`, negative, out-of-range, empty or non-integer values return `invalid_input`.
+
+The response:
+
+```json
+{
+  "days": 30,
+  "since": "2026-11-01T10:00:00.000Z",
+  "total_calls": 12,
+  "technical_status": {"queued": 0, "initiating": 0, "ringing": 0, "active": 0, "ending": 0, "ended": 9, "failed": 3},
+  "connected_calls": 7,
+  "task_outcome": {"success": 4, "partial": 1, "failed": 2, "unknown": 1, "pending": 4},
+  "cost": {
+    "confirmed": [{"currency": "USD", "amount": "1.25", "calls": 3}],
+    "estimated": [{"currency": "USD", "amount": "0.40", "calls": 2}],
+    "unavailable_calls": 7
+  }
+}
+```
+
+- `days` and `since` are `null` for an all-time read. `since` is the RFC 3339 UTC window start.
+- Every status and outcome key is always present, with a zero count when there are no calls.
+- `connected_calls` counts calls with an answered event. It is connected talk, not task success.
+- `task_outcome.pending` counts calls with no outcome recorded yet.
+- Cost is classified exactly as a call's `details.cost` is: a provider-confirmed success is `confirmed`; otherwise a recorded estimate is `estimated`; otherwise the call counts in `unavailable_calls`. Each currency's amount is a decimal string, and currencies are sorted. Each call is counted in one group only.
+
+## Call view fields
+
+Each call (on `GET /api/v1/calls/{call_id}`, list items, and the MCP tools `get_call` and `list_calls`) also includes:
+
+- `recipient`: the brief's recipient, or `null` when there is no brief (after a retention content purge) or the recipient is empty.
+- `answered_at`: the earliest time the callee answered, or `null` when the call was never answered. This is connected time, not task success.
+- `duration_seconds`: whole seconds from `answered_at` to `ended_at`, never negative. It is `null` unless both exist. This is connected talk time, not billed time.
 
 ## Task outcome
 

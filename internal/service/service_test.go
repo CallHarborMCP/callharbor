@@ -63,14 +63,14 @@ func (f *fakeStore) ListAIProfiles(_ context.Context, owner string) ([]storage.A
 	return out, nil
 }
 
-func (f *fakeStore) ListCalls(_ context.Context, owner, status string, after *storage.CallCursor, limit int) ([]storage.Call, error) {
-	f.lastOwner, f.lastStatus, f.lastAfter, f.lastLimit = owner, status, after, limit
+func (f *fakeStore) ListCalls(_ context.Context, owner string, filter storage.CallFilter, after *storage.CallCursor, limit int) ([]storage.Call, error) {
+	f.lastOwner, f.lastStatus, f.lastAfter, f.lastLimit = owner, filter.Status, after, limit
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
 	var out []storage.Call
 	for _, c := range f.calls {
-		if c.OwnerUserID != owner || (status != "" && c.Status != status) {
+		if c.OwnerUserID != owner || (filter.Status != "" && c.Status != filter.Status) {
 			continue
 		}
 		if after != nil && c.CreatedAt >= after.CreatedAt && (c.CreatedAt != after.CreatedAt || c.ID >= after.ID) {
@@ -510,4 +510,8 @@ func fmtJSON(t *testing.T, v any) string {
 		t.Fatalf("marshal: %v", err)
 	}
 	return string(b)
+}
+
+func (f *fakeStore) CallStats(context.Context, storage.CallStatsFilter) (storage.CallStats, error) {
+	return storage.CallStats{}, f.listErr
 }

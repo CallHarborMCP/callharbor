@@ -20,6 +20,13 @@
         "ai_profile_id": {
           "type": "string"
         },
+        "answered_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "call_id": {
           "type": "string"
         },
@@ -179,8 +186,21 @@
           ],
           "type": "object"
         },
+        "duration_seconds": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "ended_at": {
           "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recipient": {
           "type": [
             "string",
             "null"
@@ -240,7 +260,10 @@
         "recording_available",
         "created_at",
         "updated_at",
-        "ended_at"
+        "ended_at",
+        "recipient",
+        "answered_at",
+        "duration_seconds"
       ],
       "type": "object"
     }
@@ -728,6 +751,20 @@
         "filters": {
           "additionalProperties": false,
           "properties": {
+            "outcome": {
+              "enum": [
+                "success",
+                "partial",
+                "failed",
+                "unknown",
+                "pending"
+              ],
+              "type": "string"
+            },
+            "query": {
+              "maxLength": 100,
+              "type": "string"
+            },
             "status": {
               "enum": [
                 "queued",
@@ -759,6 +796,13 @@
             "ai_profile_id": {
               "type": "string"
             },
+            "answered_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "call_id": {
               "type": "string"
             },
@@ -769,8 +813,21 @@
             "details": {
               "$ref": "#/$defs/callDetails"
             },
+            "duration_seconds": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "ended_at": {
               "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "recipient": {
               "type": [
                 "string",
                 "null"
@@ -830,7 +887,10 @@
             "recording_available",
             "created_at",
             "updated_at",
-            "ended_at"
+            "ended_at",
+            "recipient",
+            "answered_at",
+            "duration_seconds"
           ],
           "type": "object"
         },
