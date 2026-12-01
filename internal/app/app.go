@@ -24,6 +24,7 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/identity"
 	"github.com/CallHarborMCP/callharbor/internal/mcp"
 	"github.com/CallHarborMCP/callharbor/internal/oauth"
+	"github.com/CallHarborMCP/callharbor/internal/oidclogin"
 	"github.com/CallHarborMCP/callharbor/internal/realtime"
 	"github.com/CallHarborMCP/callharbor/internal/realtime/livews"
 	"github.com/CallHarborMCP/callharbor/internal/realtime/realtimews"
@@ -310,6 +311,20 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	return run(ctx, cfg, logger, ln, runOptions{})
 }
 
+// loadOIDCProviders reads the optional provider file. With no file it returns
+// nil, which keeps OIDC off and local sign-in unchanged. Discovery is lazy, so
+// an unreachable provider does not stop the server from starting.
+func loadOIDCProviders(cfg config.Config) (identity.OIDCProviders, error) {
+	if cfg.OIDCConfigFile == "" {
+		return nil, nil
+	}
+	providers, err := oidclogin.LoadFile(cfg.OIDCConfigFile, cfg.PublicURL)
+	if err != nil {
+		return nil, err
+	}
+	return oidclogin.NewRegistry(providers, nil), nil
+}
+
 func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Listener, opts runOptions) error {
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -390,6 +405,11 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	}
 
 	identityHandler := identity.NewHandler(identitySvc)
+	oidcProviders, err := loadOIDCProviders(cfg)
+	if err != nil {
+		return fmt.Errorf("OIDC configuration: %w", err)
+	}
+	oidcRoutes := identity.NewOIDCRoutes(identityHandler, identity.NewOIDC(identitySvc, oidcProviders))
 	profiles := aiprofile.NewHandler(identityHandler, store, time.Now)
 	secretsAPI := secrets.NewHandler(identityHandler, secretSvc, store)
 	telSvc, err := telephonyprofile.New(store, secretSvc, telnyxProvider(opts.TelnyxBaseURL), time.Now, newTelephonyProfileID, logger)
@@ -461,7 +481,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 		Policy:       cfg.Retention,
 		LastSweep:    sweeper.LastSummary,
 	})
-	routes := []func(*http.ServeMux){identityHandler.Register, profiles.Register, secretsAPI.Register, restV1.Register}
+	routes := []func(*http.ServeMux){identityHandler.Register, oidcRoutes.Register, profiles.Register, secretsAPI.Register, restV1.Register}
 	routes = append(routes, callRoutes...)
 	if cfg.PublicURL != "" {
 		authz := oauth.NewServer(oauth.Config{PublicURL: cfg.PublicURL, TrustedProxies: cfg.TrustedProxies}, store,
