@@ -26,6 +26,8 @@ test.describe.serial("identity bootstrap and RBAC", () => {
     await page.goto("/");
     await signIn(page, "root", ROOT_PASSWORD);
     await expect(page.getByText("Signed in as root (administrator)")).toBeVisible();
+    await page.getByRole("button", { name: "Users" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
 
     const createForm = page.getByRole("region", { name: "Create user" });
     await createForm.getByLabel("Username").fill("alice");

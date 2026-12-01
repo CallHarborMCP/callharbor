@@ -150,3 +150,37 @@ func TestUnbuiltWebUIReturnsServiceUnavailable(t *testing.T) {
 		t.Fatalf("healthz status = %d, want 200", rec.Code)
 	}
 }
+
+func TestSPAShellServedOnClientRoutes(t *testing.T) {
+	s := newTestServer(t)
+	for _, path := range []string{
+		"/oauth/consent",
+		"/calls",
+		"/calls/abc123",
+		"/users",
+		"/profiles",
+		"/apps",
+		"/settings",
+	} {
+		rec := get(t, s.Handler(), path)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, want 200", path, rec.Code)
+			continue
+		}
+		if !strings.Contains(rec.Body.String(), "CallHarbor test asset") {
+			t.Errorf("%s: body is not the SPA shell: %q", path, rec.Body.String())
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+			t.Errorf("%s: Content-Type = %q, want text/html", path, ct)
+		}
+	}
+}
+
+func TestSPAShellDoesNotCatchUnknownPaths(t *testing.T) {
+	s := newTestServer(t)
+	for _, path := range []string{"/calls/abc/extra", "/callsx", "/admin", "/api/v1/nope"} {
+		if rec := get(t, s.Handler(), path); strings.Contains(rec.Body.String(), "CallHarbor test asset") {
+			t.Errorf("%s: served the SPA shell; only listed routes may", path)
+		}
+	}
+}

@@ -75,6 +75,26 @@
             "schema": {
               "$ref": "#/components/schemas/TechnicalStatus"
             }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "description": "Filter by task outcome. pending matches calls with no outcome recorded yet.",
+            "schema": {
+              "type": "string",
+              "enum": ["success", "partial", "failed", "unknown", "pending"]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive literal substring search over the to number and the brief recipient. Spaces, dashes and parentheses are ignored when matching the to number. Trimmed; at most 100 characters.",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
           }
         ],
         "responses": {
@@ -1011,6 +1031,52 @@
         ]
       }
     },
+    "/api/v1/call-stats": {
+      "get": {
+        "operationId": "getCallStats",
+        "summary": "Read the caller's call statistics",
+        "description": "Owner-scoped aggregate over the caller's own calls. connected_calls counts calls with an answered event; it is connected talk, not task success. Cost is classified exactly as Call.details.cost is: a provider-confirmed success, else a recorded estimate, else unavailable. Amounts are decimal strings, one entry per currency.",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "Limit to calls created in the last N days, measured from the server clock. Omit for all time.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3650
+            }
+          }
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Call statistics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/storage": {
       "get": {
         "operationId": "getStorageUsage",
@@ -1426,7 +1492,10 @@
           "recording_available",
           "created_at",
           "updated_at",
-          "ended_at"
+          "ended_at",
+          "recipient",
+          "answered_at",
+          "duration_seconds"
         ],
         "additionalProperties": false,
         "properties": {
@@ -1441,6 +1510,13 @@
           },
           "to_number": {
             "type": "string"
+          },
+          "recipient": {
+            "description": "The brief's recipient. Null when there is no brief (after a content purge) or the recipient is empty.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "technical_status": {
             "$ref": "#/components/schemas/TechnicalStatus"
@@ -1482,6 +1558,25 @@
                 "type": "null"
               }
             ]
+          },
+          "answered_at": {
+            "description": "When the callee answered (earliest answered event). Null when the call was never answered. This is connected time, not task success.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duration_seconds": {
+            "description": "Whole seconds from answered_at to ended_at (connected talk time). Null when either is missing.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
           }
         }
       },
@@ -2213,6 +2308,180 @@
           },
           "updated_by": {
             "type": "string"
+          }
+        }
+      },
+      "CallStats": {
+        "type": "object",
+        "required": [
+          "days",
+          "since",
+          "total_calls",
+          "technical_status",
+          "connected_calls",
+          "task_outcome",
+          "cost"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "description": "The window in days, or null for all time.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 3650
+          },
+          "since": {
+            "description": "The window start (service clock minus days), UTC, or null for all time.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_calls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "technical_status": {
+            "description": "Calls per technical status. Every status key is always present.",
+            "type": "object",
+            "required": [
+              "queued",
+              "initiating",
+              "ringing",
+              "active",
+              "ending",
+              "ended",
+              "failed"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "queued": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "initiating": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "ringing": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "ending": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "ended": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "connected_calls": {
+            "description": "Calls with an answered event. Connected talk, not task success.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "task_outcome": {
+            "description": "Calls per task outcome. pending counts calls with no outcome recorded. Every key is always present.",
+            "type": "object",
+            "required": [
+              "success",
+              "partial",
+              "failed",
+              "unknown",
+              "pending"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "success": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "partial": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unknown": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "cost": {
+            "type": "object",
+            "required": [
+              "confirmed",
+              "estimated",
+              "unavailable_calls"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "confirmed": {
+                "description": "Provider-confirmed costs, one entry per currency, sorted by currency.",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CostTotal"
+                }
+              },
+              "estimated": {
+                "description": "Estimated costs for calls without a confirmed cost, one entry per currency, sorted by currency.",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CostTotal"
+                }
+              },
+              "unavailable_calls": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "CostTotal": {
+        "type": "object",
+        "required": [
+          "currency",
+          "amount",
+          "calls"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^[0-9]{1,12}(\\.[0-9]{1,6})?$"
+          },
+          "calls": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },

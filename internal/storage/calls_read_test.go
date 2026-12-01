@@ -27,7 +27,7 @@ func TestListCallsKeysetPaginationAndOwnerScope(t *testing.T) {
 	seedCallRow(t, s, "alice-call-new", "alice", "alice-tel", "alice-ai", "k3", "2026-11-24T10:00:00.000Z")
 	seedCallRow(t, s, "bob-call", "bob", "bob-tel", "bob-ai", "k4", "2026-11-24T11:00:00.000Z")
 
-	page1, err := s.ListCalls(ctx, "alice", "", nil, 2)
+	page1, err := s.ListCalls(ctx, "alice", CallFilter{}, nil, 2)
 	if err != nil {
 		t.Fatalf("ListCalls page1: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestListCallsKeysetPaginationAndOwnerScope(t *testing.T) {
 		t.Fatalf("page1 ids = %v, want %v", ids(page1), wantOrder)
 	}
 	last := page1[1]
-	page2, err := s.ListCalls(ctx, "alice", "", &CallCursor{CreatedAt: last.CreatedAt, ID: last.ID}, 2)
+	page2, err := s.ListCalls(ctx, "alice", CallFilter{}, &CallCursor{CreatedAt: last.CreatedAt, ID: last.ID}, 2)
 	if err != nil {
 		t.Fatalf("ListCalls page2: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestListCallsKeysetPaginationAndOwnerScope(t *testing.T) {
 			t.Fatalf("foreign call leaked: %+v", c)
 		}
 	}
-	if _, err := s.ListCalls(ctx, "alice", "", nil, 0); err == nil {
+	if _, err := s.ListCalls(ctx, "alice", CallFilter{}, nil, 0); err == nil {
 		t.Fatal("ListCalls limit 0 returned nil error")
 	}
 }
@@ -62,21 +62,21 @@ func TestListCallsStatusFilter(t *testing.T) {
 		t.Fatalf("set status: %v", err)
 	}
 
-	queued, err := s.ListCalls(ctx, "alice", "queued", nil, 10)
+	queued, err := s.ListCalls(ctx, "alice", CallFilter{Status: "queued"}, nil, 10)
 	if err != nil {
 		t.Fatalf("ListCalls queued: %v", err)
 	}
 	if len(queued) != 1 || queued[0].ID != "alice-call" {
 		t.Fatalf("queued ids = %v, want [alice-call]", ids(queued))
 	}
-	ended, err := s.ListCalls(ctx, "alice", "ended", nil, 10)
+	ended, err := s.ListCalls(ctx, "alice", CallFilter{Status: "ended"}, nil, 10)
 	if err != nil {
 		t.Fatalf("ListCalls ended: %v", err)
 	}
 	if len(ended) != 1 || ended[0].ID != "alice-call-b" {
 		t.Fatalf("ended ids = %v, want [alice-call-b]", ids(ended))
 	}
-	none, err := s.ListCalls(ctx, "alice", "failed", nil, 10)
+	none, err := s.ListCalls(ctx, "alice", CallFilter{Status: "failed"}, nil, 10)
 	if err != nil {
 		t.Fatalf("ListCalls failed: %v", err)
 	}

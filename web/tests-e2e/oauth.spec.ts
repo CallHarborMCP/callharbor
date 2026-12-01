@@ -78,7 +78,7 @@ function authorizeURL(clientID: string, pkce: PKCE): string {
  */
 async function signInIfPrompted(page: Page) {
   const signIn = page.getByRole("heading", { name: "Sign in to CallHarbor" });
-  const signedIn = page.getByRole("heading", { name: "CallHarbor", level: 1 });
+  const signedIn = page.getByText(/^Signed in as /);
   const consent = page.getByRole("heading", { level: 1, name: CONSENT_HEADING });
   await expect(signIn.or(signedIn).or(consent).first()).toBeVisible();
   if (await signIn.isVisible()) {

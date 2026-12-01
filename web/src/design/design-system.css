@@ -82,7 +82,7 @@ input:not([type="checkbox"]):not([type="radio"]) {
 .ch-nav button { width: 100%; text-align: left; border-color: transparent; background: transparent; }
 .ch-nav button[aria-current="page"] {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -103,9 +103,10 @@ input:not([type="checkbox"]):not([type="radio"]) {
 .ch-setting-label { font-weight: 600; }
 
 .ch-segmented { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.ch-segmented button { white-space: nowrap; }
 .ch-segmented button[aria-pressed="true"] {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-ink);
   background: var(--accent-soft);
   font-weight: 600;
 }
@@ -158,7 +159,11 @@ th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
   .ch-shell { grid-template-columns: minmax(0, 1fr); }
   .ch-sidebar {
     position: fixed;
-    inset: auto 0 0 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    min-width: 0;
     flex-direction: row;
     padding: var(--space-1);
     gap: 0;
@@ -167,9 +172,11 @@ th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
     z-index: 5;
   }
   .ch-brand { display: none; }
-  .ch-nav { flex: 1; }
-  .ch-nav ul { grid-auto-flow: column; grid-auto-columns: 1fr; }
-  .ch-nav button { text-align: center; }
+  /* Six sections in a 3 x 2 grid: whole labels, 44px+ targets, no sideways scroll at 320px. */
+  .ch-nav { flex: 1; min-width: 0; }
+  .ch-nav ul { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
+  .ch-nav li { display: flex; min-width: 0; }
+  .ch-nav button { text-align: center; white-space: nowrap; min-width: 0; font-size: 0.85rem; }
   .ch-main { padding: var(--space-4) var(--space-4) 7rem; }
 }
 
@@ -265,8 +272,7 @@ h2[tabindex="-1"]:focus { outline: none; }
 }
 
 @media (max-width: 768px) {
-  /* Four bottom-nav tabs must fit on one line each at 320px and up. */
-  .ch-nav button { font-size: 0.8rem; padding-inline: var(--space-1); }
+  .ch-nav button { font-size: 0.8rem; padding-inline: var(--space-2); }
 }
 
 @media (max-width: 360px) {
@@ -278,4 +284,167 @@ h2[tabindex="-1"]:focus { outline: none; }
   *,
   *::before,
   *::after { transition: none !important; animation: none !important; }
+}
+
+/* ---------------------------------------------------------------------------
+ * Signed-in shell, dashboard and call history. Colors come from tokens only.
+ * ------------------------------------------------------------------------- */
+
+.ch-header { justify-content: flex-end; }
+.ch-section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); }
+.ch-section-head h2 { margin: 0; }
+.ch-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-4); }
+.ch-hint { font-size: 0.85rem; margin: var(--space-1) 0 var(--space-3); }
+.ch-inline-note { font-size: 0.85rem; }
+.ch-back { margin-bottom: var(--space-3); }
+.ch-nums { font-variant-numeric: tabular-nums; }
+
+.ch-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--fail);
+  border-radius: var(--radius-md);
+  color: var(--fail);
+  margin-bottom: var(--space-4);
+}
+.ch-error p { margin: 0; color: var(--text); }
+
+/* Stat cards: numbers are the focus, labels and notes are secondary. */
+.ch-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
+.ch-stat {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+}
+.ch-stat-label { color: var(--muted); font-size: 0.85rem; font-weight: 600; }
+.ch-stat-value { font-size: 1.8rem; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.ch-stat-note { color: var(--muted); font-size: 0.82rem; }
+
+/* Count lists for outcomes and technical statuses. */
+.ch-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--space-2) var(--space-3); margin: 0; }
+.ch-counts div { display: flex; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
+.ch-counts dt { color: var(--muted); }
+.ch-counts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.ch-cost-group { display: grid; gap: var(--space-2); padding: var(--space-3) 0; border-top: 1px solid var(--line); }
+.ch-cost-group:first-of-type { border-top: none; padding-top: 0; }
+.ch-cost-group h3 { font-size: 0.9rem; font-weight: 600; margin: 0; }
+.ch-cost-group p { margin: 0; }
+.ch-cost-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.ch-cost-list li { display: grid; grid-template-columns: 4rem 1fr auto; gap: var(--space-2); font-variant-numeric: tabular-nums; }
+
+/* Status and outcome are text badges. The color is a second cue, never the only one. */
+.ch-badges { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); }
+.ch-badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--bg);
+}
+.ch-badge--ended { color: var(--ok); border-color: var(--ok); }
+.ch-badge--failed,
+.ch-badge--outcome-failed { color: var(--fail); border-color: var(--fail); }
+.ch-badge--outcome-success { color: var(--ok); border-color: var(--ok); }
+.ch-badge--outcome-partial { color: var(--warn); border-color: var(--warn); }
+.ch-badge--outcome-unknown,
+.ch-badge--outcome-pending { color: var(--muted); border-style: dashed; }
+.ch-badge--active,
+.ch-badge--ringing,
+.ch-badge--initiating,
+.ch-badge--queued,
+.ch-badge--ending { color: var(--accent); border-color: var(--accent); }
+
+/* Dashboard recent list. */
+.ch-recent-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.ch-recent-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+.ch-recent-item:first-child { border-top: none; padding-top: 0; }
+.ch-recent-link { display: grid; gap: 0.15rem; min-width: 0; color: inherit; text-decoration: none; min-height: var(--control-min); align-content: center; }
+.ch-recent-link:hover .ch-recent-name { text-decoration: underline; text-underline-offset: 3px; }
+.ch-recent-name { font-weight: 600; overflow-wrap: anywhere; }
+
+/* Filters. Inputs reuse the global control sizing. */
+.ch-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); margin-bottom: var(--space-1); }
+.ch-field { display: grid; gap: var(--space-1); min-width: 0; }
+.ch-field label { font-size: 0.85rem; color: var(--muted); font-weight: 600; }
+.ch-field select { width: 100%; max-width: 100%; min-width: 0; min-height: var(--control-min); padding: 0.45rem 0.7rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+.ch-field--search { flex: 1 1 16rem; }
+.ch-search-row { display: flex; gap: var(--space-2); }
+.ch-search-row input { flex: 1 1 auto; min-width: 0; width: 100%; }
+.ch-filters .ch-link-button { align-self: center; }
+.ch-load-more { display: flex; justify-content: center; padding: var(--space-4) 0 0; }
+
+/* Table on desktop; the same content as cards on phones. */
+.ch-table-wrap {
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.ch-table-wrap td { font-size: 0.92rem; }
+.ch-table-wrap th { white-space: nowrap; }
+.ch-table-wrap td:nth-child(n+4) { white-space: nowrap; }
+.ch-row-link { color: var(--accent); font-weight: 600; text-decoration: none; min-height: var(--control-min); display: inline-flex; align-items: center; overflow-wrap: anywhere; }
+.ch-row-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+.ch-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.ch-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.ch-card-link {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  min-height: var(--control-min);
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-lg);
+}
+.ch-card-link:hover .ch-card-title { text-decoration: underline; text-underline-offset: 3px; }
+.ch-card-title { font-weight: 600; overflow-wrap: anywhere; }
+.ch-card .ch-badges { margin-top: var(--space-1); }
+
+/* Call detail facts. */
+.ch-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-3) var(--space-4); margin: 0; }
+.ch-facts > div { display: grid; gap: 0.15rem; min-width: 0; }
+.ch-facts dt { color: var(--muted); font-size: 0.85rem; font-weight: 600; }
+.ch-facts dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Empty states. */
+.ch-empty p { margin: 0; }
+.ch-empty .ch-link-button { padding-inline: 0; }
+
+/* Phone and tablet layout: the bottom bar, 44px targets, no horizontal page scroll. */
+@media (max-width: 768px) {
+  .ch-nav button { min-height: var(--control-min); }
+  .ch-header { justify-content: space-between; }
+  .ch-filters { gap: var(--space-2); }
+  .ch-field--search { flex-basis: 100%; }
+  .ch-filters > .ch-field:not(.ch-field--search) { flex: 1 1 calc(50% - var(--space-2)); }
+  .ch-stat-grid { grid-template-columns: 1fr 1fr; }
+  .ch-stat-grid .ch-stat:first-child { grid-column: 1 / -1; }
+  .ch-stat-value { font-size: 1.5rem; }
+}
+
+@media (max-width: 360px) {
+  .ch-stat-grid { grid-template-columns: 1fr; }
 }

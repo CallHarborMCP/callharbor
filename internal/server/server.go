@@ -28,13 +28,28 @@ func New(logger *slog.Logger, assets fs.FS, routes ...func(*http.ServeMux)) *Ser
 	for _, register := range routes {
 		register(mux)
 	}
-	// /oauth/consent is a client-side route. Serve the SPA shell explicitly
-	// instead of a general fallback, so no other unknown path is rewritten.
-	mux.Handle("GET /oauth/consent", spaIndex(assets))
+	// Client-side routes are served the SPA shell explicitly instead of by a
+	// general fallback, so no other unknown path is rewritten.
+	shell := spaIndex(assets)
+	for _, pattern := range spaRoutes {
+		mux.Handle(pattern, shell)
+	}
 	mux.Handle("GET /", staticHandler(assets))
 
 	s.handler = observability.AccessLog(logger, securityHeaders(mux))
 	return s
+}
+
+// spaRoutes are the client-side routes of the web UI. Each one is registered
+// explicitly; the list is the only place a new UI route must be added.
+var spaRoutes = []string{
+	"GET /oauth/consent",
+	"GET /calls",
+	"GET /calls/{call_id}",
+	"GET /users",
+	"GET /profiles",
+	"GET /apps",
+	"GET /settings",
 }
 
 // spaIndex serves index.html for one client-side route. Without a built UI it

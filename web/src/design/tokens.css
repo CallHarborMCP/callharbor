@@ -19,6 +19,8 @@
   --focus-ring-width: 3px;
   --accent: #0a66c2;
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  /* Text on the accent wash. Light themes darken the accent toward the text color so it clears 4.5:1 on the wash. */
+  --accent-ink: color-mix(in srgb, var(--accent) 80%, var(--text));
   --focus: var(--accent);
   --bg: #f5f5f7;
   --surface: #ffffff;
@@ -69,6 +71,7 @@
   --text: #f5f5f7;
   --muted: #a1a1a8;
   --accent: #4da3ff;
+  --accent-ink: var(--accent);
   --focus: #8cc0ff;
   --ok: #6fd39a;
   --warn: #e8b86b;

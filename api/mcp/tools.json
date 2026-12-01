@@ -103,6 +103,14 @@
               "status": {
                 "type": "string",
                 "enum": ["queued", "initiating", "ringing", "active", "ending", "ended", "failed"]
+              },
+              "outcome": {
+                "type": "string",
+                "enum": ["success", "partial", "failed", "unknown", "pending"]
+              },
+              "query": {
+                "type": "string",
+                "maxLength": 100
               }
             }
           }
@@ -119,13 +127,14 @@
         "$defs": {
           "call": {
             "type": "object",
-            "required": ["call_id", "telephony_profile_id", "ai_profile_id", "to_number", "technical_status", "task_outcome", "details", "transcript_available", "recording_available", "created_at", "updated_at", "ended_at"],
+            "required": ["call_id", "telephony_profile_id", "ai_profile_id", "to_number", "technical_status", "task_outcome", "details", "transcript_available", "recording_available", "created_at", "updated_at", "ended_at", "recipient", "answered_at", "duration_seconds"],
             "additionalProperties": false,
             "properties": {
               "call_id": { "type": "string" },
               "telephony_profile_id": { "type": "string" },
               "ai_profile_id": { "type": "string" },
               "to_number": { "type": "string" },
+              "recipient": { "type": ["string", "null"] },
               "technical_status": { "type": "string", "enum": ["queued", "initiating", "ringing", "active", "ending", "ended", "failed"] },
               "task_outcome": { "type": ["string", "null"], "enum": ["success", "partial", "failed", "unknown", null] },
               "details": { "$ref": "#/$defs/callDetails" },
@@ -133,7 +142,9 @@
               "recording_available": { "type": "boolean" },
               "created_at": { "type": "string", "format": "date-time" },
               "updated_at": { "type": "string", "format": "date-time" },
-              "ended_at": { "type": ["string", "null"], "format": "date-time" }
+              "ended_at": { "type": ["string", "null"], "format": "date-time" },
+              "answered_at": { "type": ["string", "null"], "format": "date-time" },
+              "duration_seconds": { "type": ["integer", "null"], "minimum": 0 }
             }
           },
           "callDetails": {
@@ -197,13 +208,14 @@
       },
       "outputSchema": {
         "type": "object",
-        "required": ["call_id", "telephony_profile_id", "ai_profile_id", "to_number", "technical_status", "task_outcome", "details", "transcript_available", "recording_available", "created_at", "updated_at", "ended_at"],
+        "required": ["call_id", "telephony_profile_id", "ai_profile_id", "to_number", "technical_status", "task_outcome", "details", "transcript_available", "recording_available", "created_at", "updated_at", "ended_at", "recipient", "answered_at", "duration_seconds"],
         "additionalProperties": false,
         "properties": {
           "call_id": { "type": "string" },
           "telephony_profile_id": { "type": "string" },
           "ai_profile_id": { "type": "string" },
           "to_number": { "type": "string" },
+          "recipient": { "type": ["string", "null"] },
           "technical_status": { "type": "string", "enum": ["queued", "initiating", "ringing", "active", "ending", "ended", "failed"] },
           "task_outcome": { "type": ["string", "null"], "enum": ["success", "partial", "failed", "unknown", null] },
           "details": {
@@ -246,7 +258,9 @@
           "recording_available": { "type": "boolean" },
           "created_at": { "type": "string", "format": "date-time" },
           "updated_at": { "type": "string", "format": "date-time" },
-          "ended_at": { "type": ["string", "null"], "format": "date-time" }
+          "ended_at": { "type": ["string", "null"], "format": "date-time" },
+          "answered_at": { "type": ["string", "null"], "format": "date-time" },
+          "duration_seconds": { "type": ["integer", "null"], "minimum": 0 }
         }
       },
       "readOnly": true
