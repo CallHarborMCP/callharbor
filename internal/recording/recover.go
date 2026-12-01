@@ -46,7 +46,7 @@ type RecoverResult struct {
 	DiscardedBytes int64
 	// DamagedCopy is the path of the preserved original, set only when Damaged
 	// and the damage was not confined to the tail. The copy is never served and
-	// is purged by the retention work tracked in #72.
+	// is removed by the retention sweep with the recording's other files.
 	DamagedCopy string
 	SampleRate  int
 }

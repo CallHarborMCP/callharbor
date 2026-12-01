@@ -62,61 +62,36 @@ type CallPastTranscriptRetention struct {
 	RecordingRetained bool
 }
 
-// ListCallsPastTranscriptRetention returns up to limit terminal calls (ended or
-// failed, with ended_at set) that ended before the owner's effective transcript
-// window. That window is the owner's transcript_retention_days clamped to
-// maxDays. Only calls that still hold content, or whose recording is gone,
-// are returned, so already-purged calls are not re-listed on every sweep.
+// ListCallsPastTranscriptRetention returns up to limit terminal calls whose
+// owner's effective transcript window has passed. The window is the owner's
+// transcript_retention_days clamped to maxDays, computed in SQLite in the same
+// storage format as every other timestamp. A call is listed only while it still
+// holds content or has no live recording, so a settled call is not re-listed on
+// every pass, and the limit applies to qualifying calls.
 func (s *Store) ListCallsPastTranscriptRetention(ctx context.Context, now string, maxDays, limit int) ([]CallPastTranscriptRetention, error) {
-	// An owner's window is min(owner days, admin max), which can be as short as
-	// one day, so the SQL can only bound candidates by one day before now. Each
-	// owner's exact window is then applied in Go, in storage format. The
-	// candidate set is every ended call older than a day, which the index on
-	// calls ordering keeps to a scan the sweep bounds by its row limit.
-	maxCutoff, err := daysBefore(now, 1)
-	if err != nil {
-		return nil, err
-	}
-	nowT, err := time.Parse(storageTime, now)
-	if err != nil {
-		return nil, fmt.Errorf("retention now: %w", err)
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.ended_at, u.transcript_retention_days,
-		EXISTS (SELECT 1 FROM recordings r WHERE r.call_id = c.id AND r.status <> 'deleted'),
-		EXISTS (SELECT 1 FROM transcript_turns t WHERE t.call_id = c.id)
-		  OR EXISTS (SELECT 1 FROM call_events e WHERE e.call_id = c.id)
-		  OR EXISTS (SELECT 1 FROM call_briefs b WHERE b.call_id = c.id)
+	rows, err := s.db.QueryContext(ctx, `SELECT c.id,
+		EXISTS (SELECT 1 FROM recordings r WHERE r.call_id = c.id AND r.status <> 'deleted')
 		FROM calls c JOIN users u ON u.id = c.owner_user_id
-		WHERE c.ended_at IS NOT NULL AND c.ended_at <= ?
-		ORDER BY c.ended_at, c.id`, maxCutoff)
+		WHERE c.ended_at IS NOT NULL
+		  AND c.ended_at <= strftime('%Y-%m-%dT%H:%M:%fZ', ?, '-' || MIN(u.transcript_retention_days, ?) || ' days')
+		  AND (EXISTS (SELECT 1 FROM transcript_turns t WHERE t.call_id = c.id)
+		    OR EXISTS (SELECT 1 FROM call_events e WHERE e.call_id = c.id)
+		    OR EXISTS (SELECT 1 FROM call_briefs b WHERE b.call_id = c.id)
+		    OR NOT EXISTS (SELECT 1 FROM recordings r2 WHERE r2.call_id = c.id AND r2.status <> 'deleted'))
+		ORDER BY c.ended_at, c.id LIMIT ?`, now, maxDays, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list calls past transcript retention: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var out []CallPastTranscriptRetention
 	for rows.Next() {
-		var callID, endedAt string
-		var ownerDays, recRetained int
-		var hasContent bool
-		if err := rows.Scan(&callID, &endedAt, &ownerDays, &recRetained, &hasContent); err != nil {
+		var c CallPastTranscriptRetention
+		var retained int
+		if err := rows.Scan(&c.CallID, &retained); err != nil {
 			return nil, fmt.Errorf("scan call past retention: %w", err)
 		}
-		ended, err := time.Parse(storageTime, endedAt)
-		if err != nil {
-			return nil, fmt.Errorf("call ended_at: %w", err)
-		}
-		window := min(ownerDays, maxDays)
-		if ended.After(nowT.Add(-time.Duration(window) * 24 * time.Hour)) {
-			continue
-		}
-		retained := recRetained == 1
-		if !hasContent && retained {
-			continue
-		}
-		out = append(out, CallPastTranscriptRetention{CallID: callID, RecordingRetained: retained})
-		if len(out) == limit {
-			break
-		}
+		c.RecordingRetained = retained == 1
+		out = append(out, c)
 	}
 	return out, rows.Err()
 }

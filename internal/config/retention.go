@@ -44,6 +44,35 @@ type RetentionPolicy struct {
 	Interval time.Duration
 }
 
+// Resolved returns the policy with every unset (zero) field replaced by its
+// default. A zero-value policy, such as one built by hand without Load, would
+// otherwise give a zero retention window, which expires everything at once.
+func (p RetentionPolicy) Resolved() RetentionPolicy {
+	d := DefaultRetentionPolicy()
+	if p.RecordingDefaultDays == 0 {
+		p.RecordingDefaultDays = d.RecordingDefaultDays
+	}
+	if p.RecordingMaxDays == 0 {
+		p.RecordingMaxDays = d.RecordingMaxDays
+	}
+	if p.TranscriptDefaultDays == 0 {
+		p.TranscriptDefaultDays = d.TranscriptDefaultDays
+	}
+	if p.TranscriptMaxDays == 0 {
+		p.TranscriptMaxDays = d.TranscriptMaxDays
+	}
+	if p.AuditDays == 0 {
+		p.AuditDays = d.AuditDays
+	}
+	if p.BackupDays == 0 {
+		p.BackupDays = d.BackupDays
+	}
+	if p.Interval <= 0 {
+		p.Interval = d.Interval
+	}
+	return p
+}
+
 // DefaultRetentionPolicy returns the retention policy with every default applied.
 func DefaultRetentionPolicy() RetentionPolicy {
 	return RetentionPolicy{

@@ -26,6 +26,7 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/realtime"
 	"github.com/CallHarborMCP/callharbor/internal/realtime/livews"
 	"github.com/CallHarborMCP/callharbor/internal/realtime/realtimews"
+	"github.com/CallHarborMCP/callharbor/internal/retention"
 	"github.com/CallHarborMCP/callharbor/internal/secrets"
 	"github.com/CallHarborMCP/callharbor/internal/server"
 	"github.com/CallHarborMCP/callharbor/internal/service"
@@ -217,6 +218,7 @@ func newCallIngress(store *storage.Store, sec *secrets.Service, tokens *callstre
 			Ring:    recordingRing(os.Getenv),
 			DataDir: cfg.DataDir,
 			Now:     opts.Now,
+			MaxDays: cfg.Retention.RecordingMaxDays,
 		},
 		// The URL was validated above, so the only error here is one the
 		// startup check already ruled out.
@@ -311,6 +313,9 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	// An unset retention policy takes the defaults. A zero window would expire
+	// every terminal call at startup.
+	cfg.Retention = cfg.Retention.Resolved()
 	if opts.TelnyxBaseURL == "" {
 		opts.TelnyxBaseURL = telnyx.DefaultBaseURL
 	}
@@ -345,15 +350,26 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	}
 	// Settle recordings a previous process left in 'recording'. This runs after
 	// migration and before any listener, so no live recorder can race it.
-	if settled, err := callstream.RecoverInterrupted(ctx, store, recordingRing(os.Getenv), cfg.DataDir, time.Now, logger); err != nil {
+	if settled, err := callstream.RecoverInterruptedWithMax(ctx, store, recordingRing(os.Getenv), cfg.DataDir, time.Now, logger, cfg.Retention.RecordingMaxDays); err != nil {
 		return fmt.Errorf("recover interrupted recordings: %w", err)
 	} else if settled > 0 {
 		logger.Info("recovered interrupted recordings", "count", settled)
+	}
+	// The first retention pass runs before any listener, so expired data is not
+	// served after a restart. A failure is logged and startup continues: the
+	// periodic sweep retries it, and the endpoint reports the last result.
+	sweeper, err := retention.New(store, cfg.DataDir, cfg.Retention, opts.Now, logger, retention.DefaultBatch)
+	if err != nil {
+		return fmt.Errorf("retention sweeper: %w", err)
+	}
+	if _, err := sweeper.RunOnce(ctx); err != nil {
+		logger.Error("startup retention pass had errors", "error", err.Error())
 	}
 	identitySvc, err := identity.NewService(store, time.Now)
 	if err != nil {
 		return fmt.Errorf("identity service: %w", err)
 	}
+	identitySvc.WithRetentionDefaults(cfg.Retention.RecordingDefaultDays, cfg.Retention.TranscriptDefaultDays)
 
 	secretSvc, err := openSecrets(ctx, store, os.Getenv)
 	if err != nil {
@@ -462,6 +478,16 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 		close(workerDone)
 	}
 
+	// The periodic retention sweep stops with the worker's shutdown and is
+	// waited for, so it never touches the store after close.
+	retentionDone := make(chan struct{})
+	go func() {
+		defer close(retentionDone)
+		if err := sweeper.Run(ctx); err != nil {
+			logger.Error("retention sweep stopped with error", "error", err.Error())
+		}
+	}()
+
 	srv.SetReady(true)
 	serveErr := make(chan error, 1)
 	go func() {
@@ -479,16 +505,18 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	case <-ctx.Done():
 	}
 	runErr := shutdown(shutdownParts{
-		cfg:        cfg,
-		logger:     logger,
-		srv:        srv,
-		httpServer: httpServer,
-		serveErr:   serveErr,
-		serveDead:  serveFailure != nil,
-		worker:     worker,
-		workerDone: workerDone,
-		legs:       legResolver,
-		media:      mediaSvc,
+		cfg:           cfg,
+		logger:        logger,
+		srv:           srv,
+		httpServer:    httpServer,
+		serveErr:      serveErr,
+		serveDead:     serveFailure != nil,
+		worker:        worker,
+		workerDone:    workerDone,
+		legs:          legResolver,
+		media:         mediaSvc,
+		retention:     sweeper,
+		retentionDone: retentionDone,
 	})
 	if serveFailure != nil {
 		return errors.Join(serveFailure, runErr)
@@ -509,6 +537,9 @@ type shutdownParts struct {
 	workerDone chan error
 	legs       callworker.LegResolver
 	media      *callstream.Media
+	// retention is the periodic sweep. retentionDone closes when its Run returns.
+	retention     *retention.Sweeper
+	retentionDone chan struct{}
 }
 
 // shutdown runs on every exit from run: a clean stop, a failed Shutdown and a
@@ -536,6 +567,16 @@ func shutdown(p shutdownParts) error {
 
 	if p.worker != nil {
 		p.worker.Stop()
+	}
+	if p.retention != nil {
+		// Ends the periodic sweep. A pass already running finishes its current row
+		// and returns, and the wait below is bounded by the drain deadline.
+		p.retention.Stop()
+		select {
+		case <-p.retentionDone:
+		case <-drainCtx.Done():
+			p.logger.Warn("retention sweep did not stop before the shutdown timeout")
+		}
 	}
 	if p.media != nil {
 		// Refuse new streams and cancel running ones now. Their local ends are
