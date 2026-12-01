@@ -23,7 +23,8 @@ import (
 
 const usage = `usage:
   callharbor [serve]                 run the server (default)
-  callharbor backup --out <dir>      write a verified backup into <dir>
+  callharbor backup --out <dir> [--retention-days N]
+                                     write a verified backup into <dir>
   callharbor restore --from <dir>    restore a backup into an empty data directory
 `
 
@@ -94,6 +95,7 @@ func runBackup(args []string, getenv func(string) string, stdout, stderr io.Writ
 	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	out := fs.String("out", "", "directory that receives the finished backup")
+	retention := fs.Int("retention-days", 0, "days to keep finished backups; overrides CALLHARBOR_BACKUP_RETENTION_DAYS")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -105,11 +107,28 @@ func runBackup(args []string, getenv func(string) string, stdout, stderr io.Writ
 		_, _ = fmt.Fprintf(stderr, "callharbor: backup requires --out <dir>\n")
 		return exitUsage
 	}
+	// fs.Visit reports only flags the caller set, so --retention-days 0 is
+	// refused as out of range rather than mistaken for "not given".
+	retentionGiven := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "retention-days" {
+			retentionGiven = true
+		}
+	})
+	if retentionGiven && (*retention < config.MinRetentionDays || *retention > config.MaxRetentionDays) {
+		_, _ = fmt.Fprintf(stderr, "callharbor: --retention-days must be between %d and %d\n", config.MinRetentionDays, config.MaxRetentionDays)
+		return exitUsage
+	}
 
+	// backup reads the same environment as the server, so a bad setting stops
+	// it with the same message.
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "callharbor: %v\n", err)
 		return exitFail
+	}
+	if retentionGiven {
+		cfg.Retention.BackupDays = *retention
 	}
 	master, err := loadOptionalMasterKey(getenv)
 	if err != nil {

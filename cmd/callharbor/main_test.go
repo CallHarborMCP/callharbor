@@ -2,13 +2,17 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/config"
+	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
 
 // envOf returns a getenv over a fixed map, so tests never read the real
@@ -100,5 +104,106 @@ func TestBackupFailsWithoutDatabase(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "callharbor.db")); err == nil {
 		t.Fatal("backup created a database in the data directory")
+	}
+}
+
+// A backup run that holds no secrets or recordings is valid without a key, so
+// these tests can drive the real CLI path: they seed a migrated, empty data
+// directory and a finished backup of a known age.
+func newEmptyDataDir(t *testing.T) string {
+	t.Helper()
+	dataDir := t.TempDir()
+	st, err := storage.Open(context.Background(), filepath.Join(dataDir, "callharbor.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return dataDir
+}
+
+// seedOldBackup writes a finished backup directory whose manifest is ageDays
+// old, so prune can judge it.
+func seedOldBackup(t *testing.T, out string, ageDays int) string {
+	t.Helper()
+	created := time.Now().UTC().Add(-time.Duration(ageDays) * 24 * time.Hour)
+	name := "callharbor-backup-" + created.Format("20060102T150405Z")
+	dir := filepath.Join(out, name)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]any{"format": "callharbor-backup", "format_version": 1, "created_at": created.Format(time.RFC3339),
+		"schema_version": 1, "files": []any{}}
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+func TestBackupRetentionFlagRejectsOutOfRange(t *testing.T) {
+	for _, v := range []string{"0", "-1", "3651", "x"} {
+		var stderr bytes.Buffer
+		code := run([]string{"backup", "--out", t.TempDir(), "--retention-days", v}, envOf(nil), &bytes.Buffer{}, &stderr)
+		if code != exitUsage {
+			t.Fatalf("--retention-days %s: exit = %d, want %d", v, code, exitUsage)
+		}
+	}
+}
+
+func TestBackupRetentionFlagOverridesEnvironment(t *testing.T) {
+	dataDir := newEmptyDataDir(t)
+	env := map[string]string{config.EnvDataDir: dataDir, config.EnvBackupRetentionDays: "1"}
+
+	// With the env at 1 day, a 10-day-old backup is pruned unless the flag
+	// raises retention to 30 days, which keeps it.
+	out := filepath.Join(t.TempDir(), "out")
+	if err := os.MkdirAll(out, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	kept := seedOldBackup(t, out, 10)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"backup", "--out", out, "--retention-days", "30"}, envOf(env), &stdout, &stderr); code != exitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(out, kept)); err != nil {
+		t.Fatalf("flag 30 should keep the 10-day-old backup: %v", err)
+	}
+}
+
+func TestBackupEnvironmentRetentionAppliesWithoutFlag(t *testing.T) {
+	dataDir := newEmptyDataDir(t)
+	env := map[string]string{config.EnvDataDir: dataDir, config.EnvBackupRetentionDays: "1"}
+
+	out := filepath.Join(t.TempDir(), "out")
+	if err := os.MkdirAll(out, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := seedOldBackup(t, out, 10)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"backup", "--out", out}, envOf(env), &stdout, &stderr); code != exitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(out, old)); !os.IsNotExist(err) {
+		t.Fatalf("env retention 1 should prune the 10-day-old backup, stat err = %v", err)
+	}
+}
+
+func TestBackupRejectsInvalidRetentionEnvironment(t *testing.T) {
+	var stderr bytes.Buffer
+	env := map[string]string{config.EnvBackupRetentionDays: "0"}
+	code := run([]string{"backup", "--out", t.TempDir()}, envOf(env), &bytes.Buffer{}, &stderr)
+	if code != exitFail {
+		t.Fatalf("exit = %d, want %d for an invalid env retention", code, exitFail)
+	}
+	if !strings.Contains(stderr.String(), config.EnvBackupRetentionDays) {
+		t.Fatalf("stderr = %q, want the variable named", stderr.String())
 	}
 }
