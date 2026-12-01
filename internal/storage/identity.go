@@ -29,6 +29,10 @@ type User struct {
 	// applies. Recording opt-in is never set here; it stays OFF.
 	RecordingRetentionDays  int
 	TranscriptRetentionDays int
+	// OIDCIssuer and OIDCSubject are the single linked external identity. Both
+	// are empty when the account has none, and they are always written together.
+	OIDCIssuer  string
+	OIDCSubject string
 }
 
 type Session struct {
@@ -65,7 +69,7 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-const userColumns = "id, username, role, password_hash, active, created_at, updated_at"
+const userColumns = "id, username, role, password_hash, active, created_at, updated_at, COALESCE(oidc_issuer, ''), COALESCE(oidc_subject, '')"
 
 func nullable(s string) any {
 	if s == "" {
@@ -85,7 +89,7 @@ func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var u User
 	var hash sql.NullString
 	var active int
-	if err := row.Scan(&u.ID, &u.Username, &u.Role, &hash, &active, &u.CreatedAt, &u.UpdatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.Role, &hash, &active, &u.CreatedAt, &u.UpdatedAt, &u.OIDCIssuer, &u.OIDCSubject); err != nil {
 		return User{}, notFound(err)
 	}
 	u.PasswordHash = hash.String
@@ -118,8 +122,8 @@ func insertUser(ctx context.Context, q execer, u User) error {
 		trDays = config.DefaultTranscriptRetentionDays
 	}
 	_, err := q.ExecContext(ctx,
-		`INSERT INTO users (id, username, role, password_hash, active, recording_retention_days, transcript_retention_days, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, u.Username, u.Role, nullable(u.PasswordHash), boolInt(u.Active), recDays, trDays, u.CreatedAt, u.UpdatedAt)
+		`INSERT INTO users (id, username, role, password_hash, oidc_issuer, oidc_subject, active, recording_retention_days, transcript_retention_days, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.Username, u.Role, nullable(u.PasswordHash), nullable(u.OIDCIssuer), nullable(u.OIDCSubject), boolInt(u.Active), recDays, trDays, u.CreatedAt, u.UpdatedAt)
 	return mapConflict(err)
 }
 

@@ -1,0 +1,170 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const oidcNow = "2026-12-01T10:00:00.000Z"
+
+func oidcAudit() AuditEvent {
+	return AuditEvent{OccurredAt: oidcNow, Action: "test", ResourceType: "user", Outcome: "success", DetailJSON: "{}"}
+}
+
+// oidcUser inserts a local (password) or OIDC-only user directly.
+func oidcUser(t *testing.T, s *Store, id, username, hash, issuer, subject string) {
+	t.Helper()
+	u := User{ID: id, Username: username, Role: "user", PasswordHash: hash, Active: true,
+		CreatedAt: oidcNow, UpdatedAt: oidcNow, OIDCIssuer: issuer, OIDCSubject: subject}
+	if err := s.CreateUser(context.Background(), u, oidcAudit()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOIDCLinkAndLookupByIdentity(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc.db"))
+	oidcUser(t, s, "u1", "alice", "hash", "", "")
+	if err := s.LinkOIDCIdentity(ctx, "u1", "https://idp.example", "sub-1", oidcNow, oidcAudit()); err != nil {
+		t.Fatalf("link: %v", err)
+	}
+	got, err := s.GetUserByOIDCIdentity(ctx, "https://idp.example", "sub-1")
+	if err != nil || got.ID != "u1" || got.OIDCIssuer != "https://idp.example" || got.OIDCSubject != "sub-1" {
+		t.Fatalf("lookup = %+v err=%v", got, err)
+	}
+	if _, err := s.GetUserByOIDCIdentity(ctx, "https://other.example", "sub-1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("same sub under other issuer = %v, want ErrNotFound", err)
+	}
+}
+
+func TestOIDCLinkRefusesIdentityOwnedByAnotherUser(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-conflict.db"))
+	oidcUser(t, s, "u1", "alice", "hash", "", "")
+	oidcUser(t, s, "u2", "bob", "hash", "", "")
+	if err := s.LinkOIDCIdentity(ctx, "u1", "https://idp.example", "sub-1", oidcNow, oidcAudit()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkOIDCIdentity(ctx, "u2", "https://idp.example", "sub-1", oidcNow, oidcAudit()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("second user linking same identity = %v, want ErrConflict", err)
+	}
+	if got, _ := s.GetUserByOIDCIdentity(ctx, "https://idp.example", "sub-1"); got.ID != "u1" {
+		t.Fatalf("identity moved to %q", got.ID)
+	}
+}
+
+func TestOIDCLinkRefusesSecondIdentityForSameUser(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-twice.db"))
+	oidcUser(t, s, "u1", "alice", "hash", "", "")
+	if err := s.LinkOIDCIdentity(ctx, "u1", "https://a.example", "sub-1", oidcNow, oidcAudit()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkOIDCIdentity(ctx, "u1", "https://b.example", "sub-2", oidcNow, oidcAudit()); !errors.Is(err, ErrAlreadyLinked) {
+		t.Fatalf("second link = %v, want ErrAlreadyLinked", err)
+	}
+}
+
+func TestOIDCUnlinkRequiresPassword(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-unlink.db"))
+	oidcUser(t, s, "oidc-only", "carol", "", "https://idp.example", "sub-c")
+	if err := s.UnlinkOIDCIdentity(ctx, "oidc-only", oidcNow, oidcAudit()); !errors.Is(err, ErrPasswordRequired) {
+		t.Fatalf("unlink OIDC-only = %v, want ErrPasswordRequired", err)
+	}
+	oidcUser(t, s, "u1", "alice", "hash", "", "")
+	if err := s.LinkOIDCIdentity(ctx, "u1", "https://idp.example", "sub-1", oidcNow, oidcAudit()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UnlinkOIDCIdentity(ctx, "u1", oidcNow, oidcAudit()); err != nil {
+		t.Fatalf("unlink with password: %v", err)
+	}
+	if _, err := s.GetUserByOIDCIdentity(ctx, "https://idp.example", "sub-1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("identity still resolves after unlink: %v", err)
+	}
+	if err := s.UnlinkOIDCIdentity(ctx, "u1", oidcNow, oidcAudit()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second unlink = %v, want ErrNotFound", err)
+	}
+}
+
+func TestOIDCSchemaRejectsOIDCOnlyWithoutIdentity(t *testing.T) {
+	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-check.db"))
+	err := s.db.QueryRowContext(context.Background(),
+		"INSERT INTO users (id, username, role, active, created_at, updated_at) VALUES ('x', 'nobody', 'user', 1, ?, ?)",
+		oidcNow, oidcNow).Scan()
+	if err == nil || strings.Contains(err.Error(), "no rows") {
+		t.Fatalf("user with neither password nor identity accepted: %v", err)
+	}
+}
+
+func oidcState(hash, purpose, now, expires string) OIDCLoginState {
+	st := OIDCLoginState{
+		StateHash: hash, ProviderID: "corp", Purpose: purpose,
+		Nonce: strings.Repeat("n", 32), CodeVerifier: strings.Repeat("v", 43), ReturnTo: "/",
+		BindingHash: strings.Repeat("b", 64), CreatedAt: now, ExpiresAt: expires,
+	}
+	if purpose == "link" {
+		st.LinkUserID = "u1"
+		st.LinkSessionHash = strings.Repeat("s", 64)
+	}
+	return st
+}
+
+func TestOIDCLoginStateIsSingleUse(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-state.db"))
+	oidcUser(t, s, "u1", "alice", "hash", "", "")
+	st := oidcState(strings.Repeat("a", 64), "login", oidcNow, "2026-12-01T10:10:00.000Z")
+	if err := s.CreateOIDCLoginState(ctx, st, 10); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ConsumeOIDCLoginState(ctx, st.StateHash, oidcNow)
+	if err != nil || got.Nonce != st.Nonce || got.CodeVerifier != st.CodeVerifier || got.ConsumedAt != oidcNow {
+		t.Fatalf("first consume = %+v err=%v", got, err)
+	}
+	if _, err := s.ConsumeOIDCLoginState(ctx, st.StateHash, oidcNow); !errors.Is(err, ErrLoginStateUnusable) {
+		t.Fatalf("replayed state = %v, want ErrLoginStateUnusable", err)
+	}
+}
+
+func TestOIDCLoginStateRejectsExpiredAndUnknown(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-expiry.db"))
+	st := oidcState(strings.Repeat("c", 64), "login", oidcNow, "2026-12-01T10:10:00.000Z")
+	if err := s.CreateOIDCLoginState(ctx, st, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConsumeOIDCLoginState(ctx, st.StateHash, "2026-12-01T10:10:00.000Z"); !errors.Is(err, ErrLoginStateUnusable) {
+		t.Fatalf("consume at expiry = %v, want ErrLoginStateUnusable", err)
+	}
+	if _, err := s.ConsumeOIDCLoginState(ctx, strings.Repeat("9", 64), oidcNow); !errors.Is(err, ErrLoginStateUnusable) {
+		t.Fatalf("unknown state = %v, want ErrLoginStateUnusable", err)
+	}
+}
+
+func TestOIDCLoginStateCapacityAndPurge(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "oidc-cap.db"))
+	expires := "2026-12-01T10:10:00.000Z"
+	for i := range 2 {
+		st := oidcState(fmt.Sprintf("%064d", i+1), "login", oidcNow, expires)
+		if err := s.CreateOIDCLoginState(ctx, st, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	over := oidcState(fmt.Sprintf("%064d", 3), "login", oidcNow, expires)
+	if err := s.CreateOIDCLoginState(ctx, over, 2); !errors.Is(err, ErrLoginStateCapacity) {
+		t.Fatalf("third pending state = %v, want ErrLoginStateCapacity", err)
+	}
+	later := "2026-12-01T10:20:00.000Z"
+	if n, err := s.CountPendingOIDCLoginStates(ctx, later); err != nil || n != 0 {
+		t.Fatalf("pending after expiry = %d err=%v, want 0", n, err)
+	}
+	if n, err := s.PurgeOIDCLoginStates(ctx, later); err != nil || n != 2 {
+		t.Fatalf("purge = %d err=%v, want 2", n, err)
+	}
+}
