@@ -9,10 +9,13 @@ package oidcsim
 
 import (
 	"crypto"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/subtle"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -46,13 +49,21 @@ const (
 	// authorization response. Discovery still advertises support unless
 	// Config.OmitIssSupport is set, so a correct client must refuse it.
 	FaultCallbackNoIss Fault = "callback_no_iss"
+	// FaultAlgHS256 signs the ID token with HMAC-SHA256 keyed on the public
+	// key's DER bytes, the classic algorithm-confusion forgery. A verifier that
+	// accepts HS256 would validate it.
+	FaultAlgHS256 Fault = "alg_hs256"
+	// FaultAlgRS512 signs the ID token with RSA-PKCS1 over SHA-512. The key is
+	// genuine, but the algorithm is outside the pinned set.
+	FaultAlgRS512 Fault = "alg_rs512"
 )
 
 // Known reports whether f is a defined fault, including FaultNone.
 func (f Fault) Known() bool {
 	switch f {
 	case FaultNone, FaultWrongNonce, FaultWrongIssuer, FaultWrongAudience, FaultExpired,
-		FaultBadSignature, FaultMissingIDToken, FaultAlternateIssuerClaim, FaultCallbackIssuer, FaultCallbackNoIss:
+		FaultBadSignature, FaultMissingIDToken, FaultAlternateIssuerClaim, FaultCallbackIssuer, FaultCallbackNoIss,
+		FaultAlgHS256, FaultAlgRS512:
 		return true
 	}
 	return false
@@ -468,7 +479,48 @@ func (s *Server) signIDToken(e *authCode, now time.Time) (string, error) {
 	} else {
 		claims["iss"] = iss
 	}
+	switch f {
+	case FaultAlgHS256:
+		return s.signAlg(claims, "HS256")
+	case FaultAlgRS512:
+		return s.signAlg(claims, "RS512")
+	}
 	return s.sign(claims, f == FaultBadSignature)
+}
+
+// signAlg signs claims with a non-RS256 algorithm for the algorithm-policy
+// faults. HS256 is keyed on the public key's DER bytes, which the verifier can
+// see, so a verifier that trusts the header's alg would accept it.
+func (s *Server) signAlg(claims map[string]any, alg string) (string, error) {
+	header, err := json.Marshal(map[string]string{"alg": alg, "typ": "JWT", "kid": s.kid})
+	if err != nil {
+		return "", err
+	}
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+	input := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
+	var sig []byte
+	switch alg {
+	case "HS256":
+		der, err := x509.MarshalPKIXPublicKey(&s.key.PublicKey)
+		if err != nil {
+			return "", err
+		}
+		mac := hmac.New(sha256.New, der)
+		mac.Write([]byte(input))
+		sig = mac.Sum(nil)
+	case "RS512":
+		digest := sha512.Sum512([]byte(input))
+		sig, err = rsa.SignPKCS1v15(rand.Reader, s.key, crypto.SHA512, digest[:])
+		if err != nil {
+			return "", err
+		}
+	default:
+		return "", fmt.Errorf("oidcsim: unsupported fault algorithm %q", alg)
+	}
+	return input + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
 // sign produces a compact RS256 JWS. Only this file signs tokens, so the

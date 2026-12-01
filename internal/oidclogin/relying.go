@@ -41,6 +41,12 @@ type nonceKey struct{}
 // WithExpectedNonce returns a context whose nonce the ID token must echo. The
 // relying party is shared by all requests, so the per-flow nonce travels in the
 // context instead of being fixed at construction.
+// SigningAlgorithms is the complete set of ID token signature algorithms the
+// relying party accepts. It is pinned explicitly, so the policy does not depend
+// on the zitadel default or on the discovery document. Any other algorithm,
+// including none, HS*, and EdDSA, is refused as token_invalid.
+var SigningAlgorithms = []string{"RS256", "ES256", "PS256"}
+
 func WithExpectedNonce(ctx context.Context, nonce string) context.Context {
 	return context.WithValue(ctx, nonceKey{}, nonce)
 }
@@ -167,7 +173,9 @@ func (r *Registry) discovered(ctx context.Context, id string) (rp.RelyingParty, 
 	}
 	relying, err := rp.NewRelyingPartyOIDC(ctx, p.Issuer, p.ClientID, p.ClientSecret, p.RedirectURI, p.Scopes,
 		rp.WithHTTPClient(r.client),
-		rp.WithVerifierOpts(rp.WithNonce(expectedNonce)),
+		// WithVerifierOpts replaces the list, so the algorithm pin and the
+		// nonce are passed together. Discovery's own list is not used.
+		rp.WithVerifierOpts(rp.WithNonce(expectedNonce), rp.WithSupportedSigningAlgorithms(SigningAlgorithms...)),
 	)
 	if err != nil {
 		return nil, p, false, fmt.Errorf("%w: discovery for %s: %s", ErrUnavailable, p.ID, classifyTransport(err))

@@ -150,6 +150,11 @@ func TestRelyingPartyFaultsAreRejected(t *testing.T) {
 		{"bad signature", oidcsim.FaultBadSignature},
 		{"issuer under alternate claim name", oidcsim.FaultAlternateIssuerClaim},
 		{"missing id_token", oidcsim.FaultMissingIDToken},
+		// Algorithms outside the pinned set are refused even with a valid
+		// signature: HS256 is the algorithm-confusion forgery, RS512 is a real
+		// RSA signature under an unlisted algorithm.
+		{"hs256 algorithm confusion", oidcsim.FaultAlgHS256},
+		{"rs512 outside the pinned set", oidcsim.FaultAlgRS512},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
