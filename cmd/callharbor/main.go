@@ -2,26 +2,77 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/app"
+	"github.com/CallHarborMCP/callharbor/internal/backup"
 	"github.com/CallHarborMCP/callharbor/internal/config"
 	"github.com/CallHarborMCP/callharbor/internal/observability"
+	"github.com/CallHarborMCP/callharbor/internal/secrets"
+)
+
+const usage = `usage:
+  callharbor [serve]                 run the server (default)
+  callharbor backup --out <dir>      write a verified backup into <dir>
+  callharbor restore --from <dir>    restore a backup into an empty data directory
+`
+
+// Exit codes. Usage errors exit 2, so scripts can tell a bad command from a
+// failed operation.
+const (
+	exitOK    = 0
+	exitFail  = 1
+	exitUsage = 2
 )
 
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintf(os.Stderr, "callharbor: %v\n", err)
-		os.Exit(1)
+	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+}
+
+// run dispatches one command and returns its exit code. It takes its inputs as
+// parameters, so the dispatch is testable without starting a process.
+func run(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		return serveOrFail(getenv, stderr)
+	}
+	switch args[0] {
+	case "serve":
+		if len(args) > 1 {
+			fmt.Fprint(stderr, usage)
+			return exitUsage
+		}
+		return serveOrFail(getenv, stderr)
+	case "backup":
+		return runBackup(args[1:], getenv, stdout, stderr)
+	case "restore":
+		return runRestore(args[1:], getenv, stdout, stderr)
+	default:
+		fmt.Fprintf(stderr, "callharbor: unknown command %q\n%s", args[0], usage)
+		return exitUsage
 	}
 }
 
-func run() error {
-	cfg, err := config.Load(os.Getenv)
+func serveOrFail(getenv func(string) string, stderr io.Writer) int {
+	if err := serve(getenv); err != nil {
+		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		return exitFail
+	}
+	return exitOK
+}
+
+// serve starts the HTTP server and runs until a signal or a fatal error.
+func serve(getenv func(string) string) error {
+	cfg, err := config.Load(getenv)
 	if err != nil {
 		return err
 	}
@@ -37,4 +88,126 @@ func run() error {
 	}
 
 	return app.Run(ctx, cfg, logger, ln)
+}
+
+func runBackup(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	out := fs.String("out", "", "directory that receives the finished backup")
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "callharbor: backup takes no positional arguments\n")
+		return exitUsage
+	}
+	if *out == "" {
+		fmt.Fprintf(stderr, "callharbor: backup requires --out <dir>\n")
+		return exitUsage
+	}
+
+	cfg, err := config.Load(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		return exitFail
+	}
+	master, err := loadOptionalMasterKey(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		return exitFail
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	sum, err := backup.Create(ctx, backup.Options{
+		DataDir:       cfg.DataDir,
+		OutDir:        absPath(*out),
+		RetentionDays: cfg.Retention.BackupDays,
+		Master:        master,
+		Now:           time.Now,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		// A prune failure still leaves a finished backup; report it as success
+		// with the error, so the operator can see both.
+		if sum.Backup != "" {
+			printSummary(stdout, sum)
+		}
+		return exitFail
+	}
+	printSummary(stdout, sum)
+	return exitOK
+}
+
+func runRestore(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	from := fs.String("from", "", "finished backup directory to restore")
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "callharbor: restore takes no positional arguments\n")
+		return exitUsage
+	}
+	if *from == "" {
+		fmt.Fprintf(stderr, "callharbor: restore requires --from <dir>\n")
+		return exitUsage
+	}
+
+	cfg, err := config.Load(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		return exitFail
+	}
+	master, err := loadOptionalMasterKey(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		return exitFail
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	sum, err := backup.Restore(ctx, backup.RestoreOptions{
+		BackupDir: absPath(*from),
+		DataDir:   cfg.DataDir,
+		Master:    master,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		return exitFail
+	}
+	printSummary(stdout, sum)
+	return exitOK
+}
+
+// loadOptionalMasterKey returns the master key, or nil when none is configured.
+// A key that is set but malformed is an error, not a silent absence.
+func loadOptionalMasterKey(getenv func(string) string) ([]byte, error) {
+	key, err := secrets.LoadMasterKey(getenv)
+	if errors.Is(err, secrets.ErrNoMasterKey) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return key, nil
+}
+
+// absPath resolves a user-supplied directory to an absolute path, so the
+// backup code, which requires absolute paths, can take a relative --out.
+func absPath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	return abs
+}
+
+func printSummary(w io.Writer, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintln(w, string(data))
 }
