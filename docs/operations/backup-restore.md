@@ -123,6 +123,7 @@ Clean errors leave the target as it was. A failed check, a failed copy or a fail
 - A `.restore-*` directory left by a killed restore is removed by the next restore and by the server's startup sweep. The sweep removes only real directories, never a symlink.
 - A commit interrupted between its two renames leaves a `.restore-in-progress` marker next to a recordings tree, and no database. Rerunning restore into that same directory recognizes the marker. It removes the partial recordings tree and the marker only after every backup file has been copied and verified, including recording authentication. A backup that fails any of those checks changes nothing, and the partial tree stays in place.
 - A recordings tree with no database and no marker is not something restore created. Restore refuses it, and you must empty the volume first.
+- While the `.restore-in-progress` marker exists, the server refuses to start and says so. It checks the marker before it opens the database. To finish, re-run `callharbor restore --from <backup>` into the same volume, then start the server. A marker next to a database is different: it is left by a restore that finished but could not remove its marker, or by a commit interrupted after the database moved. Check the database, then remove the marker by hand.
 
 ## Restoring
 

@@ -121,7 +121,7 @@ func checkTarget(dataDir string) (interrupted bool, err error) {
 		}
 		if exists {
 			if markerPresent {
-				return false, fmt.Errorf("restore: data directory already holds %s and a %s marker; if the restore finished, remove the marker by hand", name, datadir.RestoreMarker)
+				return false, fmt.Errorf("restore: data directory already holds %s and a %s marker. The marker is left by a restore that finished but could not remove it, or by a commit interrupted after the database moved; in either case remove the marker by hand after checking the database", name, datadir.RestoreMarker)
 			}
 			return false, fmt.Errorf("restore: data directory already holds %s; restore needs an empty data directory", name)
 		}

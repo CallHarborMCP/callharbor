@@ -20,6 +20,7 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/callstream"
 	"github.com/CallHarborMCP/callharbor/internal/callworker"
 	"github.com/CallHarborMCP/callharbor/internal/config"
+	"github.com/CallHarborMCP/callharbor/internal/datadir"
 	"github.com/CallHarborMCP/callharbor/internal/identity"
 	"github.com/CallHarborMCP/callharbor/internal/mcp"
 	"github.com/CallHarborMCP/callharbor/internal/oauth"
@@ -37,7 +38,7 @@ import (
 	"github.com/CallHarborMCP/callharbor/web"
 )
 
-const databaseFileName = "callharbor.db"
+const databaseFileName = datadir.DatabaseFile
 
 const (
 	readHeaderTimeout = 10 * time.Second
@@ -333,6 +334,17 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	_ = probe.Close()
 	if err := os.Remove(probe.Name()); err != nil {
 		return fmt.Errorf("data directory %s cleanup: %w", cfg.DataDir, err)
+	}
+	// A restore that was interrupted between its renames leaves this marker
+	// with no database. Serving would open a fresh database beside a partial
+	// recordings tree, so the server refuses to start until the restore is run
+	// again. The check uses Lstat, so a symlink counts as present.
+	_, markerErr := os.Lstat(filepath.Join(cfg.DataDir, datadir.RestoreMarker))
+	switch {
+	case markerErr == nil:
+		return fmt.Errorf("an interrupted restore is present in %s (%s exists); re-run `callharbor restore --from <backup>` into this data directory to finish it, then start the server", cfg.DataDir, datadir.RestoreMarker)
+	case !errors.Is(markerErr, os.ErrNotExist):
+		return fmt.Errorf("data directory %s: check restore marker: %w", cfg.DataDir, markerErr)
 	}
 
 	assets, err := web.Assets()
