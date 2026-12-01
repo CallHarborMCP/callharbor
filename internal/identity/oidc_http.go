@@ -125,6 +125,9 @@ func (rt *OIDCRoutes) callback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rt *OIDCRoutes) identity(w http.ResponseWriter, r *http.Request) {
+	if !rt.enabled(w) {
+		return
+	}
 	p, ok := rt.h.Authenticate(w, r)
 	if !ok {
 		return
@@ -133,6 +136,9 @@ func (rt *OIDCRoutes) identity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rt *OIDCRoutes) unlink(w http.ResponseWriter, r *http.Request) {
+	if !rt.enabled(w) {
+		return
+	}
 	p, ok := rt.h.AuthenticateMutating(w, r)
 	if !ok {
 		return
@@ -145,6 +151,9 @@ func (rt *OIDCRoutes) unlink(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rt *OIDCRoutes) adminUnlink(w http.ResponseWriter, r *http.Request) {
+	if !rt.enabled(w) {
+		return
+	}
 	p, ok := rt.h.AuthenticateMutating(w, r)
 	if !ok {
 		return
