@@ -699,3 +699,35 @@ func TestCommitRefusesTargetWithRecordingsOrSidecars(t *testing.T) {
 		})
 	}
 }
+
+// A tampered recording is not a good backup either. The interrupted commit is
+// kept: the copy or verification step refuses before anything is cleared.
+func TestTamperedBackupDoesNotClearInterruptedCommit(t *testing.T) {
+	f, backupDir := makeBackup(t)
+	path := filepath.Join(backupDir, filepath.FromSlash(recording.RelPath("alice", f.recID)))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[recording.HeaderSize+5] ^= 0x80
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(target, "recordings", "stale"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, datadir.RestoreMarker), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := listTree(t, target)
+	if _, err := Restore(context.Background(), restoreOpts(backupDir, target, f.master)); err == nil {
+		t.Fatal("restore accepted a tampered recording")
+	}
+	if got := listTree(t, target); !slices.Equal(before, got) {
+		t.Fatalf("tampered backup changed the interrupted target: %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(target, datadir.RestoreMarker)); err != nil {
+		t.Fatalf("commit marker removed by a tampered backup: %v", err)
+	}
+}

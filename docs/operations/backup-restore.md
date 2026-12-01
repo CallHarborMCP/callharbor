@@ -121,7 +121,7 @@ Restore writes into a staging directory named `.restore-*` inside the data direc
 Clean errors leave the target as it was. A failed check, a failed copy or a failed rename is undone where possible, and the error names the step. A process killed in the middle is different: it can leave a `.restore-*` directory, and it can leave a recordings tree without a database. Such leftovers are handled as follows:
 
 - A `.restore-*` directory left by a killed restore is removed by the next restore and by the server's startup sweep. The sweep removes only real directories, never a symlink.
-- A commit interrupted between its two renames leaves a `.restore-in-progress` marker next to a recordings tree, and no database. Rerunning restore into that same directory recognizes the marker, removes the partial recordings tree and the marker, and then restores normally. This only happens after the backup has passed every check, so a bad backup changes nothing.
+- A commit interrupted between its two renames leaves a `.restore-in-progress` marker next to a recordings tree, and no database. Rerunning restore into that same directory recognizes the marker. It removes the partial recordings tree and the marker only after every backup file has been copied and verified, including recording authentication. A backup that fails any of those checks changes nothing, and the partial tree stays in place.
 - A recordings tree with no database and no marker is not something restore created. Restore refuses it, and you must empty the volume first.
 
 ## Restoring

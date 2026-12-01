@@ -58,18 +58,11 @@ func Restore(ctx context.Context, opts RestoreOptions) (Summary, error) {
 	if err := checkKey(m, opts.Master); err != nil {
 		return Summary{}, err
 	}
-	// Only a backup that passed every check above may clear an interrupted
-	// commit or stale staging, so a bad backup changes nothing in the target.
-	if interrupted {
-		if err := clearInterrupted(opts.DataDir); err != nil {
-			return Summary{}, err
-		}
-	}
 	// Staging left by a killed restore is dead: the target holds no database.
+	// It is removed only after the backup has passed its checks.
 	if _, err := datadir.RemoveStaleStaging(opts.DataDir); err != nil {
 		return Summary{}, err
 	}
-
 	staging, err := os.MkdirTemp(opts.DataDir, datadir.StagingPrefix)
 	if err != nil {
 		return Summary{}, fmt.Errorf("restore: create staging directory: %w", err)
@@ -85,6 +78,14 @@ func Restore(ctx context.Context, opts RestoreOptions) (Summary, error) {
 	}
 	if err := verifyStaged(ctx, staging, m, opts.Master); err != nil {
 		return Summary{}, err
+	}
+	// Only a backup that passed every copy and verification check may clear an
+	// interrupted commit. A tampered recording or a failed verification leaves
+	// the interrupted tree and its marker in place.
+	if interrupted {
+		if err := clearInterrupted(opts.DataDir); err != nil {
+			return Summary{}, err
+		}
 	}
 	if err := commit(staging, opts.DataDir); err != nil {
 		return Summary{}, err
