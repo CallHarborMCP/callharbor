@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -102,6 +105,10 @@ type relyingEntry struct {
 	provider Provider
 	mu       sync.Mutex
 	rp       rp.RelyingParty
+	// issRequired is true when the provider's discovery document advertises
+	// authorization_response_iss_parameter_supported (RFC 9207). Such a
+	// provider always sends iss, so a callback without it is refused.
+	issRequired bool
 }
 
 // NewRegistry builds a registry for providers. A nil client gets the bounded
@@ -136,25 +143,76 @@ func (r *Registry) Provider(id string) (Provider, bool) {
 // relying returns the provider's relying party, discovering it on first use.
 // A success is cached. A failure is returned, and the next call tries again.
 func (r *Registry) relying(ctx context.Context, id string) (rp.RelyingParty, Provider, error) {
+	relying, p, _, err := r.discovered(ctx, id)
+	return relying, p, err
+}
+
+// discovered is relying plus whether the provider requires the iss callback
+// parameter. The flag is read from the same discovery document the library
+// uses, with the same bounded client.
+func (r *Registry) discovered(ctx context.Context, id string) (rp.RelyingParty, Provider, bool, error) {
 	e, ok := r.entries[id]
 	if !ok {
-		return nil, Provider{}, ErrUnknownProvider
+		return nil, Provider{}, false, ErrUnknownProvider
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.rp != nil {
-		return e.rp, e.provider, nil
+		return e.rp, e.provider, e.issRequired, nil
 	}
 	p := e.provider
+	issRequired, err := r.issParameterRequired(ctx, p)
+	if err != nil {
+		return nil, p, false, fmt.Errorf("%w: discovery for %s: %s", ErrUnavailable, p.ID, classifyTransport(err))
+	}
 	relying, err := rp.NewRelyingPartyOIDC(ctx, p.Issuer, p.ClientID, p.ClientSecret, p.RedirectURI, p.Scopes,
 		rp.WithHTTPClient(r.client),
 		rp.WithVerifierOpts(rp.WithNonce(expectedNonce)),
 	)
 	if err != nil {
-		return nil, p, fmt.Errorf("%w: discovery for %s: %s", ErrUnavailable, p.ID, classifyTransport(err))
+		return nil, p, false, fmt.Errorf("%w: discovery for %s: %s", ErrUnavailable, p.ID, classifyTransport(err))
 	}
 	e.rp = relying
-	return relying, p, nil
+	e.issRequired = issRequired
+	return relying, p, issRequired, nil
+}
+
+// issParameterRequired reads authorization_response_iss_parameter_supported
+// from the provider's discovery document. The zitadel discovery struct does
+// not expose this field, so only this one boolean is decoded here. A document
+// that cannot be read is an error, so the flow fails closed.
+func (r *Registry) issParameterRequired(ctx context.Context, p Provider) (bool, error) {
+	target := strings.TrimSuffix(p.Issuer, "/") + "/.well-known/openid-configuration"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("discovery status %d", resp.StatusCode)
+	}
+	var doc struct {
+		AuthorizationResponseIssSupported bool `json:"authorization_response_iss_parameter_supported"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxDiscoveryBytes)).Decode(&doc); err != nil {
+		return false, fmt.Errorf("invalid discovery document: %w", err)
+	}
+	return doc.AuthorizationResponseIssSupported, nil
+}
+
+// maxDiscoveryBytes bounds the discovery document this package reads.
+const maxDiscoveryBytes = 1 << 20
+
+// IssRequired reports whether provider id requires the callback iss parameter.
+// It discovers the provider if needed. An unavailable provider returns
+// ErrUnavailable.
+func (r *Registry) IssRequired(ctx context.Context, id string) (bool, error) {
+	_, _, required, err := r.discovered(ctx, id)
+	return required, err
 }
 
 // AuthURL builds the authorization request for provider id. The state, nonce

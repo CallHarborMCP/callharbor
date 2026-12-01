@@ -20,6 +20,13 @@ const (
 // relFixture runs the simulator over real HTTP and returns a registry for it.
 func relFixture(t *testing.T) (*Registry, *oidcsim.Server, string) {
 	t.Helper()
+	return relFixtureWith(t, false)
+}
+
+// relFixtureWith is relFixture with a choice of whether discovery advertises
+// authorization_response_iss_parameter_supported.
+func relFixtureWith(t *testing.T, omitIssSupport bool) (*Registry, *oidcsim.Server, string) {
+	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	srv.Start()
 	t.Cleanup(srv.Close)
@@ -28,7 +35,7 @@ func relFixture(t *testing.T) (*Registry, *oidcsim.Server, string) {
 	// verifier checks token expiry against time.Now and cannot be given a clock.
 	sim, err := oidcsim.New(oidcsim.Config{
 		Issuer: issuer, ClientID: relClientID, ClientSecret: relSecret,
-		RedirectURIs: []string{relRedirect},
+		RedirectURIs: []string{relRedirect}, OmitIssSupport: omitIssSupport,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -175,6 +182,48 @@ func TestRelyingPartyWrongCallbackIssuerIsDetected(t *testing.T) {
 	}
 	if !CallbackIssuerOK(reg.entries["corp"].provider, "") {
 		t.Fatal("absent iss must be allowed")
+	}
+}
+
+// A provider that advertises iss support must always send it. Discovery reports
+// that requirement, and a callback that omits iss is then refused by the
+// identity layer. The simulator sends no iss under FaultCallbackNoIss.
+func TestRelyingPartyAdvertisedIssIsRequired(t *testing.T) {
+	reg, sim, _ := relFixture(t)
+	required, err := reg.IssRequired(context.Background(), "corp")
+	if err != nil {
+		t.Fatalf("IssRequired: %v", err)
+	}
+	if !required {
+		t.Fatal("discovery advertises iss support but IssRequired = false")
+	}
+	a, _ := NewAttempt()
+	if err := sim.SetFault(oidcsim.FaultCallbackNoIss); err != nil {
+		t.Fatal(err)
+	}
+	_, iss := driveAuth(t, reg, sim, a, "subject-1")
+	if iss != "" {
+		t.Fatalf("callback iss = %q, want none under FaultCallbackNoIss", iss)
+	}
+}
+
+// A provider that does not advertise iss support may omit it, so the same
+// callback is allowed by the discovery rule.
+func TestRelyingPartyUnadvertisedIssIsOptional(t *testing.T) {
+	reg, sim, _ := relFixtureWith(t, true)
+	required, err := reg.IssRequired(context.Background(), "corp")
+	if err != nil {
+		t.Fatalf("IssRequired: %v", err)
+	}
+	if required {
+		t.Fatal("discovery does not advertise iss support but IssRequired = true")
+	}
+	a, _ := NewAttempt()
+	if err := sim.SetFault(oidcsim.FaultCallbackNoIss); err != nil {
+		t.Fatal(err)
+	}
+	if _, iss := driveAuth(t, reg, sim, a, "subject-1"); iss != "" {
+		t.Fatalf("callback iss = %q, want none", iss)
 	}
 }
 

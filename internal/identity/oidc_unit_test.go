@@ -19,6 +19,9 @@ import (
 type fakeProviders struct {
 	list []oidclogin.Provider
 	err  error
+	// issRequired and issErr script the discovery answer for the callback iss rule.
+	issRequired bool
+	issErr      error
 }
 
 func (f *fakeProviders) List() []oidclogin.Provider { return f.list }
@@ -41,6 +44,10 @@ func (f *fakeProviders) AuthURL(_ context.Context, id string, a oidclogin.Attemp
 
 func (f *fakeProviders) Exchange(_ context.Context, _ string, _ string, _ oidclogin.Attempt) (oidclogin.Identity, error) {
 	return oidclogin.Identity{}, oidclogin.ErrProviderRejected
+}
+
+func (f *fakeProviders) IssRequired(_ context.Context, _ string) (bool, error) {
+	return f.issRequired, f.issErr
 }
 
 func oneProvider() *fakeProviders {
@@ -128,6 +135,44 @@ func TestOIDCPerClientPendingCapRefusesOnlyTheFlooder(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "OIDC pending sign-in cap reached") || !strings.Contains(logs.String(), "scope=client") {
 		t.Fatalf("cap hit was not logged as a warning: %q", logs.String())
+	}
+}
+
+// A callback without iss is refused when the provider advertises iss support.
+// When it does not advertise it, the iss rule allows the callback through to
+// the token exchange. When discovery cannot be read, the flow is unavailable,
+// not accepted.
+func TestOIDCCallbackMissingIssFollowsAdvertisedSupport(t *testing.T) {
+	cases := []struct {
+		name     string
+		required bool
+		issErr   error
+		want     string
+	}{
+		{"advertised and omitted", true, nil, OIDCErrTokenInvalid},
+		{"not advertised and omitted", false, nil, OIDCErrProviderError},
+		{"discovery unavailable", false, oidclogin.ErrUnavailable, OIDCErrUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, _ := newOIDCFixture(t)
+			p := oneProvider()
+			p.issRequired = tc.required
+			p.issErr = tc.issErr
+			o := NewOIDC(svc, p, nil)
+			ctx := context.Background()
+			res, err := o.StartLogin(ctx, "sim", "/", "198.51.100.30")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, rest, _ := strings.Cut(res.AuthorizationURL, "state=")
+			state, _, _ := strings.Cut(rest, "&")
+			_, err = o.Callback(ctx, "sim", state, "code", "", "", res.BindingToken)
+			var cbErr *OIDCCallbackError
+			if !errors.As(err, &cbErr) || cbErr.Code != tc.want {
+				t.Fatalf("callback without iss = %v, want code %q", err, tc.want)
+			}
+		})
 	}
 }
 

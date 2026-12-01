@@ -110,6 +110,20 @@ func TestOIDCE2ECallbackIssuerFaultIsTokenInvalid(t *testing.T) {
 	wantCallbackError(t, status, hdr, "token_invalid")
 }
 
+// The simulator advertises RFC 9207 support by default. A callback that omits
+// iss from such a provider is not from its flow, so it is refused with no
+// session and the identity is not linked.
+func TestOIDCE2ECallbackWithoutIssIsRefusedWhenAdvertised(t *testing.T) {
+	e := startOIDC(t, providerSpec{id: "sim", allowSignup: true})
+	e.fault(oidcsim.FaultCallbackNoIss)
+	q, binding := beginLogin(t, e, "subject-noiss", "noiss@example.test")
+	status, hdr := e.callback(e.providerID, q, binding, nil)
+	wantCallbackError(t, status, hdr, "token_invalid")
+	if sessionCookieFrom(t, hdr) != nil {
+		t.Fatal("callback without iss produced a session")
+	}
+}
+
 // Each token fault corrupts only the ID token. Each must be token_invalid with
 // no session. The fault is set before the approval so the token is the bad one.
 func TestOIDCE2ETokenFaultsAreTokenInvalid(t *testing.T) {

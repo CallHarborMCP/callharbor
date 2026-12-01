@@ -79,6 +79,9 @@ type OIDCProviders interface {
 	Provider(id string) (oidclogin.Provider, bool)
 	AuthURL(ctx context.Context, id string, a oidclogin.Attempt) (string, error)
 	Exchange(ctx context.Context, id, code string, a oidclogin.Attempt) (oidclogin.Identity, error)
+	// IssRequired reports whether the provider advertises that it always sends
+	// the RFC 9207 iss callback parameter.
+	IssRequired(ctx context.Context, id string) (bool, error)
 }
 
 // OIDC coordinates sign-in, account linking, unlinking and first-time signup
@@ -275,6 +278,22 @@ func (o *OIDC) Callback(ctx context.Context, providerID, state, code, iss, provi
 	if !oidclogin.CallbackIssuerOK(provider, iss) {
 		o.audit(ctx, nil, "auth.oidc", "denied", providerID, `{"reason":"token_invalid"}`)
 		return CallbackOutcome{}, callbackErr(OIDCErrTokenInvalid)
+	}
+	// A provider that advertises iss support always sends it. A callback
+	// without it is therefore not from that provider's flow, so it is refused.
+	// If discovery cannot be read, the flow fails as unavailable.
+	if iss == "" {
+		required, err := o.providers.IssRequired(ctx, providerID)
+		if err != nil {
+			if errors.Is(err, oidclogin.ErrUnavailable) {
+				return CallbackOutcome{}, callbackErr(OIDCErrUnavailable)
+			}
+			return CallbackOutcome{}, err
+		}
+		if required {
+			o.audit(ctx, nil, "auth.oidc", "denied", providerID, `{"reason":"token_invalid"}`)
+			return CallbackOutcome{}, callbackErr(OIDCErrTokenInvalid)
+		}
 	}
 
 	id, err := o.providers.Exchange(ctx, providerID, code, oidclogin.Attempt{

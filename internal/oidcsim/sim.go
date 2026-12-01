@@ -42,13 +42,17 @@ const (
 	// FaultCallbackIssuer sends a wrong RFC 9207 `iss` on the authorization
 	// response while the token itself stays correct.
 	FaultCallbackIssuer Fault = "callback_iss"
+	// FaultCallbackNoIss omits the RFC 9207 `iss` parameter from the
+	// authorization response. Discovery still advertises support unless
+	// Config.OmitIssSupport is set, so a correct client must refuse it.
+	FaultCallbackNoIss Fault = "callback_no_iss"
 )
 
 // Known reports whether f is a defined fault, including FaultNone.
 func (f Fault) Known() bool {
 	switch f {
 	case FaultNone, FaultWrongNonce, FaultWrongIssuer, FaultWrongAudience, FaultExpired,
-		FaultBadSignature, FaultMissingIDToken, FaultAlternateIssuerClaim, FaultCallbackIssuer:
+		FaultBadSignature, FaultMissingIDToken, FaultAlternateIssuerClaim, FaultCallbackIssuer, FaultCallbackNoIss:
 		return true
 	}
 	return false
@@ -63,6 +67,9 @@ type Config struct {
 	ClientSecret string
 	// RedirectURIs lists the exact callback URLs the client may use.
 	RedirectURIs []string
+	// OmitIssSupport leaves authorization_response_iss_parameter_supported out
+	// of discovery. The default advertises it, as a provider that sends iss does.
+	OmitIssSupport bool
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 }
@@ -158,20 +165,23 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) discovery(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"issuer":                                         s.cfg.Issuer,
-		"authorization_endpoint":                         s.cfg.Issuer + "/authorize",
-		"token_endpoint":                                 s.cfg.Issuer + "/token",
-		"jwks_uri":                                       s.cfg.Issuer + "/jwks",
-		"response_types_supported":                       []string{"code"},
-		"grant_types_supported":                          []string{"authorization_code"},
-		"subject_types_supported":                        []string{"public"},
-		"id_token_signing_alg_values_supported":          []string{"RS256"},
-		"code_challenge_methods_supported":               []string{"S256"},
-		"token_endpoint_auth_methods_supported":          []string{"client_secret_basic", "client_secret_post"},
-		"scopes_supported":                               []string{"openid", "profile", "email"},
-		"authorization_response_iss_parameter_supported": true,
-	})
+	doc := map[string]any{
+		"issuer":                                s.cfg.Issuer,
+		"authorization_endpoint":                s.cfg.Issuer + "/authorize",
+		"token_endpoint":                        s.cfg.Issuer + "/token",
+		"jwks_uri":                              s.cfg.Issuer + "/jwks",
+		"response_types_supported":              []string{"code"},
+		"grant_types_supported":                 []string{"authorization_code"},
+		"subject_types_supported":               []string{"public"},
+		"id_token_signing_alg_values_supported": []string{"RS256"},
+		"code_challenge_methods_supported":      []string{"S256"},
+		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post"},
+		"scopes_supported":                      []string{"openid", "profile", "email"},
+	}
+	if !s.cfg.OmitIssSupport {
+		doc["authorization_response_iss_parameter_supported"] = true
+	}
+	writeJSON(w, http.StatusOK, doc)
 }
 
 func (s *Server) jwks(w http.ResponseWriter, _ *http.Request) {
@@ -331,13 +341,18 @@ func (s *Server) authorizeDecision(w http.ResponseWriter, r *http.Request) {
 }
 
 // redirectResponse sends the browser back to the client. The RFC 9207 `iss`
-// parameter is included, unless the callback fault replaces it.
+// parameter is included, unless a callback fault changes or omits it.
 func (s *Server) redirectResponse(w http.ResponseWriter, r *http.Request, redirectURI string, params url.Values) {
 	iss := s.cfg.Issuer
-	if s.currentFault() == FaultCallbackIssuer {
+	switch s.currentFault() {
+	case FaultCallbackIssuer:
 		iss = "https://evil.example.com"
+	case FaultCallbackNoIss:
+		iss = ""
 	}
-	params.Set("iss", iss)
+	if iss != "" {
+		params.Set("iss", iss)
+	}
 	u, err := url.Parse(redirectURI)
 	if err != nil {
 		http.Error(w, "invalid redirect", http.StatusBadRequest)
