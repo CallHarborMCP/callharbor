@@ -240,10 +240,14 @@ func TestOIDCE2EProviderOutageLeavesLocalLoginWorking(t *testing.T) {
 	if status != http.StatusServiceUnavailable || !strings.Contains(string(body), "unavailable") {
 		t.Fatalf("login with provider down = %d %s, want 503 unavailable", status, body)
 	}
-	// Local login is unaffected by the outage.
-	if s, _, b := sendJSON(t, e.client, http.MethodPost, e.base+"/api/session",
-		map[string]string{"username": "admin", "password": e2ePassword}, nil); s != http.StatusCreated && s != http.StatusOK {
-		t.Fatalf("local login during outage = %d %s", s, b)
+	// Local login is unaffected by the outage: exactly 200 with a session cookie.
+	s, hdr, b := sendJSON(t, e.client, http.MethodPost, e.base+"/api/session",
+		map[string]string{"username": "admin", "password": e2ePassword}, nil)
+	if s != http.StatusOK {
+		t.Fatalf("local login during outage = %d %s, want 200", s, b)
+	}
+	if sessionCookieFrom(t, hdr) == nil {
+		t.Fatal("local login during outage set no session cookie")
 	}
 }
 
