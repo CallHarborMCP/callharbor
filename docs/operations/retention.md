@@ -48,6 +48,10 @@ Recording and transcript passes handle at most 500 rows each per pass. The audit
 
 Changing a recording window recomputes `expires_at` for that owner's finalized recordings, measured from each recording's `created_at`.
 
+**Recordings left in `recording` status.** A recording that a crash left in `recording` status is settled by startup recovery, which needs the master key to authenticate the file. Without a key at startup, recovery cannot settle these rows, so they stay in `recording`. The sweep does not expire them and does not remove their call, because they are not terminal. They stay that way until a start with the right key settles them.
+
+**Idempotency keys.** A `POST /api/v1/calls` key is honored while its call row exists. A replay returns the stored call. Once the transcript window has passed and the brief is purged, the call row can remain (for example, while its recording is kept). A replay of its key then returns `409` `conflict` with the reason `idempotency_key_expired`, not a server error. The retry cannot be compared with the original request, so it is not treated as a duplicate. Start a new call with a new key.
+
 ## Preference API
 
 The signed-in user reads and changes their own windows. Both endpoints are self-only and session-authenticated.
