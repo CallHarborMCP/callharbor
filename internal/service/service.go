@@ -48,6 +48,10 @@ type Service struct {
 	details     CallDetailStore
 	recordings  *recordingDeps
 	policies    PolicyStore
+	// userSessions serves administrator session revocation.
+	userSessions UserSessionStore
+	// audit serves the administrator audit log read.
+	audit AuditStore
 	// policyInstall is the installation call policy the per-user overrides
 	// are combined with for the effective view.
 	policyInstall config.CallPolicy

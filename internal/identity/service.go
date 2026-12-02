@@ -600,6 +600,26 @@ func (s *Service) GetUser(ctx context.Context, actor *Principal, targetID string
 	return u, nil
 }
 
+// UserSessionCounts returns, per user id, the live web sessions and the live
+// OAuth grant families. A user with none is absent from the map, which reads
+// as zero. Only an administrator may read them. The idle rule is the one
+// AuthenticateSessionHash applies, so a count and an authentication agree.
+func (s *Service) UserSessionCounts(ctx context.Context, actor *Principal) (sessions, grants map[string]int, err error) {
+	if err := requireAdmin(actor); err != nil {
+		return nil, nil, err
+	}
+	now := s.now()
+	sessions, err = s.store.CountActiveSessionsByUser(ctx, ts(now), ts(now.Add(-SessionIdleTTL)))
+	if err != nil {
+		return nil, nil, err
+	}
+	grants, err = s.store.CountLiveOAuthGrantsByUser(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return sessions, grants, nil
+}
+
 func (s *Service) denied(ctx context.Context, actor *Principal, action, target string) {
 	_ = s.store.InsertAudit(ctx, s.audit(actor, target, action, "user", target, "denied", "{}"))
 }

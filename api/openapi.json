@@ -1519,6 +1519,173 @@
         }
       }
     },
+    "/api/v1/users/{user_id}/sessions/revoke": {
+      "post": {
+        "operationId": "revokeUserSessions",
+        "summary": "End a user's web sessions and OAuth connections",
+        "description": "Administrator only. Requires the CSRF token. Revokes every live web session and every live OAuth grant family of the user in one transaction, and writes a user.sessions_revoked audit event with the counts. The administrator's own id is refused with invalid_input: end your own session with sign out.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Counts of the sessions and OAuth grant families revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionsRevoked"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/audit-events": {
+      "get": {
+        "operationId": "listAuditEvents",
+        "summary": "Read the audit log",
+        "description": "Administrator only. Returns one page of audit events, newest first by id. Filters are exact matches. Successful reads are not audited. A refused read is recorded as an audit.read denied event. The detail object is the stored JSON; a value that does not parse as an object is returned as {}.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "actor_user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "target_user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "description": "Exact action name, at most 128 characters.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["success", "denied", "failed"]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Inclusive lower bound, an RFC 3339 instant.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "description": "Inclusive upper bound, an RFC 3339 instant. Must not be before since.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Opaque token from next_cursor. Bounded in length; a malformed token is invalid_input.",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1 to 100. Defaults to 50.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of audit events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEventsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/storage": {
       "get": {
         "operationId": "getStorageUsage",
@@ -3272,6 +3439,85 @@
           "calls": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "SessionsRevoked": {
+        "type": "object",
+        "required": ["sessions_revoked", "oauth_grants_revoked"],
+        "additionalProperties": false,
+        "properties": {
+          "sessions_revoked": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Live web sessions revoked."
+          },
+          "oauth_grants_revoked": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Live OAuth grant families revoked."
+          }
+        }
+      },
+      "AuditEvent": {
+        "type": "object",
+        "required": ["id", "occurred_at", "actor_user_id", "actor_username", "actor_role", "target_user_id", "target_username", "action", "resource_type", "resource_id", "outcome", "detail"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "occurred_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "actor_user_id": {
+            "type": "string"
+          },
+          "actor_username": {
+            "type": "string"
+          },
+          "actor_role": {
+            "type": "string",
+            "enum": ["admin", "user", "system", ""]
+          },
+          "target_user_id": {
+            "type": "string"
+          },
+          "target_username": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "resource_type": {
+            "type": "string"
+          },
+          "resource_id": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["success", "denied", "failed"]
+          },
+          "detail": {
+            "type": "object"
+          }
+        }
+      },
+      "AuditEventsPage": {
+        "type": "object",
+        "required": ["items", "next_cursor"],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEvent"
+            }
+          },
+          "next_cursor": {
+            "type": ["string", "null"]
           }
         }
       },

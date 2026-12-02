@@ -23,6 +23,8 @@ MCP and OAuth tokens are not accepted on `/api/v1`. The MCP endpoint has its own
 | `GET` | `/api/v1/call-policy` | The caller's effective call policy (see [Call policy](#call-policy)) |
 | `GET` | `/api/v1/users/{user_id}/call-policy` | A user's stored overrides and effective policy (admin) |
 | `PUT` | `/api/v1/users/{user_id}/call-policy` | Set a user's overrides, which can only tighten the installation policy (admin) |
+| `POST` | `/api/v1/users/{user_id}/sessions/revoke` | End a user's live web sessions and OAuth connections; refuses the caller's own id (admin, CSRF). See [User sessions and connections](#user-sessions-and-connections) |
+| `GET` | `/api/v1/audit-events` | One page of the audit log, newest first, with filters (admin). See [Audit log](#audit-log) |
 | `GET` | `/api/v1/telephony-profiles` | Telephony profiles the caller owns or was granted |
 | `POST` | `/api/v1/telephony-profiles` | Create a telephony profile (owner) |
 | `GET` | `/api/v1/telephony-profiles/{profile_id}` | One usable telephony profile |
@@ -464,6 +466,57 @@ the upgrade, the worker assesses existing terminal calls itself:
 
 Existing calls therefore show `task_outcome` only after their batch runs. Until
 then `task_outcome` and `task_assessment` are `null`.
+
+## User sessions and connections
+
+`POST /api/v1/users/{user_id}/sessions/revoke` is administrator-only and needs the CSRF header. In one transaction it revokes every live web session and every live OAuth grant family of the user, and writes a `user.sessions_revoked` audit row. The response is:
+
+```json
+{ "sessions_revoked": 1, "oauth_grants_revoked": 1 }
+```
+
+- The audit row records counts only, in `detail`: `{"sessions":n,"oauth_grants":m}`. It never records a token, a session value or a client secret.
+- An administrator's own id is `invalid_input`. Sign out to end your own session.
+- An unknown user is `not_found`, and nothing changes.
+- A non-administrator gets `403` and a `denied` audit row. A bad CSRF token gets `403` with no change.
+
+The administrator user lists also carry two additive integers, on `GET /api/users` and `GET /api/users/{id}`:
+
+- `active_sessions`: web sessions that would still authenticate now. They are not revoked, not past the absolute expiry, and were last seen within the 30-minute idle window.
+- `oauth_connections`: OAuth grant families that are not revoked.
+
+Other users see the base view without these fields. The contract is `SessionsRevoked` in `api/openapi.json`.
+
+## Audit log
+
+`GET /api/v1/audit-events` is administrator-only. It returns one page of audit events, newest first, by id:
+
+```json
+{ "items": [ { "id": 42, "occurred_at": "2026-11-23T10:00:00Z", "actor_user_id": "root", "actor_username": "root", "actor_role": "admin", "target_user_id": "alice", "target_username": "alice", "action": "user.sessions_revoked", "resource_type": "user", "resource_id": "alice", "outcome": "success", "detail": {"sessions": 1, "oauth_grants": 1} } ], "next_cursor": null }
+```
+
+Filters, all optional and combined with AND:
+
+| Parameter | Meaning |
+| --- | --- |
+| `actor_user_id` | Rows whose actor is this user |
+| `target_user_id` | Rows whose target is this user |
+| `action` | Exact action name, at most 128 characters |
+| `outcome` | `success`, `denied` or `failed` |
+| `since`, `until` | Inclusive RFC 3339 instants. `since` must not be after `until` |
+| `cursor` | The opaque `next_cursor` from the previous page, at most 512 bytes |
+| `limit` | 1 to 100. Defaults to 50 |
+
+`next_cursor` is `null` on the last page. An invalid filter, cursor or limit is `invalid_input`.
+
+Rules that apply to the log:
+
+- A successful administrator read is **not** audited. Reading the log does not add rows to it.
+- A refused read is audited as `audit.read` with outcome `denied`, and the caller gets `403`.
+- `detail` is the stored JSON parsed as an object. A value that does not parse as an object is returned as `{}`, so one bad row cannot fail a page.
+- The writers of `detail_json` use fixed JSON constants, or fixed codes encoded with `json`, and never embed a secret. This was reviewed for every existing writer. See [admin.md](admin.md#audit-detail-review).
+
+The contract is `AuditEventsPage` in `api/openapi.json`. The indexes behind the filters are added by migration `0014_audit_read_indexes`.
 
 ## Errors
 

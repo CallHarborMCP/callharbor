@@ -26,6 +26,7 @@ import (
 type fixture struct {
 	mux     *http.ServeMux
 	store   *storage.Store
+	idSvc   *identity.Service
 	aliceCk *http.Cookie
 	bobCk   *http.Cookie
 	// ring is the master keyring the recording read path decrypts with, and
@@ -69,7 +70,7 @@ func newFixtureWithPlanned(t *testing.T, planned ...Route) *fixture {
 		t.Fatalf("identity service: %v", err)
 	}
 	idHandler := identity.NewHandler(idSvc)
-	f := &fixture{store: store}
+	f := &fixture{store: store, idSvc: idSvc}
 	f.seed(t, raw)
 	f.aliceCk = f.login(t, idSvc, "alice")
 	f.bobCk = f.login(t, idSvc, "bob")
@@ -99,7 +100,10 @@ func newFixtureWithPlanned(t *testing.T, planned ...Route) *fixture {
 	f.raw = raw
 	f.dataDir = t.TempDir()
 	f.mux = http.NewServeMux()
-	svc := service.New(store).WithTranscripts(store).WithCallDetails(store).WithRecordings(store, ring, f.dataDir)
+	svc := service.New(store).WithTranscripts(store).WithCallDetails(store).WithRecordings(store, ring, f.dataDir).
+		WithUserSessions(store).WithAuditEvents(store)
+	// Production mounts the identity routes beside the v1 routes (app.go).
+	idHandler.Register(f.mux)
 	NewHandler(idHandler, svc, telSvc, nil).WithAIProfiles(stubAIProfiles()).WithPlannedRoutes(planned...).Register(f.mux)
 	return f
 }

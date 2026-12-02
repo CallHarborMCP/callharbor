@@ -58,6 +58,8 @@ var Routes = []Route{
 	{Method: http.MethodGet, Path: "/api/v1/call-policy"},
 	{Method: http.MethodGet, Path: "/api/v1/users/{user_id}/call-policy"},
 	{Method: http.MethodPut, Path: "/api/v1/users/{user_id}/call-policy"},
+	{Method: http.MethodPost, Path: "/api/v1/users/{user_id}/sessions/revoke"},
+	{Method: http.MethodGet, Path: "/api/v1/audit-events"},
 	{Method: http.MethodGet, Path: "/api/v1/storage"},
 }
 
@@ -134,6 +136,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		"GET /api/v1/call-policy":                 h.getOwnCallPolicy,
 		"GET /api/v1/users/{user_id}/call-policy": h.getUserCallPolicy,
 		"PUT /api/v1/users/{user_id}/call-policy": h.putUserCallPolicy,
+
+		"POST /api/v1/users/{user_id}/sessions/revoke": h.revokeUserSessions,
+
+		"GET /api/v1/audit-events": h.getAuditEvents,
 
 		"GET /api/v1/storage": h.getStorage,
 	}
