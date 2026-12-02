@@ -31,10 +31,12 @@ Limitation: preferences are not yet synced across devices. Server persistence ne
 
 ## Navigation
 
-- Sections are URL paths: `/` (dashboard), `/calls`, `/calls/{id}`, `/users` (administrators), `/profiles`, `/apps`, `/settings`. Back and forward work.
+- Sections are URL paths: `/` (dashboard), `/calls`, `/calls/{id}`, `/profiles`, `/apps`, `/settings`. Back and forward work.
+- Administration is under `/admin/{area}` for administrators: `users`, `policies`, `sharing`, `audit`, `diagnostics` and `content`. `/users` stays as an alias of the Users area.
 - Nav items are buttons in a `Sections` navigation landmark, with `aria-current="page"` on the active item.
 - After a view change, focus moves to that view's h1.
-- Non-administrators do not see Users. Opening `/users` shows a short "available to administrators" note.
+- Non-administrators see no Administration group. Opening `/users` or any `/admin/*` path shows "This page is available to administrators only." The server still returns 403 for the underlying API.
+- Administrators see an "Administration" group in the navigation. Inside it, a segmented tab strip moves between areas.
 
 ## Stats
 

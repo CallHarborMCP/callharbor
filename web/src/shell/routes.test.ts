@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callDetailPath, callsPath, parseRoute, sectionPath } from "./routes";
+import { adminPath, callDetailPath, callsPath, parseRoute, sectionPath } from "./routes";
 
 describe("parseRoute", () => {
   it("maps each top-level path to its section", () => {
@@ -9,6 +9,20 @@ describe("parseRoute", () => {
     expect(parseRoute("/profiles")).toEqual({ section: "profiles" });
     expect(parseRoute("/apps")).toEqual({ section: "apps" });
     expect(parseRoute("/settings")).toEqual({ section: "settings" });
+  });
+
+  it("maps each administration area path to its section", () => {
+    for (const area of ["users", "policies", "sharing", "audit", "diagnostics", "content"] as const) {
+      expect(parseRoute(`/admin/${area}`)).toEqual({ section: "admin", area });
+      expect(parseRoute(adminPath(area))).toEqual({ section: "admin", area });
+    }
+  });
+
+  it("treats unknown administration areas and bare /admin as not-found", () => {
+    expect(parseRoute("/admin")).toEqual({ section: "not-found" });
+    expect(parseRoute("/admin/")).toEqual({ section: "not-found" });
+    expect(parseRoute("/admin/secrets")).toEqual({ section: "not-found" });
+    expect(parseRoute("/admin/users/extra")).toEqual({ section: "not-found" });
   });
 
   it("reads the call id from the detail path and decodes it", () => {
@@ -25,7 +39,6 @@ describe("parseRoute", () => {
     expect(parseRoute("/callsx")).toEqual({ section: "not-found" });
     expect(parseRoute("/calls/abc/extra")).toEqual({ section: "not-found" });
     expect(parseRoute("/calls/%E0%A4%A")).toEqual({ section: "not-found" });
-    expect(parseRoute("/admin")).toEqual({ section: "not-found" });
   });
 });
 

@@ -50,6 +50,12 @@ var spaRoutes = []string{
 	"GET /profiles",
 	"GET /apps",
 	"GET /settings",
+	"GET /admin/users",
+	"GET /admin/policies",
+	"GET /admin/sharing",
+	"GET /admin/audit",
+	"GET /admin/diagnostics",
+	"GET /admin/content",
 }
 
 // spaIndex serves index.html for one client-side route. Without a built UI it

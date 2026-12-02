@@ -213,11 +213,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isCall(value: unknown): value is Call {
+export function isCall(value: unknown): value is Call {
   return isRecord(value) && typeof value.call_id === "string" && typeof value.technical_status === "string" && isRecord(value.details);
 }
 
-function isCallsPage(value: unknown): value is CallsPage {
+export function isCallsPage(value: unknown): value is CallsPage {
   return isRecord(value) && Array.isArray(value.calls) && value.calls.every(isCall) && typeof value.next_cursor === "string";
 }
 

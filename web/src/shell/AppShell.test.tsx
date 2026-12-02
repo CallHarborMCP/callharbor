@@ -82,6 +82,58 @@ describe("AppShell", () => {
       expect(screen.queryByRole("heading", { name: "Users" })).not.toBeInTheDocument();
     });
 
+    it("shows no Administration group to non-admins", () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      expect(screen.queryByText("Administration")).not.toBeInTheDocument();
+      for (const label of ["Policies", "Sharing", "Audit log", "Diagnostics", "Content access"]) {
+        expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
+      }
+    });
+
+    it("shows the Administration group with every area to administrators", () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={adminSession} onSignedOut={() => {}} />);
+
+      expect(screen.getByText("Administration")).toBeInTheDocument();
+      for (const label of ["Users", "Policies", "Sharing", "Audit log", "Diagnostics", "Content access"]) {
+        expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+      }
+    });
+
+    it("shows the restricted message on every /admin page to a non-admin without calling the API", () => {
+      const fetchMock = stubApi();
+      setPath("/admin/policies");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      expect(screen.getByRole("heading", { level: 1, name: "Administration" })).toBeInTheDocument();
+      expect(screen.getByText("This page is available to administrators only.")).toBeInTheDocument();
+      expect(screen.queryByRole("navigation", { name: "Administration sections" })).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContain("/api/users");
+    });
+
+    it("renders each administration area for an administrator with its tab marked current", () => {
+      stubApi();
+      setPath("/admin/audit");
+      render(<AppShell session={adminSession} onSignedOut={() => {}} />);
+
+      expect(screen.getByRole("heading", { level: 1, name: "Audit log" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Audit log", pressed: true })).toBeInTheDocument();
+      expect(screen.getByRole("navigation", { name: "Administration sections" })).toBeInTheDocument();
+    });
+
+    it("keeps /users working for administrators as the Users area", async () => {
+      stubApi({ "/api/users": () => jsonResponse(200, { users: [] }) });
+      setPath("/users");
+      render(<AppShell session={adminSession} onSignedOut={() => {}} />);
+
+      expect(await screen.findByRole("heading", { level: 1, name: "Users" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Users", pressed: true })).toBeInTheDocument();
+    });
+
     it("shows the admin section and the signed-in role for administrators", () => {
       stubApi();
       setPath("/");
@@ -106,7 +158,7 @@ describe("AppShell", () => {
       render(<AppShell session={userSession} onSignedOut={() => {}} />);
 
       expect(screen.getByRole("heading", { level: 1, name: "Users" })).toBeInTheDocument();
-      expect(screen.getByText("Users is available to administrators only.")).toBeInTheDocument();
+      expect(screen.getByText("This page is available to administrators only.")).toBeInTheDocument();
       expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContain("/api/users");
     });
   });
