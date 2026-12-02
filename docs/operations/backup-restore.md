@@ -211,6 +211,8 @@ Down-migrations do not run automatically. The previous binary refuses a database
 2. Restore the backup taken before the upgrade into an empty volume.
 3. Run the previous image on that volume.
 
+The AI profile grants schema (migration 0015) cannot be rolled back in place: its down migration refuses while any call uses an AI profile granted to a user other than the call's owner, so rolling back means restoring the backup taken before the upgrade.
+
 ## Expired data and backups
 
 A backup contains data that was live when it was taken, including data that has since expired. It stays in older backups until backup pruning removes them. After a restore, the first startup sweep deletes anything that has already expired before the listener opens. See [retention.md](retention.md).
