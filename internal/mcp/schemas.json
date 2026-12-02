@@ -319,6 +319,13 @@
               "connectivity_reason": {
                 "maxLength": 64,
                 "type": "string"
+              },
+              "access": {
+                "enum": [
+                  "owner",
+                  "granted"
+                ],
+                "type": "string"
               }
             },
             "required": [
@@ -330,7 +337,8 @@
               "voice",
               "is_default",
               "connectivity_status",
-              "connectivity_reason"
+              "connectivity_reason",
+              "access"
             ],
             "type": "object"
           },

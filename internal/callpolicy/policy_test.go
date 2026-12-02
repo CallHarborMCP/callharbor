@@ -61,7 +61,7 @@ func TestResolveNeverLoosensInstallation(t *testing.T) {
 		MaxDurationSeconds: i64(7200),
 		DenyPrefixes:       []string{"+1415"},
 	}
-	e := Resolve(install, loose)
+	e := Resolve(install, storage.UserCallPolicy{}, loose)
 	if e.MaxConcurrentCalls != 3 || e.MaxCallsPerHour != 30 || e.MaxDurationSeconds != 300 {
 		t.Fatalf("limits loosened: %+v", e)
 	}
@@ -75,7 +75,7 @@ func TestResolveNeverLoosensInstallation(t *testing.T) {
 
 func TestResolveTightensInstallation(t *testing.T) {
 	install := config.CallPolicy{UserMaxConcurrentCalls: 3, UserMaxCallsPerHour: 30, MaxCallDurationSeconds: 7200}
-	e := Resolve(install, storage.UserCallPolicy{MaxConcurrentCalls: i64(1), MaxCallsPerHour: i64(5), MaxDurationSeconds: i64(60)})
+	e := Resolve(install, storage.UserCallPolicy{}, storage.UserCallPolicy{MaxConcurrentCalls: i64(1), MaxCallsPerHour: i64(5), MaxDurationSeconds: i64(60)})
 	if e.MaxConcurrentCalls != 1 || e.MaxCallsPerHour != 5 || e.MaxDurationSeconds != 60 {
 		t.Fatalf("tightened = %+v", e)
 	}
@@ -85,25 +85,25 @@ func TestResolveTightensInstallation(t *testing.T) {
 // value, it does not become zero (which would mean no limit).
 func TestResolveNilOverrideInherits(t *testing.T) {
 	install := config.CallPolicy{UserMaxConcurrentCalls: 3, UserMaxCallsPerHour: 30, MaxCallDurationSeconds: 300}
-	e := Resolve(install, storage.UserCallPolicy{})
+	e := Resolve(install, storage.UserCallPolicy{}, storage.UserCallPolicy{})
 	if e.MaxConcurrentCalls != 3 || e.MaxCallsPerHour != 30 || e.MaxDurationSeconds != 300 {
 		t.Fatalf("inherit = %+v", e)
 	}
 }
 
 func TestResolveDurationDefaultsToSchemaMaximum(t *testing.T) {
-	e := Resolve(config.CallPolicy{}, storage.UserCallPolicy{})
+	e := Resolve(config.CallPolicy{}, storage.UserCallPolicy{}, storage.UserCallPolicy{})
 	if e.MaxDurationSeconds != SchemaMaxDurationSeconds {
 		t.Fatalf("duration = %d, want %d", e.MaxDurationSeconds, SchemaMaxDurationSeconds)
 	}
 }
 
 func TestResolveCostLimitTakesStricter(t *testing.T) {
-	e := Resolve(config.CallPolicy{MaxCallCostMicros: i64(2_000_000)}, storage.UserCallPolicy{MaxCostMicros: i64(500_000)})
+	e := Resolve(config.CallPolicy{MaxCallCostMicros: i64(2_000_000)}, storage.UserCallPolicy{}, storage.UserCallPolicy{MaxCostMicros: i64(500_000)})
 	if e.MaxCostMicros == nil || *e.MaxCostMicros != 500_000 {
 		t.Fatalf("cost limit = %v, want 500000", e.MaxCostMicros)
 	}
-	e = Resolve(config.CallPolicy{}, storage.UserCallPolicy{MaxCostMicros: i64(7)})
+	e = Resolve(config.CallPolicy{}, storage.UserCallPolicy{}, storage.UserCallPolicy{MaxCostMicros: i64(7)})
 	if e.MaxCostMicros == nil || *e.MaxCostMicros != 7 {
 		t.Fatalf("owner-only cost limit = %v, want 7", e.MaxCostMicros)
 	}

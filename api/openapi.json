@@ -353,11 +353,350 @@
         }
       }
     },
+    "/api/v1/ai-profiles/{profile_id}/grants": {
+      "get": {
+        "operationId": "listAIProfileGrants",
+        "summary": "List grants on an AI profile",
+        "description": "Admin owner only. A non-admin gets 403. Another owner's profile gets 404.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIProfileGrantList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/ai-profiles/{profile_id}/grants/{user_id}": {
+      "put": {
+        "operationId": "grantAIProfile",
+        "summary": "Grant a user use of an AI profile",
+        "description": "Admin owner only. Idempotent. The grant never exposes the profile's endpoint, headers, instructions or key; the grantee's calls use the owner's key. The grantee must be an active user.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Granted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "revokeAIProfileGrant",
+        "summary": "Revoke a grant on an AI profile",
+        "description": "Admin owner only. Takes effect for new calls. A missing grant returns 404.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/ai-profile-default": {
+      "get": {
+        "operationId": "getAIProfileDefault",
+        "summary": "Get the installation default AI profile",
+        "description": "Administrator only. Returns the profile id of the installation default, or null when none is set. Setting the default does not grant the profile to anyone.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIProfileDefault"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setAIProfileDefault",
+        "summary": "Set or clear the installation default AI profile",
+        "description": "Administrator only. The profile must be owned by an active administrator. A null profile_id clears the default. Idempotent.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "profile_id"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "profile_id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIProfileDefault"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/ai-endpoint-policy": {
+      "get": {
+        "operationId": "getAIEndpointPolicy",
+        "summary": "Get the private AI endpoint policy",
+        "description": "Administrator only. access says who may use the operator's private-network allowlist: administrators or all_users. A new installation defaults to administrators. An installation that already had users when migration 0016 ran keeps all_users. Share admin-owned profiles with users to give them private gateways under administrators.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIEndpointPolicy"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setAIEndpointPolicy",
+        "summary": "Set who may use private AI endpoints",
+        "description": "Administrator only. The operator's CALLHARBOR_AI_PRIVATE_NETWORKS allowlist is the outer bound and cannot be widened here.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "access"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "access": {
+                    "type": "string",
+                    "enum": [
+                      "administrators",
+                      "all_users"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIEndpointPolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/profiles": {
       "get": {
         "operationId": "getProfiles",
         "summary": "List the caller's AI and telephony profiles",
-        "description": "Returns non-secret profile fields only. Endpoint URLs, headers, instructions and secret references are never returned. Telephony connectivity_status is the last read-only validation result (unknown until a validation runs). access is owner or granted.",
+        "description": "Returns non-secret profile fields only. Endpoint URLs, headers, instructions and secret references are never returned. Telephony connectivity_status is the last read-only validation result (unknown until a validation runs). access is owner or granted. is_default is the caller's own default for an owned AI profile; for a granted AI profile it is true only when that profile is the installation default, and the owner's personal default is never shown to a grantee.",
         "responses": {
           "200": {
             "description": "Profiles owned by the caller",
@@ -1519,6 +1858,820 @@
         }
       }
     },
+    "/api/v1/users/{user_id}/sessions/revoke": {
+      "post": {
+        "operationId": "revokeUserSessions",
+        "summary": "End a user's web sessions and OAuth connections",
+        "description": "Administrator only. Requires the CSRF token. Revokes every live web session and every live OAuth grant family of the user in one transaction, and writes a user.sessions_revoked audit event with the counts. The administrator's own id is refused with invalid_input: end your own session with sign out.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Counts of the sessions and OAuth grant families revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionsRevoked"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/audit-events": {
+      "get": {
+        "operationId": "listAuditEvents",
+        "summary": "Read the audit log",
+        "description": "Administrator only. Returns one page of audit events, newest first by id. Filters are exact matches. Successful reads are not audited. A refused read is recorded as an audit.read denied event. The detail object is the stored JSON; a value that does not parse as an object is returned as {}.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "actor_user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "target_user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "description": "Exact action name, at most 128 characters.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["success", "denied", "failed"]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Inclusive lower bound, an RFC 3339 instant.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "description": "Inclusive upper bound, an RFC 3339 instant. Must not be before since.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Opaque token from next_cursor. Bounded in length; a malformed token is invalid_input.",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1 to 100. Defaults to 50.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of audit events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEventsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/call-policy-defaults": {
+      "get": {
+        "operationId": "getCallPolicyDefaults",
+        "summary": "Read the global call guardrail defaults",
+        "description": "Administrator only. Returns the global defaults that apply to every user without an override, the installation policy that caps them, and when and by whom the defaults were last changed. A non-administrator gets 403 and a denied audit row.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current defaults",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallPolicyDefaults"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putCallPolicyDefaults",
+        "summary": "Set the global call guardrail defaults",
+        "description": "Administrator only. Requires the CSRF token. Replaces the defaults and writes a call_policy_defaults.update audit event in the same transaction. A null numeric field inherits the installation value. Values outside the schema bounds are refused with invalid_input and nothing is stored. Precedence is documented in docs/operations/admin.md.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallPolicyOverrides"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored defaults and installation policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallPolicyDefaults"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+  "/api/v1/admin/users/{user_id}/calls": {
+    "get": {
+      "operationId": "getAdminUserCalls",
+      "summary": "List one user's calls (administrator)",
+      "description": "Administrator only. Pages the calls of the named user, with the same filters, paging and response as GET /api/v1/calls. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "description": "Opaque cursor from a previous next_cursor."
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          }
+        },
+        {
+          "name": "status",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "$ref": "#/components/schemas/TechnicalStatus"
+          }
+        },
+        {
+          "name": "outcome",
+          "in": "query",
+          "required": false,
+          "description": "Filter by task outcome. pending matches calls with no outcome recorded yet.",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "success",
+              "partial",
+              "failed",
+              "unknown",
+              "pending"
+            ]
+          }
+        },
+        {
+          "name": "q",
+          "in": "query",
+          "required": false,
+          "description": "Case-insensitive literal substring search over the to number and the brief recipient. Spaces, dashes and parentheses are ignored when matching the to number. Trimmed; at most 100 characters.",
+          "schema": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        {
+          "name": "user_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "One page of calls",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallsPage"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/calls/{call_id}": {
+    "get": {
+      "operationId": "getAdminCall",
+      "summary": "Read one call (administrator)",
+      "description": "Administrator only. Returns the call the owner sees at GET /api/v1/calls/{call_id}. The call's owner is resolved from the call id. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The call",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Call"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "404": {
+          "$ref": "#/components/responses/Error"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/calls/{call_id}/brief": {
+    "get": {
+      "operationId": "getAdminCallBrief",
+      "summary": "Read one call's brief (administrator)",
+      "description": "Administrator only. Returns the brief the owner sees at GET /api/v1/calls/{call_id}/brief. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Brief, or available false when purged",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallBrief"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "404": {
+          "$ref": "#/components/responses/Error"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/calls/{call_id}/events": {
+    "get": {
+      "operationId": "getAdminCallEvents",
+      "summary": "Read one call's events (administrator)",
+      "description": "Administrator only. Returns the event page the owner sees at GET /api/v1/calls/{call_id}/events. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 512
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Event page",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallEventsPage"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "404": {
+          "$ref": "#/components/responses/Error"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/calls/{call_id}/transcript": {
+    "get": {
+      "operationId": "getAdminCallTranscript",
+      "summary": "Read one call's transcript (administrator)",
+      "description": "Administrator only. Returns the transcript page the owner sees at GET /api/v1/calls/{call_id}/transcript. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 512
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Transcript page",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranscriptPage"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "404": {
+          "$ref": "#/components/responses/Error"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/calls/{call_id}/recording": {
+    "get": {
+      "operationId": "getAdminCallRecording",
+      "summary": "Read one call's recording metadata (administrator)",
+      "description": "Administrator only. Returns the recording metadata the owner sees at GET /api/v1/calls/{call_id}/recording. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Recording metadata",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingMetadata"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "404": {
+          "$ref": "#/components/responses/Error"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        },
+        "503": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/calls/{call_id}/recording/audio": {
+    "get": {
+      "operationId": "getAdminCallRecordingAudio",
+      "summary": "Stream one call's recording audio (administrator)",
+      "description": "Administrator only. Streams the audio the owner gets at GET /api/v1/calls/{call_id}/recording/audio, with the same Range, 206, 416, 409 and stream-failure behavior. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "name": "Range",
+          "in": "header",
+          "required": false,
+          "description": "Single byte range, for example bytes=0-1023.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Full audio",
+          "content": {
+            "audio/wav": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "206": {
+          "description": "Partial audio for a Range request",
+          "content": {
+            "audio/wav": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "404": {
+          "$ref": "#/components/responses/Error"
+        },
+        "409": {
+          "$ref": "#/components/responses/Error"
+        },
+        "416": {
+          "description": "Range not satisfiable"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        },
+        "503": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
+    "/api/v1/admin/diagnostics": {
+      "get": {
+        "operationId": "getAdminDiagnostics",
+        "summary": "Read the installation's diagnostics",
+        "description": "Administrator only. Reports the version, process start and uptime, schema version, feature flags, user and call counts, the last 24 hours of call failures with their reason codes, profile connectivity, storage sizes and the last retention sweep. It returns counts, versions and states only: no secret, no content and no filesystem path. A refused read writes a denied diagnostics.read audit row. A successful read is not audited.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Diagnostics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Diagnostics"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/storage": {
       "get": {
         "operationId": "getStorageUsage",
@@ -1685,6 +2838,10 @@
           "connectivity_reason": {
             "type": "string",
             "maxLength": 64
+          },
+          "access": {
+            "type": "string",
+            "enum": ["owner", "granted"]
           }
         }
       },
@@ -1809,6 +2966,13 @@
           },
           "updated_at": {
             "$ref": "#/components/schemas/Timestamp"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "owner"
+            ],
+            "description": "Always owner in the owner's own list. Granted profiles use AIProfileGranted."
           }
         }
       },
@@ -1900,8 +3064,208 @@
           "profiles": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/AIProfile"
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/AIProfile"
+                },
+                {
+                  "$ref": "#/components/schemas/AIProfileGranted"
+                }
+              ]
             }
+          }
+        }
+      },
+      "AIProfileGranted": {
+        "type": "object",
+        "description": "A profile an administrator shared with you. It carries no endpoint, headers, instructions, key state or secret reference.",
+        "required": [
+          "id",
+          "name",
+          "protocol",
+          "primary_transport",
+          "model",
+          "voice",
+          "connectivity_status",
+          "connectivity_reason",
+          "connectivity_checked_at",
+          "is_installation_default",
+          "access"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^ai_[A-Za-z0-9_-]{22}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "realtime_ws",
+              "live_ws"
+            ]
+          },
+          "primary_transport": {
+            "type": "string",
+            "enum": [
+              "websocket"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "voice": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "connectivity_status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "verified",
+              "failed"
+            ]
+          },
+          "connectivity_reason": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "connectivity_checked_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_installation_default": {
+            "type": "boolean"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "granted"
+            ]
+          }
+        }
+      },
+      "AIProfileGrant": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "granted_by",
+          "created_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "granted_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        }
+      },
+      "AIProfileGrantList": {
+        "type": "object",
+        "required": [
+          "grants"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AIProfileGrant"
+            }
+          }
+        }
+      },
+      "AIProfileDefault": {
+        "type": "object",
+        "required": [
+          "profile_id",
+          "updated_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AIEndpointPolicy": {
+        "type": "object",
+        "description": "A non-empty updated_at with a null updated_by means the setting was set by migration 0016 and no administrator has changed it since. A null updated_at means no row exists and the effective access is administrators.",
+        "required": [
+          "access",
+          "allowed_networks",
+          "updated_at",
+          "updated_by"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "type": "string",
+            "enum": [
+              "administrators",
+              "all_users"
+            ]
+          },
+          "allowed_networks": {
+            "type": "array",
+            "description": "The operator's CALLHARBOR_AI_PRIVATE_NETWORKS allowlist. Read-only here; it bounds access and cannot be widened through the API.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -3026,6 +4390,87 @@
           }
         }
       },
+    "InstallationPolicy": {
+      "type": "object",
+      "description": "The installation-wide call policy from the environment. It is the ceiling for every default and override.",
+      "required": [
+        "max_concurrent_calls_total",
+        "user_max_concurrent_calls",
+        "user_max_calls_per_hour",
+        "max_duration_seconds",
+        "allow_prefixes",
+        "deny_prefixes",
+        "ring_timeout_seconds"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "max_concurrent_calls_total": {
+          "type": "integer"
+        },
+        "user_max_concurrent_calls": {
+          "type": "integer"
+        },
+        "user_max_calls_per_hour": {
+          "type": "integer"
+        },
+        "max_duration_seconds": {
+          "type": "integer"
+        },
+        "max_cost_amount": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cost_currency": {
+          "type": "string"
+        },
+        "estimate_rate_per_minute": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allow_prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deny_prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ring_timeout_seconds": {
+          "type": "integer"
+        }
+      }
+    },
+    "CallPolicyDefaults": {
+      "type": "object",
+      "description": "Global default call guardrails, with the installation policy they are capped by.",
+      "required": [
+        "defaults",
+        "installation"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "defaults": {
+          "$ref": "#/components/schemas/CallPolicyOverrides"
+        },
+        "installation": {
+          "$ref": "#/components/schemas/InstallationPolicy"
+        },
+        "updated_at": {
+          "$ref": "#/components/schemas/Timestamp"
+        },
+        "updated_by": {
+          "type": "string"
+        }
+      }
+    },
       "EffectiveCallPolicy": {
         "type": "object",
         "required": [
@@ -3270,6 +4715,328 @@
             "pattern": "^[0-9]{1,12}(\\.[0-9]{1,6})?$"
           },
           "calls": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "SessionsRevoked": {
+        "type": "object",
+        "required": ["sessions_revoked", "oauth_grants_revoked"],
+        "additionalProperties": false,
+        "properties": {
+          "sessions_revoked": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Live web sessions revoked."
+          },
+          "oauth_grants_revoked": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Live OAuth grant families revoked."
+          }
+        }
+      },
+      "AuditEvent": {
+        "type": "object",
+        "required": ["id", "occurred_at", "actor_user_id", "actor_username", "actor_role", "target_user_id", "target_username", "action", "resource_type", "resource_id", "outcome", "detail"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "occurred_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "actor_user_id": {
+            "type": "string"
+          },
+          "actor_username": {
+            "type": "string"
+          },
+          "actor_role": {
+            "type": "string",
+            "enum": ["admin", "user", "system", ""]
+          },
+          "target_user_id": {
+            "type": "string"
+          },
+          "target_username": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "resource_type": {
+            "type": "string"
+          },
+          "resource_id": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["success", "denied", "failed"]
+          },
+          "detail": {
+            "type": "object"
+          }
+        }
+      },
+      "AuditEventsPage": {
+        "type": "object",
+        "required": ["items", "next_cursor"],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEvent"
+            }
+          },
+          "next_cursor": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "Diagnostics": {
+        "type": "object",
+        "required": [
+          "version",
+          "started_at",
+          "uptime_seconds",
+          "schema_version",
+          "calls_enabled",
+          "master_key_loaded",
+          "oidc_provider_count",
+          "ai_private_networks",
+          "users",
+          "calls",
+          "telephony_profiles",
+          "ai_profiles",
+          "storage",
+          "retention"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "The build version the binary reports, or dev."
+          },
+          "started_at": {
+            "type": "string",
+            "description": "When this process started, as a UTC instant."
+          },
+          "uptime_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "schema_version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The newest applied migration."
+          },
+          "calls_enabled": {
+            "type": "boolean",
+            "description": "True when outbound calls are accepted, which needs a public origin and the master key."
+          },
+          "master_key_loaded": {
+            "type": "boolean"
+          },
+          "oidc_provider_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ai_private_networks": {
+            "type": "array",
+            "description": "The operator's configured private AI endpoint prefixes, as text.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "users": {
+            "type": "object",
+            "required": ["total", "active", "admins_active"],
+            "additionalProperties": false,
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "admins_active": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "calls": {
+            "type": "object",
+            "required": ["by_status", "active", "last_24h"],
+            "additionalProperties": false,
+            "properties": {
+              "by_status": {
+                "type": "object",
+                "description": "Calls by technical status over all time. Every status is present, with zero when none exist.",
+                "required": ["queued", "initiating", "ringing", "active", "ending", "ended", "failed"],
+                "additionalProperties": false,
+                "properties": {
+                  "queued": {"type": "integer", "minimum": 0},
+                  "initiating": {"type": "integer", "minimum": 0},
+                  "ringing": {"type": "integer", "minimum": 0},
+                  "active": {"type": "integer", "minimum": 0},
+                  "ending": {"type": "integer", "minimum": 0},
+                  "ended": {"type": "integer", "minimum": 0},
+                  "failed": {"type": "integer", "minimum": 0}
+                }
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Calls that have not reached a terminal status."
+              },
+              "last_24h": {
+                "type": "object",
+                "required": ["total", "failed", "failure_reasons"],
+                "additionalProperties": false,
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Calls created in the last 24 hours."
+                  },
+                  "failed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "failure_reasons": {
+                    "type": "array",
+                    "description": "Reason codes on the failed calls of the last 24 hours, most frequent first, at most ten.",
+                    "maxItems": 10,
+                    "items": {
+                      "type": "object",
+                      "required": ["reason", "count"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "reason": {"type": "string"},
+                        "count": {"type": "integer", "minimum": 1}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "telephony_profiles": {
+            "$ref": "#/components/schemas/ProfileConnectivityCounts"
+          },
+          "ai_profiles": {
+            "$ref": "#/components/schemas/ProfileConnectivityCounts"
+          },
+          "storage": {
+            "type": "object",
+            "required": ["database_bytes", "recordings_bytes"],
+            "additionalProperties": false,
+            "properties": {
+              "database_bytes": {"type": "integer", "minimum": 0},
+              "recordings_bytes": {"type": "integer", "minimum": 0}
+            }
+          },
+          "retention": {
+            "type": "object",
+            "required": ["last_sweep"],
+            "additionalProperties": false,
+            "properties": {
+              "last_sweep": {
+                "description": "The last completed retention pass, or null before the first pass has finished.",
+                "oneOf": [
+                  {"type": "null"},
+                  {"$ref": "#/components/schemas/RetentionSummary"}
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ProfileConnectivityCounts": {
+        "type": "object",
+        "required": ["verified", "failed", "unknown"],
+        "additionalProperties": false,
+        "properties": {
+          "verified": {"type": "integer", "minimum": 0},
+          "failed": {"type": "integer", "minimum": 0},
+          "unknown": {"type": "integer", "minimum": 0}
+        }
+      },
+      "RetentionSummary": {
+        "type": "object",
+        "required": [
+          "finished_at",
+          "recordings_deleted",
+          "recordings_skipped",
+          "calls_purged",
+          "call_content_purged",
+          "audit_purged",
+          "sessions_purged",
+          "receipts_purged",
+          "throttles_purged",
+          "orphan_files_removed",
+          "probes_removed",
+          "staging_dirs_removed",
+          "errors"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "finished_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "recordings_deleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "recordings_skipped": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "calls_purged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "call_content_purged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "audit_purged": {
+            "type": "boolean"
+          },
+          "sessions_purged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "receipts_purged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "throttles_purged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "orphan_files_removed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "probes_removed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "staging_dirs_removed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errors": {
             "type": "integer",
             "minimum": 0
           }

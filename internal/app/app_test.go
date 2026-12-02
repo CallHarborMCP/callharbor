@@ -9,12 +9,89 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/config"
 	"github.com/CallHarborMCP/callharbor/internal/observability"
+	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
+
+// migratedTemplate is a database that already has every migration applied and
+// no users. It is built once per test binary. Each boot copies it into its own
+// data directory, so the boot skips the migration cost, which is the largest
+// fixed cost of a test app. run still opens and migrates the copy, and the
+// migration finds the schema current. Migration 0016 depends only on whether
+// users exist, and the template has none, so a copy matches a fresh boot.
+var migratedTemplate struct {
+	once sync.Once
+	dir  string
+	path string
+	err  error
+}
+
+// TestMain owns the template directory and removes it after the package's
+// tests finish.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "callharbor-app-template-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "create template dir:", err)
+		os.Exit(1)
+	}
+	migratedTemplate.dir = dir
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// templateDatabase returns the path of the migrated template, building it on
+// first use inside the directory TestMain owns.
+func templateDatabase(t *testing.T) string {
+	t.Helper()
+	migratedTemplate.once.Do(func() {
+		path := filepath.Join(migratedTemplate.dir, databaseFileName)
+		ctx := context.Background()
+		store, err := storage.Open(ctx, path)
+		if err != nil {
+			migratedTemplate.err = err
+			return
+		}
+		if err := store.Migrate(ctx); err != nil {
+			_ = store.Close()
+			migratedTemplate.err = err
+			return
+		}
+		if err := store.Close(); err != nil {
+			migratedTemplate.err = err
+			return
+		}
+		migratedTemplate.path = path
+	})
+	if migratedTemplate.err != nil {
+		t.Fatalf("build migrated template: %v", migratedTemplate.err)
+	}
+	return migratedTemplate.path
+}
+
+// copyTemplateInto gives a test's data directory a copy of the migrated template
+// under the given file name. A boot uses databaseFileName, so it is the default.
+func copyTemplateInto(t *testing.T, dataDir string) {
+	t.Helper()
+	copyTemplateAs(t, filepath.Join(dataDir, databaseFileName))
+}
+
+// copyTemplateAs writes a copy of the migrated template to dst.
+func copyTemplateAs(t *testing.T, dst string) {
+	t.Helper()
+	src, err := os.ReadFile(templateDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func testConfig(t *testing.T) config.Config {
 	t.Helper()

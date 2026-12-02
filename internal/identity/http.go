@@ -246,9 +246,15 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
+	// One grouped query per count, not one per user.
+	sessions, grants, err := h.svc.UserSessionCounts(r.Context(), p)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal")
+		return
+	}
 	out := make([]map[string]any, 0, len(users))
 	for _, u := range users {
-		out = append(out, userView(u))
+		out = append(out, withSessionCounts(userView(u), u.ID, sessions, grants))
 	}
 	writeOK(w, http.StatusOK, map[string]any{"users": out})
 }
@@ -290,7 +296,17 @@ func (h *Handler) getUser(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
-	writeOK(w, http.StatusOK, userView(u))
+	v := userView(u)
+	// Only an administrator sees the live counts. Others keep the base view.
+	if p.User.Role == RoleAdmin {
+		sessions, grants, err := h.svc.UserSessionCounts(r.Context(), p)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal")
+			return
+		}
+		v = withSessionCounts(v, u.ID, sessions, grants)
+	}
+	writeOK(w, http.StatusOK, v)
 }
 
 type updateUserRequest struct {
@@ -430,6 +446,14 @@ func userView(u storage.User) map[string]any {
 		"updated_at":  u.UpdatedAt,
 		"oidc_linked": u.OIDCIssuer != "",
 	}
+}
+
+// withSessionCounts adds the admin-only live counts to a user view. The counts
+// are additive: every existing field keeps its shape.
+func withSessionCounts(v map[string]any, id string, sessions, grants map[string]int) map[string]any {
+	v["active_sessions"] = sessions[id]
+	v["oauth_connections"] = grants[id]
+	return v
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {

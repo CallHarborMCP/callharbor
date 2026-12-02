@@ -224,7 +224,7 @@ function TelephonyItem({
           {profile.name}
         </p>
         <div className="ch-badges">
-          <span className="ch-badge">{granted ? "Granted to you" : "Owner"}</span>
+          <span className="ch-badge ch-badge--default">{granted ? "Shared by administrator" : "Owner"}</span>
           <span className={statusClass}>{telephonyStatusLabel(profile.connectivity_status)}</span>
         </div>
         <dl className="ch-profile-facts">
@@ -245,7 +245,7 @@ function TelephonyItem({
       </div>
 
       {granted ? (
-        <p className="ch-muted">Granted profiles are read-only. Ask the owner to change them.</p>
+        <p className="ch-muted">An administrator shared this profile with you. You cannot change it.</p>
       ) : (
         <div className="ch-profile-actions" role="group" aria-labelledby={titleId}>
           <button type="button" onClick={onValidate} disabled={anyBusy}>

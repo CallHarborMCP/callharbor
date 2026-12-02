@@ -55,10 +55,29 @@ var Routes = []Route{
 	{Method: http.MethodDelete, Path: "/api/v1/ai-profiles/{profile_id}"},
 	{Method: http.MethodPut, Path: "/api/v1/ai-profiles/{profile_id}/default"},
 	{Method: http.MethodPost, Path: "/api/v1/ai-profiles/{profile_id}/validate"},
+	{Method: http.MethodGet, Path: "/api/v1/ai-profiles/{profile_id}/grants"},
+	{Method: http.MethodPut, Path: "/api/v1/ai-profiles/{profile_id}/grants/{user_id}"},
+	{Method: http.MethodDelete, Path: "/api/v1/ai-profiles/{profile_id}/grants/{user_id}"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/ai-profile-default"},
+	{Method: http.MethodPut, Path: "/api/v1/admin/ai-profile-default"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/ai-endpoint-policy"},
+	{Method: http.MethodPut, Path: "/api/v1/admin/ai-endpoint-policy"},
 	{Method: http.MethodGet, Path: "/api/v1/call-policy"},
 	{Method: http.MethodGet, Path: "/api/v1/users/{user_id}/call-policy"},
 	{Method: http.MethodPut, Path: "/api/v1/users/{user_id}/call-policy"},
+	{Method: http.MethodPost, Path: "/api/v1/users/{user_id}/sessions/revoke"},
+	{Method: http.MethodGet, Path: "/api/v1/audit-events"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/call-policy-defaults"},
+	{Method: http.MethodPut, Path: "/api/v1/admin/call-policy-defaults"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/users/{user_id}/calls"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/calls/{call_id}"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/calls/{call_id}/brief"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/calls/{call_id}/events"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/calls/{call_id}/transcript"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/calls/{call_id}/recording"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/calls/{call_id}/recording/audio"},
 	{Method: http.MethodGet, Path: "/api/v1/storage"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/diagnostics"},
 }
 
 // PlannedRoutes lists REST operations documented in api/openapi.json with
@@ -77,6 +96,9 @@ type Handler struct {
 	logger *slog.Logger
 	// storage is the admin storage view's sources, set through WithStorage.
 	storage *StorageDeps
+	// diagnostics is the admin diagnostics view's sources, set through
+	// WithDiagnostics.
+	diagnostics *DiagnosticsDeps
 	// extraPlanned are planned answers added by tests through WithPlannedRoutes.
 	extraPlanned []Route
 	// aiProfiles serves the /api/v1/ai-profiles operations, keyed by pattern.
@@ -135,7 +157,24 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		"GET /api/v1/users/{user_id}/call-policy": h.getUserCallPolicy,
 		"PUT /api/v1/users/{user_id}/call-policy": h.putUserCallPolicy,
 
+		"POST /api/v1/users/{user_id}/sessions/revoke": h.revokeUserSessions,
+
+		"GET /api/v1/audit-events": h.getAuditEvents,
+
+		"GET /api/v1/admin/call-policy-defaults": h.getCallPolicyDefaults,
+		"PUT /api/v1/admin/call-policy-defaults": h.putCallPolicyDefaults,
+
+		"GET /api/v1/admin/users/{user_id}/calls":           h.getAdminUserCalls,
+		"GET /api/v1/admin/calls/{call_id}":                 h.getAdminCall,
+		"GET /api/v1/admin/calls/{call_id}/brief":           h.getAdminCallBrief,
+		"GET /api/v1/admin/calls/{call_id}/events":          h.getAdminCallEvents,
+		"GET /api/v1/admin/calls/{call_id}/transcript":      h.getAdminCallTranscript,
+		"GET /api/v1/admin/calls/{call_id}/recording":       h.getAdminCallRecording,
+		"GET /api/v1/admin/calls/{call_id}/recording/audio": h.getAdminCallRecordingAudio,
+
 		"GET /api/v1/storage": h.getStorage,
+
+		"GET /api/v1/admin/diagnostics": h.getDiagnostics,
 	}
 	for pattern, fn := range h.aiProfiles {
 		handlers[pattern] = fn
@@ -207,11 +246,9 @@ func (h *Handler) getProfiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (h *Handler) listCalls(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actor(w, r)
-	if !ok {
-		return
-	}
+// listCallsInput parses the call list query. Owner and administrator list reads
+// share it, so both bound the limit the same way.
+func listCallsInput(r *http.Request) (service.ListCallsInput, error) {
 	q := r.URL.Query()
 	in := service.ListCallsInput{
 		Cursor:  q.Get("cursor"),
@@ -224,10 +261,22 @@ func (h *Handler) listCalls(w http.ResponseWriter, r *http.Request) {
 		if err != nil || n < service.MinLimit {
 			// 0 is the service's "not supplied" sentinel, so an explicit
 			// limit=0 must be rejected here rather than silently defaulted.
-			h.fail(w, service.AsErrorWith(service.CodeInvalidInput, "limit must be an integer from 1 to 100"))
-			return
+			return service.ListCallsInput{}, service.AsErrorWith(service.CodeInvalidInput, "limit must be an integer from 1 to 100")
 		}
 		in.Limit = n
+	}
+	return in, nil
+}
+
+func (h *Handler) listCalls(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.actor(w, r)
+	if !ok {
+		return
+	}
+	in, err := listCallsInput(r)
+	if err != nil {
+		h.fail(w, err)
+		return
 	}
 	res, err := h.svc.ListCalls(r.Context(), actor, in)
 	if err != nil {

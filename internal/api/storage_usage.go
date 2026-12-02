@@ -87,12 +87,31 @@ func (h *Handler) getStorage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, view)
 }
 
-func (d *StorageDeps) view(ctx context.Context) (storageView, error) {
+// storageSizes is the on-disk measurement of the database and the recordings
+// tree. The storage view and the diagnostics view both report it.
+type storageSizes struct {
+	DatabaseBytes   int64
+	RecordingsBytes int64
+	RecordingFiles  int
+}
+
+// measure is the one place the database and recordings sizes are computed. Both
+// GET /api/v1/storage and GET /api/v1/admin/diagnostics call it, so the two
+// views cannot disagree about a size.
+func (d *StorageDeps) measure() (storageSizes, error) {
 	dbBytes, err := regularFileBytes(d.DatabasePath, d.DatabasePath+"-wal", d.DatabasePath+"-shm")
 	if err != nil {
-		return storageView{}, err
+		return storageSizes{}, err
 	}
 	recBytes, recFiles, err := recordingTree(d.DataDir)
+	if err != nil {
+		return storageSizes{}, err
+	}
+	return storageSizes{DatabaseBytes: dbBytes, RecordingsBytes: recBytes, RecordingFiles: recFiles}, nil
+}
+
+func (d *StorageDeps) view(ctx context.Context) (storageView, error) {
+	sizes, err := d.measure()
 	if err != nil {
 		return storageView{}, err
 	}
@@ -102,9 +121,9 @@ func (d *StorageDeps) view(ctx context.Context) (storageView, error) {
 	}
 	p := d.Policy.Resolved()
 	out := storageView{
-		DatabaseBytes:      dbBytes,
-		RecordingsBytes:    recBytes,
-		RecordingFiles:     recFiles,
+		DatabaseBytes:      sizes.DatabaseBytes,
+		RecordingsBytes:    sizes.RecordingsBytes,
+		RecordingFiles:     sizes.RecordingFiles,
 		RecordingsByStatus: counts,
 		RetentionPolicy: storagePolicy{
 			RecordingDefaultDays:  p.RecordingDefaultDays,

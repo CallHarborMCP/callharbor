@@ -15,6 +15,13 @@ All routes use the browser session. Mutations also need the session's CSRF token
 | `DELETE` | `/api/v1/ai-profiles/{profile_id}` | Delete a profile no call references |
 | `PUT` | `/api/v1/ai-profiles/{profile_id}/default` | Make this profile the default, atomically |
 | `POST` | `/api/v1/ai-profiles/{profile_id}/validate` | Read-only connectivity check. It never places a call |
+| `GET` | `/api/v1/ai-profiles/{profile_id}/grants` | List grants on a profile (admin owner only) |
+| `PUT` | `/api/v1/ai-profiles/{profile_id}/grants/{user_id}` | Grant an active user use of the profile (admin owner only). Idempotent |
+| `DELETE` | `/api/v1/ai-profiles/{profile_id}/grants/{user_id}` | Revoke a grant (admin owner only). A missing grant returns `404` |
+| `GET` | `/api/v1/admin/ai-profile-default` | Read the installation default AI profile (administrator) |
+| `PUT` | `/api/v1/admin/ai-profile-default` | Set or clear the installation default with `{"profile_id": string\|null}` (administrator) |
+| `GET` | `/api/v1/admin/ai-endpoint-policy` | Read who may use private AI endpoints (administrator) |
+| `PUT` | `/api/v1/admin/ai-endpoint-policy` | Set `{"access": "administrators" \| "all_users"}` (administrator) |
 
 `/api/ai-profiles` serves the same handlers at the same paths under the older base. **It is deprecated** and exists for the internal web UI until that UI moves to `/api/v1`. Use `/api/v1/ai-profiles` in new code. The alias returns the same error envelope as `/api/v1`, so error codes changed there too (see [Errors](#errors)).
 
@@ -76,7 +83,28 @@ Any update resets the profile's connectivity to `unknown`. Changing the default 
 2. Otherwise the only profile, when the caller has exactly one.
 3. Otherwise the call is refused with `ai_profile_required` (no profiles) or `ai_profile_ambiguous` (several profiles and no default). The message asks the caller to choose a default AI profile.
 
+Owners with their own profiles always use steps 1 to 3 and never see granted profiles. A user who owns no AI profile uses the profiles an administrator has shared with them:
+
+1. The installation default, when it is one of the profiles granted to the caller.
+2. Otherwise the only granted profile.
+3. Otherwise `ai_profile_ambiguous` (several granted profiles and no installation default that is among them), or `ai_profile_required` when none is granted.
+
 `DELETE` of the default leaves the owner with no default. Set a new one with `PUT .../default`.
+
+### Sharing an AI profile
+
+An administrator shares an AI profile they own by granting it to a user (`PUT .../grants/{user_id}`). Rules:
+
+- Only the profile's owner, who must be an administrator, can grant, revoke or list grants. Another administrator gets `404`. A non-administrator gets `403`.
+- Each grant operation writes an audit row: `ai_profile.grant`, `ai_profile.revoke` or `ai_profile.grants_list`. A refused attempt, including a `403` or `404` above, is audited as the same action with outcome `denied`, under the caller's real role. An unknown grantee is kept out of the row's target, so the refusal is still recorded.
+- The grantee must be an active user. A grant never exposes the profile's endpoint, headers, instructions or key. The grantee's calls use the **owner's** key, and the owner's key is never returned to anyone.
+- A grantee sees a shared profile in `GET /api/v1/ai-profiles` with `"access": "granted"` and only non-secret fields. The owner's listing adds `"access": "owner"`. A grantee cannot read, update, delete, validate or set the default on a shared profile, and gets `404`.
+- Revoking a grant, demoting the owner from administrator, or deactivating the owner or the grantee stops new calls at once. The grant row is kept when the owner is demoted or deactivated, so restoring the owner restores the grant. A live call continues until it ends.
+- Setting the installation default does **not** share the profile. Grants are the only way a user gains access.
+
+#### Installation default
+
+`PUT /api/v1/admin/ai-profile-default` with `{"profile_id": "ai_..."}` sets the installation default. The profile must be owned by an active administrator, or the call returns `400 invalid_input`. `{"profile_id": null}` clears it. The default is used only for a user with no profiles of their own, and only when it is among that user's grants. Each change writes an `ai_profile.installation_default` audit row.
 
 A profile that a call references cannot be deleted. The delete returns `409 conflict` with the in-use message, and the profile and its key stay in place. The database restrict constraint enforces this, so the profile can be deleted once no call references it.
 
@@ -113,7 +141,13 @@ By default, provider endpoints may not resolve to a private, loopback, link-loca
 
 To allow a self-hosted gateway on a private network, list its address or prefix in `CALLHARBOR_AI_PRIVATE_NETWORKS`. This is an operator decision. Only list networks you control.
 
-- The allowlist is installation-wide. Every user's AI profile can reach anything listed, not only the user who added it.
+- `CALLHARBOR_AI_PRIVATE_NETWORKS` is the outer bound. No UI or API can widen it.
+- Who may use the allowlist is an administrator setting, `GET`/`PUT /api/v1/admin/ai-endpoint-policy`, with `access` set to one of:
+  - `all_users`: any profile owner may reach a listed address. An installation that already had users when migration 0016 ran keeps this value, so an upgrade does not break existing gateways.
+  - `administrators`: only a profile owned by an active administrator may reach a listed address. A user's profile on a listed address is refused at dial time, and validation reports `endpoint_blocked`. Public addresses are unaffected. This is the default for a new installation.
+- The check is made on every call and every validation, so a change applies to the next call. A granted profile follows the owner's rule: a grantee reaches a listed address only through an administrator-owned profile under `administrators`.
+- **Recommended for installations with users who should not reach internal networks:** keep `administrators`, then share the administrator-owned gateway profile with users who need it. An upgraded installation that still has `all_users` should switch. Changing it can break a user whose profile points at a private gateway until that profile is moved to an administrator.
+- The allowlist is installation-wide for the owners it admits. Do not list a range that also holds other services, databases or metadata endpoints.
 - List only the gateway host itself (for example `10.20.0.7/32`) or a narrow range that contains only your gateways. Do not list a broad range that also holds other services, databases or metadata endpoints.
 - Format: comma-separated IPv4 or IPv6 addresses and CIDR prefixes. Example: `CALLHARBOR_AI_PRIVATE_NETWORKS=10.20.0.7/32,fd12:3456::/48`.
 - Unset means none. Invalid or zone-scoped entries (such as `fe80::1%eth0`) stop startup and name the variable.

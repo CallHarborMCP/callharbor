@@ -3,7 +3,7 @@
 // and failures carry a text marker, so they never depend on colour alone.
 
 import type { CallEvent, CallEventsPage } from "./detailApi";
-import { getCallEvents } from "./detailApi";
+import { useCallDetailSource } from "./callDetailContext";
 import { causeLabel, eventLabel, flagLabel, isProblemEvent, reasonLabel } from "./detailFormat";
 import { formatTimestamp, technicalStatusLabel, TECHNICAL_STATUSES } from "./format";
 import type { TechnicalStatus } from "./api";
@@ -15,7 +15,8 @@ function isTechnicalStatus(value: string): value is TechnicalStatus {
 }
 
 export function EventTimeline({ callId }: { readonly callId: string }) {
-  const paged = usePagedSection(callId, (cursor, signal) => getCallEvents(callId, cursor, signal), (page: CallEventsPage) => page.next_cursor);
+  const source = useCallDetailSource();
+  const paged = usePagedSection(callId, (cursor, signal) => source.getCallEvents(callId, cursor, signal), (page: CallEventsPage) => page.next_cursor);
   const { state } = paged;
 
   return (

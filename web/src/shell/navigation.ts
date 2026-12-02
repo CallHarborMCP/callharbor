@@ -17,3 +17,12 @@ export function navigate(url: string): void {
 export function replaceLocation(url: string): void {
   window.history.replaceState(null, "", url);
 }
+
+/**
+ * Replaces the current entry and tells the shell, so a legacy address (for
+ * example /users) becomes its new address without leaving a history entry.
+ */
+export function redirectLocation(url: string): void {
+  window.history.replaceState(null, "", url);
+  window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+}

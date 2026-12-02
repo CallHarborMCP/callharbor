@@ -38,6 +38,14 @@ export interface AIProfile {
   readonly connectivity_checked_at: string | null;
   readonly created_at: string;
   readonly updated_at: string;
+  /**
+   * "owner" for profiles the caller owns, "granted" for profiles an administrator shared with
+   * the caller. The list returns both. A granted profile carries no endpoint, headers, key state
+   * or instructions, so the owner-only fields above are empty for it.
+   */
+  readonly access?: "owner" | "granted";
+  /** True when this is the installation default. Set on granted profiles too. */
+  readonly is_installation_default?: boolean;
 }
 
 /**

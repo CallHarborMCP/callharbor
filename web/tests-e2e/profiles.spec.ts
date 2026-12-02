@@ -82,6 +82,13 @@ async function prepareUsers(api: APIRequestContext) {
   const csrf = await signInAPI(api, ROOT_USERNAME, ROOT_PASSWORD);
   await createUser(api, csrf, a, password);
   await createUser(api, csrf, b, password);
+  // A fresh profile server defaults to administrators, which blocks the user-owned
+  // loopback profiles this file validates. Set all_users here, before any test
+  // creates a profile. admin.spec.ts changes the setting only inside its own test
+  // and restores it in finally, and this single-worker project never runs the two
+  // files at the same time.
+  const policy = await api.put("/api/v1/admin/ai-endpoint-policy", { headers: { "X-CSRF-Token": csrf }, data: { access: "all_users" } });
+  expect(policy.status(), "set private endpoint access to all_users for loopback profiles").toBe(200);
   return { a, b, password };
 }
 

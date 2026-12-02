@@ -107,7 +107,7 @@ export const CALL_QUERY_MAX_RUNES = 100;
 export const CALL_PAGE_MAX_LIMIT = 100;
 export const CALL_STATS_MAX_DAYS = 3650;
 
-export type CallsApiErrorCode = "network" | "internal" | "invalid_input" | "not_found" | "unauthenticated" | "unavailable";
+export type CallsApiErrorCode = "network" | "internal" | "invalid_input" | "not_found" | "unauthenticated" | "forbidden" | "unavailable";
 
 export class CallsApiError extends Error {
   readonly code: CallsApiErrorCode;
@@ -184,7 +184,7 @@ export async function getJSON<T>(path: string, isExpected: (body: unknown) => bo
   return body;
 }
 
-const serverErrorCodes: readonly string[] = ["invalid_input", "not_found", "unauthenticated", "internal", "unavailable"];
+const serverErrorCodes: readonly string[] = ["invalid_input", "not_found", "unauthenticated", "forbidden", "internal", "unavailable"];
 
 /**
  * Prefers the server's error code when it is one the client handles. Otherwise
@@ -213,11 +213,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isCall(value: unknown): value is Call {
+export function isCall(value: unknown): value is Call {
   return isRecord(value) && typeof value.call_id === "string" && typeof value.technical_status === "string" && isRecord(value.details);
 }
 
-function isCallsPage(value: unknown): value is CallsPage {
+export function isCallsPage(value: unknown): value is CallsPage {
   return isRecord(value) && Array.isArray(value.calls) && value.calls.every(isCall) && typeof value.next_cursor === "string";
 }
 

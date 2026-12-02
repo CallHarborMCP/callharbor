@@ -282,20 +282,56 @@ func TestGetProfilesAISchemaAdditiveFields(t *testing.T) {
 	base := func(ai string) string {
 		return `{"ai_profiles":[` + ai + `],"telephony_profiles":[]}`
 	}
-	valid := `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":true,"connectivity_status":"verified","connectivity_reason":"auth_rejected"}`
+	valid := `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":true,"connectivity_status":"verified","connectivity_reason":"auth_rejected","access":"owner"}`
 	if err := profOut.Validate(decodeArgs(t, base(valid))); err != nil {
 		t.Fatalf("complete AI profile refused: %v", err)
 	}
+	granted := `{"id":"ai_2","name":"shared","protocol":"live_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"unknown","connectivity_reason":"","access":"granted"}`
+	if err := profOut.Validate(decodeArgs(t, base(granted))); err != nil {
+		t.Fatalf("granted AI profile refused: %v", err)
+	}
 	for name, ai := range map[string]string{
-		"is_default not boolean":      `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":"yes","connectivity_status":"unknown","connectivity_reason":""}`,
-		"status outside the enum":     `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"healthy","connectivity_reason":""}`,
-		"reason over the bound":       `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"failed","connectivity_reason":"` + strings.Repeat("x", 65) + `"}`,
-		"missing is_default":          `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","connectivity_status":"unknown","connectivity_reason":""}`,
-		"missing connectivity_reason": `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"unknown"}`,
+		"is_default not boolean":      `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":"yes","connectivity_status":"unknown","connectivity_reason":"","access":"owner"}`,
+		"status outside the enum":     `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"healthy","connectivity_reason":"","access":"owner"}`,
+		"reason over the bound":       `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"failed","connectivity_reason":"` + strings.Repeat("x", 65) + `","access":"owner"}`,
+		"missing is_default":          `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","connectivity_status":"unknown","connectivity_reason":"","access":"owner"}`,
+		"missing connectivity_reason": `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"unknown","access":"owner"}`,
+		"access outside the enum":     `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"unknown","connectivity_reason":"","access":"admin"}`,
+		"missing access":              `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"unknown","connectivity_reason":""}`,
 	} {
 		if err := profOut.Validate(decodeArgs(t, base(ai))); err == nil {
 			t.Fatalf("%s accepted: %s", name, ai)
 		}
+	}
+}
+
+// TestGetProfilesDocumentsGrantedIsDefault: the manifest states what is_default
+// means for a granted AI profile. The rule is the installation default, never the
+// owner's personal default, and the description is the reviewed contract a client
+// reads, so it must keep saying so.
+func TestGetProfilesDocumentsGrantedIsDefault(t *testing.T) {
+	raw, err := os.ReadFile(toolsManifest)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	var doc struct {
+		Tools []struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	var desc string
+	for _, tool := range doc.Tools {
+		if tool.Name == ToolGetProfiles {
+			desc = tool.Description
+		}
+	}
+	const want = "true only when that profile is the installation default"
+	if !strings.Contains(desc, want) {
+		t.Fatalf("get_profiles description does not document the granted is_default rule: %q", desc)
 	}
 }
 

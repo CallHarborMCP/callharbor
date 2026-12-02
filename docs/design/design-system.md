@@ -31,10 +31,24 @@ Limitation: preferences are not yet synced across devices. Server persistence ne
 
 ## Navigation
 
-- Sections are URL paths: `/` (dashboard), `/calls`, `/calls/{id}`, `/users` (administrators), `/profiles`, `/apps`, `/settings`. Back and forward work.
+- Sections are URL paths: `/` (dashboard), `/calls`, `/calls/{id}`, `/profiles`, `/apps`, `/settings`. Back and forward work.
+- Administration is under `/admin/{area}` for administrators: `users`, `policies`, `sharing`, `audit`, `diagnostics` and `content`. `/users` stays as an alias of the Users area.
 - Nav items are buttons in a `Sections` navigation landmark, with `aria-current="page"` on the active item.
 - After a view change, focus moves to that view's h1.
-- Non-administrators do not see Users. Opening `/users` shows a short "available to administrators" note.
+- Non-administrators see no Administration group. Opening `/users` or any `/admin/*` path shows "This page is available to administrators only." The server still returns 403 for the underlying API.
+- Administrators see one "Administration" item in the primary navigation (`ch-nav-admin`, below a divider in the sidebar). It shows the full label, and "Admin" on screens 340px wide and narrower (`ch-nav-full` and `ch-nav-short`). On phones it is one of the bottom-bar items.
+- Inside an administration area, a sub-navigation (`nav.ch-subnav`, labelled "Administration sections") sits above the h1. Its six links are real links, and the current one has `aria-current="page"`. Tab order is primary navigation, then the sub-navigation, then the h1 and content.
+
+## Administration
+
+- `ch-subnav`: the area links. Wraps, never scrolls sideways. Two per row at 360px and narrower.
+- `ch-limit-field` and `ch-limit-cap`: a limit input with its installation cap beside it. Two columns from 560px; one column below.
+- `ch-choice-list` and `ch-choice`: radio option cards. The selected card is outlined and tinted, so colour is not the only cue.
+- `ch-table-wrap:focus-visible`: the focus ring for a scrolling table wrapper, which takes keyboard focus.
+- `ch-badge--outcome-denied`: the audit "Denied" outcome. The text carries the meaning, not the colour.
+- `ch-diagnostics-panels`: the diagnostics detail panels. One column on phones, two from 768px.
+- `ch-diagnostics` and `ch-content-access`: the roots of the diagnostics and content access screens. They are grids that may shrink, so wide content cannot widen the page.
+- Confirmations for destructive actions use `ch-grant-confirm` (`role="group"` with a label). Focus opens on the safe button. Escape cancels and returns focus to the trigger.
 
 ## Stats
 

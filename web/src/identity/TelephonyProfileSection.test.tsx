@@ -209,8 +209,8 @@ describe("TelephonyProfileSection", () => {
     expect(within(own).getByRole("button", { name: "Delete" })).toBeInTheDocument();
 
     const shared = itemFor("Shared line");
-    expect(within(shared).getByText("Granted to you")).toBeInTheDocument();
-    expect(within(shared).getByText(/Granted profiles are read-only/)).toBeInTheDocument();
+    expect(within(shared).getByText("Shared by administrator")).toBeInTheDocument();
+    expect(within(shared).getByText(/An administrator shared this profile with you/)).toBeInTheDocument();
     expect(within(shared).queryByRole("button", { name: "Edit" })).toBeNull();
     expect(within(shared).queryByRole("button", { name: "Delete" })).toBeNull();
     expect(within(shared).queryByText("Connection ID")).toBeNull();

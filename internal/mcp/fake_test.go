@@ -26,7 +26,13 @@ type fakeStore struct {
 	telErr  error
 	aiErr   error
 	listErr error
-	getErr  error
+
+	// installationDefault is the profile id the installation default names; "" is none.
+	installationDefault string
+	getErr              error
+
+	// aiGranted maps a user id to the AI profile ids shared with that user.
+	aiGranted map[string]map[string]bool
 }
 
 func (f *fakeStore) ListUsableTelephonyProfiles(_ context.Context, owner string) ([]storage.UsableTelephonyProfile, error) {
@@ -62,6 +68,34 @@ func (f *fakeStore) ListAIProfiles(_ context.Context, owner string) ([]storage.A
 	return out, nil
 }
 
+// ListUsableAIProfiles returns owned profiles with owner access, then profiles
+// whose id is in aiGranted[userID] with granted access. The fake does not model
+// the owner-admin rule; the storage tests cover it.
+func (f *fakeStore) ListUsableAIProfiles(ctx context.Context, userID string) ([]storage.UsableAIProfile, error) {
+	owned, err := f.ListAIProfiles(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]storage.UsableAIProfile, 0, len(owned))
+	for _, p := range owned {
+		out = append(out, storage.UsableAIProfile{AIProfile: p, Access: storage.AIAccessOwner})
+	}
+	for _, p := range f.ai {
+		if p.OwnerUserID != userID && f.aiGranted[userID][p.ID] {
+			out = append(out, storage.UsableAIProfile{AIProfile: p, Access: storage.AIAccessGranted})
+		}
+	}
+	return out, nil
+}
+
+// GetInstallationAIDefault returns the fake's installation default, which the
+// get_profiles is_default rule reads for granted profiles.
+func (f *fakeStore) GetInstallationAIDefault(context.Context) (storage.InstallationAIDefault, error) {
+	return storage.InstallationAIDefault{ProfileID: f.installationDefault}, nil
+}
+
 func (f *fakeStore) ListCalls(_ context.Context, owner string, filter storage.CallFilter, after *storage.CallCursor, limit int) ([]storage.Call, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -84,6 +118,19 @@ func (f *fakeStore) ListCalls(_ context.Context, owner string, filter storage.Ca
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// CallOwner resolves a call's owner across all owners, as the storage lookup
+// does. A missing call is ErrCallNotFound.
+func (f *fakeStore) CallOwner(_ context.Context, id string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls {
+		if c.ID == id {
+			return c.OwnerUserID, nil
+		}
+	}
+	return "", storage.ErrCallNotFound
 }
 
 func (f *fakeStore) GetCall(_ context.Context, owner, id string) (storage.Call, error) {

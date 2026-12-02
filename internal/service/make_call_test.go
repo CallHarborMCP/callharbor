@@ -102,6 +102,8 @@ type fakeCallStore struct {
 	conflictOnInsert bool
 	// policies holds per-user overrides returned by GetUserCallPolicy.
 	policies map[string]storage.UserCallPolicy
+	// defaults is the global default guardrails returned by GetCallPolicyDefaults.
+	defaults storage.UserCallPolicy
 	// limitErr, when set, is returned by InsertCall before any write, as the
 	// real store does when a concurrency or rate limit refuses the call.
 	limitErr error
@@ -109,6 +111,10 @@ type fakeCallStore struct {
 	lastCost storage.CallCost
 	// audits collects the audit rows written through RequestHangup and InsertAudit.
 	audits []storage.AuditEvent
+	// granted holds AI profiles shared with the caller, returned by ListUsableAIProfiles.
+	granted []storage.AIProfile
+	// installationDefault is the installation default profile id.
+	installationDefault string
 }
 
 func newFakeCallStore(ais ...storage.AIProfile) *fakeCallStore {
@@ -118,8 +124,40 @@ func newFakeCallStore(ais ...storage.AIProfile) *fakeCallStore {
 func (f *fakeCallStore) ListUsableTelephonyProfiles(context.Context, string) ([]storage.UsableTelephonyProfile, error) {
 	return nil, nil
 }
-func (f *fakeCallStore) ListAIProfiles(context.Context, string) ([]storage.AIProfile, error) {
-	return f.ais, nil
+
+// ListAIProfiles returns the caller's own profiles. Profiles in ais are owned by
+// alice in the existing tests, so a caller other than alice owns none.
+func (f *fakeCallStore) ListAIProfiles(_ context.Context, owner string) ([]storage.AIProfile, error) {
+	var out []storage.AIProfile
+	for _, p := range f.ais {
+		if p.OwnerUserID == owner {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// ListUsableAIProfiles returns the caller's own profiles with owner access,
+// then the profiles granted to the caller with granted access. The owner-admin
+// rule is enforced by storage, which is tested there; the fake returns the set
+// it was seeded with.
+func (f *fakeCallStore) ListUsableAIProfiles(ctx context.Context, owner string) ([]storage.UsableAIProfile, error) {
+	own, _ := f.ListAIProfiles(ctx, owner)
+	out := make([]storage.UsableAIProfile, 0, len(own)+len(f.granted))
+	for _, p := range own {
+		out = append(out, storage.UsableAIProfile{AIProfile: p, Access: storage.AIAccessOwner})
+	}
+	for _, p := range f.granted {
+		if p.OwnerUserID != owner {
+			out = append(out, storage.UsableAIProfile{AIProfile: p, Access: storage.AIAccessGranted})
+		}
+	}
+	return out, nil
+}
+
+// GetInstallationAIDefault returns the fake's installation default.
+func (f *fakeCallStore) GetInstallationAIDefault(context.Context) (storage.InstallationAIDefault, error) {
+	return storage.InstallationAIDefault{ProfileID: f.installationDefault}, nil
 }
 func (f *fakeCallStore) ListCalls(context.Context, string, storage.CallFilter, *storage.CallCursor, int) ([]storage.Call, error) {
 	return nil, nil
@@ -167,6 +205,9 @@ func (f *fakeCallStore) GetUserCallPolicy(_ context.Context, userID string) (sto
 	}
 	return storage.UserCallPolicy{UserID: userID}, nil
 }
+func (f *fakeCallStore) GetCallPolicyDefaults(context.Context) (storage.UserCallPolicy, error) {
+	return f.defaults, nil
+}
 
 // CallOwner reads the owner from the stored calls, as the real store does.
 func (f *fakeCallStore) CallOwner(_ context.Context, callID string) (string, error) {
@@ -186,6 +227,33 @@ func (f *fakeCallStore) RequestHangup(_ context.Context, callID string, audit st
 	}
 	f.audits = append(f.audits, audit)
 	return storage.HangupDecision{Action: storage.HangupActionNone, Status: c.Status, Outcome: c.Outcome}, nil
+}
+
+// GetUserByID satisfies PolicyStore. The defaults path never reads a user, so
+// this only reports the two test users as present.
+func (f *fakeCallStore) GetUserByID(_ context.Context, id string) (storage.User, error) {
+	if id == "alice" || id == "bob" {
+		return storage.User{ID: id}, nil
+	}
+	return storage.User{}, storage.ErrNotFound
+}
+
+// UpsertUserCallPolicy stores one user's overrides and records the audit row.
+func (f *fakeCallStore) UpsertUserCallPolicy(_ context.Context, p storage.UserCallPolicy, audit storage.AuditEvent) error {
+	if f.policies == nil {
+		f.policies = map[string]storage.UserCallPolicy{}
+	}
+	f.policies[p.UserID] = p
+	f.audits = append(f.audits, audit)
+	return nil
+}
+
+// UpsertCallPolicyDefaults stores the defaults and records the audit row, as
+// the real store does in one transaction.
+func (f *fakeCallStore) UpsertCallPolicyDefaults(_ context.Context, p storage.UserCallPolicy, audit storage.AuditEvent) error {
+	f.defaults = p
+	f.audits = append(f.audits, audit)
+	return nil
 }
 
 // InsertAudit appends an audit row for inspection.

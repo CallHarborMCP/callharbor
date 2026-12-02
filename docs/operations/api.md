@@ -23,6 +23,17 @@ MCP and OAuth tokens are not accepted on `/api/v1`. The MCP endpoint has its own
 | `GET` | `/api/v1/call-policy` | The caller's effective call policy (see [Call policy](#call-policy)) |
 | `GET` | `/api/v1/users/{user_id}/call-policy` | A user's stored overrides and effective policy (admin) |
 | `PUT` | `/api/v1/users/{user_id}/call-policy` | Set a user's overrides, which can only tighten the installation policy (admin) |
+| `GET` | `/api/v1/admin/call-policy-defaults` | The global call guardrail defaults, the installation policy that caps them, and when and by whom they changed (admin). See [Call policy defaults](#call-policy-defaults) |
+| `PUT` | `/api/v1/admin/call-policy-defaults` | Replace the global defaults; strict JSON, CSRF, audited in the same transaction (admin). See [Call policy defaults](#call-policy-defaults) |
+| `POST` | `/api/v1/users/{user_id}/sessions/revoke` | End a user's live web sessions and OAuth connections; refuses the caller's own id (admin, CSRF). See [User sessions and connections](#user-sessions-and-connections) |
+| `GET` | `/api/v1/audit-events` | One page of the audit log, newest first, with filters (admin). See [Audit log](#audit-log) |
+| `GET` | `/api/v1/admin/users/{user_id}/calls` | One page of a user's calls, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
+| `GET` | `/api/v1/admin/calls/{call_id}` | One call, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
+| `GET` | `/api/v1/admin/calls/{call_id}/brief` | A call's brief, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
+| `GET` | `/api/v1/admin/calls/{call_id}/events` | One page of a call's event timeline, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
+| `GET` | `/api/v1/admin/calls/{call_id}/transcript` | One page of a call's transcript, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
+| `GET` | `/api/v1/admin/calls/{call_id}/recording` | A call's recording metadata, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
+| `GET` | `/api/v1/admin/calls/{call_id}/recording/audio` | A call's recording audio, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
 | `GET` | `/api/v1/telephony-profiles` | Telephony profiles the caller owns or was granted |
 | `POST` | `/api/v1/telephony-profiles` | Create a telephony profile (owner) |
 | `GET` | `/api/v1/telephony-profiles/{profile_id}` | One usable telephony profile |
@@ -39,7 +50,15 @@ MCP and OAuth tokens are not accepted on `/api/v1`. The MCP endpoint has its own
 | `DELETE` | `/api/v1/ai-profiles/{profile_id}` | Delete an AI profile no call references |
 | `PUT` | `/api/v1/ai-profiles/{profile_id}/default` | Make this AI profile the default |
 | `POST` | `/api/v1/ai-profiles/{profile_id}/validate` | Read-only connectivity check of an AI profile |
+| `GET` | `/api/v1/ai-profiles/{profile_id}/grants` | List grants on an AI profile (admin owner) |
+| `PUT` | `/api/v1/ai-profiles/{profile_id}/grants/{user_id}` | Grant a user use of an AI profile (admin owner) |
+| `DELETE` | `/api/v1/ai-profiles/{profile_id}/grants/{user_id}` | Revoke an AI profile grant (admin owner) |
+| `GET` | `/api/v1/admin/ai-profile-default` | Read the installation default AI profile (administrator) |
+| `PUT` | `/api/v1/admin/ai-profile-default` | Set or clear the installation default AI profile (administrator) |
+| `GET` | `/api/v1/admin/ai-endpoint-policy` | Read who may use private AI endpoints (administrator) |
+| `PUT` | `/api/v1/admin/ai-endpoint-policy` | Set who may use private AI endpoints (administrator) |
 | `GET` | `/api/v1/storage` | Storage usage, recording rows by status, retention policy and last sweep (admin) |
+| `GET` | `/api/v1/admin/diagnostics` | Installation diagnostics: version, uptime, schema, feature flags, counts, 24-hour failures and profile connectivity (admin). See [Diagnostics](#diagnostics) |
 
 Only these operations are implemented. Other methods on these paths are not routed. The recording endpoints are described in [Call recordings](#call-recordings) below.
 
@@ -98,6 +117,24 @@ These preference paths are not part of the OpenAPI document.
 - `last_sweep`: the last retention pass, with its finish time and counts only, or `null` before the first pass has finished.
 
 A non-administrator gets `403`, and an anonymous request gets `401`. The response never includes a filesystem path. The schema is `StorageUsage` in `api/openapi.json`. See [retention.md](retention.md).
+
+## Diagnostics
+
+`GET /api/v1/admin/diagnostics` is administrator-only. It reports the state of the installation, from real data, in one read:
+
+- `version`, `started_at` and `uptime_seconds`: the build version and when this process started.
+- `schema_version`: the newest applied migration.
+- `calls_enabled`, `master_key_loaded` and `oidc_provider_count`: the feature flags in effect.
+- `ai_private_networks`: the private AI endpoint prefixes the operator configured.
+- `users`: `total`, `active` and `admins_active`.
+- `calls`: `by_status` for every call state (zero when none), `active` (calls not yet ended or failed), and `last_24h` with `total`, `failed` and `failure_reasons`. The reasons are the top ten by count, for failed calls created in the last 24 hours.
+- `telephony_profiles` and `ai_profiles`: profile counts by their last connectivity check, `verified`, `failed` and `unknown`.
+- `storage`: `database_bytes` and `recordings_bytes`, measured the same way as [Storage usage](#storage-usage).
+- `retention.last_sweep`: the last retention pass, or `null` before the first one finishes.
+
+The body holds counts, versions and states only. It never includes a secret, a credential, call content, a phone number or a filesystem path.
+
+A non-administrator gets `403`, and the refusal is audited as a `denied` `diagnostics.read` row. An anonymous request gets `401`. A successful read is not audited. The schema is `Diagnostics` in `api/openapi.json`.
 
 ## Call transcripts
 
@@ -465,6 +502,102 @@ the upgrade, the worker assesses existing terminal calls itself:
 Existing calls therefore show `task_outcome` only after their batch runs. Until
 then `task_outcome` and `task_assessment` are `null`.
 
+## User sessions and connections
+
+`POST /api/v1/users/{user_id}/sessions/revoke` is administrator-only and needs the CSRF header. In one transaction it revokes every live web session and every live OAuth grant family of the user, and writes a `user.sessions_revoked` audit row. The response is:
+
+```json
+{ "sessions_revoked": 1, "oauth_grants_revoked": 1 }
+```
+
+- The audit row records counts only, in `detail`: `{"sessions":n,"oauth_grants":m}`. It never records a token, a session value or a client secret.
+- An administrator's own id is `invalid_input`. Sign out to end your own session.
+- An unknown user is `not_found`, and nothing changes.
+- A non-administrator gets `403` and a `denied` audit row. A bad CSRF token gets `403` with no change.
+
+The administrator user lists also carry two additive integers, on `GET /api/users` and `GET /api/users/{id}`:
+
+- `active_sessions`: web sessions that would still authenticate now. They are not revoked, not past the absolute expiry, and were last seen within the 30-minute idle window.
+- `oauth_connections`: OAuth grant families that are not revoked.
+
+Other users see the base view without these fields. The contract is `SessionsRevoked` in `api/openapi.json`.
+
+## Audit log
+
+`GET /api/v1/audit-events` is administrator-only. It returns one page of audit events, newest first, by id:
+
+```json
+{ "items": [ { "id": 42, "occurred_at": "2026-11-23T10:00:00Z", "actor_user_id": "root", "actor_username": "root", "actor_role": "admin", "target_user_id": "alice", "target_username": "alice", "action": "user.sessions_revoked", "resource_type": "user", "resource_id": "alice", "outcome": "success", "detail": {"sessions": 1, "oauth_grants": 1} } ], "next_cursor": null }
+```
+
+Filters, all optional and combined with AND:
+
+| Parameter | Meaning |
+| --- | --- |
+| `actor_user_id` | Rows whose actor is this user |
+| `target_user_id` | Rows whose target is this user |
+| `action` | Exact action name, at most 128 characters |
+| `outcome` | `success`, `denied` or `failed` |
+| `since`, `until` | Inclusive RFC 3339 instants. `since` must not be after `until` |
+| `cursor` | The opaque `next_cursor` from the previous page, at most 512 bytes |
+| `limit` | 1 to 100. Defaults to 50 |
+
+`next_cursor` is `null` on the last page. An invalid filter, cursor or limit is `invalid_input`.
+
+Rules that apply to the log:
+
+- A successful administrator read is **not** audited. Reading the log does not add rows to it.
+- A refused read is audited as `audit.read` with outcome `denied`, and the caller gets `403`.
+- `detail` is the stored JSON parsed as an object. A value that does not parse as an object is returned as `{}`, so one bad row cannot fail a page.
+- The writers of `detail_json` use fixed JSON constants, or fixed codes encoded with `json`, and never embed a secret. This was reviewed for every existing writer. See [admin.md](admin.md#audit-detail-review).
+
+The contract is `AuditEventsPage` in `api/openapi.json`. The indexes behind the filters are added by migration `0014_audit_read_indexes`.
+
+## Administrator content access
+
+Administrators can read another user's call content, but only on purpose. The
+`/api/v1/admin/...` content routes are GET only and take the same query
+parameters, paging, `Range` behavior and response bodies as their owner
+endpoints:
+
+- `GET /api/v1/admin/users/{user_id}/calls`: one page of the user's calls.
+- `GET /api/v1/admin/calls/{call_id}`: one call.
+- `GET /api/v1/admin/calls/{call_id}/brief`, `/events`, `/transcript`,
+  `/recording`, and `/recording/audio`: the call's content.
+
+Rules that apply to these routes:
+
+- **No implicit browsing.** An administrator reads one named user or one named
+  call. Nothing lists across users.
+- **A reason is required.** Every route takes a `reason` query parameter. It is
+  trimmed, must be 3 to 200 characters, and must not contain control
+  characters. A missing or invalid reason is `400 invalid_input`. Nothing is
+  read and no audit row is written.
+- **Administrator only.** A session without the administrator role gets
+  `403 forbidden` and a `denied` `admin.content_access` audit row. An anonymous
+  request gets `401`.
+- **An unknown call or user is `404 not_found`.** A `denied` row is written with
+  `reason: not_found`. Its target is empty, because the owner is unknown, and the
+  id the administrator asked for is in `resource_id`.
+- **The access is recorded before the content is read.** On success an
+  `admin.content_access` row is written with the administrator as actor, the
+  owner as target, the resource type and id, and the detail
+  `{"reason":"...","resource":"call|brief|events|transcript|recording|recording_audio|calls"}`.
+  If that row cannot be written, the request fails with `500 internal` and no
+  content is returned.
+- **The read is audited again, as usual.** The content read then writes its
+  normal per-resource row (for example `transcript.read`), with the administrator
+  as actor, role `admin`, and the owner as target.
+
+The owner endpoints are unchanged. An administrator who calls them for another
+user's call still gets `404`, the same as any other user. Administrator access
+exists only on the `/api/v1/admin/...` routes, and it is never a side effect of
+the administrator role.
+
+Successful administrator audit-log reads are not audited, as described under
+[Audit log](#audit-log). Content access is audited because it is the access
+itself.
+
 ## Errors
 
 Every error uses one envelope:
@@ -560,6 +693,26 @@ is out of range, and with `forbidden` for a non-admin. Money is a decimal string
 never a float. The installation settings are read at startup, so a change to them
 takes effect after a restart. See the [calls guide](calls-telnyx.md#per-user-policy)
 for the setting names.
+
+### Call policy defaults
+
+`GET` and `PUT /api/v1/admin/call-policy-defaults` set global defaults that apply
+to every user who has no override of their own. Both routes are administrator
+only. `PUT` also needs the CSRF token.
+
+The body is the same strict JSON as the per-user policy: unknown fields are
+refused, and a `null` numeric field inherits. A write replaces all of the
+defaults. The response is `{"defaults": {...}, "installation": {...},
+"updated_at": "...", "updated_by": "..."}`. `installation` shows the environment
+policy that caps the defaults, so an administrator can see the ceiling a default
+cannot pass.
+
+A refused write is audited as `call_policy_defaults.update` with outcome `denied`.
+A refused read by a non-administrator is audited as `call_policy_defaults.read`
+with outcome `denied`. A successful write is audited as `call_policy_defaults.update`
+with outcome `success`, in the same transaction as the write. Defaults are read on
+every call, so a change applies to the next call without a restart. The precedence
+is described in [admin.md](admin.md#call-policy-precedence).
 
 ## Response conventions
 

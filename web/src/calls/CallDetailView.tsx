@@ -3,20 +3,24 @@
 // section shows its own error and Retry, and the rest of the page still works.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CallsApiError, getCall, type Call } from "./api";
+import { CallsApiError, type Call } from "./api";
 import { CallFacts } from "./CallFacts";
 import { BriefPanel } from "./BriefPanel";
 import { OutcomePanel } from "./OutcomePanel";
 import { EventTimeline } from "./EventTimeline";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { RecordingPlayer } from "./RecordingPlayer";
-import { getCallBrief, type CallBrief } from "./detailApi";
-import { useSectionLoad, type SectionState } from "./sectionHooks";
+import type { CallBrief } from "./detailApi";
+import { CallDetailSourceProvider } from "./CallDetailSource";
+import { useCallDetailSource } from "./callDetailContext";
+import type { CallDetailSource } from "./callDetailSources";
+import { sectionErrorMessage, useSectionLoad, type SectionState } from "./sectionHooks";
 import { AppLink } from "../shell/AppLink";
-import { callsPath } from "../shell/routes";
 
 export interface CallDetailViewProps {
   readonly callId: string;
+  /** Where the sections read their data. Defaults to the owner source. */
+  readonly source?: CallDetailSource;
 }
 
 type DetailState =
@@ -25,21 +29,18 @@ type DetailState =
   | { readonly kind: "error"; readonly message: string }
   | { readonly kind: "ready"; readonly call: Call };
 
-const errorMessages: Record<string, string> = {
-  network: "The server could not be reached. Check your connection and try again.",
-  unauthenticated: "Your session has ended. Sign in again.",
-  internal: "Something went wrong. Try again.",
-};
-
-export function CallDetailView({ callId }: CallDetailViewProps) {
+export function CallDetailView({ callId, source }: CallDetailViewProps) {
   const [state, setState] = useState<DetailState>({ kind: "loading" });
   const [retryKey, setRetryKey] = useState(0);
+  const inherited = useCallDetailSource();
+  const active = source ?? inherited;
 
   // Each call id mounts a fresh view (see AppShell), so loading is the initial
   // state. Retry resets it in its handler, not in the effect body.
   useEffect(() => {
     const controller = new AbortController();
-    getCall(callId, controller.signal)
+    active
+      .getCall(callId, controller.signal)
       .then((call) => setState({ kind: "ready", call }))
       .catch((caught: unknown) => {
         if (controller.signal.aborted) return;
@@ -49,15 +50,16 @@ export function CallDetailView({ callId }: CallDetailViewProps) {
           return;
         }
         const code = caught instanceof CallsApiError ? caught.code : "internal";
-        setState({ kind: "error", message: errorMessages[code] ?? errorMessages.internal });
+        setState({ kind: "error", message: sectionErrorMessage(code) });
       });
     return () => controller.abort();
-  }, [callId, retryKey]);
+  }, [active, callId, retryKey]);
 
   return (
+    <CallDetailSourceProvider source={active}>
     <div className="ch-call-detail">
       <p className="ch-back">
-        <AppLink href={callsPath()}>Back to calls</AppLink>
+        <AppLink href={active.back.href}>{active.back.label}</AppLink>
       </p>
 
       {state.kind === "loading" ? <p className="ch-muted" aria-busy="true" role="status">Loading call…</p> : null}
@@ -86,11 +88,13 @@ export function CallDetailView({ callId }: CallDetailViewProps) {
 
       {state.kind === "ready" ? <CallBody call={state.call} /> : null}
     </div>
+    </CallDetailSourceProvider>
   );
 }
 
 function CallBody({ call }: { readonly call: Call }) {
-  const brief = useSectionLoad<CallBrief>(call.call_id, (signal) => getCallBrief(call.call_id, signal));
+  const source = useCallDetailSource();
+  const brief = useSectionLoad<CallBrief>(call.call_id, (signal) => source.getCallBrief(call.call_id, signal));
   const briefState: SectionState<CallBrief> = brief.state;
 
   // The recording player reports whether audio can play, and the transcript then

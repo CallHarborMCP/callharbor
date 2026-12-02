@@ -7,11 +7,12 @@ import { PrivacySettings } from "../identity/PrivacySettings";
 import { TelephonyProfileSection } from "../identity/TelephonyProfileSection";
 import { logout, type Session } from "../identity/session";
 import { SignInMethods } from "../identity/SignInMethods";
-import { UserAdmin } from "../identity/UserAdmin";
 import { AppearanceSettings } from "../design/AppearanceSettings";
 import { ConnectedApps } from "../oauth/ConnectedApps";
-import { navigate } from "./navigation";
-import { callsPath, parseRoute, sectionPath, type Route, type Section } from "./routes";
+import { AdminScreen, AdminSubnav } from "../admin/AdminAreas";
+import { ADMIN_AREA_LABELS, ADMIN_RESTRICTED_MESSAGE } from "../admin/adminAreas";
+import { navigate, redirectLocation } from "./navigation";
+import { adminPath, callsPath, parseRoute, sectionPath, type AdminArea, type Route, type Section } from "./routes";
 
 export interface AppShellProps {
   readonly session: Session;
@@ -27,13 +28,15 @@ interface NavItem {
 const NAV_ITEMS: readonly NavItem[] = [
   { section: "dashboard", label: "Dashboard", path: sectionPath("dashboard") },
   { section: "calls", label: "Calls", path: callsPath() },
-  { section: "users", label: "Users", path: sectionPath("users") },
   { section: "profiles", label: "AI profiles", path: sectionPath("profiles") },
   { section: "apps", label: "Connected apps", path: sectionPath("apps") },
   { section: "settings", label: "Settings", path: sectionPath("settings") },
 ];
 
-const HEADINGS: Record<Section, string> = {
+/** The single administration entry. It exists only for administrators; the areas are reached through the sub-navigation. */
+const ADMIN_NAV_ITEM: NavItem = { section: "admin", label: "Administration", path: adminPath("users") };
+
+const HEADINGS: Record<Exclude<Section, "admin">, string> = {
   dashboard: "Dashboard",
   calls: "Calls",
   users: "Users",
@@ -63,16 +66,30 @@ function useLocation(): Location {
   return location;
 }
 
+/** The admin area a route opens, or null for non-admin sections. `/users` is the legacy alias of the Users area. */
+function adminAreaOf(route: Route): AdminArea | null {
+  if (route.section === "admin") return route.area;
+  if (route.section === "users") return "users";
+  return null;
+}
+
 /** The one h1 for each view. The call detail view has its own title. */
-function viewHeading(route: Route): string {
+function viewHeading(route: Route, isAdmin: boolean): string {
   if (route.section === "not-found") return "Page not found";
   if (route.section === "calls" && route.callId !== null) return "Call details";
+  if (route.section === "admin" && route.callId !== null) return "Call details";
+  const area = adminAreaOf(route);
+  if (area !== null) return isAdmin ? ADMIN_AREA_LABELS[area] : "Administration";
+  if (route.section === "admin") return "Administration";
   return HEADINGS[route.section];
 }
 
 /** A key that changes when the user moves to another view, not when a filter changes. */
 function viewKey(route: Route): string {
   if (route.section === "calls" && route.callId !== null) return `calls/${route.callId}`;
+  if (route.section === "admin" && route.callId !== null) return `admin/content/calls/${route.callId}`;
+  const area = adminAreaOf(route);
+  if (area !== null) return `admin/${area}`;
   return route.section;
 }
 
@@ -94,6 +111,11 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
     headingRef.current?.focus();
   }, [key]);
 
+  // The legacy /users address becomes /admin/users in place, with no extra history entry.
+  useEffect(() => {
+    if (route.section === "users") redirectLocation(adminPath("users"));
+  }, [route.section]);
+
   async function handleLogout() {
     setBusy(true);
     setError(null);
@@ -106,8 +128,11 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
     }
   }
 
-  const items = isAdmin ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.section !== "users");
+  // Admin entries exist only for administrators, so a user never sees or tabs to them.
+  const activeArea = adminAreaOf(route);
   const activeSection: Section | null = route.section === "not-found" ? null : route.section;
+  // Administration is current on every admin area, including the legacy /users alias.
+  const navAdminCurrent = activeArea !== null;
 
   return (
     <div className="ch-shell">
@@ -115,7 +140,7 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
         <div className="ch-brand">CallHarbor</div>
         <nav className="ch-nav" aria-label="Sections">
           <ul>
-            {items.map((item) => (
+            {NAV_ITEMS.map((item) => (
               <li key={item.section}>
                 <button
                   type="button"
@@ -126,6 +151,20 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
                 </button>
               </li>
             ))}
+            {/* Administrators only. A user never receives this item, so it cannot be tabbed to. */}
+            {isAdmin ? (
+              <li className="ch-nav-admin">
+                <button
+                  type="button"
+                  aria-label="Administration"
+                  aria-current={navAdminCurrent ? "page" : undefined}
+                  onClick={() => navigate(ADMIN_NAV_ITEM.path)}
+                >
+                  <span className="ch-nav-full">Administration</span>
+                  <span className="ch-nav-short" aria-hidden="true">Admin</span>
+                </button>
+              </li>
+            ) : null}
           </ul>
         </nav>
       </aside>
@@ -141,12 +180,20 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
           {error ? <p role="alert" className="ch-alert">{error}</p> : null}
         </header>
 
-        <ViewFrame heading={viewHeading(route)} headingRef={headingRef}>
-          {route.section === "users" && !isAdmin ? (
-            <p>Users is available to administrators only.</p>
-          ) : null}
-          {route.section === "users" && isAdmin ? (
-            <UserAdmin csrfToken={session.csrf_token} currentUserId={session.user.id} />
+        <ViewFrame
+          heading={viewHeading(route, isAdmin)}
+          headingRef={headingRef}
+          before={activeArea !== null && isAdmin ? <AdminSubnav current={activeArea} /> : null}
+        >
+          {activeArea !== null && !isAdmin ? <p>{ADMIN_RESTRICTED_MESSAGE}</p> : null}
+          {activeArea !== null && isAdmin ? (
+            <AdminScreen
+              area={activeArea}
+              csrfToken={session.csrf_token}
+              currentUserId={session.user.id}
+              search={search}
+              callId={route.section === "admin" ? route.callId : null}
+            />
           ) : null}
           {route.section === "profiles" ? (
             <>
@@ -177,17 +224,21 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
   );
 }
 
+/** The view frame. `before` renders above the h1 in tab order, for the admin sub-navigation. */
 function ViewFrame({
   heading,
   headingRef,
+  before,
   children,
 }: {
   readonly heading: string;
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
+  readonly before?: ReactNode;
   readonly children: ReactNode;
 }) {
   return (
     <>
+      {before ?? null}
       <h1 ref={headingRef} tabIndex={-1}>
         {heading}
       </h1>

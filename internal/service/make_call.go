@@ -46,10 +46,13 @@ type CallResolver interface {
 type CallStore interface {
 	Store
 	ListAIProfiles(ctx context.Context, ownerUserID string) ([]storage.AIProfile, error)
+	ListUsableAIProfiles(ctx context.Context, userID string) ([]storage.UsableAIProfile, error)
+	GetInstallationAIDefault(ctx context.Context) (storage.InstallationAIDefault, error)
 	InsertCall(ctx context.Context, c storage.CallInsert) error
 	GetCallByIdempotencyKey(ctx context.Context, ownerUserID, key string) (storage.Call, error)
 	GetCallBrief(ctx context.Context, ownerUserID, callID string) (storage.CallBrief, error)
 	GetUserCallPolicy(ctx context.Context, userID string) (storage.UserCallPolicy, error)
+	GetCallPolicyDefaults(ctx context.Context) (storage.UserCallPolicy, error)
 	CallOwner(ctx context.Context, callID string) (string, error)
 	RequestHangup(ctx context.Context, callID string, audit storage.AuditEvent, now time.Time) (storage.HangupDecision, error)
 	InsertAudit(ctx context.Context, e storage.AuditEvent) error
@@ -248,28 +251,64 @@ func checkTelephonyReady(p telephonyprofile.Resolved) error {
 	return nil
 }
 
-// selectAIProfile applies the selection rule in order. The owner's default
-// profile wins. Otherwise the only profile is used. Zero profiles, or several
-// with no default, are refused. No input field selects a profile in this
-// version.
+// selectAIProfile applies the selection rule in order. A user with their own
+// AI profiles keeps the rule that has always applied: the own default wins,
+// then the only own profile, and otherwise the call is refused as ambiguous.
+// A user with no own profiles then uses a granted profile, in this order: the
+// installation default if granted to them, else the only usable granted
+// profile. Several granted profiles with no installation default they hold
+// are ambiguous. No input field selects a profile in this version.
 func (o *CallOperator) selectAIProfile(ctx context.Context, userID string) (storage.AIProfile, error) {
 	profiles, err := o.store.ListAIProfiles(ctx, userID)
 	if err != nil {
 		return storage.AIProfile{}, internal(fmt.Errorf("list ai profiles: %w", err))
 	}
-	for _, p := range profiles {
-		if p.IsDefault {
-			return p, nil
+	if len(profiles) > 0 {
+		for _, p := range profiles {
+			if p.IsDefault {
+				return p, nil
+			}
 		}
-	}
-	switch len(profiles) {
-	case 0:
-		return storage.AIProfile{}, newError(CodeConflict, ReasonAIProfileRequired+": create an AI profile before placing a call")
-	case 1:
-		return profiles[0], nil
-	default:
+		if len(profiles) == 1 {
+			return profiles[0], nil
+		}
 		return storage.AIProfile{}, newError(CodeConflict, ReasonAIProfileAmbiguous+": more than one AI profile exists; choose a default AI profile")
 	}
+	return o.selectGrantedAIProfile(ctx, userID)
+}
+
+// selectGrantedAIProfile picks among the profiles granted to a user who owns
+// none. The usable list already applies the owner-admin and active-user rules,
+// so a revoked grant or a demoted owner is never offered here.
+func (o *CallOperator) selectGrantedAIProfile(ctx context.Context, userID string) (storage.AIProfile, error) {
+	usable, err := o.store.ListUsableAIProfiles(ctx, userID)
+	if err != nil {
+		return storage.AIProfile{}, internal(fmt.Errorf("list usable ai profiles: %w", err))
+	}
+	granted := make([]storage.UsableAIProfile, 0, len(usable))
+	for _, u := range usable {
+		if u.Access == storage.AIAccessGranted {
+			granted = append(granted, u)
+		}
+	}
+	if len(granted) == 0 {
+		return storage.AIProfile{}, newError(CodeConflict, ReasonAIProfileRequired+": create an AI profile before placing a call")
+	}
+	def, err := o.store.GetInstallationAIDefault(ctx)
+	if err != nil {
+		return storage.AIProfile{}, internal(fmt.Errorf("read installation ai default: %w", err))
+	}
+	if def.ProfileID != "" {
+		for _, u := range granted {
+			if u.ID == def.ProfileID {
+				return u.AIProfile, nil
+			}
+		}
+	}
+	if len(granted) == 1 {
+		return granted[0].AIProfile, nil
+	}
+	return storage.AIProfile{}, newError(CodeConflict, ReasonAIProfileAmbiguous+": more than one AI profile is shared with you; ask an administrator to set an installation default")
 }
 
 // replay answers a repeated key from the stored call. The comparison uses only

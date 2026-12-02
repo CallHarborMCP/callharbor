@@ -50,6 +50,10 @@ func (failingProfiles) GetAIProfile(context.Context, string, string) (storage.AI
 	return storage.AIProfile{}, errors.New("profile lookup stopped by test")
 }
 
+func (failingProfiles) ResolveUsableAIProfile(context.Context, string, string) (storage.UsableAIProfile, error) {
+	return storage.UsableAIProfile{}, errors.New("profile lookup stopped by test")
+}
+
 // secretNone is never reached, since the profile lookup fails first.
 type secretNone struct{}
 

@@ -76,6 +76,30 @@ describe("ch-* class guard", () => {
 
 });
 
+describe("admin screen classes", () => {
+  // The classes the administration screens use. Each must be defined in the stylesheet, not just used.
+  const ADMIN_CLASSES = ["ch-diagnostics", "ch-diagnostics-panels", "ch-content-access", "ch-subnav", "ch-badge--outcome-denied"];
+
+  it("defines every administration class the screens use", () => {
+    const css = stylesheetText();
+    // Guard against an empty raw read, which would make every class look missing.
+    expect(css.length).toBeGreaterThan(1000);
+    const defined = guard.definedClasses(css) as Set<string>;
+    for (const className of ADMIN_CLASSES) {
+      expect(defined.has(className), `${className} is not defined in design-system.css`).toBe(true);
+    }
+  });
+});
+
+// Vitest serves CSS imports as empty, so the stylesheet is read from disk. The npm test scripts run
+// from web/, which is the base for this relative path. The app TypeScript project has no Node types.
+// @ts-expect-error -- node:fs has no declarations in the app project (see the guard import above)
+import { readFileSync } from "node:fs";
+
+function stylesheetText(): string {
+  return readFileSync("src/design/design-system.css", "utf8") as string;
+}
+
 /** The text of a TypeScript source file, read through Vite's raw import map (see readTypeSource). */
 const typeSources = import.meta.glob("../src/calls/api.ts", { query: "?raw", import: "default", eager: true }) as Record<
   string,

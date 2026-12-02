@@ -164,6 +164,8 @@ export default defineConfig({
         /profile-bootstrap\.spec\.ts/,
         /profiles\.spec\.ts/,
         /settings\.spec\.ts/,
+        // admin.spec.ts needs the profile server's master key and simulator allowlist.
+        /admin\.spec\.ts/,
         ...(process.env.CALLHARBOR_CAPTURE_SCREENSHOTS ? [] : [/screenshots\.spec\.ts/]),
       ],
       dependencies: ["identity"],
@@ -179,7 +181,7 @@ export default defineConfig({
     },
     {
       name: "profile",
-      testMatch: /(profiles|settings)\.spec\.ts/,
+      testMatch: /(profiles|settings|admin)\.spec\.ts/,
       dependencies: ["profile-bootstrap"],
       use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${profilePort}` },
     },

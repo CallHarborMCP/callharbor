@@ -14,6 +14,8 @@ import (
 // PolicyStore is the repository the per-user call policy operations need.
 type PolicyStore interface {
 	GetUserCallPolicy(ctx context.Context, userID string) (storage.UserCallPolicy, error)
+	GetCallPolicyDefaults(ctx context.Context) (storage.UserCallPolicy, error)
+	UpsertCallPolicyDefaults(ctx context.Context, p storage.UserCallPolicy, audit storage.AuditEvent) error
 	UpsertUserCallPolicy(ctx context.Context, p storage.UserCallPolicy, audit storage.AuditEvent) error
 	GetUserByID(ctx context.Context, id string) (storage.User, error)
 	InsertAudit(ctx context.Context, e storage.AuditEvent) error
@@ -114,11 +116,15 @@ func (s *Service) policyView(ctx context.Context, userID string) (UserCallPolicy
 	if s.policies == nil {
 		return UserCallPolicyView{}, internal(errors.New("user call policy store not configured"))
 	}
+	defaults, err := s.policies.GetCallPolicyDefaults(ctx)
+	if err != nil {
+		return UserCallPolicyView{}, internal(fmt.Errorf("read call policy defaults: %w", err))
+	}
 	stored, err := s.policies.GetUserCallPolicy(ctx, userID)
 	if err != nil {
 		return UserCallPolicyView{}, internal(fmt.Errorf("read user call policy: %w", err))
 	}
-	eff := callpolicy.Resolve(s.policyInstall, stored)
+	eff := callpolicy.Resolve(s.policyInstall, defaults, stored)
 	view := UserCallPolicyView{
 		UserID: userID,
 		Overrides: UserCallPolicyInput{
@@ -187,6 +193,18 @@ func (s *Service) validateUserPolicy(ctx context.Context, userID string, in User
 		}
 		return storage.UserCallPolicy{}, internal(fmt.Errorf("read user: %w", err))
 	}
+	p, err := policyFromInput(in)
+	if err != nil {
+		return storage.UserCallPolicy{}, err
+	}
+	p.UserID = userID
+	return p, nil
+}
+
+// policyFromInput checks the fields every guardrail write shares, the per-user
+// override and the global default alike, and converts them to storage form. It
+// is the one place these bounds live.
+func policyFromInput(in UserCallPolicyInput) (storage.UserCallPolicy, error) {
 	if in.MaxConcurrentCalls != nil && (*in.MaxConcurrentCalls < 1 || *in.MaxConcurrentCalls > 1000) {
 		return storage.UserCallPolicy{}, invalidInput("max_concurrent_calls must be between 1 and 1000")
 	}
@@ -197,7 +215,6 @@ func (s *Service) validateUserPolicy(ctx context.Context, userID string, in User
 		return storage.UserCallPolicy{}, invalidInput("max_duration_seconds must be between 30 and 7200")
 	}
 	p := storage.UserCallPolicy{
-		UserID:             userID,
 		MaxConcurrentCalls: in.MaxConcurrentCalls,
 		MaxCallsPerHour:    in.MaxCallsPerHour,
 		MaxDurationSeconds: in.MaxDurationSeconds,
@@ -244,10 +261,34 @@ func roleOf(a Actor) string {
 }
 
 // auditPolicy records a refused policy write. A failed audit write does not
-// change the refusal the caller receives; it is logged by the transport.
+// change the refusal the caller receives; it is logged by the transport. The
+// target is set only when that user exists: target_user_id references users, so
+// an unknown id is kept in resource_id alone, as slice 1 does for denials.
 func (s *Service) auditPolicy(ctx context.Context, actor Actor, targetUserID, outcome string) {
 	if s.policies == nil {
 		return
 	}
-	_ = s.policies.InsertAudit(ctx, s.policyAudit(actor, targetUserID, outcome))
+	ev := s.policyAudit(actor, targetUserID, outcome)
+	if _, err := s.policies.GetUserByID(ctx, targetUserID); err != nil {
+		ev.TargetUserID = ""
+	}
+	_ = s.policies.InsertAudit(ctx, ev)
+}
+
+// RefuseUserCallPolicyWrite handles a per-user policy write the transport
+// refused before the service ran, such as a malformed body. It audits the
+// refusal as denied. A non-administrator gets forbidden, as every other caller
+// does, so the role is checked first.
+func (s *Service) RefuseUserCallPolicyWrite(ctx context.Context, actor Actor, userID string, refusal *Error) error {
+	s.auditPolicy(ctx, actor, userID, "denied")
+	return refusalFor(actor, refusal)
+}
+
+// refusalFor is the error returned for a refused policy write. A non-admin is
+// always forbidden, whatever the body was.
+func refusalFor(actor Actor, refusal *Error) error {
+	if !actor.Admin {
+		return newError(CodeForbidden, "administrator role required")
+	}
+	return refusal
 }

@@ -69,12 +69,15 @@ An administrator sets a user's policy with `PUT /api/v1/users/{user_id}/call-pol
 and reads it with `GET /api/v1/users/{user_id}/call-policy`. A user reads their own
 effective policy with `GET /api/v1/call-policy`. Only administrators can write.
 
-A user's policy can only tighten the installation settings. Each limit takes the
-stricter of the installation value and the user's value, so a user value above the
-installation limit has no effect. Deny prefixes from both layers apply. An allow
-list from each layer must match, so a user allow list narrows the installation
-allow list and cannot widen it. The installation policy is static environment
-configuration: it does not change on a policy write, only on a restart.
+A limit resolves in this order: the user's value if set, else the global default
+if set, else the installation value. The result is then capped by the installation
+value, so a user or default value above the installation limit has no effect. Deny
+prefixes from the installation, the defaults and the user all apply. The allow
+list is the installation group, if set, plus the user's allow list if it is
+non-empty, otherwise the defaults' allow list. The installation policy is static
+environment configuration: it does not change on a policy write, only on a restart.
+Global defaults are set with `PUT /api/v1/admin/call-policy-defaults` and take
+effect on the next call. See [admin.md](admin.md#call-policy-precedence).
 
 The call worker runs only when `CALLHARBOR_PUBLIC_URL` is set **and** the master
 key is present. Without either, calls are disabled and the server still starts,

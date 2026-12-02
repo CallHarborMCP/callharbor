@@ -5,8 +5,10 @@
 
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { CallsApiError } from "./api";
-import { getRecording, type RecordingMetadata } from "./detailApi";
-import { channelNote, clock, downloadHref, flagLabel, isPlayable, recordingStatusLabel, sizeLabel } from "./detailFormat";
+import type { RecordingMetadata } from "./detailApi";
+import { useCallDetailSource } from "./callDetailContext";
+import type { CallDetailSource } from "./callDetailSources";
+import { channelNote, clock, flagLabel, isPlayable, recordingStatusLabel, sizeLabel } from "./detailFormat";
 import { SectionError } from "./SectionError";
 import { errorCodeOf, sectionErrorMessage } from "./sectionHooks";
 
@@ -28,11 +30,13 @@ export function RecordingPlayer({ callId, recordEffective, onPlayableChange, aud
   // null means the metadata request is in flight.
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const source = useCallDetailSource();
 
   useEffect(() => {
     if (!recordEffective) return;
     const controller = new AbortController();
-    getRecording(callId, controller.signal)
+    source
+      .getRecording(callId, controller.signal)
       .then((recording) => {
         if (controller.signal.aborted) return;
         setLoaded({ kind: "ready", recording });
@@ -50,7 +54,7 @@ export function RecordingPlayer({ callId, recordEffective, onPlayableChange, aud
         }
       });
     return () => controller.abort();
-  }, [callId, recordEffective, attempt, onPlayableChange]);
+  }, [callId, recordEffective, attempt, onPlayableChange, source]);
 
   function retry() {
     setLoaded(null);
@@ -67,7 +71,7 @@ export function RecordingPlayer({ callId, recordEffective, onPlayableChange, aud
   } else if (loaded.kind === "none") {
     body = <p className="ch-muted">{loaded.message}</p>;
   } else {
-    body = <RecordingBody recording={loaded.recording} audioRef={audioRef} />;
+    body = <RecordingBody recording={loaded.recording} audioRef={audioRef} source={source} />;
   }
 
   return (
@@ -78,7 +82,15 @@ export function RecordingPlayer({ callId, recordEffective, onPlayableChange, aud
   );
 }
 
-function RecordingBody({ recording, audioRef }: { readonly recording: RecordingMetadata; readonly audioRef: RefObject<HTMLAudioElement | null> }) {
+function RecordingBody({
+  recording,
+  audioRef,
+  source,
+}: {
+  readonly recording: RecordingMetadata;
+  readonly audioRef: RefObject<HTMLAudioElement | null>;
+  readonly source: CallDetailSource;
+}) {
   if (recording.status === "recording") {
     return <p className="ch-muted">Recording in progress. It can be played once the call has finished.</p>;
   }
@@ -124,7 +136,7 @@ function RecordingBody({ recording, audioRef }: { readonly recording: RecordingM
         ref={audioRef}
         controls
         preload="metadata"
-        src={recording.download_path}
+        src={source.audioUrl(recording)}
         aria-label="Call recording"
         aria-describedby="recording-channels"
         className="ch-audio"
@@ -135,7 +147,7 @@ function RecordingBody({ recording, audioRef }: { readonly recording: RecordingM
         {channelNote(recording.channel_layout)}
       </p>
       <p className="ch-recording-download">
-        <a href={downloadHref(recording.download_path)} download>
+        <a href={source.downloadUrl(recording)} download>
           Download recording
         </a>
       </p>

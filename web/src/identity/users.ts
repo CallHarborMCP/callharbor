@@ -9,6 +9,9 @@ export interface ManagedUser {
   readonly updated_at: string;
   // Absent on servers without OIDC; treated as not linked.
   readonly oidc_linked?: boolean;
+  // Live counts, present only in administrator views.
+  readonly active_sessions?: number;
+  readonly oauth_connections?: number;
 }
 
 export interface CreateUserInput {

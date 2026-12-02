@@ -30,13 +30,18 @@ func CallStates() []string {
 	return out
 }
 
-// Store is the owner-scoped read repository the service needs.
+// Store is the owner-scoped read repository the service needs. CallOwner is the
+// one lookup that is not owner-scoped: it resolves which user owns a call, so an
+// administrator read can name the owner it is about.
 type Store interface {
 	ListUsableTelephonyProfiles(ctx context.Context, userID string) ([]storage.UsableTelephonyProfile, error)
 	ListAIProfiles(ctx context.Context, ownerUserID string) ([]storage.AIProfile, error)
+	ListUsableAIProfiles(ctx context.Context, userID string) ([]storage.UsableAIProfile, error)
+	GetInstallationAIDefault(ctx context.Context) (storage.InstallationAIDefault, error)
 	ListCalls(ctx context.Context, ownerUserID string, filter storage.CallFilter, after *storage.CallCursor, limit int) ([]storage.Call, error)
 	GetCall(ctx context.Context, ownerUserID, id string) (storage.Call, error)
 	CallStats(ctx context.Context, f storage.CallStatsFilter) (storage.CallStats, error)
+	CallOwner(ctx context.Context, callID string) (string, error)
 }
 
 // Service implements the shared operations. It holds no caller state: every
@@ -48,6 +53,16 @@ type Service struct {
 	details     CallDetailStore
 	recordings  *recordingDeps
 	policies    PolicyStore
+	// userSessions serves administrator session revocation.
+	userSessions UserSessionStore
+	// audit serves the administrator audit log read.
+	audit AuditStore
+	// adminContent serves administrator content access: the owner lookup and
+	// the access audit writer. Nil refuses those reads as unavailable.
+	adminContent AdminContentStore
+	// diagnostics serves the administrator diagnostics read. Nil refuses it as
+	// unavailable.
+	diagnostics DiagnosticsStore
 	// policyInstall is the installation call policy the per-user overrides
 	// are combined with for the effective view.
 	policyInstall config.CallPolicy
@@ -58,6 +73,13 @@ type Service struct {
 // New returns a Service backed by store.
 func New(store Store) *Service {
 	return &Service{store: store, now: time.Now}
+}
+
+// WithClock replaces the service clock. Audit timestamps and time-windowed
+// reads use it. Tests in other packages use it to pin time.
+func (s *Service) WithClock(now func() time.Time) *Service {
+	s.now = now
+	return s
 }
 
 // WithCallPolicy attaches the per-user policy store and the installation call
@@ -125,6 +147,9 @@ type AIProfileView struct {
 	IsDefault          bool   `json:"is_default"`
 	ConnectivityStatus string `json:"connectivity_status"`
 	ConnectivityReason string `json:"connectivity_reason"`
+	// Access is owner for a profile the caller owns, or granted for one an
+	// administrator shared. A granted profile never carries secret references.
+	Access string `json:"access"`
 }
 
 // ProfilesResult is the response of GetProfiles.
@@ -208,9 +233,15 @@ func (s *Service) GetProfiles(ctx context.Context, actor Actor) (ProfilesResult,
 	if err != nil {
 		return ProfilesResult{}, internal(fmt.Errorf("list telephony profiles: %w", err))
 	}
-	aiRows, err := s.store.ListAIProfiles(ctx, actor.UserID)
+	aiRows, err := s.store.ListUsableAIProfiles(ctx, actor.UserID)
 	if err != nil {
 		return ProfilesResult{}, internal(fmt.Errorf("list ai profiles: %w", err))
+	}
+	// is_default means the installation default for the caller. A granted profile
+	// is the owner's, so the owner's personal flag is never reported to a grantee.
+	def, err := s.store.GetInstallationAIDefault(ctx)
+	if err != nil {
+		return ProfilesResult{}, internal(fmt.Errorf("read installation ai default: %w", err))
 	}
 	out := ProfilesResult{
 		AIProfiles:        make([]AIProfileView, 0, len(aiRows)),
@@ -229,11 +260,15 @@ func (s *Service) GetProfiles(ctx context.Context, actor Actor) (ProfilesResult,
 		out.TelephonyProfiles = append(out.TelephonyProfiles, v)
 	}
 	for _, p := range aiRows {
+		isDefault := p.IsDefault
+		if p.Access == storage.AIAccessGranted {
+			isDefault = def.ProfileID != "" && def.ProfileID == p.ID
+		}
 		out.AIProfiles = append(out.AIProfiles, AIProfileView{
 			ID: p.ID, Name: p.Name, Protocol: string(p.Protocol),
 			PrimaryTransport: PrimaryTransportWebSocket, Model: p.Model, Voice: p.Voice,
-			IsDefault: p.IsDefault, ConnectivityStatus: p.ConnectivityStatus,
-			ConnectivityReason: p.ConnectivityReason,
+			IsDefault: isDefault, ConnectivityStatus: p.ConnectivityStatus,
+			ConnectivityReason: p.ConnectivityReason, Access: p.Access,
 		})
 	}
 	return out, nil
@@ -241,7 +276,12 @@ func (s *Service) GetProfiles(ctx context.Context, actor Actor) (ProfilesResult,
 
 // ListCalls returns one keyset page of the caller's calls, newest first.
 func (s *Service) ListCalls(ctx context.Context, actor Actor, in ListCallsInput) (CallsResult, error) {
-	if err := actor.Require(ScopeRead); err != nil {
+	return s.listCalls(ctx, ownerScope(actor), in)
+}
+
+// listCalls pages the scope owner's calls. Owner and administrator reads share it.
+func (s *Service) listCalls(ctx context.Context, scope contentScope, in ListCallsInput) (CallsResult, error) {
+	if err := scope.actor.Require(ScopeRead); err != nil {
 		return CallsResult{}, err
 	}
 	limit, err := NormalizeLimit(in.Limit)
@@ -268,7 +308,7 @@ func (s *Service) ListCalls(ctx context.Context, actor Actor, in ListCallsInput)
 	}
 	filter := storage.CallFilter{Status: in.Status, Outcome: in.Outcome, Query: query}
 	// Fetch one extra row to learn whether another page exists.
-	rows, err := s.store.ListCalls(ctx, actor.UserID, filter, after, limit+1)
+	rows, err := s.store.ListCalls(ctx, scope.ownerUserID, filter, after, limit+1)
 	if err != nil {
 		return CallsResult{}, internal(fmt.Errorf("list calls: %w", err))
 	}
@@ -294,13 +334,18 @@ func (s *Service) ListCalls(ctx context.Context, actor Actor, in ListCallsInput)
 // GetCall returns one call owned by the actor. A call owned by another user
 // is reported as not_found, the same as a missing call.
 func (s *Service) GetCall(ctx context.Context, actor Actor, callID string) (CallView, error) {
-	if err := actor.Require(ScopeRead); err != nil {
+	return s.call(ctx, ownerScope(actor), callID)
+}
+
+// call returns the scope owner's call. Owner and administrator reads share it.
+func (s *Service) call(ctx context.Context, scope contentScope, callID string) (CallView, error) {
+	if err := scope.actor.Require(ScopeRead); err != nil {
 		return CallView{}, err
 	}
 	if callID == "" || len(callID) > MaxIDLength {
 		return CallView{}, invalidInput("call_id must be 1 to %d characters", MaxIDLength)
 	}
-	c, err := s.store.GetCall(ctx, actor.UserID, callID)
+	c, err := s.store.GetCall(ctx, scope.ownerUserID, callID)
 	if errors.Is(err, storage.ErrCallNotFound) {
 		return CallView{}, newError(CodeNotFound, "call not found")
 	}

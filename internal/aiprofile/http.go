@@ -24,6 +24,12 @@ const maxBodyBytes = 32 << 10
 
 // Store is the owner-scoped AI profile repository.
 type Store interface {
+	GrantStore
+	ListUsableAIProfiles(ctx context.Context, userID string) ([]storage.UsableAIProfile, error)
+	GetInstallationAIDefault(ctx context.Context) (storage.InstallationAIDefault, error)
+	SetInstallationAIDefault(ctx context.Context, profileID *string, updatedAt string, audit storage.AuditEvent) error
+	GetAIEndpointPolicy(ctx context.Context) (storage.AIEndpointPolicy, error)
+	SetAIEndpointPolicy(ctx context.Context, access, updatedAt string, audit storage.AuditEvent) error
 	CreateAIProfile(ctx context.Context, p storage.AIProfile) error
 	GetAIProfile(ctx context.Context, ownerUserID, id string) (storage.AIProfile, error)
 	ListAIProfiles(ctx context.Context, ownerUserID string) ([]storage.AIProfile, error)
@@ -58,6 +64,11 @@ type Handler struct {
 	newID     func() string
 	inflight  *inflightSet
 	logger    *slog.Logger
+	// grants serves the owner grant routes. NewHandler wires it over the store.
+	grants *GrantService
+	// allowedNetworks reports the operator's private-network allowlist. It is
+	// read-only here; enforcement lives in the resolver.
+	allowedNetworks []string
 }
 
 // NewHandler builds the handler. A nil secrets value means no master key is
@@ -67,6 +78,7 @@ func NewHandler(auth *identity.Handler, store Store, secrets Secrets, validator 
 	return &Handler{
 		auth: auth, store: store, secrets: secrets, validator: validator,
 		now: now, newID: newProfileID, inflight: newInflightSet(),
+		grants: NewGrantService(store, now),
 	}
 }
 
@@ -126,14 +138,33 @@ func (h *Handler) Register(mux *http.ServeMux) {
 func (h *Handler) V1Handlers() map[string]http.HandlerFunc {
 	base := "/api/v1/ai-profiles"
 	id := base + "/{profile_id}"
+	out := map[string]http.HandlerFunc{
+		"GET " + base:                        h.list,
+		"POST " + base:                       h.create,
+		"GET " + id:                          h.get,
+		"PUT " + id:                          h.update,
+		"DELETE " + id:                       h.remove,
+		"PUT " + id + "/default":             h.setDefault,
+		"POST " + id + "/validate":           h.validate,
+		"GET " + id + "/grants":              h.listGrants,
+		"PUT " + id + "/grants/{user_id}":    h.grant,
+		"DELETE " + id + "/grants/{user_id}": h.revoke,
+	}
+	for pattern, fn := range h.adminV1Handlers() {
+		out[pattern] = fn
+	}
+	return out
+}
+
+// adminV1Handlers maps the administrator installation routes. V1Handlers
+// includes them, so the api package mounts one map. Its contract table lists the
+// same patterns.
+func (h *Handler) adminV1Handlers() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
-		"GET " + base:              h.list,
-		"POST " + base:             h.create,
-		"GET " + id:                h.get,
-		"PUT " + id:                h.update,
-		"DELETE " + id:             h.remove,
-		"PUT " + id + "/default":   h.setDefault,
-		"POST " + id + "/validate": h.validate,
+		"GET /api/v1/admin/ai-profile-default": h.getInstallationDefault,
+		"PUT /api/v1/admin/ai-profile-default": h.setInstallationDefault,
+		"GET /api/v1/admin/ai-endpoint-policy": h.getEndpointPolicy,
+		"PUT /api/v1/admin/ai-endpoint-policy": h.setEndpointPolicy,
 	}
 }
 
@@ -215,22 +246,76 @@ func view(p storage.AIProfile) profileView {
 	}
 }
 
+// ownerListView is one owned profile in the list: the unchanged profile view
+// plus the additive access value.
+type ownerListView struct {
+	profileView
+	Access string `json:"access"`
+}
+
+// grantedListView is one profile shared with the caller. It carries only the
+// non-secret fields. Endpoint, headers, instructions, key state and the owner's
+// configuration are never included for a grantee.
+type grantedListView struct {
+	ID                    string  `json:"id"`
+	Name                  string  `json:"name"`
+	Protocol              string  `json:"protocol"`
+	PrimaryTransport      string  `json:"primary_transport"`
+	Model                 string  `json:"model"`
+	Voice                 string  `json:"voice"`
+	ConnectivityStatus    string  `json:"connectivity_status"`
+	ConnectivityReason    string  `json:"connectivity_reason"`
+	ConnectivityCheckedAt *string `json:"connectivity_checked_at"`
+	IsInstallationDefault bool    `json:"is_installation_default"`
+	Access                string  `json:"access"`
+}
+
+// list returns the profiles the caller may use: owned profiles, with the
+// unchanged view plus access "owner", and profiles granted to the caller, with
+// access "granted" and only non-secret fields.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.authenticate(w, r)
 	if !ok {
 		return
 	}
-	profiles, err := h.store.ListAIProfiles(r.Context(), p.User.ID)
+	usable, err := h.store.ListUsableAIProfiles(r.Context(), p.User.ID)
 	if err != nil {
 		service.LogCause(h.logger, "rest", service.InternalWithCause(err))
 		writeError(w, http.StatusInternalServerError, "internal", msgInternal)
 		return
 	}
-	out := make([]profileView, 0, len(profiles))
-	for _, prof := range profiles {
-		out = append(out, view(prof))
+	def, err := h.store.GetInstallationAIDefault(r.Context())
+	if err != nil {
+		service.LogCause(h.logger, "rest", service.InternalWithCause(err))
+		writeError(w, http.StatusInternalServerError, "internal", msgInternal)
+		return
+	}
+	out := make([]any, 0, len(usable))
+	for _, u := range usable {
+		if u.Access == storage.AIAccessOwner {
+			out = append(out, ownerListView{profileView: view(u.AIProfile), Access: storage.AIAccessOwner})
+			continue
+		}
+		out = append(out, grantedView(u.AIProfile, def.ProfileID == u.ID))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"profiles": out})
+}
+
+// grantedView maps a granted profile to the grantee view. The secret reference
+// and endpoint are dropped by construction, since the struct has no such field.
+func grantedView(p storage.AIProfile, isDefault bool) grantedListView {
+	var checked *string
+	if p.ConnectivityCheckedAt != "" {
+		c := p.ConnectivityCheckedAt
+		checked = &c
+	}
+	return grantedListView{
+		ID: p.ID, Name: p.Name, Protocol: string(p.Protocol), PrimaryTransport: "websocket",
+		Model: p.Model, Voice: p.Voice,
+		ConnectivityStatus: p.ConnectivityStatus, ConnectivityReason: p.ConnectivityReason,
+		ConnectivityCheckedAt: checked, IsInstallationDefault: isDefault,
+		Access: storage.AIAccessGranted,
+	}
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
@@ -337,6 +422,47 @@ func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.audit(r.Context(), p, "ai_profile.delete", id, "success")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// listGrants returns the grants on a profile the caller owns. A non-admin gets
+// 403 and another owner's profile gets 404, as the telephony routes do.
+func (h *Handler) listGrants(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	grants, err := h.grants.ListGrants(r.Context(), p, profileID(r))
+	if err != nil {
+		h.writeGrantError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"grants": grants})
+}
+
+// grant gives a user use of a profile the caller owns. It answers 204.
+func (h *Handler) grant(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.authenticateMutating(w, r)
+	if !ok {
+		return
+	}
+	if _, err := h.grants.Grant(r.Context(), p, profileID(r), r.PathValue("user_id")); err != nil {
+		h.writeGrantError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// revoke removes a grant on a profile the caller owns. It answers 204.
+func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.authenticateMutating(w, r)
+	if !ok {
+		return
+	}
+	if err := h.grants.Revoke(r.Context(), p, profileID(r), r.PathValue("user_id")); err != nil {
+		h.writeGrantError(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -646,6 +772,7 @@ const (
 	msgUnsupportedMedia   = "The request must be sent as application/json."
 	msgInvalidInput       = "The AI profile is not valid. Check the fields and try again."
 	msgInternal           = "The request could not be completed. Try again later."
+	msgForbidden          = "Only an administrator who owns this profile can do that."
 )
 
 // writeError writes the v1 error envelope {error:{code,message}}. The code is

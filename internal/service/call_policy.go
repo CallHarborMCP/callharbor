@@ -9,14 +9,20 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
 
-// effectivePolicy returns the installation policy combined with the owner's
-// overrides. A read error is internal: the call is refused, never dialed.
+// effectivePolicy returns the installation policy combined with the global
+// defaults and the owner's overrides. Both are read on every call, so a change
+// applies to the next call. A read error is internal: the call is refused,
+// never dialed.
 func (o *CallOperator) effectivePolicy(ctx context.Context, userID string) (callpolicy.Effective, error) {
+	defaults, err := o.store.GetCallPolicyDefaults(ctx)
+	if err != nil {
+		return callpolicy.Effective{}, internal(fmt.Errorf("read call policy defaults: %w", err))
+	}
 	user, err := o.store.GetUserCallPolicy(ctx, userID)
 	if err != nil {
 		return callpolicy.Effective{}, internal(fmt.Errorf("read user call policy: %w", err))
 	}
-	return callpolicy.Resolve(o.deps.Policy, user), nil
+	return callpolicy.Resolve(o.deps.Policy, defaults, user), nil
 }
 
 // checkCallPolicy refuses a request the effective policy forbids. It runs

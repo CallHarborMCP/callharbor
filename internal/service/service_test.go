@@ -27,6 +27,14 @@ type fakeStore struct {
 	lastStatus string
 	lastLimit  int
 	lastAfter  *storage.CallCursor
+
+	// installationDefault is the profile id the installation default names; "" is none.
+	installationDefault string
+}
+
+// GetInstallationAIDefault returns the fake's installation default.
+func (f *fakeStore) GetInstallationAIDefault(context.Context) (storage.InstallationAIDefault, error) {
+	return storage.InstallationAIDefault{ProfileID: f.installationDefault}, nil
 }
 
 func (f *fakeStore) ListUsableTelephonyProfiles(_ context.Context, owner string) ([]storage.UsableTelephonyProfile, error) {
@@ -44,6 +52,27 @@ func (f *fakeStore) ListUsableTelephonyProfiles(_ context.Context, owner string)
 			out = append(out, storage.UsableTelephonyProfile{TelephonyProfile: p, Access: storage.TelephonyAccessOwner})
 		case f.grantedTo[p.ID] == owner:
 			out = append(out, storage.UsableTelephonyProfile{TelephonyProfile: p, Access: storage.TelephonyAccessGranted})
+		}
+	}
+	return out, nil
+}
+
+// ListUsableAIProfiles mirrors the storage rule for the fake: owned profiles
+// report owner access, and profiles in grantedTo report granted access. A
+// granted profile is listed only when its owner is an active admin, which the
+// fake does not model, so the grant set is returned as is.
+func (f *fakeStore) ListUsableAIProfiles(ctx context.Context, userID string) ([]storage.UsableAIProfile, error) {
+	owned, err := f.ListAIProfiles(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]storage.UsableAIProfile, 0, len(owned))
+	for _, p := range owned {
+		out = append(out, storage.UsableAIProfile{AIProfile: p, Access: storage.AIAccessOwner})
+	}
+	for _, p := range f.ai {
+		if p.OwnerUserID != userID && f.grantedTo[p.ID] == userID {
+			out = append(out, storage.UsableAIProfile{AIProfile: p, Access: storage.AIAccessGranted})
 		}
 	}
 	return out, nil
@@ -82,6 +111,17 @@ func (f *fakeStore) ListCalls(_ context.Context, owner string, filter storage.Ca
 		}
 	}
 	return out, nil
+}
+
+// CallOwner resolves a call's owner across all owners, as the storage lookup
+// does. A missing call is ErrCallNotFound.
+func (f *fakeStore) CallOwner(_ context.Context, id string) (string, error) {
+	for _, c := range f.calls {
+		if c.ID == id {
+			return c.OwnerUserID, nil
+		}
+	}
+	return "", storage.ErrCallNotFound
 }
 
 func (f *fakeStore) GetCall(_ context.Context, owner, id string) (storage.Call, error) {
@@ -222,6 +262,59 @@ func TestGetProfilesOmitsConnectionIDForGrantee(t *testing.T) {
 	}
 	if strings.Contains(fmtJSON(t, res), "connection_id") || strings.Contains(fmtJSON(t, res), "app-alice") {
 		t.Fatalf("grantee JSON exposes connection_id: %s", fmtJSON(t, res))
+	}
+}
+
+// TestGetProfilesGrantedIsDefaultIsInstallationDefault: a granted AI profile never
+// reports the owner's personal is_default. It is true only when the profile is the
+// installation default, which is the rule MakeCall applies. The owner's own
+// profile keeps its personal flag.
+func TestGetProfilesGrantedIsDefaultIsInstallationDefault(t *testing.T) {
+	bob := Actor{UserID: "bob", Scopes: []string{ScopeRead}}
+	shared := func(id string) storage.AIProfile {
+		// The owner set their personal default on every profile here.
+		return storage.AIProfile{ID: id, OwnerUserID: "alice", Name: id, Protocol: storage.AIProtocolRealtime,
+			Model: "m", Voice: "v", IsDefault: true, CreatedAt: ts, UpdatedAt: ts}
+	}
+	store := &fakeStore{
+		ai:        []storage.AIProfile{shared("ai-one"), shared("ai-two")},
+		grantedTo: map[string]string{"ai-one": "bob", "ai-two": "bob"},
+	}
+	// No installation default: neither granted profile is the default.
+	res, err := New(store).GetProfiles(context.Background(), bob)
+	if err != nil {
+		t.Fatalf("GetProfiles: %v", err)
+	}
+	for _, p := range res.AIProfiles {
+		if p.IsDefault {
+			t.Fatalf("granted %s reports owner's personal default; want installation default only", p.ID)
+		}
+	}
+
+	// The installation default names one granted profile: only that one is default.
+	store.installationDefault = "ai-two"
+	res, err = New(store).GetProfiles(context.Background(), bob)
+	if err != nil {
+		t.Fatalf("GetProfiles: %v", err)
+	}
+	byID := map[string]AIProfileView{}
+	for _, p := range res.AIProfiles {
+		byID[p.ID] = p
+	}
+	if byID["ai-two"].IsDefault != true || byID["ai-one"].IsDefault != false {
+		t.Fatalf("granted defaults = ai-one:%v ai-two:%v, want false and true", byID["ai-one"].IsDefault, byID["ai-two"].IsDefault)
+	}
+
+	// The owner's own profile keeps the owner's personal flag.
+	alice := Actor{UserID: "alice", Scopes: []string{ScopeRead}}
+	res, err = New(store).GetProfiles(context.Background(), alice)
+	if err != nil {
+		t.Fatalf("GetProfiles: %v", err)
+	}
+	for _, p := range res.AIProfiles {
+		if p.Access != storage.AIAccessOwner || !p.IsDefault {
+			t.Fatalf("owner profile %s = access %q default %v, want owner with personal default", p.ID, p.Access, p.IsDefault)
+		}
 	}
 }
 
