@@ -81,12 +81,32 @@ type liveConn struct {
 }
 
 // NewScripted builds a simulator in scripted mode. The key rules match New.
+// The one key guards both the provider routes and /_sim/*.
 func NewScripted(apiKey string) (*Sim, error) {
 	s, err := New(apiKey)
 	if err != nil {
 		return nil, err
 	}
 	s.scripted = true
+	return s, nil
+}
+
+// NewScriptedWithControl builds a scripted simulator with a separate control
+// key for /_sim/*. The provider key guards /v1 only, so the key callharbor
+// stores as its AI secret cannot read or reset the simulator. Both keys must
+// meet the New length rule and differ.
+func NewScriptedWithControl(providerKey, controlKey string) (*Sim, error) {
+	s, err := NewScripted(providerKey)
+	if err != nil {
+		return nil, err
+	}
+	if len(controlKey) < minKeyLen {
+		return nil, ErrKeyRequired
+	}
+	if controlKey == providerKey {
+		return nil, ErrKeysShared
+	}
+	s.controlKey = []byte(controlKey)
 	return s, nil
 }
 
@@ -253,7 +273,7 @@ func (s *Sim) mountScripted(mux *http.ServeMux) {
 }
 
 func (s *Sim) listConnections(w http.ResponseWriter, r *http.Request) {
-	if !s.authorized(r) {
+	if !s.controlAuthorized(r) {
 		refuse(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -270,7 +290,7 @@ func (s *Sim) listConnections(w http.ResponseWriter, r *http.Request) {
 // connFor authenticates the request and resolves {index}. On failure it has
 // already written the response.
 func (s *Sim) connFor(w http.ResponseWriter, r *http.Request) (*liveConn, bool) {
-	if !s.authorized(r) {
+	if !s.controlAuthorized(r) {
 		refuse(w, http.StatusUnauthorized, "unauthorized")
 		return nil, false
 	}

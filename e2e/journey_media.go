@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"testing"
 	"time"
 )
 
@@ -56,6 +57,47 @@ func (r *journeyRun) readStreamUntil(what string, stop func(streamSeen) bool) {
 		case "clear":
 			r.seen.clear = true
 		}
+	}
+}
+
+// callerAppendBytes returns the decoded caller audio the app appended to the
+// provider, in arrival order. The app forwards caller PCMU without transcoding
+// (audio/pcmu on both protocols), so these bytes must match what the Telnyx
+// stream carried in.
+func callerAppendBytes(c VoiceConn) []byte {
+	var out []byte
+	for _, m := range messagesOf(c, "input_audio_buffer.append") {
+		out = append(out, decodeAppend(m)...)
+	}
+	for _, m := range messagesOf(c, "session.input_audio.append") {
+		out = append(out, decodeAppend(m)...)
+	}
+	return out
+}
+
+// decodeAppend returns the base64 audio of one append event, or nil.
+func decodeAppend(m map[string]any) []byte {
+	s, _ := m["audio"].(string)
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// assertCallerDuplex checks caller-direction audio: a contiguous run of the
+// caller PCMU the sut sent on the Telnyx stream must appear byte for byte in
+// the audio the app appended to the provider. This is exact because the app
+// passes PCMU through; a transcoding app would fail here by design.
+func assertCallerDuplex(t *testing.T, sent []byte, appended []byte) {
+	t.Helper()
+	if len(sent) == 0 || len(appended) == 0 {
+		t.Fatalf("caller duplex: sent=%d appended=%d bytes", len(sent), len(appended))
+	}
+	// The first full loud frame the sut sent must be present in the appends.
+	probe := sent[:agentChunkBytes]
+	if !bytes.Contains(appended, probe) {
+		t.Fatalf("caller duplex: the first %d sent bytes are not in the provider appends", len(probe))
 	}
 }
 

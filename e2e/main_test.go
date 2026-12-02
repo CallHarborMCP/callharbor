@@ -47,11 +47,11 @@ func waitStack() error {
 			return err
 		}},
 		{"realtime voice control", func(ctx context.Context) error {
-			_, err := NewVoiceControl(hc, cfg.RealtimeURL, cfg.VoiceKey).Connections(ctx)
+			_, err := NewVoiceControl(hc, cfg.RealtimeURL, cfg.VoiceControlKey).Connections(ctx)
 			return err
 		}},
 		{"live voice control", func(ctx context.Context) error {
-			_, err := NewVoiceControl(hc, cfg.LiveURL, cfg.VoiceKey).Connections(ctx)
+			_, err := NewVoiceControl(hc, cfg.LiveURL, cfg.VoiceControlKey).Connections(ctx)
 			return err
 		}},
 	}

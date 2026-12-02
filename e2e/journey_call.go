@@ -35,6 +35,14 @@ func makeCall(t *testing.T, sess *mcp.ClientSession, profileID, idemKey string) 
 // a unique objective per call so the sim can tell the calls apart.
 func makeCallTo(t *testing.T, sess *mcp.ClientSession, profileID, to, idemKey, objective, callContext string) string {
 	t.Helper()
+	return makeCallRecord(t, sess, profileID, to, idemKey, objective, callContext, true)
+}
+
+// makeCallRecord is makeCallTo with the per-call record flag explicit. The
+// API contract makes record a request: it never enables recording unless the
+// owner opted in, and omitting it or sending false means no recording.
+func makeCallRecord(t *testing.T, sess *mcp.ClientSession, profileID, to, idemKey, objective, callContext string, record bool) string {
+	t.Helper()
 	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "make_call",
 		Arguments: map[string]any{
@@ -46,7 +54,7 @@ func makeCallTo(t *testing.T, sess *mcp.ClientSession, profileID, to, idemKey, o
 			"instructions":     briefInstructions,
 			"constraints":      []string{"Do not share payment details"},
 			"success_criteria": []string{"A table for two is booked"},
-			"record":           true,
+			"record":           record,
 			"idempotency_key":  idemKey,
 		},
 	})

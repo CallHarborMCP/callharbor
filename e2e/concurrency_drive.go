@@ -48,7 +48,7 @@ func taggedPayload(tag byte, i int) []byte {
 // signed hangup. It returns the first error.
 func drive(ctx context.Context, cfg Config, signer *Signer, tel *TelnyxControl, c *concurrentCall) error {
 	hc := cfg.httpClient()
-	voice := NewVoiceControl(hc, voiceBase(cfg, c.protocol), cfg.VoiceKey)
+	voice := NewVoiceControl(hc, voiceBase(cfg, c.protocol), cfg.VoiceControlKey)
 
 	d, err := waitDial(ctx, tel, c.callID, callTimeout)
 	if err != nil {

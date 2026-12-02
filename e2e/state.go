@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Phase names. The orchestrator runs main, kills and restarts callharbor, then
@@ -32,6 +33,53 @@ type Handoff struct {
 	ClientID      string            `json:"oauth_client_id"`
 	HeldCallID    string            `json:"held_call_id"`
 	HeldControlID string            `json:"held_control_id"`
+	// StreamDroppedAt is set by phase prepare once the server dropped the held
+	// call's media stream after SIGKILL. Empty means the drop was not seen.
+	StreamDroppedAt string `json:"stream_dropped_at"`
+}
+
+// runUsersFileName lists the usernames the main phase created, one per line.
+// TestCleanup reads it from sut-state to find every run user's calls.
+const runUsersFileName = "run-users.txt"
+
+// recordRunUsername appends one username to the sut-state run-users list. The
+// main phase calls it through registerRunUser. A write failure is reported as a
+// panic: cleanup would otherwise miss calls silently.
+func recordRunUsername(name string) {
+	dir := os.Getenv(envStateDir)
+	if dir == "" {
+		panic("e2e: " + envStateDir + " is required to record run users")
+	}
+	// #nosec G304 -- dir is the per-run sut-state directory from the e2e config,
+	// and runUsersFileName is a constant; no request or user input reaches this path.
+	f, err := os.OpenFile(filepath.Join(dir, runUsersFileName), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		panic("e2e: record run user: " + err.Error())
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.WriteString(name + "\n"); err != nil {
+		panic("e2e: record run user: " + err.Error())
+	}
+}
+
+// readRunUsernames returns every username recorded in sut-state, in order.
+func readRunUsernames(dir string) ([]string, error) {
+	// #nosec G304 -- dir is the per-run sut-state directory from the e2e config,
+	// and runUsersFileName is a constant; no request or user input reaches this path.
+	b, err := os.ReadFile(filepath.Join(dir, runUsersFileName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out, nil
 }
 
 // Phase reads E2E_PHASE and rejects anything but the two known phases.

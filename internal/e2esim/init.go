@@ -23,6 +23,7 @@ const (
 	FileTelnyxREST     = "telnyx-rest.key"
 	FileTelnyxControl  = "telnyx-control.key"
 	FileVoiceKey       = "voice-sim.key"
+	FileVoiceControl   = "voice-control.key"
 	FileWebhookPublic  = "telnyx-webhook.pub"
 	FileWebhookPrivate = "telnyx-webhook.key"
 	// Every reader of the bundle (init, the simulators, the sut, callharbor,
@@ -47,8 +48,11 @@ type Bundle struct {
 	RESTKey    string
 	ControlKey string
 	VoiceKey   string
-	WebhookPub ed25519.PublicKey
-	WebhookKey ed25519.PrivateKey
+	// VoiceControl guards the voice simulators' /_sim/* routes. It is a
+	// separate key so the provider key callharbor stores cannot drive them.
+	VoiceControl string
+	WebhookPub   ed25519.PublicKey
+	WebhookKey   ed25519.PrivateKey
 }
 
 // NewBundle generates every per-run secret from crypto/rand. Keys are random
@@ -74,11 +78,15 @@ func NewBundle(now time.Time, random io.Reader) (Bundle, error) {
 	if err != nil {
 		return Bundle{}, err
 	}
+	voiceControl, err := randomToken(random)
+	if err != nil {
+		return Bundle{}, err
+	}
 	pub, priv, err := ed25519.GenerateKey(random)
 	if err != nil {
 		return Bundle{}, fmt.Errorf("e2esim: webhook key: %w", err)
 	}
-	return Bundle{Certs: certs, MasterKey: master, RESTKey: rest, ControlKey: control, VoiceKey: voice, WebhookPub: pub, WebhookKey: priv}, nil
+	return Bundle{Certs: certs, MasterKey: master, RESTKey: rest, ControlKey: control, VoiceKey: voice, VoiceControl: voiceControl, WebhookPub: pub, WebhookKey: priv}, nil
 }
 
 func randomToken(random io.Reader) (string, error) {
@@ -112,6 +120,7 @@ func WriteBundle(dir string, b Bundle, now time.Time) error {
 		{FileTelnyxREST, []byte(b.RESTKey + "\n"), privateFileMode},
 		{FileTelnyxControl, []byte(b.ControlKey + "\n"), privateFileMode},
 		{FileVoiceKey, []byte(b.VoiceKey + "\n"), privateFileMode},
+		{FileVoiceControl, []byte(b.VoiceControl + "\n"), privateFileMode},
 		{FileWebhookPublic, []byte(base64.StdEncoding.EncodeToString(b.WebhookPub) + "\n"), publicFileMode},
 		{FileWebhookPrivate, []byte(base64.StdEncoding.EncodeToString(b.WebhookKey.Seed()) + "\n"), privateFileMode},
 	}

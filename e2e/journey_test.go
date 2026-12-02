@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"testing"
+	"time"
 )
 
 // journeyModes are the two AI protocols scenario 1 runs. The strings are the
@@ -155,6 +156,11 @@ func runJourney(t *testing.T, cfg Config, user *Session, protocol, telephonyID s
 
 	turns := run.waitTurns(mcp)
 	assertTwoPartyTurns(t, turns)
+	// The media window runs from the first caller frame to the hangup.
+	assertTimingWithinMedia(t, turns, time.Since(run.mediaStart).Milliseconds())
+
+	// Caller direction: the PCMU the sut sent must reach the provider intact.
+	assertCallerDuplex(t, run.sentCaller, callerAppendBytes(run.connState(conn.Index)))
 
 	// Recording: metadata first, then the WAV bytes over REST.
 	status, body := user.Call(http.MethodGet, "/api/v1/calls/"+run.callID+"/recording", nil)

@@ -52,6 +52,9 @@ const sessionID = "sim_session_1"
 // ErrKeyRequired reports a simulator started without a usable key.
 var ErrKeyRequired = errors.New("voicesim: an api key of at least 16 bytes is required")
 
+// ErrKeysShared refuses a control key equal to the provider key.
+var ErrKeysShared = errors.New("voicesim: the control key must differ from the provider key")
+
 // Observation is one recorded connection. It carries the route, the protocol,
 // the requested model, whether the key matched and the client event types in
 // arrival order. It never carries the key, headers or any payload.
@@ -66,6 +69,9 @@ type Observation struct {
 // Sim is the simulator. Build it with New and serve Handler.
 type Sim struct {
 	key []byte
+	// controlKey, when set, guards /_sim/* instead of key. Only the scripted
+	// e2e simulators set it; the default simulator uses one key everywhere.
+	controlKey []byte
 
 	mu  sync.Mutex
 	obs []Observation
@@ -102,13 +108,30 @@ func (s *Sim) Handler() http.Handler {
 	return mux
 }
 
-// authorized reports whether the request carries the simulator key.
+// authorized reports whether the request carries the provider key. It guards
+// the /v1 routes, which are the surface callharbor sends its AI secret to.
 func (s *Sim) authorized(r *http.Request) bool {
+	return bearerMatches(r, s.key)
+}
+
+// controlAuthorized reports whether the request may use the /_sim control
+// routes. In a simulator built with a separate control key only that key
+// passes, so the provider key the app stores cannot read or reset the sim. In
+// a single-key simulator the control routes accept the provider key, as before.
+func (s *Sim) controlAuthorized(r *http.Request) bool {
+	if s.controlKey == nil {
+		return bearerMatches(r, s.key)
+	}
+	return bearerMatches(r, s.controlKey)
+}
+
+// bearerMatches compares the request's Bearer token with want in constant time.
+func bearerMatches(r *http.Request, want []byte) bool {
 	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(got), s.key) == 1
+	return subtle.ConstantTimeCompare([]byte(got), want) == 1
 }
 
 // begin records a connection and returns its index. The index stays valid for
@@ -283,7 +306,7 @@ func (s *Sim) stall(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Sim) observations(w http.ResponseWriter, r *http.Request) {
-	if !s.authorized(r) {
+	if !s.controlAuthorized(r) {
 		refuse(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -296,7 +319,7 @@ func (s *Sim) observations(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Sim) reset(w http.ResponseWriter, r *http.Request) {
-	if !s.authorized(r) {
+	if !s.controlAuthorized(r) {
 		refuse(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}

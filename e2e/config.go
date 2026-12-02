@@ -18,30 +18,32 @@ import (
 
 // Environment names the sut reads. compose.test.yaml sets them.
 const (
-	envBaseURL           = "E2E_BASE_URL"
-	envCAFile            = "E2E_CA_FILE"
-	envTelnyxControl     = "E2E_TELNYX_CONTROL_URL"
-	envTelnyxKeyFile     = "E2E_TELNYX_CONTROL_KEY_FILE"
-	envTelnyxRESTKeyFile = "E2E_TELNYX_REST_KEY_FILE"
-	envRealtimeURL       = "E2E_REALTIME_CONTROL_URL"
-	envLiveURL           = "E2E_LIVE_CONTROL_URL"
-	envVoiceKeyFile      = "E2E_VOICE_KEY_FILE"
-	envWebhookKeyFile    = "E2E_WEBHOOK_PRIVATE_KEY_FILE"
-	envStateDir          = "E2E_STATE_DIR"
+	envBaseURL             = "E2E_BASE_URL"
+	envCAFile              = "E2E_CA_FILE"
+	envTelnyxControl       = "E2E_TELNYX_CONTROL_URL"
+	envTelnyxKeyFile       = "E2E_TELNYX_CONTROL_KEY_FILE"
+	envTelnyxRESTKeyFile   = "E2E_TELNYX_REST_KEY_FILE"
+	envRealtimeURL         = "E2E_REALTIME_CONTROL_URL"
+	envLiveURL             = "E2E_LIVE_CONTROL_URL"
+	envVoiceKeyFile        = "E2E_VOICE_KEY_FILE"
+	envVoiceControlKeyFile = "E2E_VOICE_CONTROL_KEY_FILE"
+	envWebhookKeyFile      = "E2E_WEBHOOK_PRIVATE_KEY_FILE"
+	envStateDir            = "E2E_STATE_DIR"
 )
 
 // Config is the sut's view of the stack.
 type Config struct {
-	BaseURL        string
-	CAPool         *x509.CertPool
-	TelnyxControl  string
-	TelnyxKey      string // control API Bearer
-	TelnyxRESTKey  string // Telnyx REST Bearer, as callharbor sends it
-	RealtimeURL    string
-	LiveURL        string
-	VoiceKey       string
-	WebhookKeyFile string
-	StateDir       string
+	BaseURL         string
+	CAPool          *x509.CertPool
+	TelnyxControl   string
+	TelnyxKey       string // control API Bearer
+	TelnyxRESTKey   string // Telnyx REST Bearer, as callharbor sends it
+	RealtimeURL     string
+	LiveURL         string
+	VoiceKey        string // provider key: stored as the AI secret, sent on /v1
+	VoiceControlKey string // /_sim/* control key, separate from VoiceKey
+	WebhookKeyFile  string
+	StateDir        string
 }
 
 // LoadConfig reads the stack configuration from the environment and the files
@@ -80,6 +82,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if cfg.VoiceKey, err = readKey(getenv(envVoiceKeyFile)); err != nil {
+		return Config{}, err
+	}
+	if cfg.VoiceControlKey, err = readKey(getenv(envVoiceControlKeyFile)); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil

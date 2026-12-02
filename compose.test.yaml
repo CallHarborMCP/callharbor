@@ -119,6 +119,7 @@ services:
       E2ESIM_TLS_KEY: /run/secrets/leaf.key
       E2ESIM_LISTEN: 172.30.0.31:443
       E2ESIM_VOICE_KEY_FILE: /run/secrets/voice-sim.key
+      E2ESIM_VOICE_CONTROL_KEY_FILE: /run/secrets/voice-control.key
     volumes:
       - secrets:/run/secrets:ro
     networks:
@@ -140,6 +141,7 @@ services:
       E2ESIM_TLS_KEY: /run/secrets/leaf.key
       E2ESIM_LISTEN: 172.30.0.32:443
       E2ESIM_VOICE_KEY_FILE: /run/secrets/voice-sim.key
+      E2ESIM_VOICE_CONTROL_KEY_FILE: /run/secrets/voice-control.key
     volumes:
       - secrets:/run/secrets:ro
     networks:
@@ -171,6 +173,7 @@ services:
       E2E_REALTIME_CONTROL_URL: https://realtime-sim:443
       E2E_LIVE_CONTROL_URL: https://live-sim:443
       E2E_VOICE_KEY_FILE: /run/secrets/voice-sim.key
+      E2E_VOICE_CONTROL_KEY_FILE: /run/secrets/voice-control.key
       E2E_WEBHOOK_PRIVATE_KEY_FILE: /run/secrets/telnyx-webhook.key
       E2E_STATE_DIR: /run/sut-state
     volumes:

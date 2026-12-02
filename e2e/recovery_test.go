@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"testing"
@@ -16,10 +17,13 @@ import (
 // that was live when the process died: callworker.ReasonRestartReconciled.
 const heldCallReason = "restart_reconciled"
 
-// TestRecoveryPrepare runs in phase main, after TestJourney wrote the handoff.
-// It places one realtime call through MCP, drives it to active with media and
-// the voice connection open, and leaves it held. The handoff gains the held
-// call id and control id, which phase recovery checks after the restart.
+// TestRecoveryPrepare runs as the detached prepare sut, after TestJourney in
+// the main phase wrote the handoff. The prepare sut runs with E2E_PHASE=main,
+// so the phase guard is the main phase. It places one realtime call through
+// MCP, drives it to active with media and the voice connection open, and
+// leaves it held. The handoff gains the held call id and control id. It then
+// keeps the signed media stream read until the server drops it after the
+// orchestrator's SIGKILL, and records stream_dropped_at in the handoff.
 func TestRecoveryPrepare(t *testing.T) {
 	requirePhase(t, phaseMain)
 	cfg, err := LoadConfig(os.Getenv)
@@ -58,12 +62,54 @@ func TestRecoveryPrepare(t *testing.T) {
 	if err := WriteHandoff(cfg.StateDir, h); err != nil {
 		t.Fatalf("write handoff: %v", err)
 	}
+
+	// The orchestrator polls for this line, then SIGKILLs callharbor while this
+	// process still holds the media stream open.
+	fmt.Println(prepareReadyLine)
+	dropped := run.holdStreamUntilDropped()
+
+	h.StreamDroppedAt = dropped.UTC().Format(time.RFC3339Nano)
+	if err := WriteHandoff(cfg.StateDir, h); err != nil {
+		t.Fatalf("write handoff after drop: %v", err)
+	}
+	fmt.Println(streamDroppedLine, h.StreamDroppedAt)
+}
+
+// prepareReadyLine and streamDroppedLine are the stdout sentinels the
+// orchestrator reads from the detached prepare container's logs.
+const (
+	prepareReadyLine  = "E2E_PREPARE_READY"
+	streamDroppedLine = "E2E_STREAM_DROPPED"
+)
+
+// holdStreamUntilDropped keeps the held call's media stream read until the
+// server drops it. It returns the instant the read failed. A stream that is
+// still open at the deadline fails the test, so the prepare phase exits nonzero.
+func (r *journeyRun) holdStreamUntilDropped() time.Time {
+	t := r.t
+	t.Helper()
+	if r.frames == nil {
+		r.frames = startStreamReader(r.readCtx, r.stream)
+	}
+	deadline := time.Now().Add(callTimeout)
+	for {
+		_, timedOut, fail := nextFrame("held media stream", r.frames, deadline)
+		if fail != nil {
+			return time.Now()
+		}
+		if timedOut {
+			t.Fatalf("held media stream still open after %s; the server did not drop it", callTimeout)
+		}
+	}
 }
 
 // TestRecoveryAfterKill runs in phase recovery, after callharbor was killed
-// and restarted. The held call must end with the restart reason. The sim must
-// have seen the hangup for its control id, and the phase-main journey data
-// must still be readable through MCP and REST.
+// while the prepare sut held the media stream, and then restarted. The handoff
+// must show stream_dropped_at, which the prepare phase wrote once the server
+// dropped the stream. The held call must end with the restart reason. The
+// voice connection for the held call must be closed, and the Telnyx sim must
+// have seen the hangup for its control id. The phase-main journey data must
+// still be readable through MCP and REST.
 func TestRecoveryAfterKill(t *testing.T) {
 	requirePhase(t, phaseRecovery)
 	cfg, err := LoadConfig(os.Getenv)
@@ -76,6 +122,11 @@ func TestRecoveryAfterKill(t *testing.T) {
 	}
 	if h.HeldCallID == "" || h.HeldControlID == "" {
 		t.Fatal("handoff has no held call; TestRecoveryPrepare did not run in phase main")
+	}
+	// The prepare phase records this only after the server dropped the held
+	// media stream following SIGKILL. Without it the kill was not observed.
+	if h.StreamDroppedAt == "" {
+		t.Fatal("handoff has no stream_dropped_at; the held media stream was not seen to drop after the kill")
 	}
 	// callharbor was restarted by the orchestrator. Wait, bounded, until it
 	// answers /readyz through the proxy before any request that depends on it.
@@ -120,6 +171,12 @@ func TestRecoveryAfterKill(t *testing.T) {
 		t.Fatalf("telnyx sim recorded no hangup for control id %s", h.HeldControlID)
 	}
 	assertTelnyxClean(t, st)
+
+	// The voice connection for the held call was open at the kill, so it must
+	// be closed now. The shared cleanup assertions cover every simulator and
+	// every dial, including the held call's.
+	t.Run("voice_connections_closed", func(t *testing.T) { assertVoiceConnectionsClosed(t, cfg) })
+	t.Run("dials_resolved", func(t *testing.T) { assertDialsResolved(t, cfg) })
 
 	// The phase-main journey calls, their transcripts and recordings still
 	// work after the restart.

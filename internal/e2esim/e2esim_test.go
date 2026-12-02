@@ -98,7 +98,7 @@ func TestNewBundleFieldsAreIndependentAndSized(t *testing.T) {
 	if len(b.MasterKey) != secrets.KeySize {
 		t.Fatalf("master key %d bytes", len(b.MasterKey))
 	}
-	toks := []string{b.RESTKey, b.ControlKey, b.VoiceKey}
+	toks := []string{b.RESTKey, b.ControlKey, b.VoiceKey, b.VoiceControl}
 	seen := map[string]bool{}
 	for _, tok := range toks {
 		if tok == "" || seen[tok] {
@@ -155,7 +155,7 @@ func TestWriteBundleModesAndContents(t *testing.T) {
 	want := map[string]os.FileMode{
 		FileCACert: 0o644, FileLeafCert: 0o644, FileWebhookPublic: 0o644,
 		FileMasterKey: 0o600, FileLeafKey: 0o600, FileTelnyxREST: 0o600, FileTelnyxControl: 0o600,
-		FileVoiceKey: 0o600, FileWebhookPrivate: 0o600,
+		FileVoiceKey: 0o600, FileVoiceControl: 0o600, FileWebhookPrivate: 0o600,
 	}
 	for name, mode := range want {
 		fi, err := os.Stat(filepath.Join(dir, name))
@@ -350,16 +350,17 @@ func writeLeafFiles(t *testing.T) string {
 
 func bundleEnv(dir string, extra map[string]string) map[string]string {
 	env := map[string]string{
-		EnvTLSCert:        filepath.Join(dir, FileLeafCert),
-		EnvTLSKey:         filepath.Join(dir, FileLeafKey),
-		EnvRESTKeyFile:    filepath.Join(dir, FileTelnyxREST),
-		EnvControlKeyFile: filepath.Join(dir, FileTelnyxControl),
-		EnvVoiceKeyFile:   filepath.Join(dir, FileVoiceKey),
-		EnvConnectionID:   "conn-e2e",
-		EnvCallerNumber:   "+14155550100",
-		EnvRESTListen:     "127.0.0.1:0",
-		EnvControlListen:  "127.0.0.1:0",
-		EnvListen:         "127.0.0.1:0",
+		EnvTLSCert:             filepath.Join(dir, FileLeafCert),
+		EnvTLSKey:              filepath.Join(dir, FileLeafKey),
+		EnvRESTKeyFile:         filepath.Join(dir, FileTelnyxREST),
+		EnvControlKeyFile:      filepath.Join(dir, FileTelnyxControl),
+		EnvVoiceKeyFile:        filepath.Join(dir, FileVoiceKey),
+		EnvVoiceControlKeyFile: filepath.Join(dir, FileVoiceControl),
+		EnvConnectionID:        "conn-e2e",
+		EnvCallerNumber:        "+14155550100",
+		EnvRESTListen:          "127.0.0.1:0",
+		EnvControlListen:       "127.0.0.1:0",
+		EnvListen:              "127.0.0.1:0",
 	}
 	for k, v := range extra {
 		env[k] = v
@@ -577,7 +578,7 @@ func TestRunVoiceServesScriptedSim(t *testing.T) {
 	go func() { done <- RunVoice(ctx, envMap(env), logger) }()
 
 	caRaw, _ := os.ReadFile(filepath.Join(dir, FileCACert))
-	keyRaw, _ := os.ReadFile(filepath.Join(dir, FileVoiceKey))
+	keyRaw, _ := os.ReadFile(filepath.Join(dir, FileVoiceControl))
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(caRaw)
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "realtime-sim", MinVersion: tls.VersionTLS12}}}

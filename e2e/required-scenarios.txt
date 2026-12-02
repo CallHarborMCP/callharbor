@@ -4,6 +4,8 @@
 main TestJourney
 main TestJourney/realtime_ws
 main TestJourney/live_ws
+main TestJourneyNoRecord
+main TestJourneyOutcomeRefused
 main TestErrors
 main TestErrors/dial_rejected
 main TestErrors/no_answer
@@ -28,3 +30,5 @@ main TestCleanup/telnyx_clean
 main TestCleanup/dials_resolved
 prepare TestRecoveryPrepare
 recovery TestRecoveryAfterKill
+recovery TestRecoveryAfterKill/voice_connections_closed
+recovery TestRecoveryAfterKill/dials_resolved

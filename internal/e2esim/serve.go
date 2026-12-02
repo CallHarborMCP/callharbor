@@ -30,8 +30,10 @@ const (
 	EnvRESTKeyFile    = "E2ESIM_REST_KEY_FILE"
 	EnvControlKeyFile = "E2ESIM_CONTROL_KEY_FILE"
 	EnvVoiceKeyFile   = "E2ESIM_VOICE_KEY_FILE"
-	EnvConnectionID   = "E2ESIM_TELNYX_CONNECTION_ID"
-	EnvCallerNumber   = "E2ESIM_TELNYX_CALLER_NUMBER"
+	// EnvVoiceControlKeyFile names the key that guards /_sim/* on a voice sim.
+	EnvVoiceControlKeyFile = "E2ESIM_VOICE_CONTROL_KEY_FILE"
+	EnvConnectionID        = "E2ESIM_TELNYX_CONNECTION_ID"
+	EnvCallerNumber        = "E2ESIM_TELNYX_CALLER_NUMBER"
 )
 
 const (
@@ -194,7 +196,11 @@ func RunVoice(ctx context.Context, getenv Getenv, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	sim, err := voicesim.NewScripted(key)
+	controlKey, err := readSecretFile(getenv(EnvVoiceControlKeyFile))
+	if err != nil {
+		return err
+	}
+	sim, err := voicesim.NewScriptedWithControl(key, controlKey)
 	if err != nil {
 		return err
 	}

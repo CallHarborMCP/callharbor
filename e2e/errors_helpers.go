@@ -33,14 +33,13 @@ func telephonyUser(t *testing.T, cfg Config, admin *Session, name string) (*Sess
 	return user, telID
 }
 
-// runUsers records every user session the main phase created, so TestCleanup
-// can list each user's calls. The main phase runs in one process, so a
-// package-level list covers every test in it.
-var runUsers []*Session
-
-// registerRunUser appends one user session to the run's list.
+// registerRunUser records the session's username in sut-state. TestCleanup
+// reads that list to find every run user's calls, so cleanup does not depend
+// on process memory.
 func registerRunUser(s *Session) {
-	runUsers = append(runUsers, s)
+	if s.username != "" {
+		recordRunUsername(s.username)
+	}
 }
 
 // waitFailed polls get_call until the call is failed, bounded by callTimeout,

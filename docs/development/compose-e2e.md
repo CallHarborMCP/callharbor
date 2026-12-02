@@ -53,12 +53,15 @@ A subset run fails the gate by design. The gate requires every line in `required
 
 ## Phases
 
-The script runs four steps in order:
+The script runs these steps in order:
 
-1. **main**: `TestBoundaries`, `TestConcurrencyIsolation`, `TestErrors`, `TestJourney` and `TestCleanup`, in one process. `TestCleanup` depends on the users that the earlier tests register in that process, and it runs last.
-2. **prepare**: `TestRecoveryPrepare`. It leaves one realtime call active with media open, the held call, and records its ids in the handoff.
-3. **kill and restart**: the script sends SIGKILL to `callharbor` while the held call is active, then restarts that container with `docker start`. It does not use `compose start`, because that re-runs `init`, which refuses a populated secrets volume.
-4. **recovery**: `TestRecoveryAfterKill`. It waits for `/readyz` through the proxy, then checks the held call's state after restart.
+1. **main**: `TestBoundaries`, `TestConcurrencyIsolation`, `TestErrors`, `TestJourney`, `TestJourneyNoRecord`, `TestJourneyOutcomeRefused` and `TestCleanup`, in one process. `TestCleanup` runs last. It reads the run-user list from `sut-state` and counts calls from the server, so it does not depend on process memory.
+2. **prepare (detached)**: `TestRecoveryPrepare` runs as a detached `sut` container, `compose run -d --no-deps --name <project>-prepare`. It places one realtime call, drives it to active with media open, and writes the held call's ids to the handoff. It prints a ready line, then keeps reading the held call's signed media stream until the server drops it. It records `stream_dropped_at` in the handoff and exits 0. If the stream is still open at its deadline, it exits nonzero.
+3. **kill**: once the ready line appears (bounded wait), the script sends SIGKILL to `callharbor` while the prepare sut still holds the stream. It then waits, bounded, for the prepare container to exit and collects its `test2json` output. A nonzero exit fails the run. The prepare container is removed on every exit path.
+4. **restart**: the script restarts the `callharbor` container with `docker start`. It does not use `compose start`, because that re-runs `init`, which refuses a populated secrets volume.
+5. **recovery**: `TestRecoveryAfterKill`. It waits for `/readyz` through the proxy, asserts the handoff shows `stream_dropped_at`, then checks the held call's state after restart. It also runs `voice_connections_closed` and `dials_resolved`, so the voice connection for the held call must be closed after the kill.
+
+The wait bounds are `E2E_PREPARE_READY_TIMEOUT` (default 90 s) and `E2E_PREPARE_EXIT_TIMEOUT` (default 120 s). Phase patterns can be overridden with `E2E_MAIN_RUN`, `E2E_PREPARE_RUN` and `E2E_RECOVERY_RUN`.
 
 ## Required scenarios and the gate
 
@@ -75,7 +78,9 @@ Adding a test means adding its line to `required-scenarios.txt` and including it
 - **Boundaries** (`TestBoundaries`): unsigned and bad-signature webhooks, a replayed webhook, MCP without a token, a revoked token, unauthenticated REST, and a media stream with a bad signature.
 - **Concurrency and isolation** (`TestConcurrencyIsolation`): two users, three concurrent calls across both protocols. Each call gets its own transcript and recording, its agent audio appears only on its own stream, and the other user gets `not_found`.
 - **Cleanup** (`TestCleanup`): all calls are terminal, all voice connections are closed, the Telnyx simulator recorded no unexpected request, and every dial has a matching hangup or terminal call.
-- **Recovery** (`TestRecoveryPrepare`, `TestRecoveryAfterKill`): the restart behaviour described above.
+- **No recording** (`TestJourneyNoRecord`): a call placed with `record:false` by a user who has opted in to recording. The recording metadata and audio endpoints return 404, and `get_call` reports `recording_available` false. Per the API contract, `record` is a request, and it never enables recording without the owner's opt-in.
+- **Structured outcome failure** (`TestJourneyOutcomeRefused`): the callee refuses, and the model reports a failed outcome with an unmet criterion. The call must record `task_outcome` `failed` with the `callee_refused` reason in its task assessment. Realtime only.
+- **Recovery** (`TestRecoveryPrepare`, `TestRecoveryAfterKill`): the detached prepare sut holds the media stream across the SIGKILL, and the server must drop it. After restart, the handoff must show `stream_dropped_at`, the held call must end with the restart reason, and its voice connection and every dial must be resolved (`voice_connections_closed`, `dials_resolved`).
 
 ## Product behaviour the suite pins
 

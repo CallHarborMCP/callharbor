@@ -2,11 +2,20 @@
 # Runs the Compose end-to-end suite on an isolated, uniquely named project.
 #
 # Phases:
-#   main      TestJourney and TestRecoveryPrepare. The second leaves one
-#             realtime call active with media open.
-#   kill      SIGKILL callharbor while that call is active, then start it.
-#   recovery  TestRecoveryAfterKill. It waits for /readyz through the proxy,
-#             then checks the held call ended with the restart reason.
+#   main      the main-phase tests, run in one process. TestCleanup is last.
+#   prepare   TestRecoveryPrepare. It runs as a detached sut container
+#             (fixed name, --no-deps). It leaves one realtime call active,
+#             holds its signed media stream open, and prints a ready line.
+#             After the orchestrator kills callharbor, the server drops the
+#             stream. The sut records stream_dropped_at in sut-state and exits.
+#   kill      The orchestrator waits (bounded) for the ready line, then sends
+#             SIGKILL to callharbor while the prepare sut still holds the stream.
+#             It waits (bounded) for the prepare container to exit. A nonzero
+#             exit fails the run.
+#   recovery  callharbor is started with docker start. TestRecoveryAfterKill
+#             waits for /readyz through the proxy, asserts the handoff shows
+#             stream_dropped_at, then checks the held call ended with the
+#             restart reason, and the voice connections and dials are resolved.
 #
 # Each phase writes a JSON report (test2json). The gate requires a "pass"
 # action for every entry in e2e/required-scenarios.txt in its phase. A fail,
@@ -17,10 +26,11 @@ cd "$(dirname "$0")/.."
 
 COMPOSE_FILE="compose.test.yaml"
 REQUIRED="e2e/required-scenarios.txt"
-# TestCleanup is in the main run and must run last there, so it reads the run
-# users registered in that process. Go runs Test functions in file-name order,
-# and zz_cleanup_test.go sorts after every other main file.
-MAIN_RUN="${E2E_MAIN_RUN:-^(TestBoundaries|TestConcurrencyIsolation|TestErrors|TestJourney|TestCleanup)$}"
+# TestCleanup is in the main run and must run last there. It reads the run-users
+# list from sut-state and counts their calls from the server, so it does not
+# depend on process memory. Go runs Test functions in file-name order, and
+# zz_cleanup_test.go sorts after every other main file, so it runs last.
+MAIN_RUN="${E2E_MAIN_RUN:-^(TestBoundaries|TestConcurrencyIsolation|TestErrors|TestJourney|TestJourneyNoRecord|TestJourneyOutcomeRefused|TestCleanup)$}"
 PREPARE_RUN="${E2E_PREPARE_RUN:-^TestRecoveryPrepare$}"
 RECOVERY_RUN="${E2E_RECOVERY_RUN:-^TestRecoveryAfterKill$}"
 
@@ -38,6 +48,9 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 PROJECT="ch-e2e-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+PREPARE_NAME="$PROJECT-prepare"
+PREPARE_READY_TIMEOUT="${E2E_PREPARE_READY_TIMEOUT:-90}"
+PREPARE_EXIT_TIMEOUT="${E2E_PREPARE_EXIT_TIMEOUT:-120}"
 REPORT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ch-e2e-report.XXXXXX")"
 compose() { docker compose -p "$PROJECT" -f "$COMPOSE_FILE" "$@"; }
 
@@ -54,11 +67,59 @@ cleanup() {
     echo "e2e-compose: compose logs follow" >&2
     compose logs --no-color --timestamps >&2 || true
   fi
+  # The detached prepare container is removed on every exit path.
+  docker rm -f "$PREPARE_NAME" >/dev/null 2>&1 || true
   compose down --volumes --remove-orphans >&2 || true
   rm -rf "$REPORT_DIR"
   exit "$rc"
 }
 trap cleanup EXIT
+
+# wait_for_line NAME LINE TIMEOUT polls the detached container's logs, bounded
+# by TIMEOUT seconds, until one line equals LINE. It never sleeps for a time of
+# day. It returns nonzero on timeout or when the container exits first.
+wait_for_line() {
+  local name="$1" line="$2" timeout="$3" deadline
+  deadline=$(( SECONDS + timeout ))
+  while (( SECONDS < deadline )); do
+    # Capture first: grep -q exits on the first match, and under pipefail
+    # the resulting SIGPIPE in docker logs would read as a miss.
+    local logs
+    logs="$(docker logs "$name" 2>&1 || true)"
+    if grep -qxF -- "$line" <<<"$logs"; then
+      return 0
+    fi
+    if [[ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" != "true" ]]; then
+      echo "e2e-compose: $name exited before printing $line" >&2
+      return 1
+    fi
+    sleep 0.2
+  done
+  echo "e2e-compose: $name did not print $line within ${timeout}s" >&2
+  return 1
+}
+
+# start_prepare starts the prepare sut detached under a fixed name. It runs
+# the same image and the same environment as the foreground sut.
+start_prepare() {
+  compose run -d --no-deps --name "$PREPARE_NAME" -e "E2E_PHASE=main" sut \
+    -test.v=test2json -test.run "$PREPARE_RUN" >/dev/null
+}
+
+# finish_prepare waits, bounded, for the prepare container to exit and returns
+# its exit code. A container still running at the bound is a failure.
+finish_prepare() {
+  local rc
+  if ! rc="$(timeout "$PREPARE_EXIT_TIMEOUT" docker wait "$PREPARE_NAME")"; then
+    echo "e2e-compose: $PREPARE_NAME did not exit within ${PREPARE_EXIT_TIMEOUT}s" >&2
+    return 1
+  fi
+  docker logs "$PREPARE_NAME" > "$REPORT_DIR/prepare.txt" 2>&1 || true
+  go tool test2json < "$REPORT_DIR/prepare.txt" > "$REPORT_DIR/prepare.json"
+  echo "e2e-compose: phase prepare report $REPORT_DIR/prepare.json (exit $rc)" >&2
+  docker rm -f "$PREPARE_NAME" >/dev/null 2>&1 || true
+  return "$rc"
+}
 
 # run_phase NAME PHASE PATTERN writes the phase's JSON report to
 # $REPORT_DIR/NAME.json and returns the sut's exit code.
@@ -104,10 +165,20 @@ compose build
 compose up -d callharbor proxy telnyx-sim realtime-sim live-sim
 
 run_phase main main "$MAIN_RUN"
-run_phase prepare main "$PREPARE_RUN"
 
-echo "e2e-compose: SIGKILL and start callharbor with the held call active" >&2
+echo "e2e-compose: start the prepare sut detached ($PREPARE_NAME)" >&2
+start_prepare
+if ! wait_for_line "$PREPARE_NAME" "E2E_PREPARE_READY" "$PREPARE_READY_TIMEOUT"; then
+  finish_prepare || true
+  exit 1
+fi
+
+echo "e2e-compose: SIGKILL callharbor while the prepare sut holds the media stream" >&2
 compose kill -s SIGKILL callharbor
+if ! finish_prepare; then
+  echo "e2e-compose: prepare phase failed; the held stream was not seen to drop" >&2
+  exit 1
+fi
 # docker start, not compose start: compose start resolves depends_on and would
 # re-run the one-shot init against the populated secrets volume, which init
 # correctly refuses. The container is restarted as it is.

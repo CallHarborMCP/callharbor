@@ -15,12 +15,13 @@ import (
 // keeps the session cookie and the CSRF token that every mutating request
 // needs, matching what the web UI does.
 type Session struct {
-	t      *testing.T
-	cfg    Config
-	base   string
-	client *http.Client
-	csrf   string
-	User   map[string]any
+	t        *testing.T
+	cfg      Config
+	base     string
+	client   *http.Client
+	csrf     string
+	username string
+	User     map[string]any
 }
 
 // config returns the stack configuration the session was created with.
@@ -51,6 +52,7 @@ func (s *Session) Login(username, password string) {
 	}
 	mustJSON(s.t, body, &out)
 	s.csrf, s.User = out.CSRF, out.User
+	s.username = username
 	if s.csrf == "" {
 		s.t.Fatalf("login %s returned no csrf token", username)
 	}

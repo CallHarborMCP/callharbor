@@ -3,7 +3,9 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -164,7 +166,9 @@ func (r *journeyRun) allTurns(sess *mcp.ClientSession) []transcriptTurn {
 func assertTwoPartyTurns(t *testing.T, turns []transcriptTurn) {
 	t.Helper()
 	speakers := map[string]bool{}
-	for _, tu := range turns {
+	var prevSeq int
+	var prevStart int64 = -1
+	for i, tu := range turns {
 		speakers[tu.Speaker] = true
 		if tu.Finality != "partial" && tu.Finality != "final" {
 			t.Fatalf("turn %d finality = %q", tu.Seq, tu.Finality)
@@ -175,9 +179,35 @@ func assertTwoPartyTurns(t *testing.T, turns []transcriptTurn) {
 		if tu.EndedMS != nil && *tu.EndedMS < tu.StartedMS {
 			t.Fatalf("turn %d ends before it starts", tu.Seq)
 		}
+		if i > 0 && tu.Seq <= prevSeq {
+			t.Fatalf("turn seq not strictly increasing: %d after %d", tu.Seq, prevSeq)
+		}
+		if tu.StartedMS < prevStart {
+			t.Fatalf("turn %d started_ms %d before the previous turn's %d", tu.Seq, tu.StartedMS, prevStart)
+		}
+		prevSeq, prevStart = tu.Seq, tu.StartedMS
 	}
 	if !speakers["assistant"] || !speakers["callee"] {
 		t.Fatalf("transcript lacks two parties; speakers = %v", speakers)
+	}
+}
+
+// assertTimingWithinMedia checks every turn's timing falls inside the call's
+// media window. The bound is loose on purpose: it runs from the first media
+// frame to the hangup, plus slack for provider and clock latency, so it fails
+// only on a timeline that is clearly wrong (for example, milliseconds reset to
+// zero or a turn stamped after the call ended).
+func assertTimingWithinMedia(t *testing.T, turns []transcriptTurn, mediaMS int64) {
+	t.Helper()
+	const slackMS = 5000
+	limit := mediaMS + slackMS
+	for _, tu := range turns {
+		if tu.StartedMS < -slackMS || tu.StartedMS > limit {
+			t.Fatalf("turn %d started_ms %d outside the media window 0..%d", tu.Seq, tu.StartedMS, limit)
+		}
+		if tu.EndedMS != nil && (*tu.EndedMS < 0 || *tu.EndedMS > limit) {
+			t.Fatalf("turn %d ended_ms %d outside the media window 0..%d", tu.Seq, *tu.EndedMS, limit)
+		}
 	}
 }
 
@@ -208,27 +238,48 @@ func assertRecordingMeta(t *testing.T, body string) recordingMeta {
 	return m
 }
 
-// recordingAudio fetches the WAV from REST, with a ranged read first, and
-// returns the full file. Range support is part of the contract under test.
+// recordingAudio fetches the WAV from REST and returns the full file. Range
+// support is part of the contract under test. The first 44 bytes are a 206 with
+// the exact Content-Range, and a mid-file range is byte-equal to the same slice
+// of the full download.
 func recordingAudio(t *testing.T, cfg Config, user *Session, callID string) []byte {
 	t.Helper()
 	base := cfg.BaseURL + "/api/v1/calls/" + callID + "/recording/audio"
 
-	// Ranged read: the first 44 bytes must be a 206 with the right Content-Range.
-	status, body := rangeGet(t, user, base, "bytes=0-43")
+	// Ranged read of the header: 206, exactly 44 bytes, Content-Range bytes 0-43/total.
+	status, head, body := rangeGetFull(t, user, base, "bytes=0-43")
 	if status != http.StatusPartialContent || len(body) != 44 {
 		t.Fatalf("range read = %d with %d bytes, want 206 with 44", status, len(body))
 	}
 
-	status, full := rangeGet(t, user, base, "")
+	status, _, full := rangeGetFull(t, user, base, "")
 	if status != http.StatusOK {
 		t.Fatalf("recording audio = %d, want 200", status)
+	}
+	total := len(full)
+	want := fmt.Sprintf("bytes 0-43/%d", total)
+	if got := head.Get("Content-Range"); got != want {
+		t.Fatalf("Content-Range = %q, want %q", got, want)
+	}
+
+	// A mid-file range must match the same slice of the full download exactly.
+	lo, hi := total/3, total/3+1023
+	if hi >= total {
+		hi = total - 1
+	}
+	status, _, mid := rangeGetFull(t, user, base, fmt.Sprintf("bytes=%d-%d", lo, hi))
+	if status != http.StatusPartialContent {
+		t.Fatalf("mid-file range = %d, want 206", status)
+	}
+	if !bytes.Equal(mid, full[lo:hi+1]) {
+		t.Fatalf("mid-file range bytes %d-%d differ from the full download", lo, hi)
 	}
 	return full
 }
 
-// rangeGet performs one GET for the audio with an optional Range header.
-func rangeGet(t *testing.T, s *Session, url, rangeHdr string) (int, []byte) {
+// rangeGetFull performs one GET for the audio with an optional Range header,
+// and returns the status, the response headers and the body.
+func rangeGetFull(t *testing.T, s *Session, url, rangeHdr string) (int, http.Header, []byte) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -246,7 +297,7 @@ func rangeGet(t *testing.T, s *Session, url, rangeHdr string) (int, []byte) {
 	if err != nil {
 		t.Fatalf("read audio body: %v", err)
 	}
-	return resp.StatusCode, b
+	return resp.StatusCode, resp.Header, b
 }
 
 // waitTurns polls MCP get_transcript until the transcript is finalized and has

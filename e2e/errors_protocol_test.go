@@ -116,7 +116,7 @@ func assertOnlyConfiguredRoute(t *testing.T, cfg Config, c protocolCase) {
 	t.Helper()
 	sims := []struct{ name, base string }{{"realtime", cfg.RealtimeURL}, {"live", cfg.LiveURL}}
 	for _, sim := range sims {
-		obs, err := NewVoiceControl(cfg.httpClient(), sim.base, cfg.VoiceKey).Observations(context.Background())
+		obs, err := NewVoiceControl(cfg.httpClient(), sim.base, cfg.VoiceControlKey).Observations(context.Background())
 		if err != nil {
 			t.Fatalf("voice observations on %s sim: %v", sim.name, err)
 		}
@@ -143,7 +143,7 @@ func assertOnlyConfiguredRoute(t *testing.T, cfg Config, c protocolCase) {
 func resetVoiceSims(t *testing.T, cfg Config) {
 	t.Helper()
 	for _, base := range []string{cfg.RealtimeURL, cfg.LiveURL} {
-		if err := resetVoiceSim(cfg.httpClient(), base, cfg.VoiceKey); err != nil {
+		if err := resetVoiceSim(cfg.httpClient(), base, cfg.VoiceControlKey); err != nil {
 			t.Fatalf("reset voice sim %s: %v", base, err)
 		}
 	}

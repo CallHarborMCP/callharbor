@@ -29,10 +29,16 @@ type journeyRun struct {
 	readCtx   context.Context    // lives for the run; cancelled by stopStreamReader
 	stopRead  context.CancelFunc // stops the media reader goroutine
 	frames    <-chan streamItem  // outbound frames from the single reader
-	tel       *TelnyxControl
-	voice     *VoiceControl
-	signer    *Signer
-	hc        *http.Client
+	// mediaStart is when the first caller frame was sent. The timing bound on
+	// the transcript runs from here to the hangup.
+	mediaStart time.Time
+	// sentCaller is every caller PCMU byte the sut sent on the Telnyx stream,
+	// in order. The caller-direction check compares it with the provider appends.
+	sentCaller []byte
+	tel        *TelnyxControl
+	voice      *VoiceControl
+	signer     *Signer
+	hc         *http.Client
 }
 
 // newJourneyRun builds the run state. It must be called after the AI profile
@@ -44,7 +50,7 @@ func newJourneyRun(t *testing.T, cfg Config, protocol string, signer *Signer) *j
 	r := &journeyRun{
 		t: t, cfg: cfg, protocol: protocol, seq: 1, signer: signer, hc: hc,
 		tel:   NewTelnyxControl(cfg),
-		voice: NewVoiceControl(hc, voiceBase(cfg, protocol), cfg.VoiceKey),
+		voice: NewVoiceControl(hc, voiceBase(cfg, protocol), cfg.VoiceControlKey),
 	}
 	conns, err := r.voice.Connections(context.Background())
 	if err != nil {
@@ -95,6 +101,10 @@ func (r *journeyRun) sendCallerAudio(payload []byte) {
 	if err := r.stream.Send(context.Background(), streamMedia(r.seq, enc)); err != nil {
 		t.Fatalf("send caller audio %d: %v", r.seq, err)
 	}
+	if r.mediaStart.IsZero() {
+		r.mediaStart = time.Now()
+	}
+	r.sentCaller = append(r.sentCaller, payload...)
 	r.seq++
 }
 

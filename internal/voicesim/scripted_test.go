@@ -450,3 +450,49 @@ func readJSON(t *testing.T, c *websocket.Conn) map[string]any {
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }
+
+// TestScriptedWithControlSplitsKeys checks the two keys do different jobs. The
+// provider key opens /v1 and is refused on /_sim; the control key is the
+// reverse. A default simulator keeps one key for both, as before.
+func TestScriptedWithControlSplitsKeys(t *testing.T) {
+	const providerKey = "provider-key-0123456789abcdef"
+	const controlKey = "control-key-0123456789abcdef0"
+	sim, err := NewScriptedWithControl(providerKey, controlKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(sim.Handler())
+	t.Cleanup(srv.Close)
+
+	if code, _ := controlReq(t, http.MethodGet, srv.URL+"/_sim/connections", providerKey, nil); code != http.StatusUnauthorized {
+		t.Fatalf("provider key on /_sim/connections = %d, want 401", code)
+	}
+	if code, _ := controlReq(t, http.MethodGet, srv.URL+"/_sim/observations", providerKey, nil); code != http.StatusUnauthorized {
+		t.Fatalf("provider key on /_sim/observations = %d, want 401", code)
+	}
+	if code, _ := controlReq(t, http.MethodPut, srv.URL+"/_sim/reset", providerKey, nil); code != http.StatusUnauthorized {
+		t.Fatalf("provider key on /_sim/reset = %d, want 401", code)
+	}
+	if code, _ := controlReq(t, http.MethodGet, srv.URL+"/_sim/connections", controlKey, nil); code != http.StatusOK {
+		t.Fatalf("control key on /_sim/connections = %d, want 200", code)
+	}
+	if code, _ := controlReq(t, http.MethodGet, srv.URL+"/_sim/observations", controlKey, nil); code != http.StatusOK {
+		t.Fatalf("control key on /_sim/observations = %d, want 200", code)
+	}
+	if code, _ := controlReq(t, http.MethodPut, srv.URL+"/_sim/reset", controlKey, nil); code != http.StatusNoContent {
+		t.Fatalf("control key on /_sim/reset = %d, want 204", code)
+	}
+}
+
+func TestNewScriptedWithControlRefusesBadKeys(t *testing.T) {
+	const providerKey = "provider-key-0123456789abcdef"
+	if _, err := NewScriptedWithControl(providerKey, "short"); err == nil {
+		t.Fatal("short control key accepted")
+	}
+	if _, err := NewScriptedWithControl(providerKey, providerKey); err == nil {
+		t.Fatal("control key equal to the provider key accepted")
+	}
+	if _, err := NewScriptedWithControl("short", "control-key-0123456789abcdef0"); err == nil {
+		t.Fatal("short provider key accepted")
+	}
+}
