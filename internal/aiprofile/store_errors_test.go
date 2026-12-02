@@ -33,7 +33,7 @@ func TestWriteStoreErrorMapsEachSentinel(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			writeStoreError(rec, fmt.Errorf("wrapped: %w", tc.err))
+			(&Handler{}).writeStoreError(rec, fmt.Errorf("wrapped: %w", tc.err))
 			if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.code) {
 				t.Fatalf("%s = %d %s, want %d %s", tc.name, rec.Code, rec.Body.String(), tc.status, tc.code)
 			}
@@ -41,7 +41,7 @@ func TestWriteStoreErrorMapsEachSentinel(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	writeStoreError(rec, errors.New("disk path /data/secret.db exploded"))
+	(&Handler{}).writeStoreError(rec, errors.New("disk path /data/secret.db exploded"))
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("unknown error = %d, want 500", rec.Code)
 	}

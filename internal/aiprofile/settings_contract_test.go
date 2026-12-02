@@ -82,7 +82,7 @@ func TestHeadersAreWriteOnlyAndFollowPUTRules(t *testing.T) {
 // proven against real call rows in the storage package.
 func TestProfileInUseMapsTo409(t *testing.T) {
 	rec := httptest.NewRecorder()
-	writeStoreError(rec, storage.ErrAIProfileInUse)
+	(&Handler{}).writeStoreError(rec, storage.ErrAIProfileInUse)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"conflict"`) ||
 		!strings.Contains(rec.Body.String(), msgInUse) {
 		t.Fatalf("in-use error = %d %s, want 409 conflict with the in-use message", rec.Code, rec.Body.String())

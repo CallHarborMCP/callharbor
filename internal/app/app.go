@@ -430,7 +430,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 			realtime.ProtocolLive:     livews.Dialer,
 		}
 	}
-	profiles := aiprofile.NewHandler(identityHandler, store, secretSvc, aiprofile.ProbeFor(aiResolver, aiDialers), time.Now)
+	profiles := aiprofile.NewHandler(identityHandler, store, secretSvc, aiprofile.ProbeFor(aiResolver, aiDialers), time.Now).WithLogger(logger)
 	secretsAPI := secrets.NewHandler(identityHandler, secretSvc, store)
 	telSvc, err := telephonyprofile.New(store, secretSvc, telnyxProvider(opts.TelnyxBaseURL), time.Now, newTelephonyProfileID, logger)
 	if err != nil {

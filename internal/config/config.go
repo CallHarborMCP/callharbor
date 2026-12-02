@@ -259,7 +259,24 @@ func checkAIPrivatePrefix(p netip.Prefix) error {
 	if p.Bits() < 96 && p.Contains(ipv4MappedBlock.Addr()) {
 		return fmt.Errorf("%q is too broad: it covers every IPv4-mapped address", p)
 	}
+	// An entry that contains a whole translation prefix covers addresses that
+	// embed IPv4. Refuse it. An entry narrower than a translation prefix is
+	// still refused at dial time by the realtime policy.
+	for _, tp := range aiTranslationPrefixes {
+		if p.Bits() <= tp.Bits() && p.Contains(tp.Addr()) {
+			return fmt.Errorf("%q covers the translation prefix %s, which embeds IPv4 addresses", p, tp)
+		}
+	}
 	return nil
+}
+
+// aiTranslationPrefixes are NAT64, 6to4 and Teredo. Each embeds an IPv4 address,
+// so an entry containing one of them could reach an internal or metadata host.
+var aiTranslationPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
 }
 
 func parseTrustedEntry(entry string) (netip.Prefix, error) {

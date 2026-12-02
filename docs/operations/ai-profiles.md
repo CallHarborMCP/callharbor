@@ -34,7 +34,7 @@ Every error body is `{"error":{"code","message"}}`. The `code` is one of the doc
 | Stale validation | 409 | `conflict` | The profile changed while it was being validated. Validate it again. |
 | Invalid JSON, unknown field, or client `id` | 400 | `invalid_input` | The request body is not valid JSON for this route. |
 | A field fails validation (for example a name or endpoint length) | 400 | `invalid_input` | The AI profile is not valid. Check the fields and try again. |
-| Non-JSON content type | 415 | `invalid_input` | The request must be sent as application/json. |
+| Non-JSON content type | 400 | `invalid_input` | The request must be sent as application/json. |
 | Validation already running (per owner or installation) | 429 | `rate_limited` | A validation is already running. Wait for it to finish, then try again. |
 | Master key not configured | 503 | `unavailable` | The server cannot store API keys right now. Ask the administrator to check the master key. |
 | Validation disabled | 503 | `unavailable` | Validation is not available on this server. |
@@ -120,6 +120,7 @@ To allow a self-hosted gateway on a private network, list its address or prefix 
 - Broad entries stop startup. IPv4 entries must be `/8` or narrower and IPv6 entries `/16` or narrower. An entry that covers all IPv4-mapped addresses (for example `::/0`, `0.0.0.0/0` or `::ffff:0:0/80`) is refused.
 - A listed prefix allows only addresses inside it. Listing `169.254.169.254/32` is the only way to reach a cloud metadata address, and it is the operator's responsibility.
 - Unspecified addresses (`0.0.0.0`, `::`) and multicast addresses are always refused, even when listed or when AllowPrivate applies.
+- Translation prefixes are always refused. These are NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4 (`2002::/16`) and Teredo (`2001::/32`). Each embeds an IPv4 address, so a listed prefix could reach a private or metadata host. Startup refuses any entry that contains one of these prefixes, and a connection to an address inside one is refused even when it is listed.
 - TLS to a private gateway must use a publicly trusted certificate. The server does not trust a custom or private CA, so a private gateway over `wss://` needs a certificate that a public CA issued for its hostname. `ws://` is accepted only for loopback endpoints.
 
 ## Audit

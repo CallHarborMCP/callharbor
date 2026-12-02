@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -21,9 +22,11 @@ const (
 )
 
 type fixture struct {
-	mux   *http.ServeMux
-	store *storage.Store
-	svc   *identity.Service
+	mux      *http.ServeMux
+	store    *storage.Store
+	svc      *identity.Service
+	inflight *inflightSet
+	logger   *slog.Logger
 }
 
 // newFixture builds the routes with no secrets service and no validator, the
@@ -36,6 +39,12 @@ func newFixture(t *testing.T) fixture {
 // newFixtureWith builds the routes with the given secrets and validator. nil
 // values mean the same as in newFixture.
 func newFixtureWith(t *testing.T, sec Secrets, v Validator) fixture {
+	t.Helper()
+	return newFixtureLogged(t, sec, v, nil)
+}
+
+// newFixtureLogged is newFixtureWith with a logger for server-side causes.
+func newFixtureLogged(t *testing.T, sec Secrets, v Validator, logger *slog.Logger) fixture {
 	t.Helper()
 	ctx := context.Background()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "profiles.db"))
@@ -53,8 +62,12 @@ func newFixtureWith(t *testing.T, sec Secrets, v Validator) fixture {
 	authH := identity.NewHandler(svc)
 	mux := http.NewServeMux()
 	authH.Register(mux)
-	NewHandler(authH, store, sec, v, func() time.Time { return time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC) }).Register(mux)
-	return fixture{mux: mux, store: store, svc: svc}
+	h := NewHandler(authH, store, sec, v, func() time.Time { return time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC) }).WithLogger(logger)
+	h.Register(mux)
+	for pattern, fn := range h.V1Handlers() {
+		mux.HandleFunc(pattern, fn)
+	}
+	return fixture{mux: mux, store: store, svc: svc, inflight: h.inflight, logger: logger}
 }
 
 func (f fixture) call(t *testing.T, method, path string, body any, cookie *http.Cookie, csrf string) *httptest.ResponseRecorder {

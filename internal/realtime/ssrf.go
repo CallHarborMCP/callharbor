@@ -61,6 +61,16 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("2001::/32"),
 }
 
+// translationPrefixes are the NAT64 (RFC 6052, RFC 8215), 6to4 (RFC 3056) and
+// Teredo (RFC 4380) ranges. Each embeds an IPv4 address, so each is refused
+// under every policy. Operators cannot allowlist them.
+var translationPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
+}
+
 // Allowed reports whether ip may be dialed under the policy. A scoped IPv6
 // address (for example fe80::1%eth0) is refused under every policy: its zone
 // makes it unequal to the prefixes below, so it would otherwise bypass them.
@@ -77,6 +87,15 @@ func (p EndpointPolicy) Allowed(ip netip.Addr) bool {
 	// no policy, including AllowPrivate and the operator allowlist, can dial them.
 	if ip.IsUnspecified() || ip.IsMulticast() {
 		return false
+	}
+	// NAT64, 6to4 and Teredo addresses embed an IPv4 address that can point at a
+	// private or metadata host. No policy dials them, not even an allowlist that
+	// names the translation prefix, so the rule is always refused. The config
+	// loader refuses such allowlist entries at startup as well.
+	for _, pre := range translationPrefixes {
+		if pre.Contains(ip) {
+			return false
+		}
 	}
 	if p.AllowPrivate {
 		return true
