@@ -219,9 +219,10 @@ test.describe("settings: call recording and retention", () => {
   });
 });
 
+// UX.md:11 requires 360px mobile, 768px tablet and 1440px desktop.
 for (const width of [
-  { name: "390x844", viewport: { width: 390, height: 844 } },
-  { name: "820x1180", viewport: { width: 820, height: 1180 } },
+  { name: "360x800", viewport: { width: 360, height: 800 } },
+  { name: "768x1024", viewport: { width: 768, height: 1024 } },
   { name: "1440x900", viewport: { width: 1440, height: 900 } },
 ]) {
   test.describe(`responsive layout ${width.name}`, () => {
@@ -234,13 +235,36 @@ for (const width of [
       await openSettings(page);
       await expect(recordingSwitch(page)).toBeVisible();
       await expect(retentionRegion(page).getByLabel("Recording retention (days)", { exact: true })).toBeVisible();
-      const settingsOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      expect(settingsOverflow).toBeLessThanOrEqual(0);
+      await expectNoHorizontalOverflow(page);
 
       await page.getByRole("button", { name: "AI profiles", exact: true }).click();
       await expect(page.getByRole("button", { name: "New AI profile", exact: true })).toBeVisible();
-      const profilesOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      expect(profilesOverflow).toBeLessThanOrEqual(0);
+      await expectNoHorizontalOverflow(page);
+
+      // At the phone width, the create form and the consent dialog are the most crowded surfaces.
+      if (width.viewport.width === 360) {
+        await page.getByRole("button", { name: "New AI profile", exact: true }).click();
+        await expect(page.getByLabel("API key", { exact: true })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Create profile", exact: true })).toBeVisible();
+        await expectNoHorizontalOverflow(page);
+
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
+        await page.getByRole("button", { name: "Settings", exact: true }).click();
+        await expect(recordingSwitch(page)).toBeVisible();
+        await recordingSwitch(page).click();
+        const dialog = page.getByRole("alertdialog");
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByRole("button", { name: "Enable recording", exact: true })).toBeVisible();
+        await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+        await expectNoHorizontalOverflow(page);
+        await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      }
     });
   });
+}
+
+/** No horizontal scrolling of the document: scrollWidth must not exceed the visible width. */
+async function expectNoHorizontalOverflow(page: Page) {
+  const overflow = await page.evaluate(() => document.scrollingElement!.scrollWidth - document.scrollingElement!.clientWidth);
+  expect(overflow, "document scrollWidth minus clientWidth").toBeLessThanOrEqual(0);
 }

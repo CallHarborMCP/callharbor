@@ -57,7 +57,7 @@ describe("AI profile API client", () => {
 
     expect(created.id).toBe("ai_x");
     const [path, init] = lastCall(fetchMock);
-    expect(path).toBe("/api/ai-profiles");
+    expect(path).toBe("/api/v1/ai-profiles");
     expect(init.method).toBe("POST");
     expect(init.credentials).toBe("same-origin");
     expect((init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("csrf-1");
@@ -74,7 +74,7 @@ describe("AI profile API client", () => {
     await updateAIProfile("csrf-2", "ai/odd id", write);
 
     const [path, init] = lastCall(fetchMock);
-    expect(path).toBe("/api/ai-profiles/ai%2Fodd%20id");
+    expect(path).toBe("/api/v1/ai-profiles/ai%2Fodd%20id");
     expect(init.method).toBe("PUT");
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     expect(body).not.toHaveProperty("api_key");
@@ -93,18 +93,28 @@ describe("AI profile API client", () => {
     expect(lastCall(fetchMock)[1].method).toBe("DELETE");
 
     await setDefaultAIProfile("csrf-3", "ai_a");
-    expect(lastCall(fetchMock)[0]).toBe("/api/ai-profiles/ai_a/default");
+    expect(lastCall(fetchMock)[0]).toBe("/api/v1/ai-profiles/ai_a/default");
     expect(lastCall(fetchMock)[1].method).toBe("PUT");
 
     const result = await validateAIProfile("csrf-3", "ai_a");
-    expect(lastCall(fetchMock)[0]).toBe("/api/ai-profiles/ai_a/validate");
+    expect(lastCall(fetchMock)[0]).toBe("/api/v1/ai-profiles/ai_a/validate");
     expect(result.connectivity_status).toBe("verified");
     for (const call of fetchMock.mock.calls) {
       expect((call[1] as RequestInit).headers).toMatchObject({ "X-CSRF-Token": "csrf-3" });
     }
   });
 
-  it("surfaces the server error code, and maps unreadable or unknown errors to internal", async () => {
+  it("surfaces the v1 error code and the server's fixed message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(json(409, { error: { code: "conflict", message: "This profile is used by existing calls and cannot be deleted." } })),
+    );
+    const caught = await deleteAIProfile("csrf", "ai_a").catch((error: unknown) => error);
+    expect(caught).toMatchObject({ code: "conflict" });
+    expect(describeProfileError(caught)).toBe("This profile is used by existing calls and cannot be deleted.");
+  });
+
+  it("maps unreadable or unknown errors to internal", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(409, { error: { code: "in_use" } })));
     await expect(deleteAIProfile("csrf", "ai_a")).rejects.toMatchObject({ code: "in_use" });
 
@@ -121,10 +131,20 @@ describe("AI profile API client", () => {
 
 describe("error and status messages", () => {
   it("gives every server code an English message and falls back for unknown codes", () => {
-    expect(describeProfileError(new AIProfileError("secrets_unavailable"))).toMatch(/master key/);
+    expect(describeProfileError(new AIProfileError("unavailable"))).toMatch(/server settings/);
+    expect(describeProfileError(new AIProfileError("forbidden"))).toMatch(/Reload the page/);
     expect(describeProfileError(new AIProfileError("rate_limited"))).toMatch(/Another connection check/);
     expect(describeProfileError(new AIProfileError("unknown_thing"))).toMatch(/Something went wrong/);
     expect(describeProfileError(new Error("x"))).toMatch(/Something went wrong/);
+  });
+
+  it("shows the server's fixed message when it sent one, and never a retired code", () => {
+    expect(describeProfileError(new AIProfileError("invalid_input", "The AI profile is not valid. Check the fields and try again."))).toBe(
+      "The AI profile is not valid. Check the fields and try again.",
+    );
+    // A retired code is not in the v1 vocabulary, so it reads as internal.
+    expect(describeProfileError(new AIProfileError("in_use"))).toMatch(/Something went wrong/);
+    expect(describeProfileError(new AIProfileError("secrets_unavailable"))).toMatch(/Something went wrong/);
   });
 
   it("explains each validation reason in English and never returns provider text", () => {

@@ -130,7 +130,7 @@ describe("telephony profile API client", () => {
 
   it("hides server detail for codes other than invalid_input", () => {
     expect(describeTelephonyError(new TelephonyError("conflict", "referenced by calls"))).not.toMatch(/referenced/);
-    expect(describeTelephonyError(new TelephonyError("forbidden"))).toMatch(/permission/);
+    expect(describeTelephonyError(new TelephonyError("forbidden"))).toMatch(/Reload the page/);
     expect(describeTelephonyError(new TelephonyError("mystery"))).toMatch(/Something went wrong/);
     expect(describeTelephonyError(new Error("x"))).toMatch(/Something went wrong/);
   });

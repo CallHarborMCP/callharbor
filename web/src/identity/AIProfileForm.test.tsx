@@ -73,7 +73,7 @@ describe("AIProfileForm", () => {
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(created, true));
     const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(path).toBe("/api/ai-profiles");
+    expect(path).toBe("/api/v1/ai-profiles");
     expect(init.method).toBe("POST");
     expect((init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("csrf-1");
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -124,14 +124,14 @@ describe("AIProfileForm", () => {
   });
 
   it("never echoes the API key in an error and clears it after a failed save", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(503, { error: { code: "secrets_unavailable" } })));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(503, { error: { code: "unavailable", message: "The server cannot complete this request right now. Ask the administrator to check the server settings." } })));
     render(<AIProfileForm csrfToken="csrf" profile={null} onSaved={() => {}} onCancel={() => {}} />);
 
     fillRequired();
     fill("API key", "sk-must-not-show-77");
     fireEvent.click(screen.getByRole("button", { name: "Create profile" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/master key/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Ask the administrator to check the server settings/);
     expect(document.body.textContent).not.toContain("sk-must-not-show-77");
   });
 
@@ -150,7 +150,7 @@ describe("AIProfileForm", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(stored, false));
     const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(path).toBe("/api/ai-profiles/ai_stored");
+    expect(path).toBe("/api/v1/ai-profiles/ai_stored");
     expect(init.method).toBe("PUT");
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     expect(body).not.toHaveProperty("api_key");

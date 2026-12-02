@@ -11,6 +11,14 @@ export const HANDSHAKE_MIN_SECONDS = 2;
 export const HANDSHAKE_MAX_SECONDS = 30;
 export const HANDSHAKE_DEFAULT_SECONDS = 10;
 
+// Mirror the server limits (internal/storage/ai_profiles.go). The server counts
+// Unicode code points, so the client counts code points too, not UTF-16 units.
+export const MAX_NAME = 128;
+export const MAX_MODEL = 256;
+export const MAX_VOICE = 128;
+export const MIN_ENDPOINT = 8;
+export const MAX_ENDPOINT = 2048;
+
 /** One AI profile as the server returns it. It never carries a key or a header value. */
 export interface AIProfile {
   readonly id: string;
@@ -83,24 +91,31 @@ export function connectivityBadge(status: ConnectivityStatus): string {
 }
 
 const ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  // The v1 error envelope codes. The server's message is shown when it is present.
   invalid_input: "The server rejected the profile. Check the endpoint, model, voice, timeout and headers.",
-  invalid_json: "The request could not be read. Reload the page and try again.",
-  unsupported_media_type: "The request could not be sent. Reload the page and try again.",
   conflict: "The profile could not be saved. A profile with this name may already exist, or it changed. Check and try again.",
-  secrets_unavailable: "The server cannot store API keys right now. Ask the administrator to check the master key.",
+  forbidden: "Your session changed. Reload the page and try again.",
   not_found: "This profile no longer exists. Return to the list and try again.",
+  unavailable: "The server cannot complete this request right now. Ask the administrator to check the server settings.",
   rate_limited: "Another connection check is running. Wait a moment, then try again.",
-  in_use: "This profile is used by a call and cannot be deleted.",
   unauthenticated: "Your session ended. Sign in again.",
-  csrf_invalid: "Your session changed. Reload the page and try again.",
   network: "The server could not be reached. Check your connection and try again.",
   internal: "Something went wrong. Try again.",
 };
 
-/** The English message for an error from an AI profile request. Unknown codes read as internal. */
+/**
+ * The English message for an error from an AI profile request. The server's
+ * fixed message is shown when it sent one, because it is safe to display. Unknown
+ * codes read as internal.
+ */
 export function describeProfileError(error: unknown): string {
-  const code = error instanceof AIProfileError ? error.code : "internal";
-  return ERROR_MESSAGES[code] ?? ERROR_MESSAGES.internal;
+  if (!(error instanceof AIProfileError)) {
+    return ERROR_MESSAGES.internal;
+  }
+  if (error.serverMessage !== "") {
+    return error.serverMessage;
+  }
+  return ERROR_MESSAGES[error.code] ?? ERROR_MESSAGES.internal;
 }
 
 /** The English explanation for a failed check, from a fixed reason code. */
@@ -128,22 +143,25 @@ export function validateEndpoint(raw: string): string | null {
 
 export class AIProfileError extends Error {
   readonly code: string;
+  /** The server's fixed English message. The server never echoes input or secrets in it. */
+  readonly serverMessage: string;
 
-  constructor(code: string) {
+  constructor(code: string, serverMessage = "") {
     super(code);
     this.name = "AIProfileError";
     this.code = code;
+    this.serverMessage = serverMessage;
   }
 }
 
-function extractCode(body: unknown): string {
+function extractError(body: unknown): { code: string; message: string } {
   if (typeof body === "object" && body !== null && "error" in body) {
-    const error = (body as { error?: { code?: unknown } }).error;
+    const error = (body as { error?: { code?: unknown; message?: unknown } }).error;
     if (typeof error?.code === "string") {
-      return error.code;
+      return { code: error.code, message: typeof error.message === "string" ? error.message : "" };
     }
   }
-  return "internal";
+  return { code: "internal", message: "" };
 }
 
 async function call(method: string, path: string, csrfToken: string | null, body?: unknown): Promise<unknown> {
@@ -170,22 +188,26 @@ async function call(method: string, path: string, csrfToken: string | null, body
   }
   const parsed: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new AIProfileError(extractCode(parsed));
+    const { code, message } = extractError(parsed);
+    throw new AIProfileError(code, message);
   }
   return parsed;
 }
 
+/** The versioned route. The deprecated /api/ai-profiles alias is not used by the client. */
+const BASE = "/api/v1/ai-profiles";
+
 function profilePath(id: string): string {
-  return `/api/ai-profiles/${encodeURIComponent(id)}`;
+  return `${BASE}/${encodeURIComponent(id)}`;
 }
 
 export async function listAIProfiles(): Promise<readonly AIProfile[]> {
-  const body = (await call("GET", "/api/ai-profiles", null)) as { profiles?: AIProfile[] } | null;
+  const body = (await call("GET", BASE, null)) as { profiles?: AIProfile[] } | null;
   return body?.profiles ?? [];
 }
 
 export async function createAIProfile(csrfToken: string, input: AIProfileWrite): Promise<AIProfile> {
-  return (await call("POST", "/api/ai-profiles", csrfToken, input)) as AIProfile;
+  return (await call("POST", BASE, csrfToken, input)) as AIProfile;
 }
 
 export async function updateAIProfile(csrfToken: string, id: string, input: AIProfileWrite): Promise<AIProfile> {

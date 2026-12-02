@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AIProfileForm } from "./AIProfileForm";
+import { NO_DEFAULT_WARNING, needsDefault } from "./profileForm";
 import {
   AIProfileError,
   connectivityBadge,
@@ -122,7 +123,8 @@ export function AIProfileList({ csrfToken }: AIProfileListProps) {
       setNotice(`${profile.name} was deleted.`);
     } catch (caught) {
       setConfirmingId(null);
-      const inUse = caught instanceof AIProfileError && caught.code === "in_use";
+      // A delete can only return conflict for an in-use profile, so conflict here means in use.
+      const inUse = caught instanceof AIProfileError && caught.code === "conflict";
       showAction(inUse ? `${describeProfileError(caught)}${IN_USE_HINT}` : describeProfileError(caught));
     } finally {
       setBusyId(null);
@@ -166,6 +168,11 @@ export function AIProfileList({ csrfToken }: AIProfileListProps) {
 
       <p role="status" className="ch-status">{notice}</p>
       {actionError ? <p role="alert" className="ch-alert">{actionError}</p> : null}
+      {profiles !== null && needsDefault(profiles) ? (
+        <p role="alert" className="ch-alert">
+          {NO_DEFAULT_WARNING}
+        </p>
+      ) : null}
 
       {loadError ? (
         <>

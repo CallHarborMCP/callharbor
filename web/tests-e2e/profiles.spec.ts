@@ -172,7 +172,7 @@ test.describe("AI profiles", () => {
 
     // The key is write-only: it must not be in the DOM or in the list response.
     expect(await page.content()).not.toContain(key);
-    const list = await page.request.get("/api/ai-profiles");
+    const list = await page.request.get("/api/v1/ai-profiles");
     expect(await list.text()).not.toContain(key);
   });
 
@@ -303,7 +303,7 @@ test.describe("AI profiles", () => {
     // The server refuses the same endpoints when sent directly, with no profile created.
     const csrf = await csrfFromPage(page);
     for (const endpoint of ["ws://example.com/x", "https://example.com/x"]) {
-      const refused = await page.request.post("/api/ai-profiles", {
+      const refused = await page.request.post("/api/v1/ai-profiles", {
         headers: { "X-CSRF-Token": csrf },
         data: {
           name: "Refused by server",
@@ -325,6 +325,9 @@ test.describe("AI profiles", () => {
     await createProfile(page, { name: "First", protocol: "Realtime (WebSocket)", endpoint: REALTIME_ENDPOINT, model: "gpt-realtime-sim", voice: "marin", apiKey: acceptedKey() });
     await createProfile(page, { name: "Second", protocol: "GPT-Live (WebSocket)", endpoint: LIVE_ENDPOINT, model: "gpt-live-sim", voice: "alloy", apiKey: acceptedKey() });
 
+    // The first profile is the default, so no warning shows yet.
+    await expect(aiRegion(page).getByText("Calls are refused until you choose a default AI profile.", { exact: true })).toHaveCount(0);
+
     await aiItem(page, "Second").getByRole("button", { name: "Set as default", exact: true }).click();
     await expect(aiRegion(page).getByRole("status")).toHaveText("Second is now your default AI profile.");
     await expect(aiItem(page, "Second").getByText("Default", { exact: true })).toBeVisible();
@@ -340,6 +343,25 @@ test.describe("AI profiles", () => {
     await aiItem(page, "First").getByRole("group", { name: "Confirm deleting First" }).getByRole("button", { name: "Delete profile", exact: true }).click();
     await expect(aiRegion(page).getByRole("status")).toHaveText("First was deleted.");
     await expect(aiItem(page, "First")).toHaveCount(0);
+  });
+
+  test("deleting the default with two other profiles left shows the no-default warning", async ({ page, request }) => {
+    const users = await prepareUsers(request);
+    await signIn(page, users.a, users.password);
+    await openProfiles(page);
+    await createProfile(page, { name: "Alpha", protocol: "Realtime (WebSocket)", endpoint: REALTIME_ENDPOINT, model: "gpt-realtime-sim", voice: "marin", apiKey: acceptedKey() });
+    await createProfile(page, { name: "Beta", protocol: "GPT-Live (WebSocket)", endpoint: LIVE_ENDPOINT, model: "gpt-live-sim", voice: "alloy", apiKey: acceptedKey() });
+    await createProfile(page, { name: "Gamma", protocol: "Realtime (WebSocket)", endpoint: REALTIME_ENDPOINT, model: "gpt-realtime-sim", voice: "marin", apiKey: acceptedKey() });
+
+    // Alpha is the default. Deleting it leaves Beta and Gamma with no default.
+    await aiItem(page, "Alpha").getByRole("button", { name: "Delete", exact: true }).click();
+    await aiItem(page, "Alpha").getByRole("group", { name: "Confirm deleting Alpha" }).getByRole("button", { name: "Delete profile", exact: true }).click();
+    await expect(aiRegion(page).getByRole("status")).toHaveText("Alpha was deleted.");
+    await expect(aiRegion(page).getByRole("alert")).toHaveText("Calls are refused until you choose a default AI profile.");
+
+    await aiItem(page, "Beta").getByRole("button", { name: "Set as default", exact: true }).click();
+    await expect(aiRegion(page).getByRole("status")).toHaveText("Beta is now your default AI profile.");
+    await expect(aiRegion(page).getByRole("alert")).toHaveCount(0);
   });
 
   test("a second user cannot see the first user's profiles", async ({ page, request, browser }) => {
@@ -419,7 +441,7 @@ test.describe("AI profiles API secrets", () => {
     await signIn(page, users.a, users.password);
     const key = `sk-listed-${randomBytes(10).toString("hex")}`;
     const csrf = await csrfFromPage(page);
-    const created = await page.request.post("/api/ai-profiles", {
+    const created = await page.request.post("/api/v1/ai-profiles", {
       headers: { "X-CSRF-Token": csrf },
       data: {
         name: "Listed",
@@ -431,7 +453,7 @@ test.describe("AI profiles API secrets", () => {
       },
     });
     expect(created.status()).toBe(201);
-    const list = await page.request.get("/api/ai-profiles");
+    const list = await page.request.get("/api/v1/ai-profiles");
     expect(list.status()).toBe(200);
     expect(await list.text()).not.toContain(key);
   });

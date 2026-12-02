@@ -53,9 +53,9 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   invalid_input: "The server rejected the profile. Check the name, caller number, connection ID and keys.",
   conflict: "The profile could not be saved. A profile with this name may already exist, or it changed. Check and try again.",
   not_found: "This Telnyx profile no longer exists. Return to the list and try again.",
-  forbidden: "You do not have permission to change this Telnyx profile.",
+  // A missing or wrong CSRF token is forbidden in the v1 envelope, with the message "csrf token invalid".
+  forbidden: "Your session changed or you do not have permission. Reload the page and try again.",
   unauthenticated: "Your session ended. Sign in again.",
-  csrf_invalid: "Your session changed. Reload the page and try again.",
   rate_limited: "Too many requests. Wait a moment, then try again.",
   network: "The server could not be reached. Check your connection and try again.",
   internal: "Something went wrong. Try again.",

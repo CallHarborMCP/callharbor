@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AIProfileList } from "./AIProfileList";
+import { NO_DEFAULT_WARNING, needsDefault } from "./profileForm";
 import type { AIProfile } from "./profiles";
 
 function json(status: number, body: unknown): Response {
@@ -48,7 +49,7 @@ function routes(handlers: Record<string, () => Response>) {
 }
 
 async function loadedList(profiles: AIProfile[]) {
-  const fetchMock = routes({ "GET /api/ai-profiles": () => json(200, { profiles }) });
+  const fetchMock = routes({ "GET /api/v1/ai-profiles": () => json(200, { profiles }) });
   render(<AIProfileList csrfToken="csrf-list" />);
   await waitFor(() => expect(screen.queryByText("Loading AI profiles...")).toBeNull());
   return fetchMock;
@@ -67,7 +68,7 @@ describe("AIProfileList", () => {
   });
 
   it("shows a loading state until the profiles arrive", async () => {
-    routes({ "GET /api/ai-profiles": () => json(200, { profiles: [] }) });
+    routes({ "GET /api/v1/ai-profiles": () => json(200, { profiles: [] }) });
     render(<AIProfileList csrfToken="csrf" />);
     expect(screen.getByText("Loading AI profiles...")).toBeInTheDocument();
     expect(await screen.findByText("You have no AI profiles yet.")).toBeInTheDocument();
@@ -121,22 +122,22 @@ describe("AIProfileList", () => {
   it("shows a retry action when loading fails", async () => {
     let calls = 0;
     routes({
-      "GET /api/ai-profiles": () => {
+      "GET /api/v1/ai-profiles": () => {
         calls += 1;
-        return calls === 1 ? json(503, { error: { code: "secrets_unavailable" } }) : json(200, { profiles: [] });
+        return calls === 1 ? json(503, { error: { code: "unavailable", message: "The server cannot complete this request right now. Ask the administrator to check the server settings." } }) : json(200, { profiles: [] });
       },
     });
     render(<AIProfileList csrfToken="csrf" />);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/master key/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Ask the administrator to check the server settings/);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("You have no AI profiles yet.")).toBeInTheDocument();
   });
 
   it("validates a profile and shows the verified result in the list", async () => {
     const fetchMock = routes({
-      "GET /api/ai-profiles": () => json(200, { profiles: [profile({ id: "ai_a", name: "Front desk" })] }),
-      "POST /api/ai-profiles/ai_a/validate": () =>
+      "GET /api/v1/ai-profiles": () => json(200, { profiles: [profile({ id: "ai_a", name: "Front desk" })] }),
+      "POST /api/v1/ai-profiles/ai_a/validate": () =>
         json(200, { profile_id: "ai_a", connectivity_status: "verified", connectivity_reason: "", checked_at: "2026-12-01T12:00:00.000Z" }),
     });
     render(<AIProfileList csrfToken="csrf-v" />);
@@ -152,8 +153,8 @@ describe("AIProfileList", () => {
 
   it("shows the English reason when validation fails", async () => {
     routes({
-      "GET /api/ai-profiles": () => json(200, { profiles: [profile({ id: "ai_a", name: "Front desk" })] }),
-      "POST /api/ai-profiles/ai_a/validate": () =>
+      "GET /api/v1/ai-profiles": () => json(200, { profiles: [profile({ id: "ai_a", name: "Front desk" })] }),
+      "POST /api/v1/ai-profiles/ai_a/validate": () =>
         json(200, { profile_id: "ai_a", connectivity_status: "failed", connectivity_reason: "protocol_mismatch", checked_at: "2026-12-01T12:00:00.000Z" }),
     });
     render(<AIProfileList csrfToken="csrf" />);
@@ -168,11 +169,11 @@ describe("AIProfileList", () => {
   it("reloads the list when a validation result was stale", async () => {
     let listCalls = 0;
     routes({
-      "GET /api/ai-profiles": () => {
+      "GET /api/v1/ai-profiles": () => {
         listCalls += 1;
         return json(200, { profiles: [profile({ id: "ai_a", name: "Front desk" })] });
       },
-      "POST /api/ai-profiles/ai_a/validate": () => json(409, { error: { code: "conflict" } }),
+      "POST /api/v1/ai-profiles/ai_a/validate": () => json(409, { error: { code: "conflict" } }),
     });
     render(<AIProfileList csrfToken="csrf" />);
     await screen.findByRole("list", { name: "AI profiles" });
@@ -186,11 +187,11 @@ describe("AIProfileList", () => {
   it("sets a profile as the default and reloads", async () => {
     let listCalls = 0;
     routes({
-      "GET /api/ai-profiles": () => {
+      "GET /api/v1/ai-profiles": () => {
         listCalls += 1;
         return json(200, { profiles: [profile({ id: "ai_a", name: "Night line", is_default: listCalls > 1 })] });
       },
-      "PUT /api/ai-profiles/ai_a/default": () => json(200, profile({ id: "ai_a", name: "Night line", is_default: true })),
+      "PUT /api/v1/ai-profiles/ai_a/default": () => json(200, profile({ id: "ai_a", name: "Night line", is_default: true })),
     });
     render(<AIProfileList csrfToken="csrf" />);
     await screen.findByRole("list", { name: "AI profiles" });
@@ -215,8 +216,8 @@ describe("AIProfileList", () => {
 
   it("deletes a confirmed profile and removes it from the list", async () => {
     const fetchMock = routes({
-      "GET /api/ai-profiles": () => json(200, { profiles: [profile({ id: "ai_a", name: "Front desk" })] }),
-      "DELETE /api/ai-profiles/ai_a": () => new Response(null, { status: 204 }),
+      "GET /api/v1/ai-profiles": () => json(200, { profiles: [profile({ id: "ai_a", name: "Front desk" })] }),
+      "DELETE /api/v1/ai-profiles/ai_a": () => new Response(null, { status: 204 }),
     });
     render(<AIProfileList csrfToken="csrf-d" />);
     await screen.findByRole("list", { name: "AI profiles" });
@@ -226,13 +227,14 @@ describe("AIProfileList", () => {
 
     expect(await screen.findByRole("status")).toHaveTextContent("Front desk was deleted.");
     expect(screen.getByText("You have no AI profiles yet.")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith("/api/ai-profiles/ai_a", expect.objectContaining({ method: "DELETE" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/ai-profiles/ai_a", expect.objectContaining({ method: "DELETE" }));
   });
 
-  it("explains a delete blocked by calls with a clear in_use message", async () => {
+  it("explains a delete blocked by calls with the server's conflict message and the wait hint", async () => {
     routes({
-      "GET /api/ai-profiles": () => json(200, { profiles: [profile({ id: "ai_a", name: "Front desk" })] }),
-      "DELETE /api/ai-profiles/ai_a": () => json(409, { error: { code: "in_use" } }),
+      "GET /api/v1/ai-profiles": () => json(200, { profiles: [profile({ id: "ai_a", name: "Front desk" })] }),
+      "DELETE /api/v1/ai-profiles/ai_a": () =>
+        json(409, { error: { code: "conflict", message: "This profile is used by existing calls and cannot be deleted." } }),
     });
     render(<AIProfileList csrfToken="csrf" />);
     await screen.findByRole("list", { name: "AI profiles" });
@@ -241,7 +243,7 @@ describe("AIProfileList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete profile" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("This profile is used by a call and cannot be deleted.");
+    expect(alert).toHaveTextContent("This profile is used by existing calls and cannot be deleted.");
     expect(alert).toHaveTextContent("Wait until no call uses it");
     expect(itemFor("Front desk")).toBeInTheDocument();
   });
@@ -261,5 +263,33 @@ describe("AIProfileList", () => {
 
     fireEvent.click(within(itemFor("Front desk")).getByRole("button", { name: "Edit" }));
     expect(screen.getByRole("heading", { name: "Edit Front desk" })).toBeInTheDocument();
+  });
+});
+
+describe("no default AI profile warning", () => {
+  it("applies only with two or more profiles and no default", () => {
+    expect(needsDefault([])).toBe(false);
+    expect(needsDefault([profile({ id: "ai_a" })])).toBe(false);
+    expect(needsDefault([profile({ id: "ai_a" }), profile({ id: "ai_b" })])).toBe(true);
+    expect(needsDefault([profile({ id: "ai_a", is_default: true }), profile({ id: "ai_b" })])).toBe(false);
+  });
+
+  it("shows the warning when two profiles have no default, and hides it once one is the default", async () => {
+    routes({
+      "GET /api/v1/ai-profiles": () => json(200, { profiles: [profile({ id: "ai_a", name: "A" }), profile({ id: "ai_b", name: "B" })] }),
+    });
+    const { unmount } = render(<AIProfileList csrfToken="csrf" />);
+    await screen.findByRole("list", { name: "AI profiles" });
+    expect(screen.getByRole("alert")).toHaveTextContent(NO_DEFAULT_WARNING);
+    unmount();
+    cleanup();
+
+    routes({
+      "GET /api/v1/ai-profiles": () =>
+        json(200, { profiles: [profile({ id: "ai_a", name: "A", is_default: true }), profile({ id: "ai_b", name: "B" })] }),
+    });
+    render(<AIProfileList csrfToken="csrf" />);
+    await screen.findByRole("list", { name: "AI profiles" });
+    expect(screen.queryByText(NO_DEFAULT_WARNING)).not.toBeInTheDocument();
   });
 });

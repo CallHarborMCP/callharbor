@@ -75,6 +75,32 @@ describe("validateDraft", () => {
     expect(validateDraft({ ...valid, instructions: "é".repeat(4096) }).instructions).toBeUndefined();
   });
 
+  it("mirrors the server length limits for name, model and voice, counting code points", () => {
+    // 128 code points is the limit. 128 emoji is 256 UTF-16 units, so counting units would wrongly refuse it.
+    const emoji128 = "😀".repeat(128);
+    expect(validateDraft({ ...valid, name: emoji128 }).name).toBeUndefined();
+    expect(validateDraft({ ...valid, name: `${emoji128}x` }).name).toMatch(/at most 128 characters/);
+    expect(validateDraft({ ...valid, model: "m".repeat(256) }).model).toBeUndefined();
+    expect(validateDraft({ ...valid, model: "m".repeat(257) }).model).toMatch(/at most 256 characters/);
+    expect(validateDraft({ ...valid, voice: "v".repeat(128) }).voice).toBeUndefined();
+    expect(validateDraft({ ...valid, voice: "v".repeat(129) }).voice).toMatch(/at most 128 characters/);
+  });
+
+  it("bounds the endpoint to 8 through 2048 code points, after the scheme check", () => {
+    // wss://a.b is 8 characters, the smallest the server accepts.
+    expect(validateDraft({ ...valid, endpoint: "wss://a.b" }).endpoint).toBeUndefined();
+    const long = `wss://example.test/${"a".repeat(2048 - "wss://example.test/".length)}`;
+    expect(long.length).toBe(2048);
+    expect(validateDraft({ ...valid, endpoint: long }).endpoint).toBeUndefined();
+    expect(validateDraft({ ...valid, endpoint: `${long}a` }).endpoint).toMatch(/between 8 and 2048/);
+    // The scheme rule still wins for a short non-wss address.
+    expect(validateDraft({ ...valid, endpoint: "ws://a.b" }).endpoint).toMatch(/loopback/);
+  });
+
+  it("counts the trimmed name and model, since those are the values sent", () => {
+    expect(validateDraft({ ...valid, name: `  ${"n".repeat(128)}  ` }).name).toBeUndefined();
+  });
+
   it("refuses duplicate, empty, malformed and multi-line header names or values", () => {
     const headers = (rows: { name: string; value: string }[]) => validateDraft({ ...valid, headers: rows }).headers;
     expect(headers([{ name: "", value: "x" }])).toMatch(/needs a name/);

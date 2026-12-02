@@ -1,7 +1,12 @@
 import {
   HANDSHAKE_MAX_SECONDS,
   HANDSHAKE_MIN_SECONDS,
+  MAX_ENDPOINT,
   MAX_INSTRUCTIONS,
+  MAX_MODEL,
+  MAX_NAME,
+  MAX_VOICE,
+  MIN_ENDPOINT,
   validateEndpoint,
   type AIProfile,
   type AIProfileWrite,
@@ -32,6 +37,17 @@ export interface ProfileDraft {
 }
 
 export type ProfileDraftErrors = Partial<Record<"name" | "endpoint" | "model" | "voice" | "instructions" | "timeout" | "headers", string>>;
+
+/** Shown when calls would be refused: several profiles and none is the default. */
+export const NO_DEFAULT_WARNING = "Calls are refused until you choose a default AI profile.";
+
+/**
+ * Calls are refused when the owner has more than one profile and none is the
+ * default (ai_profile_ambiguous). A single profile needs no default.
+ */
+export function needsDefault(profiles: readonly AIProfile[]): boolean {
+  return profiles.length >= 2 && !profiles.some((profile) => profile.is_default);
+}
 
 /** The HTTP token rule for header names (RFC 9110 "token"). */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
@@ -72,21 +88,41 @@ export function byteLength(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
+/**
+ * Length in Unicode code points. The server counts runes (utf8.RuneCountInString),
+ * so the client must count the same way; UTF-16 length would differ for emoji.
+ */
+export function codePointLength(text: string): number {
+  return [...text].length;
+}
+
 /** Checks the draft the way the server does, so most mistakes are caught before a request. */
 export function validateDraft(draft: ProfileDraft): ProfileDraftErrors {
   const errors: ProfileDraftErrors = {};
-  if (draft.name.trim() === "") {
+  const name = draft.name.trim();
+  if (name === "") {
     errors.name = "Enter a profile name.";
+  } else if (codePointLength(name) > MAX_NAME) {
+    errors.name = `The name must be at most ${MAX_NAME} characters.`;
   }
-  const endpointError = validateEndpoint(draft.endpoint.trim());
+  const endpoint = draft.endpoint.trim();
+  const endpointError = validateEndpoint(endpoint);
   if (endpointError !== null) {
     errors.endpoint = endpointError;
+  } else if (codePointLength(endpoint) < MIN_ENDPOINT || codePointLength(endpoint) > MAX_ENDPOINT) {
+    errors.endpoint = `The endpoint must be between ${MIN_ENDPOINT} and ${MAX_ENDPOINT} characters.`;
   }
-  if (draft.model.trim() === "") {
+  const model = draft.model.trim();
+  if (model === "") {
     errors.model = "Enter the model.";
+  } else if (codePointLength(model) > MAX_MODEL) {
+    errors.model = `The model must be at most ${MAX_MODEL} characters.`;
   }
-  if (draft.voice.trim() === "") {
+  const voice = draft.voice.trim();
+  if (voice === "") {
     errors.voice = "Enter the voice.";
+  } else if (codePointLength(voice) > MAX_VOICE) {
+    errors.voice = `The voice must be at most ${MAX_VOICE} characters.`;
   }
   if (byteLength(draft.instructions) > MAX_INSTRUCTIONS) {
     errors.instructions = `Instructions must be at most ${MAX_INSTRUCTIONS} bytes.`;
