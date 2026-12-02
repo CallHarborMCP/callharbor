@@ -58,6 +58,17 @@ describe("getDiagnostics", () => {
     await expect(getDiagnostics()).rejects.toMatchObject({ code: "internal" });
   });
 
+  it("accepts a finished retention pass as the last sweep", async () => {
+    const sweep = { finished_at: "2026-11-30T03:00:00Z", recordings_deleted: 2, calls_purged: 1, audit_purged: 0, errors: 0 };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { ...diagnostics, retention: { last_sweep: sweep } })));
+    await expect(getDiagnostics()).resolves.toMatchObject({ retention: { last_sweep: sweep } });
+  });
+
+  it("rejects a last sweep that is not a retention pass", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { ...diagnostics, retention: { last_sweep: { finished_at: 7 } } })));
+    await expect(getDiagnostics()).rejects.toMatchObject({ code: "internal" });
+  });
+
   it("maps forbidden to the forbidden code for non-admins", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(403, { error: { code: "forbidden", message: "x" } })));
     await expect(getDiagnostics()).rejects.toMatchObject({ code: "forbidden" });

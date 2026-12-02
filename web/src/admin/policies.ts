@@ -147,7 +147,7 @@ function isStorageUsage(value: unknown): value is StorageUsage {
   );
 }
 
-function isNullableSweep(value: unknown): value is RetentionSweep | null {
+export function isNullableSweep(value: unknown): value is RetentionSweep | null {
   if (value === null) return true;
   return (
     hasKeys(value, ["finished_at", "recordings_deleted", "calls_purged", "audit_purged", "errors"]) &&

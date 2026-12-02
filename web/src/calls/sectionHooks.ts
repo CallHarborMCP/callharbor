@@ -15,9 +15,14 @@ export interface SectionLoad<T> {
   readonly retry: () => void;
 }
 
-/** Error code of a failed request. Anything that is not a CallsApiError is reported as internal. */
+/**
+ * Error code of a failed request. CallsApiError and AdminApiError both carry a string code;
+ * anything else is reported as internal.
+ */
 export function errorCodeOf(caught: unknown): string {
-  return caught instanceof CallsApiError ? caught.code : "internal";
+  if (caught instanceof CallsApiError) return caught.code;
+  if (caught instanceof Error && "code" in caught && typeof caught.code === "string") return caught.code;
+  return "internal";
 }
 
 /** Loads one value for a key. The loader is read through a ref, so inline closures do not refetch. */
@@ -155,6 +160,8 @@ export function sectionErrorMessage(code: string): string {
       return "The server could not be reached. Check your connection and try again.";
     case "unauthenticated":
       return "Your session has ended. Sign in again.";
+    case "forbidden":
+      return "Only administrators can read call content.";
     default:
       return "Something went wrong. Try again.";
   }

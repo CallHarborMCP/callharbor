@@ -788,6 +788,15 @@ textarea {
 /* Audit outcome: denied. */
 .ch-badge--outcome-denied { color: var(--warn); border-color: var(--warn); }
 
+/* Diagnostics: one column for the detail panels; two columns from 768px. */
+.ch-diagnostics-panels { display: grid; gap: var(--space-3); min-width: 0; }
+@media (min-width: 768px) {
+  .ch-diagnostics-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+}
+
+/* Content access and diagnostics roots: a grid child may shrink, so wide content cannot widen the page. */
+.ch-content-access, .ch-diagnostics { min-width: 0; display: grid; gap: var(--space-4); }
+
 /* The Administration item sits below a divider in the sidebar. The short label shows on very narrow phones. */
 .ch-nav li.ch-nav-admin { border-top: 1px solid var(--line); padding-top: var(--space-1); }
 .ch-nav-short { display: none; }

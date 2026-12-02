@@ -77,6 +77,7 @@ function adminAreaOf(route: Route): AdminArea | null {
 function viewHeading(route: Route, isAdmin: boolean): string {
   if (route.section === "not-found") return "Page not found";
   if (route.section === "calls" && route.callId !== null) return "Call details";
+  if (route.section === "admin" && route.callId !== null) return "Call details";
   const area = adminAreaOf(route);
   if (area !== null) return isAdmin ? ADMIN_AREA_LABELS[area] : "Administration";
   if (route.section === "admin") return "Administration";
@@ -86,6 +87,7 @@ function viewHeading(route: Route, isAdmin: boolean): string {
 /** A key that changes when the user moves to another view, not when a filter changes. */
 function viewKey(route: Route): string {
   if (route.section === "calls" && route.callId !== null) return `calls/${route.callId}`;
+  if (route.section === "admin" && route.callId !== null) return `admin/content/calls/${route.callId}`;
   const area = adminAreaOf(route);
   if (area !== null) return `admin/${area}`;
   return route.section;
@@ -185,7 +187,13 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
         >
           {activeArea !== null && !isAdmin ? <p>{ADMIN_RESTRICTED_MESSAGE}</p> : null}
           {activeArea !== null && isAdmin ? (
-            <AdminScreen area={activeArea} csrfToken={session.csrf_token} currentUserId={session.user.id} />
+            <AdminScreen
+              area={activeArea}
+              csrfToken={session.csrf_token}
+              currentUserId={session.user.id}
+              search={search}
+              callId={route.section === "admin" ? route.callId : null}
+            />
           ) : null}
           {route.section === "profiles" ? (
             <>

@@ -57,7 +57,7 @@ describe("UserAdmin", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Make alice an administrator" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make admin: alice" }));
 
     expect(await screen.findByText("That user no longer exists. Refresh the list.")).toBeInTheDocument();
   });
@@ -86,7 +86,7 @@ describe("UserAdmin", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Make alice an administrator" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make admin: alice" }));
     expect(await screen.findByText("Role updated for alice.")).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole("button", { name: "Activate bob" }));

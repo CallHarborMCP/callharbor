@@ -227,7 +227,7 @@ function UserRow({
       <div className="ch-profile-actions">
         <button
           type="button"
-          aria-label={user.role === "admin" ? `Make ${user.username} a user` : `Make ${user.username} an administrator`}
+          aria-label={user.role === "admin" ? `Make user: ${user.username}` : `Make admin: ${user.username}`}
           aria-describedby={isSelf ? selfHintId : undefined}
           disabled={disabled || isSelf}
           onClick={() => onChangeRole(nextRole)}

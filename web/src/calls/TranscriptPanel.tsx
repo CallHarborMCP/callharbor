@@ -3,7 +3,7 @@
 // alone. When a recording can play, a turn's start time seeks the player.
 
 import type { Fidelity, TranscriptPage, TranscriptTurn } from "./detailApi";
-import { getTranscript } from "./detailApi";
+import { useCallDetailSource } from "./CallDetailSource";
 import { clock, fidelityLabel, fidelityNeedsNote, flagLabel } from "./detailFormat";
 import { SectionError } from "./SectionError";
 import { sectionErrorMessage, usePagedSection } from "./sectionHooks";
@@ -22,7 +22,8 @@ const SPEAKER_LABELS: Readonly<Record<string, string>> = {
 };
 
 export function TranscriptPanel({ callId, canSeek, onSeek }: TranscriptPanelProps) {
-  const paged = usePagedSection(callId, (cursor, signal) => getTranscript(callId, cursor, signal), (page: TranscriptPage) => page.next_cursor);
+  const source = useCallDetailSource();
+  const paged = usePagedSection(callId, (cursor, signal) => source.getTranscript(callId, cursor, signal), (page: TranscriptPage) => page.next_cursor);
   const { state } = paged;
 
   return (

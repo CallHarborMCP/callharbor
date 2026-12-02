@@ -167,6 +167,7 @@ func TestSPAShellServedOnClientRoutes(t *testing.T) {
 		"/admin/audit",
 		"/admin/diagnostics",
 		"/admin/content",
+		"/admin/content/calls/call_7Q2K9",
 	} {
 		rec := get(t, s.Handler(), path)
 		if rec.Code != http.StatusOK {

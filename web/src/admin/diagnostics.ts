@@ -2,6 +2,7 @@
 // Types mirror the Diagnostics schema in api/openapi.json.
 
 import { adminRequest, expectShape, hasKeys, isCount, isRecord, isStringArray } from "./adminClient";
+import { isNullableSweep, type RetentionSweep } from "./policies";
 
 export interface ConnectivityCounts {
   readonly verified: number;
@@ -31,7 +32,7 @@ export interface Diagnostics {
   readonly telephony_profiles: ConnectivityCounts;
   readonly ai_profiles: ConnectivityCounts;
   readonly storage: { readonly database_bytes: number; readonly recordings_bytes: number };
-  readonly retention: { readonly last_sweep: unknown | null };
+  readonly retention: { readonly last_sweep: RetentionSweep | null };
 }
 
 const CALL_STATUSES = ["queued", "initiating", "ringing", "active", "ending", "ended", "failed"] as const;
@@ -72,7 +73,8 @@ function isDiagnostics(value: unknown): value is Diagnostics {
     isConnectivity(value.telephony_profiles) &&
     isConnectivity(value.ai_profiles) &&
     isCount(storage.database_bytes) &&
-    isCount(storage.recordings_bytes)
+    isCount(storage.recordings_bytes) &&
+    isNullableSweep(retention.last_sweep)
   );
 }
 

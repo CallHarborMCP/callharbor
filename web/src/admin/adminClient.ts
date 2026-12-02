@@ -49,6 +49,11 @@ const MESSAGES: Readonly<Record<AdminErrorCode, string>> = {
   network: "The server could not be reached. Check your connection and try again.",
 };
 
+/** The English message for one server code. Unknown codes read as internal. */
+export function adminErrorMessage(code: string): string {
+  return Object.hasOwn(MESSAGES, code) ? MESSAGES[code as AdminErrorCode] : MESSAGES.internal;
+}
+
 /**
  * The English message for an administration error. Accepts AdminApiError and the identity
  * clients' errors, which carry the same server code vocabulary on a `code` property.
@@ -56,9 +61,7 @@ const MESSAGES: Readonly<Record<AdminErrorCode, string>> = {
  */
 export function describeAdminError(error: unknown): string {
   if (error instanceof AdminApiError) return MESSAGES[error.code];
-  if (error instanceof Error && "code" in error && typeof error.code === "string" && Object.hasOwn(MESSAGES, error.code)) {
-    return MESSAGES[error.code as AdminErrorCode];
-  }
+  if (error instanceof Error && "code" in error && typeof error.code === "string") return adminErrorMessage(error.code);
   return MESSAGES.internal;
 }
 
@@ -71,14 +74,21 @@ function isControl(char: string): boolean {
   return code < 0x20 || (code >= 0x7f && code <= 0x9f);
 }
 
+/**
+ * Why a reason cannot be used, or null when it is valid. Length is checked first, so a
+ * whitespace-only reason reads as too short. The form shows a different sentence for each.
+ */
+export function reasonProblem(raw: string): "length" | "control" | null {
+  const chars = [...raw.trim()];
+  if (chars.length < REASON_MIN_CHARS || chars.length > REASON_MAX_CHARS) return "length";
+  if (chars.some(isControl)) return "control";
+  return null;
+}
+
 /** Trims and checks an access reason the way the server does. Throws invalid_input before any request. */
 export function validateReason(raw: string): string {
-  const reason = raw.trim();
-  const chars = [...reason];
-  if (chars.length < REASON_MIN_CHARS || chars.length > REASON_MAX_CHARS || chars.some(isControl)) {
-    throw new AdminApiError("invalid_input");
-  }
-  return reason;
+  if (reasonProblem(raw) !== null) throw new AdminApiError("invalid_input");
+  return raw.trim();
 }
 
 /** Builds a query string from defined, non-empty values, encoding every key and value. */

@@ -343,7 +343,7 @@ describe("AppShell", () => {
     setPath("/users");
     render(<AppShell session={adminSession} onSignedOut={() => {}} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Make bob a user" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make user: bob" }));
 
     expect(await screen.findByText("At least one active administrator must remain.")).toBeInTheDocument();
   });

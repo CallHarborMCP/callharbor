@@ -15,7 +15,8 @@ export type Route =
   | { readonly section: "profiles" }
   | { readonly section: "apps" }
   | { readonly section: "settings" }
-  | { readonly section: "admin"; readonly area: AdminArea }
+  | { readonly section: "admin"; readonly area: AdminArea; readonly callId: null }
+  | { readonly section: "admin"; readonly area: "content"; readonly callId: string }
   | { readonly section: "not-found" };
 
 const PATHS: Record<Exclude<Section, "calls" | "admin">, string> = {
@@ -36,7 +37,12 @@ export function parseRoute(pathname: string): Route {
   if (path === "/apps") return { section: "apps" };
   if (path === "/settings") return { section: "settings" };
   const admin = /^\/admin\/([^/]+)$/.exec(path);
-  if (admin && isAdminArea(admin[1])) return { section: "admin", area: admin[1] };
+  if (admin && isAdminArea(admin[1])) return { section: "admin", area: admin[1], callId: null };
+  const adminCall = /^\/admin\/content\/calls\/([^/]+)$/.exec(path);
+  if (adminCall) {
+    const id = decodeSegment(adminCall[1]);
+    if (id !== null && id !== "") return { section: "admin", area: "content", callId: id };
+  }
   const detail = /^\/calls\/([^/]+)$/.exec(path);
   if (detail) {
     const id = decodeSegment(detail[1]);
@@ -67,6 +73,11 @@ export function callsPath(query = ""): string {
 /** The detail path for one call. The id is encoded so it stays one path segment. */
 export function callDetailPath(callId: string): string {
   return `/calls/${encodeURIComponent(callId)}`;
+}
+
+/** The administrator's view of one call's content. The reason is never part of this path (D3). */
+export function adminCallPath(callId: string): string {
+  return `/admin/content/calls/${encodeURIComponent(callId)}`;
 }
 
 function decodeSegment(segment: string): string | null {

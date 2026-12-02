@@ -46,6 +46,8 @@ Limitation: preferences are not yet synced across devices. Server persistence ne
 - `ch-choice-list` and `ch-choice`: radio option cards. The selected card is outlined and tinted, so colour is not the only cue.
 - `ch-table-wrap:focus-visible`: the focus ring for a scrolling table wrapper, which takes keyboard focus.
 - `ch-badge--outcome-denied`: the audit "Denied" outcome. The text carries the meaning, not the colour.
+- `ch-diagnostics-panels`: the diagnostics detail panels. One column on phones, two from 768px.
+- `ch-diagnostics` and `ch-content-access`: the roots of the diagnostics and content access screens. They are grids that may shrink, so wide content cannot widen the page.
 - Confirmations for destructive actions use `ch-grant-confirm` (`role="group"` with a label). Focus opens on the safe button. Escape cancels and returns focus to the trigger.
 
 ## Stats
