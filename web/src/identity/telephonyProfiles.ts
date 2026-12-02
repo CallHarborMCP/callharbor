@@ -56,21 +56,45 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   // A missing or wrong CSRF token is forbidden in the v1 envelope, with the message "csrf token invalid".
   forbidden: "Your session changed or you do not have permission. Reload the page and try again.",
   unauthenticated: "Your session ended. Sign in again.",
+  unavailable: "The server cannot complete this request right now. Ask the administrator to check the server settings.",
   rate_limited: "Too many requests. Wait a moment, then try again.",
   network: "The server could not be reached. Check your connection and try again.",
   internal: "Something went wrong. Try again.",
 };
 
-/** The English message for a Telnyx profile error. Invalid input keeps the server's caller-safe detail. */
+/**
+ * Fixed English copy for each invalid-input detail the server can send. The server's detail
+ * text is a closed set in internal/telephonyprofile; it is never shown raw. Anything not listed
+ * falls back to the generic invalid-input message, so new server text cannot leak through.
+ */
+const INVALID_INPUT_COPY: Readonly<Record<string, string>> = {
+  name: "Enter a profile name of at most 128 bytes.",
+  "caller_number must be E.164": "Enter the caller number in international format, such as +15550001234.",
+  "connection_id required, at most 128 bytes": "Enter the Telnyx connection ID, at most 128 bytes.",
+  "api_key required": "Enter the Telnyx API key.",
+  "api_key too long": "The Telnyx API key is too long.",
+  "webhook_public_key too long": "The webhook public key is too long.",
+  "webhook_public_key must be a base64 Ed25519 key": "The webhook public key must be a base64 Ed25519 public key.",
+  "webhook_public_key cannot be null on create": "A webhook public key cannot be removed when a profile is created.",
+  grantee: "Choose a valid recipient.",
+  secret: "The stored secret could not be used. Re-enter the key.",
+};
+
+/** The English message for a Telnyx profile error. Server detail is never shown raw. */
 export function describeTelephonyError(error: unknown): string {
   if (!(error instanceof TelephonyError)) {
     return ERROR_MESSAGES.internal;
   }
-  if (error.code === "invalid_input" && error.detail !== "") {
-    return `${ERROR_MESSAGES.invalid_input} ${error.detail}`;
+  if (error.code === "invalid_input") {
+    const copy = INVALID_INPUT_COPY[error.detail];
+    return copy !== undefined ? `${ERROR_MESSAGES.invalid_input} ${copy}` : ERROR_MESSAGES.invalid_input;
   }
   return ERROR_MESSAGES[error.code] ?? ERROR_MESSAGES.internal;
 }
+
+/** Mirrors the server name limit (maxName, 128 bytes) and connection ID limit (maxConnectionID, 128 bytes). */
+export const TELEPHONY_MAX_NAME = 128;
+export const TELEPHONY_MAX_CONNECTION_ID = 128;
 
 /** The connectivity result, in English. Reasons are fixed codes from the server. */
 export function telephonyStatusLabel(status: TelephonyConnectivity): string {

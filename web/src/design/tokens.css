@@ -32,6 +32,8 @@
   --fail: #b42318;
   --on-accent: #ffffff;
   --on-fail: #ffffff;
+  /* Backdrop behind modal dialogs. Darkens the page in both schemes. */
+  --scrim: color-mix(in srgb, #1d1d1f 45%, transparent);
 }
 
 :root[data-accent="teal"] { --accent: #17766b; }
@@ -78,6 +80,7 @@
   --fail: #ff8a80;
   --on-accent: #101418;
   --on-fail: #101418;
+  --scrim: color-mix(in srgb, #000000 60%, transparent);
 }
 
 :root[data-theme="dark"][data-preset="harbor"] {

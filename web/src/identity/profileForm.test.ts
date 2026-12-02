@@ -5,6 +5,10 @@ import {
   draftFromProfile,
   emptyDraft,
   hasDraftErrors,
+  MAX_HEADER_VALUE,
+  MAX_HEADERS,
+  RESERVED_HEADERS,
+  sendableTimeout,
   validateDraft,
   type ProfileDraft,
 } from "./profileForm";
@@ -101,6 +105,37 @@ describe("validateDraft", () => {
     expect(validateDraft({ ...valid, name: `  ${"n".repeat(128)}  ` }).name).toBeUndefined();
   });
 
+  it("refuses reserved headers case-insensitively, naming the header in canonical form", () => {
+    const headers = (rows: { name: string; value: string }[]) => validateDraft({ ...valid, headers: rows }).headers;
+    expect(headers([{ name: "authorization", value: "Bearer x" }])).toBe("Authorization is set by CallHarbor from the API key; remove this header.");
+    expect(headers([{ name: "AUTHORIZATION", value: "x" }])).toMatch(/^Authorization is set by CallHarbor/);
+    expect(headers([{ name: "host", value: "evil.example" }])).toBe("Host is reserved by CallHarbor and cannot be set here; remove this header.");
+    expect(headers([{ name: "sec-websocket-key", value: "k" }])).toBe("Sec-Websocket-Key is reserved by CallHarbor and cannot be set here; remove this header.");
+    expect(headers([{ name: "Transfer-Encoding", value: "chunked" }])).toMatch(/Transfer-Encoding is reserved/);
+    expect(headers([{ name: "Upgrade", value: "h2c" }])).toMatch(/Upgrade is reserved/);
+  });
+
+  it("lists every reserved header the server lists, and allows the headers that are not reserved", () => {
+    const reserved = ["Authorization", "Connection", "Content-Length", "Host", "Sec-Websocket-Accept", "Sec-Websocket-Extensions", "Sec-Websocket-Key", "Sec-Websocket-Protocol", "Sec-Websocket-Version", "Te", "Trailer", "Transfer-Encoding", "Upgrade"];
+    expect(RESERVED_HEADERS.size).toBe(reserved.length);
+    for (const name of reserved) {
+      expect(validateDraft({ ...valid, headers: [{ name, value: "x" }] }).headers, name).toBeDefined();
+    }
+    // Custom headers the provider may need stay allowed, including a name that only contains a reserved word.
+    expect(validateDraft({ ...valid, headers: [{ name: "X-Authorization-Hint", value: "x" }] }).headers).toBeUndefined();
+    expect(validateDraft({ ...valid, headers: [{ name: "OpenAI-Beta", value: "realtime=v1" }] }).headers).toBeUndefined();
+  });
+
+  it("refuses more than 16 headers, and a value over 1024 bytes", () => {
+    const sixteen = Array.from({ length: MAX_HEADERS }, (_, index) => ({ name: `X-H${index}`, value: "v" }));
+    expect(validateDraft({ ...valid, headers: sixteen }).headers).toBeUndefined();
+    expect(validateDraft({ ...valid, headers: [...sixteen, { name: "X-H16", value: "v" }] }).headers).toMatch(/at most 16 custom headers/);
+    expect(validateDraft({ ...valid, headers: [{ name: "X-Big", value: "a".repeat(MAX_HEADER_VALUE) }] }).headers).toBeUndefined();
+    expect(validateDraft({ ...valid, headers: [{ name: "X-Big", value: "a".repeat(MAX_HEADER_VALUE + 1) }] }).headers).toMatch(/X-Big" must be at most 1024 bytes/);
+    // The limit counts bytes, so a multi-byte value is refused at 1024 bytes even with fewer characters.
+    expect(validateDraft({ ...valid, headers: [{ name: "X-Big", value: "é".repeat(513) }] }).headers).toMatch(/at most 1024 bytes/);
+  });
+
   it("refuses duplicate, empty, malformed and multi-line header names or values", () => {
     const headers = (rows: { name: string; value: string }[]) => validateDraft({ ...valid, headers: rows }).headers;
     expect(headers([{ name: "", value: "x" }])).toMatch(/needs a name/);
@@ -145,6 +180,18 @@ describe("buildWrite", () => {
     const write = buildWrite({ ...valid, removeKey: true, apiKey: "sk-ignored" });
     expect(write.api_secret_id).toBeNull();
     expect(write).not.toHaveProperty("api_key");
+  });
+
+  it("never sends a handshake timeout outside 2..30, and sends 10 when the text is unusable", () => {
+    expect(sendableTimeout("2")).toBe(2);
+    expect(sendableTimeout("30")).toBe(30);
+    expect(sendableTimeout("0")).toBe(10);
+    expect(sendableTimeout("1")).toBe(10);
+    expect(sendableTimeout("31")).toBe(10);
+    expect(sendableTimeout("2.5")).toBe(10);
+    expect(sendableTimeout("")).toBe(10);
+    expect(buildWrite({ ...valid, timeout: "0" }).handshake_timeout_seconds).toBe(10);
+    expect(buildWrite({ ...valid, timeout: "30" }).handshake_timeout_seconds).toBe(30);
   });
 
   it("builds a headers object from named rows, and omits it when kept", () => {

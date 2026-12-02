@@ -122,13 +122,32 @@ describe("telephony profile API client", () => {
     routes({ "POST /api/v1/telephony-profiles": () => json(400, { error: { code: "invalid_input", message: "caller_number must be E.164" } }) });
     const error = await createTelephonyProfile("c", { name: "x", caller_number: "bad", connection_id: "c" }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(TelephonyError);
-    expect(describeTelephonyError(error)).toMatch(/caller_number must be E\.164/);
+    // The raw detail is never shown; the known detail maps to fixed copy.
+    expect(describeTelephonyError(error)).toMatch(/such as \+15550001234/);
+    expect(describeTelephonyError(error)).not.toMatch(/caller_number must be E\.164/);
 
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
     await expect(listTelephonyProfiles()).rejects.toMatchObject({ code: "network" });
   });
 
-  it("hides server detail for codes other than invalid_input", () => {
+  it("maps known invalid-input details to fixed English copy and never shows raw server text", () => {
+    expect(describeTelephonyError(new TelephonyError("invalid_input", "caller_number must be E.164"))).toBe(
+      "The server rejected the profile. Check the name, caller number, connection ID and keys. Enter the caller number in international format, such as +15550001234.",
+    );
+    expect(describeTelephonyError(new TelephonyError("invalid_input", "grantee"))).toMatch(/Choose a valid recipient/);
+    // An unknown detail cannot leak: the generic invalid-input copy is shown instead.
+    const unknown = describeTelephonyError(new TelephonyError("invalid_input", "some new server text with <b>markup</b>"));
+    expect(unknown).toBe("The server rejected the profile. Check the name, caller number, connection ID and keys.");
+    expect(unknown).not.toMatch(/some new server text|markup/);
+    // An invalid-input error with no detail gets the generic copy too.
+    expect(describeTelephonyError(new TelephonyError("invalid_input"))).toBe("The server rejected the profile. Check the name, caller number, connection ID and keys.");
+  });
+
+  it("maps unavailable to the server-settings message", () => {
+    expect(describeTelephonyError(new TelephonyError("unavailable"))).toMatch(/Ask the administrator to check the server settings/);
+  });
+
+  it("never shows the raw detail of a conflict, which is not an invalid-input error", () => {
     expect(describeTelephonyError(new TelephonyError("conflict", "referenced by calls"))).not.toMatch(/referenced/);
     expect(describeTelephonyError(new TelephonyError("forbidden"))).toMatch(/Reload the page/);
     expect(describeTelephonyError(new TelephonyError("mystery"))).toMatch(/Something went wrong/);
@@ -175,6 +194,53 @@ describe("TelephonyProfileSection", () => {
   it("never shows a Telnyx key or webhook key in the DOM", async () => {
     await loaded([owned]);
     expect(document.body.textContent).not.toMatch(/KEY_|api_key|webhook_public_key/);
+  });
+
+  it("tells the user to validate again when a validation conflicts with an edit", async () => {
+    routes({
+      "GET /api/v1/telephony-profiles": () => json(200, { telephony_profiles: [owned] }),
+      "POST /api/v1/telephony-profiles/tp_owned/validate": () => json(409, { error: { code: "conflict", message: "telephony profile changed during validation" } }),
+    });
+    render(<TelephonyProfileSection csrfToken="csrf-c" />);
+    await screen.findByRole("list", { name: "Telnyx profiles" });
+
+    fireEvent.click(within(itemFor("Main line")).getByRole("button", { name: "Validate connection" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The profile changed while it was being validated. Validate it again.");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("changed during validation");
+  });
+
+  it("names the form by its visible title, and returns focus to the list heading after cancel", async () => {
+    routes({ "GET /api/v1/telephony-profiles": () => json(200, { telephony_profiles: [owned] }) });
+    render(<TelephonyProfileSection csrfToken="csrf-f" />);
+    await screen.findByRole("list", { name: "Telnyx profiles" });
+
+    fireEvent.click(screen.getByRole("button", { name: "New Telnyx profile" }));
+    // The form is the labelled region: its name is the visible title, not the hidden list heading.
+    expect(screen.getByRole("form", { name: "New Telnyx profile" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Telnyx profiles" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("heading", { name: "Telnyx profiles" })).toHaveFocus();
+  });
+
+  it("checks name and connection ID length in bytes before sending, as the server does", async () => {
+    const fetchMock = routes({ "GET /api/v1/telephony-profiles": () => json(200, { telephony_profiles: [] }) });
+    render(<TelephonyProfileSection csrfToken="csrf-l" />);
+    await screen.findByRole("region", { name: "Telnyx profiles" });
+
+    fireEvent.click(screen.getByRole("button", { name: "New Telnyx profile" }));
+    const form = screen.getByRole("form", { name: "New Telnyx profile" });
+    // 65 emoji are 260 bytes, over the 128-byte limit, though only 65 characters.
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "😀".repeat(65) } });
+    fireEvent.change(within(form).getByLabelText("Connection ID"), { target: { value: "c".repeat(129) } });
+    fireEvent.change(within(form).getByLabelText("Telnyx API key"), { target: { value: "KEY" } });
+    fireEvent.change(within(form).getByLabelText("Caller number"), { target: { value: "+15550001234" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Create profile" }));
+
+    expect(await within(form).findByText("The name must be at most 128 bytes.")).toBeInTheDocument();
+    expect(within(form).getByText("The connection ID must be at most 128 bytes.")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "POST")).toBe(false);
   });
 
   it("validates a profile and reports the verified result without contacting Telnyx", async () => {
@@ -276,7 +342,7 @@ describe("TelephonyProfileSection", () => {
     await screen.findByRole("list", { name: "Telnyx profiles" });
 
     fireEvent.click(within(itemFor("Main line")).getByRole("button", { name: "Edit" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove stored webhook key" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove webhook public key" }));
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "PUT")).toBe(true));

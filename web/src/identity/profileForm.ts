@@ -128,6 +128,7 @@ export function validateDraft(draft: ProfileDraft): ProfileDraftErrors {
     errors.instructions = `Instructions must be at most ${MAX_INSTRUCTIONS} bytes.`;
   }
   const seconds = Number(draft.timeout);
+  // The timeout is always sent. 0 is not "use the default": the server rejects it, so only 2..30 pass.
   if (draft.timeout.trim() === "" || !Number.isInteger(seconds) || seconds < HANDSHAKE_MIN_SECONDS || seconds > HANDSHAKE_MAX_SECONDS) {
     errors.timeout = `Enter a whole number of seconds from ${HANDSHAKE_MIN_SECONDS} to ${HANDSHAKE_MAX_SECONDS}.`;
   }
@@ -140,7 +141,45 @@ export function validateDraft(draft: ProfileDraft): ProfileDraftErrors {
   return errors;
 }
 
+/** Mirrors MaxHeaders in internal/realtime/session.go. */
+export const MAX_HEADERS = 16;
+
+/** Mirrors MaxHeaderValue in internal/realtime/session.go, in bytes. */
+export const MAX_HEADER_VALUE = 1024;
+
+/**
+ * Headers CallHarbor sets or forbids on the provider handshake. Mirrors reservedHeaders in
+ * internal/realtime/session.go; the server compares canonical names, so the client compares
+ * case-insensitively.
+ */
+export const RESERVED_HEADERS: ReadonlySet<string> = new Set([
+  "authorization",
+  "connection",
+  "content-length",
+  "host",
+  "sec-websocket-accept",
+  "sec-websocket-extensions",
+  "sec-websocket-key",
+  "sec-websocket-protocol",
+  "sec-websocket-version",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+]);
+
+/** The canonical HTTP form of a header name, as Go's CanonicalHeaderKey writes it: "x-team" becomes "X-Team". */
+function canonicalHeaderName(name: string): string {
+  return name
+    .split("-")
+    .map((part) => (part === "" ? part : part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()))
+    .join("-");
+}
+
 function validateHeaders(headers: readonly HeaderDraft[]): string | null {
+  if (headers.length > MAX_HEADERS) {
+    return `Use at most ${MAX_HEADERS} custom headers. Remove ${headers.length - MAX_HEADERS} to save.`;
+  }
   const seen = new Set<string>();
   for (const header of headers) {
     const name = header.name.trim();
@@ -151,6 +190,12 @@ function validateHeaders(headers: readonly HeaderDraft[]): string | null {
       return `The header name "${name}" contains characters that are not allowed.`;
     }
     const lower = name.toLowerCase();
+    if (RESERVED_HEADERS.has(lower)) {
+      const display = canonicalHeaderName(name);
+      return lower === "authorization"
+        ? `${display} is set by CallHarbor from the API key; remove this header.`
+        : `${display} is reserved by CallHarbor and cannot be set here; remove this header.`;
+    }
     if (seen.has(lower)) {
       return `The header "${name}" is listed more than once.`;
     }
@@ -158,12 +203,28 @@ function validateHeaders(headers: readonly HeaderDraft[]): string | null {
     if (/[\r\n\0]/.test(header.value)) {
       return `The value of "${name}" contains a line break.`;
     }
+    if (byteLength(header.value) > MAX_HEADER_VALUE) {
+      return `The value of "${name}" must be at most ${MAX_HEADER_VALUE} bytes.`;
+    }
   }
   return null;
 }
 
 export function hasDraftErrors(errors: ProfileDraftErrors): boolean {
   return Object.values(errors).some((message) => message !== undefined);
+}
+
+/**
+ * The handshake timeout to send. validateDraft refuses anything outside 2..30 before a save,
+ * so this only defends the request itself: an out-of-range or unreadable value is never sent
+ * (the server rejects 0 instead of applying the default), and the default of 10 is used.
+ */
+export function sendableTimeout(text: string): number {
+  const seconds = Number(text);
+  if (text.trim() !== "" && Number.isInteger(seconds) && seconds >= HANDSHAKE_MIN_SECONDS && seconds <= HANDSHAKE_MAX_SECONDS) {
+    return seconds;
+  }
+  return 10;
 }
 
 /**
@@ -179,7 +240,7 @@ export function buildWrite(draft: ProfileDraft): AIProfileWrite {
     model: draft.model.trim(),
     voice: draft.voice.trim(),
     instructions: draft.instructions,
-    handshake_timeout_seconds: Number(draft.timeout),
+    handshake_timeout_seconds: sendableTimeout(draft.timeout),
   };
   const key = draft.apiKey.trim();
   if (draft.removeKey) {

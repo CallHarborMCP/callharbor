@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 
 export const RECORDING_CONSENT_TEXT =
   "Recording calls may require notifying or obtaining consent from the other party. Configure your AI call instructions to deliver any notice or request any consent required in your situation. You are responsible for compliance.";
@@ -12,15 +13,33 @@ export interface RecordingConsentDialogProps {
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
- * The consent step shown before recording is turned on. It is a modal dialog:
- * focus moves into it, Tab stays inside it, Escape cancels, and focus returns to
- * the control that opened it. Only the Enable button confirms.
+ * The consent step shown before recording is turned on. It is a real modal: the
+ * dialog is rendered on document.body above a fixed scrim, every other body child is
+ * inert while it is open, focus moves into it, Tab stays inside it, Escape cancels,
+ * and focus returns to the control that opened it. Only the Enable button confirms.
  */
 export function RecordingConsentDialog({ busy, onCancel, onEnable }: RecordingConsentDialogProps) {
   const titleId = useId();
   const bodyId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<Element | null>(document.activeElement);
+
+  // Declared first so it is restored before the focus return below runs. An inert element cannot take focus.
+  useEffect(() => {
+    const backdrop = dialogRef.current?.parentElement;
+    const inerted: HTMLElement[] = [];
+    for (const child of Array.from(document.body.children)) {
+      if (child instanceof HTMLElement && child !== backdrop && !child.inert) {
+        child.inert = true;
+        inerted.push(child);
+      }
+    }
+    return () => {
+      for (const element of inerted) {
+        element.inert = false;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const opener = openerRef.current;
@@ -60,7 +79,7 @@ export function RecordingConsentDialog({ busy, onCancel, onEnable }: RecordingCo
     }
   }
 
-  return (
+  return createPortal(
     <div className="ch-modal-backdrop">
       <div
         ref={dialogRef}
@@ -82,6 +101,7 @@ export function RecordingConsentDialog({ busy, onCancel, onEnable }: RecordingCo
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

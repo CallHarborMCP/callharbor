@@ -1,5 +1,6 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 
 // AI profile and Telnyx profile lifecycle against the real Go server and the
 // loopback voice simulator (internal/voicesim). No paid provider is contacted:
@@ -148,6 +149,17 @@ async function editAIProfile(page: Page, name: string) {
 }
 
 test.describe("AI profiles", () => {
+  test("the AI profile form has no axe violations", async ({ page, request }) => {
+    const users = await prepareUsers(request);
+    await signIn(page, users.a, users.password);
+    await openProfiles(page);
+
+    await page.getByRole("button", { name: "New AI profile", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Create profile", exact: true })).toBeVisible();
+    const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations).toEqual([]);
+  });
+
   test("a Realtime profile verifies through the simulator, and the key never reaches the page or the list", async ({ page, request }) => {
     const users = await prepareUsers(request);
     const key = acceptedKey();
@@ -384,6 +396,17 @@ test.describe("AI profiles", () => {
 });
 
 test.describe("Telnyx profiles", () => {
+  test("the Telnyx create form has no axe violations", async ({ page, request }) => {
+    const users = await prepareUsers(request);
+    await signIn(page, users.a, users.password);
+    await openProfiles(page);
+
+    await page.getByRole("button", { name: "New Telnyx profile", exact: true }).click();
+    await expect(page.getByRole("form", { name: "New Telnyx profile", exact: true })).toBeVisible();
+    const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations).toEqual([]);
+  });
+
   test("create, edit and delete a Telnyx profile without contacting Telnyx", async ({ page, request }) => {
     const users = await prepareUsers(request);
     const token = randomBytes(4).toString("hex");
@@ -419,7 +442,7 @@ test.describe("Telnyx profiles", () => {
     await telnyxItem(page, "Main Telnyx").getByRole("button", { name: "Edit", exact: true }).click();
     const editForm = page.getByRole("form", { name: "Edit Main Telnyx", exact: true });
     await editForm.getByLabel("Caller number", { exact: true }).fill("+15550009876");
-    await editForm.getByRole("button", { name: "Remove stored webhook key", exact: true }).click();
+    await editForm.getByRole("button", { name: "Remove webhook public key", exact: true }).click();
     await editForm.getByRole("button", { name: "Save changes", exact: true }).click();
     await expect(telnyxRegion(page).getByRole("status")).toHaveText("Saved Main Telnyx. Validate the connection again.");
     await expect(telnyxItem(page, "Main Telnyx").getByText("+15550009876", { exact: true })).toBeVisible();

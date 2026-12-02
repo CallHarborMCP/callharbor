@@ -132,6 +132,36 @@ describe("RecordingConsentDialog", () => {
     expect(enable).toHaveFocus();
   });
 
+  it("makes the page behind it inert while open, and restores it on close", () => {
+    const page = document.createElement("main");
+    page.textContent = "Settings";
+    document.body.appendChild(page);
+    try {
+      const { unmount } = render(<RecordingConsentDialog busy={false} onCancel={() => {}} onEnable={() => {}} />);
+      expect(page.inert).toBe(true);
+      // The dialog sits in a portal on body, outside the page, so it is never inert itself.
+      expect(screen.getByRole("alertdialog").closest(".ch-modal-backdrop")?.parentElement).toBe(document.body);
+      unmount();
+      expect(page.inert).toBe(false);
+    } finally {
+      page.remove();
+    }
+  });
+
+  it("leaves an element that was already inert inert after the dialog closes", () => {
+    const page = document.createElement("main");
+    page.inert = true;
+    document.body.appendChild(page);
+    try {
+      const { unmount } = render(<RecordingConsentDialog busy={false} onCancel={() => {}} onEnable={() => {}} />);
+      unmount();
+      // Only the elements this dialog inerted are restored; one that was already inert is not touched.
+      expect(page.inert).toBe(true);
+    } finally {
+      page.remove();
+    }
+  });
+
   it("does not cancel on Escape while a save is running", () => {
     const onCancel = vi.fn();
     render(<RecordingConsentDialog busy={true} onCancel={onCancel} onEnable={() => {}} />);

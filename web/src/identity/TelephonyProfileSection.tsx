@@ -1,10 +1,13 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { byteLength } from "./profileForm";
 import {
   createTelephonyProfile,
   deleteTelephonyProfile,
   describeTelephonyError,
   listTelephonyProfiles,
   telephonyStatusLabel,
+  TELEPHONY_MAX_CONNECTION_ID,
+  TELEPHONY_MAX_NAME,
   TelephonyError,
   updateTelephonyProfile,
   validateTelephonyProfile,
@@ -31,6 +34,16 @@ export function TelephonyProfileSection({ csrfToken }: TelephonyProfileSectionPr
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // Set when the user leaves the form, so focus moves to the list heading once it has rendered.
+  const focusHeadingRef = useRef(false);
+
+  useEffect(() => {
+    if (mode.kind === "list" && focusHeadingRef.current) {
+      focusHeadingRef.current = false;
+      headingRef.current?.focus();
+    }
+  }, [mode.kind]);
 
   useEffect(() => {
     let active = true;
@@ -68,7 +81,13 @@ export function TelephonyProfileSection({ csrfToken }: TelephonyProfileSectionPr
           : `${profile.name} could not be verified. Check the connection ID, caller number and API key.`,
       );
     } catch (caught) {
-      setActionError(describeTelephonyError(caught));
+      // conflict on validate means the profile changed during the check; the stored result was not saved.
+      if (caught instanceof TelephonyError && caught.code === "conflict") {
+        setActionError("The profile changed while it was being validated. Validate it again.");
+        setReloadKey((key) => key + 1);
+      } else {
+        setActionError(describeTelephonyError(caught));
+      }
     } finally {
       setBusyId(null);
     }
@@ -99,17 +118,23 @@ export function TelephonyProfileSection({ csrfToken }: TelephonyProfileSectionPr
     setMode({ kind: "list" });
     setNotice(created ? `Created ${saved.name}.` : `Saved ${saved.name}. Validate the connection again.`);
     setReloadKey((key) => key + 1);
+    // Focus moves to the list heading after save, as it does in the AI section.
+    focusHeadingRef.current = true;
   }
 
   if (mode.kind === "create" || mode.kind === "edit") {
+    // The form is the labelled region here, named by its own visible title. The list heading is not shown in this mode.
     return (
-      <section aria-labelledby={headingId} className="ch-panel">
+      <section className="ch-panel">
         <TelephonyForm
           key={mode.kind === "edit" ? mode.profile.id : "new"}
           csrfToken={csrfToken}
           profile={mode.kind === "edit" ? mode.profile : null}
           onSaved={onSaved}
-          onCancel={() => setMode({ kind: "list" })}
+          onCancel={() => {
+            focusHeadingRef.current = true;
+            setMode({ kind: "list" });
+          }}
         />
       </section>
     );
@@ -118,7 +143,7 @@ export function TelephonyProfileSection({ csrfToken }: TelephonyProfileSectionPr
   return (
     <section aria-labelledby={headingId} className="ch-panel">
       <div className="ch-section-head">
-        <h2 id={headingId}>Telnyx profiles</h2>
+        <h2 id={headingId} ref={headingRef} tabIndex={-1}>Telnyx profiles</h2>
         <button type="button" className="ch-button-primary" onClick={() => setMode({ kind: "create" })}>
           New Telnyx profile
         </button>
@@ -278,9 +303,18 @@ function TelephonyForm({
 
   function check(): Record<string, string> {
     const found: Record<string, string> = {};
-    if (name.trim() === "") found.name = "Enter a profile name.";
+    // The server limits name and connection ID in bytes (len), so the client counts bytes too.
+    if (name.trim() === "") {
+      found.name = "Enter a profile name.";
+    } else if (byteLength(name.trim()) > TELEPHONY_MAX_NAME) {
+      found.name = `The name must be at most ${TELEPHONY_MAX_NAME} bytes.`;
+    }
     if (!E164.test(callerNumber.trim())) found.callerNumber = "Enter the caller number in international format, such as +15550001234.";
-    if (connectionId.trim() === "") found.connectionId = "Enter the Telnyx connection ID.";
+    if (connectionId.trim() === "") {
+      found.connectionId = "Enter the Telnyx connection ID.";
+    } else if (byteLength(connectionId.trim()) > TELEPHONY_MAX_CONNECTION_ID) {
+      found.connectionId = `The connection ID must be at most ${TELEPHONY_MAX_CONNECTION_ID} bytes.`;
+    }
     if (!editing && apiKey.trim() === "") found.apiKey = "Enter the Telnyx API key.";
     return found;
   }
@@ -346,11 +380,11 @@ function TelephonyForm({
           <label htmlFor={id("webhook")}>Webhook public key</label>
           <input id={id("webhook")} autoComplete="off" spellCheck={false} disabled={removeWebhook} value={webhookKey} onChange={(event) => setWebhookKey(event.target.value)} aria-describedby={id("webhook-hint")} />
           <p id={id("webhook-hint")} className="ch-muted ch-field-hint">
-            {removeWebhook ? "The stored webhook key will be removed when you save." : "Optional. The base64 Ed25519 public key that Telnyx shows. Stored, and never shown again."}
+            {removeWebhook ? "The webhook public key will be removed when you save." : "Optional. The base64 Ed25519 public key that Telnyx shows. Stored, and never shown again."}
           </p>
           {editing ? (
             <button type="button" className="ch-link-button ch-link-danger" onClick={() => setRemoveWebhook((value) => !value)}>
-              {removeWebhook ? "Keep stored webhook key" : "Remove stored webhook key"}
+              {removeWebhook ? "Keep webhook public key" : "Remove webhook public key"}
             </button>
           ) : null}
         </div>

@@ -48,6 +48,15 @@ export function AIProfileList({ csrfToken }: AIProfileListProps) {
   const [reloadKey, setReloadKey] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
+  // Set when the user leaves the form, so focus moves to the list heading once it has rendered.
+  const focusHeadingRef = useRef(false);
+
+  useEffect(() => {
+    if (mode.kind === "list" && focusHeadingRef.current) {
+      focusHeadingRef.current = false;
+      headingRef.current?.focus();
+    }
+  }, [mode.kind]);
 
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
@@ -135,18 +144,22 @@ export function AIProfileList({ csrfToken }: AIProfileListProps) {
     setMode({ kind: "list" });
     setNotice(created ? `Created ${saved.name}.` : `Saved ${saved.name}.`);
     reload();
-    headingRef.current?.focus();
+    focusHeadingRef.current = true;
   }
 
   if (mode.kind === "create" || mode.kind === "edit") {
+    // The form is the labelled region here: it is named by its own visible title. The list heading is not shown in this mode, so it is not referenced.
     return (
-      <section aria-labelledby={headingId} className="ch-panel">
+      <section className="ch-panel">
         <AIProfileForm
           key={mode.kind === "edit" ? mode.profile.id : "new"}
           csrfToken={csrfToken}
           profile={mode.kind === "edit" ? mode.profile : null}
           onSaved={onSaved}
-          onCancel={() => setMode({ kind: "list" })}
+          onCancel={() => {
+            focusHeadingRef.current = true;
+            setMode({ kind: "list" });
+          }}
         />
       </section>
     );

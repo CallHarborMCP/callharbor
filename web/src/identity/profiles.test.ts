@@ -130,6 +130,11 @@ describe("AI profile API client", () => {
 });
 
 describe("error and status messages", () => {
+  it("shows the server's busy message for a rate-limited validation", () => {
+    const busy = "The server is busy checking connections. Try again shortly.";
+    expect(describeProfileError(new AIProfileError("rate_limited", busy))).toBe(busy);
+  });
+
   it("gives every server code an English message and falls back for unknown codes", () => {
     expect(describeProfileError(new AIProfileError("unavailable"))).toMatch(/server settings/);
     expect(describeProfileError(new AIProfileError("forbidden"))).toMatch(/Reload the page/);

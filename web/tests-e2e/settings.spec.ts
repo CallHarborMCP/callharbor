@@ -237,6 +237,19 @@ for (const width of [
       await expect(retentionRegion(page).getByLabel("Recording retention (days)", { exact: true })).toBeVisible();
       await expectNoHorizontalOverflow(page);
 
+      // The consent modal must be a real modal at every required width: fixed, centered, covering the viewport,
+      // and blocking the page behind it. A click on a control behind it must not take effect.
+      // It is checked here, while the recording switch is on screen behind it.
+      if (width.viewport.width === 360 || width.viewport.width === 1440) {
+        await openConsentDialog(page);
+        await expectModalGeometry(page, width.viewport.width, width.viewport.height);
+        await expectBehindModalBlocked(page);
+        const modalAxe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+        expect(modalAxe.violations, "axe violations with the consent dialog open").toEqual([]);
+        await page.getByRole("alertdialog").getByRole("button", { name: "Cancel", exact: true }).click();
+        await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      }
+
       await page.getByRole("button", { name: "AI profiles", exact: true }).click();
       await expect(page.getByRole("button", { name: "New AI profile", exact: true })).toBeVisible();
       await expectNoHorizontalOverflow(page);
@@ -261,6 +274,75 @@ for (const width of [
       }
     });
   });
+}
+
+/** Opens the consent dialog from the recording switch. Recording stays off until Enable is confirmed. */
+async function openConsentDialog(page: Page) {
+  await recordingSwitch(page).click();
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+}
+
+/**
+ * The dialog is position: fixed, its panel is centered in the viewport, and the backdrop covers
+ * the whole viewport. Measured in CSS pixels from the layout, so a clipped or off-center panel fails.
+ */
+async function expectModalGeometry(page: Page, viewportWidth: number, viewportHeight: number) {
+  const geometry = await page.evaluate(() => {
+    const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]');
+    const backdrop = dialog?.parentElement;
+    if (!dialog || !backdrop) return null;
+    const panel = dialog.getBoundingClientRect();
+    const scrim = backdrop.getBoundingClientRect();
+    return {
+      backdropPosition: getComputedStyle(backdrop).position,
+      panelPosition: getComputedStyle(dialog).position,
+      scrim: { left: scrim.left, top: scrim.top, width: scrim.width, height: scrim.height },
+      panel: { left: panel.left, top: panel.top, width: panel.width, height: panel.height },
+      // Same viewport used by the test, read from the page so an address-bar change is not mistaken for an offset.
+      viewport: { width: document.documentElement.clientWidth, height: window.innerHeight },
+    };
+  });
+  expect(geometry, "consent dialog and its backdrop exist").not.toBeNull();
+  const g = geometry!;
+  expect(g.backdropPosition, "backdrop is fixed").toBe("fixed");
+  expect(g.panelPosition, "panel is inside the fixed layer, not a static flow child").not.toBe("static");
+  // The backdrop covers the viewport edge to edge.
+  expect(g.scrim.left).toBeLessThanOrEqual(0);
+  expect(g.scrim.top).toBeLessThanOrEqual(0);
+  expect(g.scrim.width).toBeGreaterThanOrEqual(g.viewport.width);
+  expect(g.scrim.height).toBeGreaterThanOrEqual(g.viewport.height);
+  // The panel is inside the viewport and centered horizontally (within 1px).
+  expect(g.panel.left, "panel starts inside the viewport").toBeGreaterThanOrEqual(0);
+  expect(g.panel.left + g.panel.width, "panel ends inside the viewport").toBeLessThanOrEqual(g.viewport.width + 0.5);
+  const centerX = g.panel.left + g.panel.width / 2;
+  expect(Math.abs(centerX - g.viewport.width / 2), "panel is horizontally centered").toBeLessThanOrEqual(1);
+  // Vertically the panel fits in the viewport and sits near the middle when it is short.
+  expect(g.panel.top).toBeGreaterThanOrEqual(0);
+  expect(g.panel.height, "panel fits within the viewport height").toBeLessThanOrEqual(viewportHeight);
+  // Width matches the spec: min(100% - 2*space, 32rem) at a 16px root.
+  const expectedWidth = Math.min(viewportWidth - 2 * 16, 32 * 16);
+  expect(Math.abs(g.panel.width - expectedWidth), `panel width ${g.panel.width} vs ${expectedWidth}`).toBeLessThanOrEqual(1);
+}
+
+/**
+ * A control behind the modal must not take a click. The page switch is covered by the scrim, so the element
+ * at its centre is not the switch, and a real mouse click there leaves the switch unchecked and disabled.
+ */
+async function expectBehindModalBlocked(page: Page) {
+  const covered = await recordingSwitch(page).evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return top !== null && !element.contains(top);
+  });
+  expect(covered, "the scrim or dialog covers the switch's center").toBe(true);
+
+  // A real pointer click at the switch's centre. The dialog must stay open and the switch must not change.
+  const box = await recordingSwitch(page).boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await expect(recordingSwitch(page)).not.toBeChecked();
+  await expect(recordingSwitch(page)).toBeDisabled();
 }
 
 /** No horizontal scrolling of the document: scrollWidth must not exceed the visible width. */
