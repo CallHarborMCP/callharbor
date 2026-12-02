@@ -49,6 +49,7 @@ fi
 
 PROJECT="ch-e2e-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 PREPARE_NAME="$PROJECT-prepare"
+KILL_HELPER_NAME="$PROJECT-killat"
 PREPARE_READY_TIMEOUT="${E2E_PREPARE_READY_TIMEOUT:-90}"
 PREPARE_EXIT_TIMEOUT="${E2E_PREPARE_EXIT_TIMEOUT:-120}"
 # -test.timeout for every sut invocation. The observed phase runtime is about
@@ -74,6 +75,9 @@ cleanup() {
   fi
   # The detached prepare container is removed on every exit path.
   docker rm -f "$PREPARE_NAME" >/dev/null 2>&1 || true
+  # The kill-time helper has no compose labels and mounts sut-state, so it
+  # must go before compose down, or the volume could not be removed.
+  docker rm -f "$KILL_HELPER_NAME" >/dev/null 2>&1 || true
   compose down --volumes --remove-orphans >&2 || true
   rm -rf "$REPORT_DIR"
   exit "$rc"
@@ -180,8 +184,8 @@ fi
 
 echo "e2e-compose: SIGKILL callharbor while the prepare sut holds the media stream" >&2
 # The kill instant goes into sut-state, in UTC RFC3339Nano, just before the
-# signal. The containers share the host clock, so the prepare sut's drop time
-# and this instant are on one clock. Recovery asserts kill_at <= drop.
+# signal. On a Linux Docker engine the containers share the host clock, so
+# the prepare sut's drop time and this instant are on one clock. Recovery asserts kill_at <= drop.
 # The tools image is distroless, so the file is copied in with docker cp into a
 # created (never started) container that mounts sut-state. The file is 0644 so
 # uid 65532 can read it; it holds no secret.
@@ -189,7 +193,8 @@ kill_at_file="$REPORT_DIR/kill-at.txt"
 date -u +%Y-%m-%dT%H:%M:%S.%NZ > "$kill_at_file"
 chmod 0644 "$kill_at_file"
 # The image has no entrypoint, so create needs a command; it is never run.
-kill_helper="$(docker create -v "${PROJECT}_sut-state:/run/sut-state" callharbor-e2e-tools:local /usr/local/bin/e2esim)" \
+# GNU date is required for %N; this check assumes a Linux engine and runner.
+kill_helper="$(docker create --name "$KILL_HELPER_NAME" -v "${PROJECT}_sut-state:/run/sut-state" callharbor-e2e-tools:local /usr/local/bin/e2esim)" \
   || { echo "e2e-compose: could not create the kill-time helper" >&2; exit 1; }
 docker cp "$kill_at_file" "$kill_helper:/run/sut-state/kill-at.txt" \
   || { docker rm -f "$kill_helper" >/dev/null 2>&1; echo "e2e-compose: could not record the kill time" >&2; exit 1; }

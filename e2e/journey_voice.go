@@ -48,8 +48,8 @@ const (
 // callerFrame returns the caller frame for sequence seq: payload with the
 // sequence number, modulo callerTagPeriod, in the two lowest bits of each of
 // its first callerTagBytes bytes. Those are the least significant mantissa bits
-// of the mu-law codes, so the tag moves each affected sample by at most about
-// 1k of linear level. Measured over every tag value (internal/audio probe):
+// of the mu-law codes, so the tag moves each affected sample by up to about 3k
+// of linear level (one mantissa step is 1024 in the top segment). Measured over every tag value (internal/audio probe):
 // the loud frames stay between about -32124 and -29052, and between 29052 and
 // 32124, and the quiet frame stays between 0 and 24. The level therefore stays
 // with the VAD's loud or quiet side. Each frame is unique within
