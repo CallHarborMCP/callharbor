@@ -127,6 +127,9 @@ func startCallAppPolicy(t *testing.T, tel *fakeTelnyx, aiDialers realtime.Dialer
 	if adjust != nil {
 		adjust(&cfg)
 	}
+	// A fresh boot starts from the shared migrated template, not an empty file.
+	// Tests that set DataDir themselves keep their own directory.
+	copyTemplateInto(t, cfg.DataDir)
 	opts := runOptions{
 		TelnyxBaseURL:  tel.baseURL(),
 		EndpointPolicy: policy,

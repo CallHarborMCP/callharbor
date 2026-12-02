@@ -15,7 +15,9 @@ import (
 func openPolicySourceStore(t *testing.T, name string) *storage.Store {
 	t.Helper()
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), name))
+	path := filepath.Join(t.TempDir(), name)
+	copyTemplateAs(t, path)
+	store, err := storage.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}

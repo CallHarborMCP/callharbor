@@ -18,7 +18,9 @@ import (
 func openTestStore(t *testing.T) *storage.Store {
 	t.Helper()
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "app.db"))
+	path := filepath.Join(t.TempDir(), databaseFileName)
+	copyTemplateAs(t, path)
+	store, err := storage.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -92,6 +92,7 @@ func startOIDCEnv(t *testing.T, runSetup bool, providers ...providerSpec) *oidcE
 
 	cfg := testConfig(t)
 	dataDir := t.TempDir()
+	copyTemplateInto(t, dataDir)
 	cfg.DataDir = dataDir
 	cfg.PublicURL = base
 	cfg.OIDCConfigFile = cfgPath
