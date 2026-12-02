@@ -12,5 +12,13 @@ main TestErrors/provider_drop/live_ws
 main TestErrors/incompatible_protocol/live_on_realtime
 main TestErrors/incompatible_protocol/realtime_on_live
 main TestErrors/incompatible_protocol/text_only
+main TestBoundaries
+main TestBoundaries/unsigned_webhook
+main TestBoundaries/bad_signature_webhook
+main TestBoundaries/replayed_webhook
+main TestBoundaries/mcp_no_token
+main TestBoundaries/revoked_token
+main TestBoundaries/rest_unauthenticated
+main TestBoundaries/media_bad_signature
 main TestRecoveryPrepare
 recovery TestRecoveryAfterKill

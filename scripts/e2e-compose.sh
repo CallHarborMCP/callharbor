@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 
 COMPOSE_FILE="compose.test.yaml"
 REQUIRED="e2e/required-scenarios.txt"
-MAIN_RUN="${E2E_MAIN_RUN:-^(TestErrors|TestJourney|TestRecoveryPrepare)$}"
+MAIN_RUN="${E2E_MAIN_RUN:-^(TestBoundaries|TestErrors|TestJourney|TestRecoveryPrepare)$}"
 RECOVERY_RUN="${E2E_RECOVERY_RUN:-^TestRecoveryAfterKill$}"
 
 if [[ ! -f "$COMPOSE_FILE" ]]; then
