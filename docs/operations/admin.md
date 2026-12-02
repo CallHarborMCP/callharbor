@@ -31,6 +31,37 @@ The user list (`GET /api/users`) and the user view (`GET /api/users/{id}`) show
 `active_sessions` and `oauth_connections` to administrators, so you can see what
 a revocation would end before you run it.
 
+## Call policy precedence
+
+Each call's limits come from three layers, in this order:
+
+1. **Per-user override** (`PUT /api/v1/users/{user_id}/call-policy`). If the
+   user has a value set, it is used. An explicit `0` counts as set.
+2. **Global default** (`PUT /api/v1/admin/call-policy-defaults`). If there is no
+   override for the field, the default is used.
+3. **Installation value** from the environment. If neither layer sets the field,
+   the installation value is used.
+
+The result is then capped by the installation value. A default or override
+looser than the installation cannot raise the limit above it. A default tighter
+than the installation applies to users without an override. A user override
+replaces the default for that user, so it can loosen the default, but never past
+the installation cap.
+
+Allow and deny lists combine differently:
+
+- **Deny** is the union of the installation, the defaults and the user. Any
+  matching deny refuses the call, and no layer can remove another layer's deny.
+- **Allow** is the installation allow group, if one is set, plus one more group.
+  That group is the user's allow list if it is not empty, and otherwise the
+  defaults' allow list. A destination must match every group that applies.
+
+Cost is resolved like a numeric limit. The installation cost, if set, caps the
+value from the user or the defaults.
+
+The defaults are read on every call, so a change takes effect on the next call
+without a restart. The installation values are read at startup.
+
 ## Reading the audit log
 
 ```

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CallHarborMCP/callharbor/internal/config"
 	"github.com/CallHarborMCP/callharbor/internal/identity"
 	"github.com/CallHarborMCP/callharbor/internal/secrets"
 	"github.com/CallHarborMCP/callharbor/internal/service"
@@ -100,8 +101,8 @@ func newFixtureWithPlanned(t *testing.T, planned ...Route) *fixture {
 	f.raw = raw
 	f.dataDir = t.TempDir()
 	f.mux = http.NewServeMux()
-	svc := service.New(store).WithTranscripts(store).WithCallDetails(store).WithRecordings(store, ring, f.dataDir).
-		WithUserSessions(store).WithAuditEvents(store)
+	svc := service.New(store).WithTranscripts(store).WithCallDetails(store).WithCallPolicy(store, config.CallPolicy{}).
+		WithRecordings(store, ring, f.dataDir).WithUserSessions(store).WithAuditEvents(store)
 	// Production mounts the identity routes beside the v1 routes (app.go).
 	idHandler.Register(f.mux)
 	NewHandler(idHandler, svc, telSvc, nil).WithAIProfiles(stubAIProfiles()).WithPlannedRoutes(planned...).Register(f.mux)

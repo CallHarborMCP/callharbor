@@ -23,6 +23,8 @@ MCP and OAuth tokens are not accepted on `/api/v1`. The MCP endpoint has its own
 | `GET` | `/api/v1/call-policy` | The caller's effective call policy (see [Call policy](#call-policy)) |
 | `GET` | `/api/v1/users/{user_id}/call-policy` | A user's stored overrides and effective policy (admin) |
 | `PUT` | `/api/v1/users/{user_id}/call-policy` | Set a user's overrides, which can only tighten the installation policy (admin) |
+| `GET` | `/api/v1/admin/call-policy-defaults` | The global call guardrail defaults, the installation policy that caps them, and when and by whom they changed (admin). See [Call policy defaults](#call-policy-defaults) |
+| `PUT` | `/api/v1/admin/call-policy-defaults` | Replace the global defaults; strict JSON, CSRF, audited in the same transaction (admin). See [Call policy defaults](#call-policy-defaults) |
 | `POST` | `/api/v1/users/{user_id}/sessions/revoke` | End a user's live web sessions and OAuth connections; refuses the caller's own id (admin, CSRF). See [User sessions and connections](#user-sessions-and-connections) |
 | `GET` | `/api/v1/audit-events` | One page of the audit log, newest first, with filters (admin). See [Audit log](#audit-log) |
 | `GET` | `/api/v1/telephony-profiles` | Telephony profiles the caller owns or was granted |
@@ -613,6 +615,26 @@ is out of range, and with `forbidden` for a non-admin. Money is a decimal string
 never a float. The installation settings are read at startup, so a change to them
 takes effect after a restart. See the [calls guide](calls-telnyx.md#per-user-policy)
 for the setting names.
+
+### Call policy defaults
+
+`GET` and `PUT /api/v1/admin/call-policy-defaults` set global defaults that apply
+to every user who has no override of their own. Both routes are administrator
+only. `PUT` also needs the CSRF token.
+
+The body is the same strict JSON as the per-user policy: unknown fields are
+refused, and a `null` numeric field inherits. A write replaces all of the
+defaults. The response is `{"defaults": {...}, "installation": {...},
+"updated_at": "...", "updated_by": "..."}`. `installation` shows the environment
+policy that caps the defaults, so an administrator can see the ceiling a default
+cannot pass.
+
+A refused write is audited as `call_policy_defaults.update` with outcome `denied`.
+A refused read by a non-administrator is audited as `call_policy_defaults.read`
+with outcome `denied`. A successful write is audited as `call_policy_defaults.update`
+with outcome `success`, in the same transaction as the write. Defaults are read on
+every call, so a change applies to the next call without a restart. The precedence
+is described in [admin.md](admin.md#call-policy-precedence).
 
 ## Response conventions
 

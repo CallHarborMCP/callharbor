@@ -60,27 +60,47 @@ type Effective struct {
 	AllowGroups [][]string
 }
 
-// Resolve combines the installation policy with the owner's overrides. Limits
-// take the stricter value. A nil override inherits the installation value.
-func Resolve(install config.CallPolicy, user storage.UserCallPolicy) Effective {
+// Resolve combines the installation policy with the global defaults and the
+// owner's overrides. It is the one place these rules live; MakeCall, the dial
+// worker and the policy views all call it.
+//
+// Each numeric limit is the owner's override if set, else the global default
+// if set, else the installation value. The result is then capped by the
+// installation value, so no default or override can loosen it. Deny prefixes
+// are the union of all three. Allow prefixes are the installation list, plus
+// one more group: the owner's list if non-empty, else the defaults' list. A
+// destination must match a prefix in every group.
+func Resolve(install config.CallPolicy, defaults, user storage.UserCallPolicy) Effective {
 	e := Effective{
 		GlobalMaxConcurrent: install.MaxConcurrentCalls,
-		MaxConcurrentCalls:  minLimit(install.UserMaxConcurrentCalls, user.MaxConcurrentCalls),
-		MaxCallsPerHour:     minLimit(install.UserMaxCallsPerHour, user.MaxCallsPerHour),
-		MaxDurationSeconds:  minLimit(installDuration(install), user.MaxDurationSeconds),
+		MaxConcurrentCalls:  minLimit(install.UserMaxConcurrentCalls, chooseOverride(user.MaxConcurrentCalls, defaults.MaxConcurrentCalls)),
+		MaxCallsPerHour:     minLimit(install.UserMaxCallsPerHour, chooseOverride(user.MaxCallsPerHour, defaults.MaxCallsPerHour)),
+		MaxDurationSeconds:  minLimit(installDuration(install), chooseOverride(user.MaxDurationSeconds, defaults.MaxDurationSeconds)),
 		CostCurrency:        install.CallCostCurrency,
 	}
-	e.MaxCostMicros = minCost(install.MaxCallCostMicros, user.MaxCostMicros)
+	e.MaxCostMicros = minCost(install.MaxCallCostMicros, chooseOverride(user.MaxCostMicros, defaults.MaxCostMicros))
 	e.EstimateMicrosPerMinute = install.CallCostEstimateMicrosPerMinute
 
-	e.DenyPrefixes = append(append([]string{}, install.DenyPrefixes...), user.DenyPrefixes...)
+	e.DenyPrefixes = append(append(append([]string{}, install.DenyPrefixes...), defaults.DenyPrefixes...), user.DenyPrefixes...)
 	if len(install.AllowPrefixes) > 0 {
 		e.AllowGroups = append(e.AllowGroups, append([]string{}, install.AllowPrefixes...))
 	}
-	if len(user.AllowPrefixes) > 0 {
+	switch {
+	case len(user.AllowPrefixes) > 0:
 		e.AllowGroups = append(e.AllowGroups, append([]string{}, user.AllowPrefixes...))
+	case len(defaults.AllowPrefixes) > 0:
+		e.AllowGroups = append(e.AllowGroups, append([]string{}, defaults.AllowPrefixes...))
 	}
 	return e
+}
+
+// chooseOverride is the owner's value when set, else the global default. A nil
+// pointer means "not set", so an explicit zero still counts as set.
+func chooseOverride(user, defaults *int64) *int64 {
+	if user != nil {
+		return user
+	}
+	return defaults
 }
 
 // installDuration is the installation maximum call duration, or the schema

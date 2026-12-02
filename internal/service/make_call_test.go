@@ -102,6 +102,8 @@ type fakeCallStore struct {
 	conflictOnInsert bool
 	// policies holds per-user overrides returned by GetUserCallPolicy.
 	policies map[string]storage.UserCallPolicy
+	// defaults is the global default guardrails returned by GetCallPolicyDefaults.
+	defaults storage.UserCallPolicy
 	// limitErr, when set, is returned by InsertCall before any write, as the
 	// real store does when a concurrency or rate limit refuses the call.
 	limitErr error
@@ -167,6 +169,9 @@ func (f *fakeCallStore) GetUserCallPolicy(_ context.Context, userID string) (sto
 	}
 	return storage.UserCallPolicy{UserID: userID}, nil
 }
+func (f *fakeCallStore) GetCallPolicyDefaults(context.Context) (storage.UserCallPolicy, error) {
+	return f.defaults, nil
+}
 
 // CallOwner reads the owner from the stored calls, as the real store does.
 func (f *fakeCallStore) CallOwner(_ context.Context, callID string) (string, error) {
@@ -186,6 +191,33 @@ func (f *fakeCallStore) RequestHangup(_ context.Context, callID string, audit st
 	}
 	f.audits = append(f.audits, audit)
 	return storage.HangupDecision{Action: storage.HangupActionNone, Status: c.Status, Outcome: c.Outcome}, nil
+}
+
+// GetUserByID satisfies PolicyStore. The defaults path never reads a user, so
+// this only reports the two test users as present.
+func (f *fakeCallStore) GetUserByID(_ context.Context, id string) (storage.User, error) {
+	if id == "alice" || id == "bob" {
+		return storage.User{ID: id}, nil
+	}
+	return storage.User{}, storage.ErrNotFound
+}
+
+// UpsertUserCallPolicy stores one user's overrides and records the audit row.
+func (f *fakeCallStore) UpsertUserCallPolicy(_ context.Context, p storage.UserCallPolicy, audit storage.AuditEvent) error {
+	if f.policies == nil {
+		f.policies = map[string]storage.UserCallPolicy{}
+	}
+	f.policies[p.UserID] = p
+	f.audits = append(f.audits, audit)
+	return nil
+}
+
+// UpsertCallPolicyDefaults stores the defaults and records the audit row, as
+// the real store does in one transaction.
+func (f *fakeCallStore) UpsertCallPolicyDefaults(_ context.Context, p storage.UserCallPolicy, audit storage.AuditEvent) error {
+	f.defaults = p
+	f.audits = append(f.audits, audit)
+	return nil
 }
 
 // InsertAudit appends an audit row for inspection.

@@ -1686,6 +1686,83 @@
         }
       }
     },
+    "/api/v1/admin/call-policy-defaults": {
+      "get": {
+        "operationId": "getCallPolicyDefaults",
+        "summary": "Read the global call guardrail defaults",
+        "description": "Administrator only. Returns the global defaults that apply to every user without an override, the installation policy that caps them, and when and by whom the defaults were last changed. A non-administrator gets 403 and a denied audit row.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current defaults",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallPolicyDefaults"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putCallPolicyDefaults",
+        "summary": "Set the global call guardrail defaults",
+        "description": "Administrator only. Requires the CSRF token. Replaces the defaults and writes a call_policy_defaults.update audit event in the same transaction. A null numeric field inherits the installation value. Values outside the schema bounds are refused with invalid_input and nothing is stored. Precedence is documented in docs/operations/admin.md.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallPolicyOverrides"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored defaults and installation policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallPolicyDefaults"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/storage": {
       "get": {
         "operationId": "getStorageUsage",
@@ -3193,6 +3270,87 @@
           }
         }
       },
+    "InstallationPolicy": {
+      "type": "object",
+      "description": "The installation-wide call policy from the environment. It is the ceiling for every default and override.",
+      "required": [
+        "max_concurrent_calls_total",
+        "user_max_concurrent_calls",
+        "user_max_calls_per_hour",
+        "max_duration_seconds",
+        "allow_prefixes",
+        "deny_prefixes",
+        "ring_timeout_seconds"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "max_concurrent_calls_total": {
+          "type": "integer"
+        },
+        "user_max_concurrent_calls": {
+          "type": "integer"
+        },
+        "user_max_calls_per_hour": {
+          "type": "integer"
+        },
+        "max_duration_seconds": {
+          "type": "integer"
+        },
+        "max_cost_amount": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cost_currency": {
+          "type": "string"
+        },
+        "estimate_rate_per_minute": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allow_prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deny_prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ring_timeout_seconds": {
+          "type": "integer"
+        }
+      }
+    },
+    "CallPolicyDefaults": {
+      "type": "object",
+      "description": "Global default call guardrails, with the installation policy they are capped by.",
+      "required": [
+        "defaults",
+        "installation"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "defaults": {
+          "$ref": "#/components/schemas/CallPolicyOverrides"
+        },
+        "installation": {
+          "$ref": "#/components/schemas/InstallationPolicy"
+        },
+        "updated_at": {
+          "$ref": "#/components/schemas/Timestamp"
+        },
+        "updated_by": {
+          "type": "string"
+        }
+      }
+    },
       "EffectiveCallPolicy": {
         "type": "object",
         "required": [

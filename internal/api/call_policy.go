@@ -45,8 +45,9 @@ func (h *Handler) putUserCallPolicy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	in, ok := h.decodeCallPolicy(w, r)
-	if !ok {
+	in, refusal := decodeCallPolicy(w, r)
+	if refusal != nil {
+		h.fail(w, h.svc.RefuseUserCallPolicyWrite(r.Context(), actor, r.PathValue("user_id"), refusal))
 		return
 	}
 	view, err := h.svc.PutUserCallPolicy(r.Context(), actor, r.PathValue("user_id"), in)
@@ -92,19 +93,18 @@ func (h *Handler) adminActor(w http.ResponseWriter, r *http.Request, mutating bo
 	}, true
 }
 
-// decodeCallPolicy reads the strict JSON body. On failure it has written the
-// error envelope.
-func (h *Handler) decodeCallPolicy(w http.ResponseWriter, r *http.Request) (service.UserCallPolicyInput, bool) {
+// decodeCallPolicy reads the strict JSON body. It writes nothing: a malformed
+// body returns a refusal, which the caller hands to the service so the refusal
+// is audited as denied. Both policy write paths share this decoder.
+func decodeCallPolicy(w http.ResponseWriter, r *http.Request) (service.UserCallPolicyInput, *service.Error) {
 	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-		h.fail(w, service.AsErrorWith(service.CodeInvalidInput, "request body must be application/json"))
-		return service.UserCallPolicyInput{}, false
+		return service.UserCallPolicyInput{}, service.AsErrorWith(service.CodeInvalidInput, "request body must be application/json")
 	}
 	var b callPolicyBody
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxCallPolicyBodyBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&b); err != nil || !atJSONEnd(dec) {
-		h.fail(w, service.AsErrorWith(service.CodeInvalidInput, "invalid JSON body"))
-		return service.UserCallPolicyInput{}, false
+		return service.UserCallPolicyInput{}, service.AsErrorWith(service.CodeInvalidInput, "invalid JSON body")
 	}
 	return service.UserCallPolicyInput{
 		MaxConcurrentCalls: b.MaxConcurrentCalls,
@@ -113,5 +113,5 @@ func (h *Handler) decodeCallPolicy(w http.ResponseWriter, r *http.Request) (serv
 		MaxCostAmount:      b.MaxCostAmount,
 		AllowPrefixes:      b.AllowPrefixes,
 		DenyPrefixes:       b.DenyPrefixes,
-	}, true
+	}, nil
 }

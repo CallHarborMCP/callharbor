@@ -50,6 +50,7 @@ type CallStore interface {
 	GetCallByIdempotencyKey(ctx context.Context, ownerUserID, key string) (storage.Call, error)
 	GetCallBrief(ctx context.Context, ownerUserID, callID string) (storage.CallBrief, error)
 	GetUserCallPolicy(ctx context.Context, userID string) (storage.UserCallPolicy, error)
+	GetCallPolicyDefaults(ctx context.Context) (storage.UserCallPolicy, error)
 	CallOwner(ctx context.Context, callID string) (string, error)
 	RequestHangup(ctx context.Context, callID string, audit storage.AuditEvent, now time.Time) (storage.HangupDecision, error)
 	InsertAudit(ctx context.Context, e storage.AuditEvent) error
