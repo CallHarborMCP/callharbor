@@ -26,7 +26,9 @@ test.describe.serial("identity bootstrap and RBAC", () => {
     await page.goto("/");
     await signIn(page, "root", ROOT_PASSWORD);
     await expect(page.getByText("Signed in as root (administrator)")).toBeVisible();
-    await page.getByRole("button", { name: "Users" }).click();
+    // Users lives under Administration (design D1), so open that item and then its Users area.
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Administration", exact: true }).click();
+    await page.getByRole("navigation", { name: "Administration sections" }).getByRole("link", { name: "Users", exact: true }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
 
     const createForm = page.getByRole("region", { name: "Create user" });
