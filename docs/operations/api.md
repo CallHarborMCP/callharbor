@@ -51,6 +51,7 @@ MCP and OAuth tokens are not accepted on `/api/v1`. The MCP endpoint has its own
 | `PUT` | `/api/v1/ai-profiles/{profile_id}/default` | Make this AI profile the default |
 | `POST` | `/api/v1/ai-profiles/{profile_id}/validate` | Read-only connectivity check of an AI profile |
 | `GET` | `/api/v1/storage` | Storage usage, recording rows by status, retention policy and last sweep (admin) |
+| `GET` | `/api/v1/admin/diagnostics` | Installation diagnostics: version, uptime, schema, feature flags, counts, 24-hour failures and profile connectivity (admin). See [Diagnostics](#diagnostics) |
 
 Only these operations are implemented. Other methods on these paths are not routed. The recording endpoints are described in [Call recordings](#call-recordings) below.
 
@@ -109,6 +110,24 @@ These preference paths are not part of the OpenAPI document.
 - `last_sweep`: the last retention pass, with its finish time and counts only, or `null` before the first pass has finished.
 
 A non-administrator gets `403`, and an anonymous request gets `401`. The response never includes a filesystem path. The schema is `StorageUsage` in `api/openapi.json`. See [retention.md](retention.md).
+
+## Diagnostics
+
+`GET /api/v1/admin/diagnostics` is administrator-only. It reports the state of the installation, from real data, in one read:
+
+- `version`, `started_at` and `uptime_seconds`: the build version and when this process started.
+- `schema_version`: the newest applied migration.
+- `calls_enabled`, `master_key_loaded` and `oidc_provider_count`: the feature flags in effect.
+- `ai_private_networks`: the private AI endpoint prefixes the operator configured.
+- `users`: `total`, `active` and `admins_active`.
+- `calls`: `by_status` for every call state (zero when none), `active` (calls not yet ended or failed), and `last_24h` with `total`, `failed` and `failure_reasons`. The reasons are the top ten by count, for failed calls created in the last 24 hours.
+- `telephony_profiles` and `ai_profiles`: profile counts by their last connectivity check, `verified`, `failed` and `unknown`.
+- `storage`: `database_bytes` and `recordings_bytes`, measured the same way as [Storage usage](#storage-usage).
+- `retention.last_sweep`: the last retention pass, or `null` before the first one finishes.
+
+The body holds counts, versions and states only. It never includes a secret, a credential, call content, a phone number or a filesystem path.
+
+A non-administrator gets `403`, and the refusal is audited as a `denied` `diagnostics.read` row. An anonymous request gets `401`. A successful read is not audited. The schema is `Diagnostics` in `api/openapi.json`.
 
 ## Call transcripts
 

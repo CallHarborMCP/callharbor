@@ -2300,6 +2300,39 @@
       }
     }
   },
+    "/api/v1/admin/diagnostics": {
+      "get": {
+        "operationId": "getAdminDiagnostics",
+        "summary": "Read the installation's diagnostics",
+        "description": "Administrator only. Reports the version, process start and uptime, schema version, feature flags, user and call counts, the last 24 hours of call failures with their reason codes, profile connectivity, storage sizes and the last retention sweep. It returns counts, versions and states only: no secret, no content and no filesystem path. A refused read writes a denied diagnostics.read audit row. A successful read is not audited.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Diagnostics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Diagnostics"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/storage": {
       "get": {
         "operationId": "getStorageUsage",
@@ -4213,6 +4246,249 @@
           },
           "next_cursor": {
             "type": ["string", "null"]
+          }
+        }
+      },
+      "Diagnostics": {
+        "type": "object",
+        "required": [
+          "version",
+          "started_at",
+          "uptime_seconds",
+          "schema_version",
+          "calls_enabled",
+          "master_key_loaded",
+          "oidc_provider_count",
+          "ai_private_networks",
+          "users",
+          "calls",
+          "telephony_profiles",
+          "ai_profiles",
+          "storage",
+          "retention"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "The build version the binary reports, or dev."
+          },
+          "started_at": {
+            "type": "string",
+            "description": "When this process started, as a UTC instant."
+          },
+          "uptime_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "schema_version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The newest applied migration."
+          },
+          "calls_enabled": {
+            "type": "boolean",
+            "description": "True when outbound calls are accepted, which needs a public origin and the master key."
+          },
+          "master_key_loaded": {
+            "type": "boolean"
+          },
+          "oidc_provider_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ai_private_networks": {
+            "type": "array",
+            "description": "The operator's configured private AI endpoint prefixes, as text.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "users": {
+            "type": "object",
+            "required": ["total", "active", "admins_active"],
+            "additionalProperties": false,
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "admins_active": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "calls": {
+            "type": "object",
+            "required": ["by_status", "active", "last_24h"],
+            "additionalProperties": false,
+            "properties": {
+              "by_status": {
+                "type": "object",
+                "description": "Calls by technical status over all time. Every status is present, with zero when none exist.",
+                "required": ["queued", "initiating", "ringing", "active", "ending", "ended", "failed"],
+                "additionalProperties": false,
+                "properties": {
+                  "queued": {"type": "integer", "minimum": 0},
+                  "initiating": {"type": "integer", "minimum": 0},
+                  "ringing": {"type": "integer", "minimum": 0},
+                  "active": {"type": "integer", "minimum": 0},
+                  "ending": {"type": "integer", "minimum": 0},
+                  "ended": {"type": "integer", "minimum": 0},
+                  "failed": {"type": "integer", "minimum": 0}
+                }
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Calls that have not reached a terminal status."
+              },
+              "last_24h": {
+                "type": "object",
+                "required": ["total", "failed", "failure_reasons"],
+                "additionalProperties": false,
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Calls created in the last 24 hours."
+                  },
+                  "failed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "failure_reasons": {
+                    "type": "array",
+                    "description": "Reason codes on the failed calls of the last 24 hours, most frequent first, at most ten.",
+                    "maxItems": 10,
+                    "items": {
+                      "type": "object",
+                      "required": ["reason", "count"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "reason": {"type": "string"},
+                        "count": {"type": "integer", "minimum": 1}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "telephony_profiles": {
+            "$ref": "#/components/schemas/ProfileConnectivityCounts"
+          },
+          "ai_profiles": {
+            "$ref": "#/components/schemas/ProfileConnectivityCounts"
+          },
+          "storage": {
+            "type": "object",
+            "required": ["database_bytes", "recordings_bytes"],
+            "additionalProperties": false,
+            "properties": {
+              "database_bytes": {"type": "integer", "minimum": 0},
+              "recordings_bytes": {"type": "integer", "minimum": 0}
+            }
+          },
+          "retention": {
+            "type": "object",
+            "required": ["last_sweep"],
+            "additionalProperties": false,
+            "properties": {
+              "last_sweep": {
+                "description": "The last completed retention pass, or null before the first pass has finished.",
+                "oneOf": [
+                  {"type": "null"},
+                  {"$ref": "#/components/schemas/RetentionSummary"}
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ProfileConnectivityCounts": {
+        "type": "object",
+        "required": ["verified", "failed", "unknown"],
+        "additionalProperties": false,
+        "properties": {
+          "verified": {"type": "integer", "minimum": 0},
+          "failed": {"type": "integer", "minimum": 0},
+          "unknown": {"type": "integer", "minimum": 0}
+        }
+      },
+      "RetentionSummary": {
+        "type": "object",
+        "required": [
+          "finished_at",
+          "recordings_deleted",
+          "recordings_skipped",
+          "calls_purged",
+          "call_content_purged",
+          "audit_purged",
+          "sessions_purged",
+          "receipts_purged",
+          "throttles_purged",
+          "orphan_files_removed",
+          "probes_removed",
+          "staging_dirs_removed",
+          "errors"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "finished_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "recordings_deleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "recordings_skipped": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "calls_purged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "call_content_purged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "audit_purged": {
+            "type": "boolean"
+          },
+          "sessions_purged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "receipts_purged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "throttles_purged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "orphan_files_removed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "probes_removed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "staging_dirs_removed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errors": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },

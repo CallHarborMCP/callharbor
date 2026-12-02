@@ -127,3 +127,20 @@ the administrator as actor and the owner as target.
 
 Storage usage and the last retention pass are described in
 [api.md](api.md#storage-usage) and [retention.md](retention.md).
+
+## Diagnostics
+
+`GET /api/v1/admin/diagnostics` gives one read of the installation's state:
+version, uptime, schema version, whether calls are enabled and the master key is
+loaded, user and call counts, the reasons for the last 24 hours of call
+failures, profile connectivity and storage sizes. Use it first when something
+looks wrong. See [api.md](api.md#diagnostics) for every field.
+
+- It shows counts, versions and states only. It never shows a secret, a call's
+  content, a phone number or a filesystem path, so it is safe to paste into a
+  support thread.
+- Only administrators can read it. A refused read is recorded in the audit log as
+  a `denied` `diagnostics.read` row. Successful reads are not audited, because
+  they change nothing and expose nothing beyond the counts.
+- `calls_enabled` is `false` when the installation has no public origin or no
+  master key. Calls then fail closed, and the diagnostics show why.

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -89,6 +90,25 @@ func sessionUser(check func(http.ResponseWriter, *http.Request) (*identity.Princ
 		}
 		return p.User.ID, true
 	}
+}
+
+// oidcCount is the number of configured OIDC providers. A nil registry, which
+// is what an installation with no OIDC file has, counts as zero.
+func oidcCount(p identity.OIDCProviders) int {
+	if p == nil {
+		return 0
+	}
+	return len(p.List())
+}
+
+// aiPrivateNetworkStrings renders the operator's private-network allowlist as
+// text. It carries no secret, only the prefixes the operator configured.
+func aiPrivateNetworkStrings(prefixes []netip.Prefix) []string {
+	out := make([]string, 0, len(prefixes))
+	for _, p := range prefixes {
+		out = append(out, p.String())
+	}
+	return out
 }
 
 // buildVersion reports the module version from build info, or "dev" when the
@@ -329,6 +349,8 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	// The process start time the diagnostics view reports uptime from.
+	startedAt := opts.Now()
 	// Production AI endpoints get the operator's private-network allowlist.
 	// Without it, every private, loopback and link-local address is refused.
 	if opts.EndpointPolicy.AllowPrefixes == nil && !opts.EndpointPolicy.AllowPrivate {
@@ -443,7 +465,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	// audio path is unavailable, and metadata still answers from the row.
 	svc := service.New(store).WithTranscripts(store).WithCallDetails(store).WithCallPolicy(store, cfg.CallPolicy).
 		WithRecordings(store, recordingRing(os.Getenv), cfg.DataDir).WithUserSessions(store).WithAuditEvents(store).
-		WithAdminContent(store)
+		WithAdminContent(store).WithDiagnostics(store)
 	var worker *callworker.Worker
 	var legResolver callworker.LegResolver
 	var callRoutes []func(*http.ServeMux)
@@ -495,13 +517,26 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	} else if cfg.PublicURL == "" {
 		logger.Info("calls are disabled until CALLHARBOR_PUBLIC_URL is set")
 	}
-	restV1 := api.NewHandler(identityHandler, svc, telSvc, logger).WithAIProfiles(profiles.V1Handlers()).WithStorage(api.StorageDeps{
+	storageDeps := api.StorageDeps{
 		DatabasePath: filepath.Join(cfg.DataDir, databaseFileName),
 		DataDir:      cfg.DataDir,
 		Counts:       store,
 		Policy:       cfg.Retention,
 		LastSweep:    sweeper.LastSummary,
-	})
+	}
+	restV1 := api.NewHandler(identityHandler, svc, telSvc, logger).WithAIProfiles(profiles.V1Handlers()).WithStorage(storageDeps).
+		WithDiagnostics(api.DiagnosticsDeps{
+			Version:           buildVersion(),
+			StartedAt:         startedAt,
+			Now:               opts.Now,
+			SchemaVersion:     store.ReadSchemaVersion,
+			CallsEnabled:      worker != nil,
+			MasterKeyLoaded:   tokenErr == nil,
+			OIDCProviderCount: oidcCount(oidcProviders),
+			AIPrivateNetworks: aiPrivateNetworkStrings(cfg.AIPrivateNetworks),
+			Sizes:             &storageDeps,
+			LastSweep:         sweeper.LastSummary,
+		})
 	routes := []func(*http.ServeMux){identityHandler.Register, oidcRoutes.Register, profiles.Register, secretsAPI.Register, restV1.Register}
 	routes = append(routes, callRoutes...)
 	if cfg.PublicURL != "" {

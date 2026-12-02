@@ -58,6 +58,9 @@ type Service struct {
 	// adminContent serves administrator content access: the owner lookup and
 	// the access audit writer. Nil refuses those reads as unavailable.
 	adminContent AdminContentStore
+	// diagnostics serves the administrator diagnostics read. Nil refuses it as
+	// unavailable.
+	diagnostics DiagnosticsStore
 	// policyInstall is the installation call policy the per-user overrides
 	// are combined with for the effective view.
 	policyInstall config.CallPolicy
@@ -68,6 +71,13 @@ type Service struct {
 // New returns a Service backed by store.
 func New(store Store) *Service {
 	return &Service{store: store, now: time.Now}
+}
+
+// WithClock replaces the service clock. Audit timestamps and time-windowed
+// reads use it. Tests in other packages use it to pin time.
+func (s *Service) WithClock(now func() time.Time) *Service {
+	s.now = now
+	return s
 }
 
 // WithCallPolicy attaches the per-user policy store and the installation call

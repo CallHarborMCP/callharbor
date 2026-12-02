@@ -70,6 +70,7 @@ var Routes = []Route{
 	{Method: http.MethodGet, Path: "/api/v1/admin/calls/{call_id}/recording"},
 	{Method: http.MethodGet, Path: "/api/v1/admin/calls/{call_id}/recording/audio"},
 	{Method: http.MethodGet, Path: "/api/v1/storage"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/diagnostics"},
 }
 
 // PlannedRoutes lists REST operations documented in api/openapi.json with
@@ -88,6 +89,9 @@ type Handler struct {
 	logger *slog.Logger
 	// storage is the admin storage view's sources, set through WithStorage.
 	storage *StorageDeps
+	// diagnostics is the admin diagnostics view's sources, set through
+	// WithDiagnostics.
+	diagnostics *DiagnosticsDeps
 	// extraPlanned are planned answers added by tests through WithPlannedRoutes.
 	extraPlanned []Route
 	// aiProfiles serves the /api/v1/ai-profiles operations, keyed by pattern.
@@ -162,6 +166,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		"GET /api/v1/admin/calls/{call_id}/recording/audio": h.getAdminCallRecordingAudio,
 
 		"GET /api/v1/storage": h.getStorage,
+
+		"GET /api/v1/admin/diagnostics": h.getDiagnostics,
 	}
 	for pattern, fn := range h.aiProfiles {
 		handlers[pattern] = fn
