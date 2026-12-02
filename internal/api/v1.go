@@ -48,6 +48,13 @@ var Routes = []Route{
 	{Method: http.MethodGet, Path: "/api/v1/telephony-profiles/{profile_id}/grants"},
 	{Method: http.MethodPut, Path: "/api/v1/telephony-profiles/{profile_id}/grants/{user_id}"},
 	{Method: http.MethodDelete, Path: "/api/v1/telephony-profiles/{profile_id}/grants/{user_id}"},
+	{Method: http.MethodGet, Path: "/api/v1/ai-profiles"},
+	{Method: http.MethodPost, Path: "/api/v1/ai-profiles"},
+	{Method: http.MethodGet, Path: "/api/v1/ai-profiles/{profile_id}"},
+	{Method: http.MethodPut, Path: "/api/v1/ai-profiles/{profile_id}"},
+	{Method: http.MethodDelete, Path: "/api/v1/ai-profiles/{profile_id}"},
+	{Method: http.MethodPut, Path: "/api/v1/ai-profiles/{profile_id}/default"},
+	{Method: http.MethodPost, Path: "/api/v1/ai-profiles/{profile_id}/validate"},
 	{Method: http.MethodGet, Path: "/api/v1/call-policy"},
 	{Method: http.MethodGet, Path: "/api/v1/users/{user_id}/call-policy"},
 	{Method: http.MethodPut, Path: "/api/v1/users/{user_id}/call-policy"},
@@ -72,6 +79,16 @@ type Handler struct {
 	storage *StorageDeps
 	// extraPlanned are planned answers added by tests through WithPlannedRoutes.
 	extraPlanned []Route
+	// aiProfiles serves the /api/v1/ai-profiles operations, keyed by pattern.
+	// Set through WithAIProfiles. The AI profile logic lives in aiprofile.
+	aiProfiles map[string]http.HandlerFunc
+}
+
+// WithAIProfiles sets the handlers for the /api/v1/ai-profiles operations. Every
+// pattern in the Routes table under /api/v1/ai-profiles needs one.
+func (h *Handler) WithAIProfiles(handlers map[string]http.HandlerFunc) *Handler {
+	h.aiProfiles = handlers
+	return h
 }
 
 // NewHandler returns the REST v1 handler. tel serves the telephony profile
@@ -119,6 +136,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		"PUT /api/v1/users/{user_id}/call-policy": h.putUserCallPolicy,
 
 		"GET /api/v1/storage": h.getStorage,
+	}
+	for pattern, fn := range h.aiProfiles {
+		handlers[pattern] = fn
 	}
 	for _, r := range Routes {
 		pattern := r.Method + " " + r.Path

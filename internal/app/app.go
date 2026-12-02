@@ -494,7 +494,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	} else if cfg.PublicURL == "" {
 		logger.Info("calls are disabled until CALLHARBOR_PUBLIC_URL is set")
 	}
-	restV1 := api.NewHandler(identityHandler, svc, telSvc, logger).WithStorage(api.StorageDeps{
+	restV1 := api.NewHandler(identityHandler, svc, telSvc, logger).WithAIProfiles(profiles.V1Handlers()).WithStorage(api.StorageDeps{
 		DatabasePath: filepath.Join(cfg.DataDir, databaseFileName),
 		DataDir:      cfg.DataDir,
 		Counts:       store,

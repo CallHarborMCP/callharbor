@@ -26,7 +26,7 @@ func TestWriteStoreErrorMapsEachSentinel(t *testing.T) {
 		{"not found", storage.ErrAIProfileNotFound, http.StatusNotFound, "not_found"},
 		{"validator not found", aivalidate.ErrNotFound, http.StatusNotFound, "not_found"},
 		{"name conflict", storage.ErrAIProfileConflict, http.StatusConflict, "conflict"},
-		{"in use", storage.ErrAIProfileInUse, http.StatusConflict, "in_use"},
+		{"in use", storage.ErrAIProfileInUse, http.StatusConflict, "conflict"},
 		{"changed during probe", storage.ErrAIProfileChanged, http.StatusConflict, "conflict"},
 		{"invalid", storage.ErrInvalidAIProfile, http.StatusBadRequest, "invalid_input"},
 	}

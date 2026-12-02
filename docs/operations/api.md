@@ -32,6 +32,13 @@ MCP and OAuth tokens are not accepted on `/api/v1`. The MCP endpoint has its own
 | `GET` | `/api/v1/telephony-profiles/{profile_id}/grants` | List grants on a profile (admin owner) |
 | `PUT` | `/api/v1/telephony-profiles/{profile_id}/grants/{user_id}` | Grant a user use of a profile (admin owner) |
 | `DELETE` | `/api/v1/telephony-profiles/{profile_id}/grants/{user_id}` | Revoke a grant (admin owner) |
+| `GET` | `/api/v1/ai-profiles` | The caller's AI voice profiles (see [AI profiles](#ai-profiles)) |
+| `POST` | `/api/v1/ai-profiles` | Create an AI profile; the first one becomes the default |
+| `GET` | `/api/v1/ai-profiles/{profile_id}` | One AI profile the caller owns |
+| `PUT` | `/api/v1/ai-profiles/{profile_id}` | Replace an AI profile's fields; resets connectivity to `unknown` |
+| `DELETE` | `/api/v1/ai-profiles/{profile_id}` | Delete an AI profile no call references |
+| `PUT` | `/api/v1/ai-profiles/{profile_id}/default` | Make this AI profile the default |
+| `POST` | `/api/v1/ai-profiles/{profile_id}/validate` | Read-only connectivity check of an AI profile |
 | `GET` | `/api/v1/storage` | Storage usage, recording rows by status, retention policy and last sweep (admin) |
 
 Only these operations are implemented. Other methods on these paths are not routed. The recording endpoints are described in [Call recordings](#call-recordings) below.
@@ -143,17 +150,13 @@ Do not treat a transcript from this path as a complete record of both parties un
 
 ## AI profiles
 
-AI profiles are session routes under `/api/ai-profiles`, not part of `/api/v1`. They use the browser session, and mutations also need the CSRF token. Another user's profile returns `404 not_found`.
+AI profiles are served under `/api/v1/ai-profiles`, as listed in the route table above. They use the browser session, and mutations also need the `X-CSRF-Token` header. Another user's profile returns `404 not_found`, the same as a missing one.
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/api/ai-profiles` | The caller's AI profiles |
-| `POST` | `/api/ai-profiles` | Create a profile (the first one becomes the default) |
-| `GET` | `/api/ai-profiles/{id}` | One profile |
-| `PUT` | `/api/ai-profiles/{id}` | Replace fields; resets connectivity to `unknown` |
-| `DELETE` | `/api/ai-profiles/{id}` | Delete a profile no call references (`409 in_use` otherwise) |
-| `PUT` | `/api/ai-profiles/{id}/default` | Make this profile the default |
-| `POST` | `/api/ai-profiles/{id}/validate` | Read-only connectivity check; returns `connectivity_status` and a fixed `connectivity_reason` |
+- **Error envelope.** Every error is `{"error":{"code","message"}}`. The `code` is one of the documented `ErrorCode` values. The `message` is a fixed English string for each case and never echoes input, provider text or a secret. Codes used on these routes: `unauthenticated` (401), `forbidden` (403, a missing or wrong CSRF token), `not_found` (404), `invalid_input` (400 or 415, including invalid JSON and unknown fields), `conflict` (409, a name clash, a profile in use, or a stale validation), `rate_limited` (429), `unavailable` (503, the master key is missing or validation is disabled), and `internal` (500).
+- **Deprecated alias.** `/api/ai-profiles` (and `/api/ai-profiles/{id}` and its `/default` and `/validate` subpaths) is the same handler on the older internal path. It is deprecated and remains only for the web UI until it moves to `/api/v1`. Its error codes now use the same vocabulary as `/api/v1`. Previously it returned `in_use`, `invalid_json`, `secrets_unavailable`, `validation_unavailable` and `csrf_invalid`; those codes no longer appear. Clients should read `error.code` from the list above and use `error.message` for display.
+- **Ids.** The server generates `id` as `ai_` plus 22 base64url characters. A request that sends `id` is refused with `400 invalid_input`.
+- **Concurrency.** `updated_at` is the stored revision. A validation that finishes after the profile changed returns `409 conflict` and does not overwrite the newer edit.
+- **Validation limits.** One validation runs per owner at a time, and eight run across the installation. A refused validation returns `429 rate_limited`.
 
 The profile fields, key and header rules, reason codes and the private-network setting are in [ai-profiles.md](ai-profiles.md).
 

@@ -181,8 +181,8 @@ func TestProfileKeyWriteNeedsMasterKey(t *testing.T) {
 	body := validProfile()
 	body["api_key"] = "sk-test-123456"
 	rec := f.call(t, http.MethodPost, "/api/ai-profiles", body, cookie, csrf)
-	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "secrets_unavailable") {
-		t.Fatalf("no master key = %d %s, want 503 secrets_unavailable", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"unavailable"`) {
+		t.Fatalf("no master key = %d %s, want 503 unavailable", rec.Code, rec.Body.String())
 	}
 }
 

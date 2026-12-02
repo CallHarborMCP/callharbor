@@ -109,13 +109,15 @@ func TestAIProfileUpdateResetsConnectivity(t *testing.T) {
 	}
 }
 
-// TestAIProfileDeleteRemovesOwnKeyOnly: deleting a profile removes its ai key in
-// the same transaction, and reports the removed secret id.
-func TestAIProfileDeleteRemovesOwnKeyOnly(t *testing.T) {
+// TestAIProfileDeleteRemovesOwnedKey: deleting a profile removes a key the
+// profile routes sealed (api_key_owned) in the same transaction, and reports the
+// removed secret id.
+func TestAIProfileDeleteRemovesOwnedKey(t *testing.T) {
 	s := openMigrated(t, filepath.Join(t.TempDir(), "ai-del.db"))
 	seedTenants(t, s)
 	ctx := context.Background()
 	p := aiProfile("alice-del", "alice", "live_ws", "wss://ai.example.test/live")
+	p.APIKeyOwned = true
 	if err := s.CreateAIProfile(ctx, p); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +129,25 @@ func TestAIProfileDeleteRemovesOwnKeyOnly(t *testing.T) {
 		t.Fatalf("removed secret = %q, want %q", removed, p.APISecretID)
 	}
 	if n := scalarInt(t, s, "SELECT COUNT(*) FROM secrets WHERE id = ?", p.APISecretID); n != 0 {
-		t.Fatal("ai key survived profile delete")
+		t.Fatal("owned ai key survived profile delete")
+	}
+}
+
+// TestAIProfileDeleteKeepsBoundKey: a key bound through api_secret_id is the
+// caller's own secret. Deleting the profile must not remove it.
+func TestAIProfileDeleteKeepsBoundKey(t *testing.T) {
+	s := openMigrated(t, filepath.Join(t.TempDir(), "ai-del-bound.db"))
+	seedTenants(t, s)
+	ctx := context.Background()
+	p := aiProfile("alice-bound", "alice", "live_ws", "wss://ai.example.test/live")
+	if err := s.CreateAIProfile(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteAIProfile(ctx, "alice", "alice-bound"); err != nil {
+		t.Fatalf("DeleteAIProfile: %v", err)
+	}
+	if n := scalarInt(t, s, "SELECT COUNT(*) FROM secrets WHERE id = ?", p.APISecretID); n != 1 {
+		t.Fatal("bound ai key deleted with the profile")
 	}
 }
 

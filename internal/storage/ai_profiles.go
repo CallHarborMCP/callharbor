@@ -82,6 +82,10 @@ type AIProfile struct {
 	ConnectivityCheckedAt string
 	// HandshakeTimeoutSeconds bounds the provider dial, in [2, 30].
 	HandshakeTimeoutSeconds int
+	// APIKeyOwned is true when APISecretID was sealed by the profile routes
+	// from a plaintext api_key. Only such a secret is deleted when the profile
+	// stops referencing it. A key bound through api_secret_id is never owned.
+	APIKeyOwned bool
 }
 
 // ValidateAIProfile fails closed on an unknown protocol or an endpoint that

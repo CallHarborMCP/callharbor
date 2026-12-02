@@ -13,17 +13,17 @@ import (
 // scanAIProfile expects.
 const aiProfileColumns = `id, owner_user_id, name, protocol, endpoint_url, model, voice, instructions,
 	headers_json, api_secret_id, created_at, updated_at, is_default, connectivity_status,
-	connectivity_reason, COALESCE(connectivity_checked_at, ''), handshake_timeout_seconds`
+	connectivity_reason, COALESCE(connectivity_checked_at, ''), handshake_timeout_seconds, api_key_owned`
 
 // scanAIProfile reads one row produced with aiProfileColumns.
 func scanAIProfile(sc interface{ Scan(...any) error }) (AIProfile, error) {
 	var p AIProfile
 	var proto, hdr string
 	var secret sql.NullString
-	var isDefault int
+	var isDefault, keyOwned int
 	err := sc.Scan(&p.ID, &p.OwnerUserID, &p.Name, &proto, &p.EndpointURL, &p.Model, &p.Voice, &p.Instructions,
 		&hdr, &secret, &p.CreatedAt, &p.UpdatedAt, &isDefault, &p.ConnectivityStatus, &p.ConnectivityReason,
-		&p.ConnectivityCheckedAt, &p.HandshakeTimeoutSeconds)
+		&p.ConnectivityCheckedAt, &p.HandshakeTimeoutSeconds, &keyOwned)
 	if err != nil {
 		return AIProfile{}, err
 	}
@@ -33,6 +33,7 @@ func scanAIProfile(sc interface{ Scan(...any) error }) (AIProfile, error) {
 	p.Protocol = AIProtocol(proto)
 	p.APISecretID = secret.String
 	p.IsDefault = isDefault == 1
+	p.APIKeyOwned = keyOwned == 1
 	return p, nil
 }
 
@@ -96,12 +97,12 @@ func (s *Store) CreateAIProfile(ctx context.Context, p AIProfile) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO ai_profiles
 			(id, owner_user_id, name, protocol, endpoint_url, model, voice, instructions, headers_json, api_secret_id,
 			 created_at, updated_at, is_default, connectivity_status, connectivity_reason, connectivity_checked_at,
-			 handshake_timeout_seconds)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 handshake_timeout_seconds, api_key_owned)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			p.ID, p.OwnerUserID, p.Name, string(p.Protocol), p.EndpointURL, p.Model, p.Voice,
 			p.Instructions, hdr, nullableString(p.APISecretID), p.CreatedAt, p.UpdatedAt, isDefault,
 			p.ConnectivityStatus, p.ConnectivityReason, nullableString(p.ConnectivityCheckedAt),
-			p.HandshakeTimeoutSeconds)
+			p.HandshakeTimeoutSeconds, boolInt(p.APIKeyOwned))
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE constraint failed: ai_profiles.owner_user_id, ai_profiles.name") {
 				return ErrAIProfileConflict
@@ -169,11 +170,11 @@ func (s *Store) UpdateAIProfile(ctx context.Context, p AIProfile) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE ai_profiles SET name = ?, protocol = ?, endpoint_url = ?, model = ?, voice = ?,
 		instructions = ?, headers_json = ?, api_secret_id = ?, updated_at = ?,
 		connectivity_status = ?, connectivity_reason = '', connectivity_checked_at = NULL,
-		handshake_timeout_seconds = ?
+		handshake_timeout_seconds = ?, api_key_owned = ?
 		WHERE id = ? AND owner_user_id = ?`,
 		p.Name, string(p.Protocol), p.EndpointURL, p.Model, p.Voice, p.Instructions, hdr,
 		nullableString(p.APISecretID), p.UpdatedAt, p.ConnectivityStatus, p.HandshakeTimeoutSeconds,
-		p.ID, p.OwnerUserID)
+		boolInt(p.APIKeyOwned), p.ID, p.OwnerUserID)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed: ai_profiles.owner_user_id, ai_profiles.name") {
 			return ErrAIProfileConflict
@@ -268,7 +269,9 @@ func (s *Store) DeleteAIProfile(ctx context.Context, ownerUserID, id string) (st
 			}
 			return fmt.Errorf("storage: delete ai profile: %w", err)
 		}
-		if old.APISecretID != "" {
+		// Only a key the profile routes sealed is deleted with the profile. A key
+		// bound through api_secret_id belongs to the caller and is kept.
+		if old.APISecretID != "" && old.APIKeyOwned {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM secrets WHERE id = ? AND owner_user_id = ? AND purpose = 'ai_api_key'",
 				old.APISecretID, ownerUserID); err != nil {
 				if strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {

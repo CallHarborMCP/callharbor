@@ -21,6 +21,11 @@ ALTER TABLE ai_profiles ADD COLUMN connectivity_reason TEXT NOT NULL DEFAULT ''
 ALTER TABLE ai_profiles ADD COLUMN connectivity_checked_at TEXT;
 ALTER TABLE ai_profiles ADD COLUMN handshake_timeout_seconds INTEGER NOT NULL DEFAULT 10
     CHECK (handshake_timeout_seconds BETWEEN 2 AND 30);
+-- api_key_owned is 1 when api_secret_id names an ai_api_key secret that the
+-- profile routes sealed from a plaintext api_key. Only those keys may be deleted
+-- when the profile stops referencing them. A key bound explicitly through
+-- api_secret_id is the caller's secret and stays at 0.
+ALTER TABLE ai_profiles ADD COLUMN api_key_owned INTEGER NOT NULL DEFAULT 0 CHECK (api_key_owned IN (0, 1));
 
 CREATE UNIQUE INDEX ai_profiles_one_default_idx ON ai_profiles (owner_user_id) WHERE is_default = 1;
 

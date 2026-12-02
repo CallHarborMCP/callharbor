@@ -67,15 +67,77 @@ func NewHandler(auth *identity.Handler, store Store, secrets Secrets, validator 
 	}
 }
 
+// authenticate resolves the session and writes the v1 envelope on failure. The
+// identity handler writes its own envelope, which carries no message, so the
+// AI profile routes check the session here instead.
+func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) (*identity.Principal, bool) {
+	p, ok := h.auth.ResolveSession(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", msgUnauthenticated)
+		return nil, false
+	}
+	return p, true
+}
+
+// authenticateMutating is authenticate plus the CSRF check for writes.
+func (h *Handler) authenticateMutating(w http.ResponseWriter, r *http.Request) (*identity.Principal, bool) {
+	p, ok := h.authenticate(w, r)
+	if !ok {
+		return nil, false
+	}
+	if !h.auth.CSRFValid(r, p) {
+		writeError(w, http.StatusForbidden, "forbidden", msgCSRF)
+		return nil, false
+	}
+	return p, true
+}
+
 // Register mounts the profile routes on mux.
+//
+// /api/ai-profiles is the deprecated internal alias. It is served by the same
+// handlers as RegisterV1 and returns the same v1 error envelope.
+// profileID returns the profile id from whichever wildcard the route mounted:
+// {id} on the legacy alias or {profile_id} on /api/v1. Both routes share the
+// handlers, so one of the two is always set.
+func profileID(r *http.Request) string {
+	if id := r.PathValue("profile_id"); id != "" {
+		return id
+	}
+	return r.PathValue("id")
+}
+
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/ai-profiles", h.list)
-	mux.HandleFunc("POST /api/ai-profiles", h.create)
-	mux.HandleFunc("GET /api/ai-profiles/{id}", h.get)
-	mux.HandleFunc("PUT /api/ai-profiles/{id}", h.update)
-	mux.HandleFunc("DELETE /api/ai-profiles/{id}", h.remove)
-	mux.HandleFunc("PUT /api/ai-profiles/{id}/default", h.setDefault)
-	mux.HandleFunc("POST /api/ai-profiles/{id}/validate", h.validate)
+	h.mount(mux, "/api/ai-profiles", "{id}")
+}
+
+// V1Handlers maps each v1 operation pattern ("METHOD /api/v1/...") to the
+// profile handler that serves it. The api package mounts these, and its contract
+// table must list the same patterns.
+func (h *Handler) V1Handlers() map[string]http.HandlerFunc {
+	base := "/api/v1/ai-profiles"
+	id := base + "/{profile_id}"
+	return map[string]http.HandlerFunc{
+		"GET " + base:              h.list,
+		"POST " + base:             h.create,
+		"GET " + id:                h.get,
+		"PUT " + id:                h.update,
+		"DELETE " + id:             h.remove,
+		"PUT " + id + "/default":   h.setDefault,
+		"POST " + id + "/validate": h.validate,
+	}
+}
+
+// mount registers the seven profile operations under base. param is the path
+// wildcard name, so the handlers read it with profileID(r) or the v1 name.
+func (h *Handler) mount(mux *http.ServeMux, base, param string) {
+	id := "{" + strings.Trim(param, "{}") + "}"
+	mux.HandleFunc("GET "+base, h.list)
+	mux.HandleFunc("POST "+base, h.create)
+	mux.HandleFunc("GET "+base+"/"+id, h.get)
+	mux.HandleFunc("PUT "+base+"/"+id, h.update)
+	mux.HandleFunc("DELETE "+base+"/"+id, h.remove)
+	mux.HandleFunc("PUT "+base+"/"+id+"/default", h.setDefault)
+	mux.HandleFunc("POST "+base+"/"+id+"/validate", h.validate)
 }
 
 // profileInput is the write body. Unknown fields are rejected.
@@ -144,13 +206,13 @@ func view(p storage.AIProfile) profileView {
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.auth.Authenticate(w, r)
+	p, ok := h.authenticate(w, r)
 	if !ok {
 		return
 	}
 	profiles, err := h.store.ListAIProfiles(r.Context(), p.User.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal")
+		writeError(w, http.StatusInternalServerError, "internal", msgInternal)
 		return
 	}
 	out := make([]profileView, 0, len(profiles))
@@ -161,11 +223,11 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.auth.Authenticate(w, r)
+	p, ok := h.authenticate(w, r)
 	if !ok {
 		return
 	}
-	prof, err := h.store.GetAIProfile(r.Context(), p.User.ID, r.PathValue("id"))
+	prof, err := h.store.GetAIProfile(r.Context(), p.User.ID, profileID(r))
 	if err != nil {
 		writeStoreError(w, err)
 		return
@@ -174,7 +236,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.auth.AuthenticateMutating(w, r)
+	p, ok := h.authenticateMutating(w, r)
 	if !ok {
 		return
 	}
@@ -208,7 +270,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.auth.AuthenticateMutating(w, r)
+	p, ok := h.authenticateMutating(w, r)
 	if !ok {
 		return
 	}
@@ -216,7 +278,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id := r.PathValue("id")
+	id := profileID(r)
 	existing, err := h.store.GetAIProfile(r.Context(), p.User.ID, id)
 	if err != nil {
 		writeStoreError(w, err)
@@ -233,9 +295,11 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	// The key this update replaced or cleared is unreferenced now. Remove it.
-	// Storage keeps it if anything else still points at it.
-	if existing.APISecretID != "" && existing.APISecretID != prof.APISecretID {
+	// The key this update replaced or cleared is unreferenced now. Remove it only
+	// when the profile routes sealed it. A key the caller bound through
+	// api_secret_id is theirs and stays. Storage keeps a key that something else
+	// still points at.
+	if existing.APIKeyOwned && existing.APISecretID != "" && existing.APISecretID != prof.APISecretID {
 		h.dropKey(r.Context(), p.User.ID, existing.APISecretID)
 	}
 	h.audit(r.Context(), p, "ai_profile.update", id, "success")
@@ -249,11 +313,11 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.auth.AuthenticateMutating(w, r)
+	p, ok := h.authenticateMutating(w, r)
 	if !ok {
 		return
 	}
-	id := r.PathValue("id")
+	id := profileID(r)
 	if _, err := h.store.DeleteAIProfile(r.Context(), p.User.ID, id); err != nil {
 		if errors.Is(err, storage.ErrAIProfileInUse) {
 			h.audit(r.Context(), p, "ai_profile.delete", id, "denied")
@@ -266,11 +330,11 @@ func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) setDefault(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.auth.AuthenticateMutating(w, r)
+	p, ok := h.authenticateMutating(w, r)
 	if !ok {
 		return
 	}
-	id := r.PathValue("id")
+	id := profileID(r)
 	if err := h.store.SetDefaultAIProfile(r.Context(), p.User.ID, id); err != nil {
 		writeStoreError(w, err)
 		return
@@ -294,20 +358,20 @@ type validateResponse struct {
 }
 
 func (h *Handler) validate(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.auth.AuthenticateMutating(w, r)
+	p, ok := h.authenticateMutating(w, r)
 	if !ok {
 		return
 	}
-	id := r.PathValue("id")
+	id := profileID(r)
 	if h.validator == nil {
-		writeError(w, http.StatusServiceUnavailable, "validation_unavailable")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", msgValidationDisabled)
 		return
 	}
 	// One validation per owner at a time. A second request while one runs gets
 	// 429 rate_limited, so a burst cannot open many provider sockets.
 	release, ok := h.inflight.acquire(p.User.ID)
 	if !ok {
-		writeError(w, http.StatusTooManyRequests, "rate_limited")
+		writeError(w, http.StatusTooManyRequests, "rate_limited", msgValidationRunning)
 		return
 	}
 	defer release()
@@ -327,8 +391,9 @@ func (h *Handler) validate(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, storage.ErrAIProfileChanged) {
 			// The profile was edited during the probe. The stale result is not
 			// stored, and the caller is told to re-run validation.
-			h.audit(r.Context(), p, "ai_profile.validate", id, "failed")
-			writeError(w, http.StatusConflict, "conflict")
+			// Same outcome and fixed detail as telephonyprofile's race audit.
+			h.auditDetail(r.Context(), p, "ai_profile.validate", id, "failed", raceAuditDetail)
+			writeError(w, http.StatusConflict, "conflict", msgStaleEdit)
 			return
 		}
 		writeStoreError(w, err)
@@ -370,7 +435,7 @@ func (h *Handler) build(w http.ResponseWriter, r *http.Request, in profileInput,
 		prof.HandshakeTimeoutSeconds = 10
 	}
 	if prof.HandshakeTimeoutSeconds < realtimeMinHandshake || prof.HandshakeTimeoutSeconds > realtimeMaxHandshake {
-		writeError(w, http.StatusBadRequest, "invalid_input")
+		writeError(w, http.StatusBadRequest, "invalid_input", msgInvalidInput)
 		return prof, "", false
 	}
 
@@ -380,7 +445,7 @@ func (h *Handler) build(w http.ResponseWriter, r *http.Request, in profileInput,
 	if len(in.Headers) > 0 {
 		var hdrs map[string]string
 		if err := json.Unmarshal(in.Headers, &hdrs); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_input")
+			writeError(w, http.StatusBadRequest, "invalid_input", msgInvalidInput)
 			return prof, "", false
 		}
 		prof.Headers = hdrs
@@ -389,16 +454,20 @@ func (h *Handler) build(w http.ResponseWriter, r *http.Request, in profileInput,
 	// Key binding. Omitted keeps the stored binding. An explicit null clears it.
 	// A string binds an existing ai_api_key secret owned by this user.
 	prof.APISecretID = prev.APISecretID
+	prof.APIKeyOwned = prev.APIKeyOwned
 	if len(in.APISecretID) > 0 {
 		if string(in.APISecretID) == "null" {
 			prof.APISecretID = ""
+			prof.APIKeyOwned = false
 		} else {
 			var sid string
 			if err := json.Unmarshal(in.APISecretID, &sid); err != nil {
-				writeError(w, http.StatusBadRequest, "invalid_input")
+				writeError(w, http.StatusBadRequest, "invalid_input", msgInvalidInput)
 				return prof, "", false
 			}
+			// An explicit binding is the caller's own secret. It is never owned.
 			prof.APISecretID = sid
+			prof.APIKeyOwned = false
 		}
 	}
 
@@ -406,7 +475,7 @@ func (h *Handler) build(w http.ResponseWriter, r *http.Request, in profileInput,
 	// secret, and that secret is the only one this request writes.
 	if in.APIKey != nil && *in.APIKey != "" {
 		if h.secrets == nil {
-			writeError(w, http.StatusServiceUnavailable, "secrets_unavailable")
+			writeError(w, http.StatusServiceUnavailable, "unavailable", msgSecretsUnavailable)
 			return prof, "", false
 		}
 		// Each write gets a fresh secret name. Secret names are unique per
@@ -415,13 +484,14 @@ func (h *Handler) build(w http.ResponseWriter, r *http.Request, in profileInput,
 		sid, err := h.secrets.Put(r.Context(), owner, "ai-key-"+h.newID(), secrets.PurposeAIAPIKey, []byte(*in.APIKey))
 		if err != nil {
 			if errors.Is(err, secrets.ErrNoMasterKey) {
-				writeError(w, http.StatusServiceUnavailable, "secrets_unavailable")
+				writeError(w, http.StatusServiceUnavailable, "unavailable", msgSecretsUnavailable)
 				return prof, "", false
 			}
-			writeError(w, http.StatusBadRequest, "invalid_input")
+			writeError(w, http.StatusBadRequest, "invalid_input", msgInvalidInput)
 			return prof, "", false
 		}
 		prof.APISecretID = sid
+		prof.APIKeyOwned = true
 		written = sid
 	}
 	return prof, written, true
@@ -437,16 +507,26 @@ func (h *Handler) dropKey(ctx context.Context, owner, id string) {
 	_ = h.store.DeleteOwnedSecret(ctx, owner, id)
 }
 
+// raceAuditDetail is the fixed audit detail for a validation that lost a race.
+// It matches telephonyprofile's race detail.
+const raceAuditDetail = `{"reason":"changed_during_validation"}`
+
 // audit records one AI profile action. The detail is always empty: no key,
 // header, endpoint or provider text reaches the audit log.
 func (h *Handler) audit(ctx context.Context, p *identity.Principal, action, profileID, outcome string) {
+	h.auditDetail(ctx, p, action, profileID, outcome, "{}")
+}
+
+// auditDetail is audit with a caller-chosen detail. Only fixed JSON constants
+// are passed here, never user or provider text.
+func (h *Handler) auditDetail(ctx context.Context, p *identity.Principal, action, profileID, outcome, detail string) {
 	role := "user"
 	if p.User.Role == identity.RoleAdmin {
 		role = "admin"
 	}
 	_ = h.store.InsertAudit(ctx, storage.AuditEvent{
 		OccurredAt: h.timestamp(), ActorUserID: p.User.ID, ActorRole: role, TargetUserID: p.User.ID,
-		Action: action, ResourceType: "ai_profile", ResourceID: profileID, Outcome: outcome, DetailJSON: "{}",
+		Action: action, ResourceType: "ai_profile", ResourceID: profileID, Outcome: outcome, DetailJSON: detail,
 	})
 }
 
@@ -485,13 +565,13 @@ const (
 func decode(w http.ResponseWriter, r *http.Request) (profileInput, bool) {
 	var in profileInput
 	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type")
+		writeError(w, http.StatusUnsupportedMediaType, "invalid_input", msgUnsupportedMedia)
 		return in, false
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json")
+		writeError(w, http.StatusBadRequest, "invalid_input", msgInvalidBody)
 		return in, false
 	}
 	return in, true
@@ -500,17 +580,17 @@ func decode(w http.ResponseWriter, r *http.Request) (profileInput, bool) {
 func writeStoreError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, storage.ErrAIProfileNotFound), errors.Is(err, aivalidate.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found")
+		writeError(w, http.StatusNotFound, "not_found", msgNotFound)
 	case errors.Is(err, storage.ErrAIProfileConflict):
-		writeError(w, http.StatusConflict, "conflict")
+		writeError(w, http.StatusConflict, "conflict", msgNameTaken)
 	case errors.Is(err, storage.ErrAIProfileInUse):
-		writeError(w, http.StatusConflict, "in_use")
+		writeError(w, http.StatusConflict, "conflict", msgInUse)
 	case errors.Is(err, storage.ErrAIProfileChanged):
-		writeError(w, http.StatusConflict, "conflict")
+		writeError(w, http.StatusConflict, "conflict", msgStaleEdit)
 	case errors.Is(err, storage.ErrInvalidAIProfile):
-		writeError(w, http.StatusBadRequest, "invalid_input")
+		writeError(w, http.StatusBadRequest, "invalid_input", msgInvalidInput)
 	default:
-		writeError(w, http.StatusInternalServerError, "internal")
+		writeError(w, http.StatusInternalServerError, "internal", msgInternal)
 	}
 }
 
@@ -521,32 +601,65 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-func writeError(w http.ResponseWriter, status int, code string) {
-	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code}})
+// Error messages are fixed English strings keyed by the specific case, not by
+// the enum code, because several cases share one code (for example conflict).
+// A message never echoes input, provider text or a secret.
+const (
+	msgUnauthenticated    = "Sign in to continue."
+	msgCSRF               = "Your session changed. Reload the page and try again."
+	msgNotFound           = "The AI profile was not found."
+	msgNameTaken          = "A profile with this name already exists."
+	msgStaleEdit          = "The profile changed while it was being validated. Validate it again."
+	msgInUse              = "This profile is used by existing calls and cannot be deleted."
+	msgValidationRunning  = "A validation is already running. Wait for it to finish, then try again."
+	msgSecretsUnavailable = "The server cannot store API keys right now. Ask the administrator to check the master key."
+	msgValidationDisabled = "Validation is not available on this server."
+	msgInvalidBody        = "The request body is not valid JSON for this route."
+	msgUnsupportedMedia   = "The request must be sent as application/json."
+	msgInvalidInput       = "The AI profile is not valid. Check the fields and try again."
+	msgInternal           = "The request could not be completed. Try again later."
+)
+
+// writeError writes the v1 error envelope {error:{code,message}}. The code is
+// one of the ErrorCode enum values. The message is fixed for the case.
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": msg}})
 }
 
-// inflightSet allows one validation per owner at a time.
+// maxInstallationValidations bounds validations running at once across the
+// whole installation. Each one opens provider sockets, so the cap is global,
+// not per owner.
+const maxInstallationValidations = 8
+
+// inflightSet allows one validation per owner at a time and at most
+// maxInstallationValidations in total.
 type inflightSet struct {
-	mu   sync.Mutex
-	busy map[string]bool
+	mu    sync.Mutex
+	busy  map[string]bool
+	count int
 }
 
 func newInflightSet() *inflightSet {
 	return &inflightSet{busy: map[string]bool{}}
 }
 
-// acquire reserves the owner's slot. It returns false when one is already held.
-// The returned func releases it.
+// acquire reserves the owner's slot. It returns false when the owner already
+// has one running or the installation is at its cap. The returned func releases
+// the slot.
 func (s *inflightSet) acquire(owner string) (func(), bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.busy[owner] {
+	if s.busy[owner] || s.count >= maxInstallationValidations {
 		return nil, false
 	}
 	s.busy[owner] = true
+	s.count++
 	return func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		delete(s.busy, owner)
+		if s.busy[owner] {
+			delete(s.busy, owner)
+			s.count--
+		}
 	}, true
 }

@@ -100,7 +100,7 @@ func newFixtureWithPlanned(t *testing.T, planned ...Route) *fixture {
 	f.dataDir = t.TempDir()
 	f.mux = http.NewServeMux()
 	svc := service.New(store).WithTranscripts(store).WithCallDetails(store).WithRecordings(store, ring, f.dataDir)
-	NewHandler(idHandler, svc, telSvc, nil).WithPlannedRoutes(planned...).Register(f.mux)
+	NewHandler(idHandler, svc, telSvc, nil).WithAIProfiles(stubAIProfiles()).WithPlannedRoutes(planned...).Register(f.mux)
 	return f
 }
 
