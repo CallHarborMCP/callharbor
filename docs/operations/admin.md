@@ -186,3 +186,17 @@ governed by `GET`/`PUT /api/v1/admin/ai-endpoint-policy`:
 
 The setting is checked on every call and every validation, so a change applies
 to the next call. Each change is audited as `ai_endpoint_policy.update`.
+
+The installation default is read and written through
+`GET`/`PUT /api/v1/admin/ai-profile-default`. The admin settings are audited as
+follows. Reads and writes that a non-administrator refuses are recorded as
+`denied` rows under the caller's real role; successful reads are not audited.
+
+| Action | Written when |
+| --- | --- |
+| `ai_endpoint_policy.update` | A change to the endpoint policy succeeds, or a non-administrator or invalid write is refused |
+| `ai_endpoint_policy.read` | A non-administrator reads the endpoint policy, and is refused |
+| `ai_profile.installation_default` | A change to the installation default succeeds, or a write is refused |
+| `ai_profile_default.read` | A non-administrator reads the installation default, and is refused |
+| `ai_profile.grant`, `ai_profile.revoke` | A grant or revoke succeeds, or is refused (`denied`) |
+| `ai_profile.grants_list` | A grant list is refused (`denied`). A successful list is not audited |

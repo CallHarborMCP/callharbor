@@ -29,8 +29,9 @@ const (
 )
 
 // AIEndpointPolicy is the stored private endpoint setting. Access is the
-// effective value. UpdatedAt is empty when no row exists, so the setting has
-// never been changed.
+// effective value. UpdatedAt is empty when no row exists. A non-empty UpdatedAt
+// with an empty UpdatedBy means the row was set by migration 0016 and no
+// administrator has changed it since.
 type AIEndpointPolicy struct {
 	Access    string
 	UpdatedAt string

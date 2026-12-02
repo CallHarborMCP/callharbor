@@ -12,6 +12,13 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
 
+// Audit actions for refused reads of the admin settings. A refused read is
+// audited as a denied row, as audit.read and diagnostics.read are.
+const (
+	actionInstallationDefaultRead = "ai_profile_default.read"
+	actionEndpointPolicyRead      = "ai_endpoint_policy.read"
+)
+
 // msgAdminOnly is returned when a route needs an administrator session.
 const msgAdminOnly = "Only an administrator can do that."
 
@@ -25,12 +32,12 @@ const msgEndpointPolicyInvalid = "Private endpoint access must be administrators
 // maxAdminBodyBytes bounds the small admin settings bodies.
 const maxAdminBodyBytes = 4 << 10
 
-// adminSession resolves the session, checks the administrator role, and on a
-// write checks CSRF. It writes the error envelope and returns false on failure.
-// A refused write records a denied audit row for action. A refused read changes
-// nothing, so it is not audited. Pass an empty action for reads.
-func (h *Handler) adminSession(w http.ResponseWriter, r *http.Request, action, resourceType string) (*identity.Principal, bool) {
-	mutating := action != ""
+// adminSession resolves the session and checks the administrator role. A write
+// (mutating) also checks CSRF. It writes the error envelope and returns false on
+// failure. A refused caller is audited as a denied row under action, for reads
+// and writes alike, consistent with audit.read and diagnostics.read. An
+// unauthenticated request is not audited, since it has no actor.
+func (h *Handler) adminSession(w http.ResponseWriter, r *http.Request, action, resourceType string, mutating bool) (*identity.Principal, bool) {
 	var p *identity.Principal
 	var ok bool
 	if mutating {
@@ -42,9 +49,7 @@ func (h *Handler) adminSession(w http.ResponseWriter, r *http.Request, action, r
 		return nil, false
 	}
 	if p.User.Role != identity.RoleAdmin {
-		if mutating {
-			auditDenied(r.Context(), h.store, h.now, p, action, resourceType, "", "")
-		}
+		auditDenied(r.Context(), h.store, h.now, p, action, resourceType, "", "")
 		writeError(w, http.StatusForbidden, "forbidden", msgAdminOnly)
 		return nil, false
 	}
@@ -54,14 +59,24 @@ func (h *Handler) adminSession(w http.ResponseWriter, r *http.Request, action, r
 // auditDenied records a refused AI route as one denied audit row. Every AI
 // route that refuses a caller calls this, so the action, role and fields come
 // from the same place. The actor role is the caller's real role, never a fixed
-// value. The resource id and the target are fixed keys or ids the caller has
-// already been checked against, never free caller text. A denied row is
-// written only for a signed-in caller; an unauthenticated request has no actor.
+// value. The resource id is a fixed key or an id the caller named that passed
+// the id pattern. A denied row is written only for a signed-in caller; an
+// unauthenticated request has no actor.
+//
+// targetUserID is set only when that user exists. audit_events.target_user_id
+// references users, so an unknown id would fail the insert and lose the row. An
+// unknown id is left out of the row, as service.auditUserSessions does.
 func auditDenied(ctx context.Context, store interface {
 	InsertAudit(context.Context, storage.AuditEvent) error
+	GetUserByID(context.Context, string) (storage.User, error)
 }, now func() time.Time, p *identity.Principal, action, resourceType, resourceID, targetUserID string) {
 	if p == nil || p.User.ID == "" {
 		return
+	}
+	if targetUserID != "" {
+		if _, err := store.GetUserByID(ctx, targetUserID); err != nil {
+			targetUserID = ""
+		}
 	}
 	_ = store.InsertAudit(ctx, storage.AuditEvent{
 		OccurredAt: now().UTC().Format(storage.TimeLayout), ActorUserID: p.User.ID, ActorRole: actorRole(p),
@@ -98,7 +113,7 @@ type installationDefaultView struct {
 }
 
 func (h *Handler) getInstallationDefault(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.adminSession(w, r, "", ""); !ok {
+	if _, ok := h.adminSession(w, r, actionInstallationDefaultRead, "ai_profile", false); !ok {
 		return
 	}
 	def, err := h.store.GetInstallationAIDefault(r.Context())
@@ -111,7 +126,7 @@ func (h *Handler) getInstallationDefault(w http.ResponseWriter, r *http.Request)
 
 func (h *Handler) setInstallationDefault(w http.ResponseWriter, r *http.Request) {
 	const action, resourceType = "ai_profile.installation_default", "ai_profile"
-	p, ok := h.adminSession(w, r, action, resourceType)
+	p, ok := h.adminSession(w, r, action, resourceType, true)
 	if !ok {
 		return
 	}
@@ -180,7 +195,7 @@ type endpointPolicyView struct {
 }
 
 func (h *Handler) getEndpointPolicy(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.adminSession(w, r, "", ""); !ok {
+	if _, ok := h.adminSession(w, r, actionEndpointPolicyRead, "ai_endpoint_policy", false); !ok {
 		return
 	}
 	pol, err := h.store.GetAIEndpointPolicy(r.Context())
@@ -193,7 +208,7 @@ func (h *Handler) getEndpointPolicy(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) setEndpointPolicy(w http.ResponseWriter, r *http.Request) {
 	const action, resourceType = "ai_endpoint_policy.update", "ai_endpoint_policy"
-	p, ok := h.adminSession(w, r, action, resourceType)
+	p, ok := h.adminSession(w, r, action, resourceType, true)
 	if !ok {
 		return
 	}

@@ -96,6 +96,7 @@ Owners with their own profiles always use steps 1 to 3 and never see granted pro
 An administrator shares an AI profile they own by granting it to a user (`PUT .../grants/{user_id}`). Rules:
 
 - Only the profile's owner, who must be an administrator, can grant, revoke or list grants. Another administrator gets `404`. A non-administrator gets `403`.
+- Each grant operation writes an audit row: `ai_profile.grant`, `ai_profile.revoke` or `ai_profile.grants_list`. A refused attempt, including a `403` or `404` above, is audited as the same action with outcome `denied`, under the caller's real role. An unknown grantee is kept out of the row's target, so the refusal is still recorded.
 - The grantee must be an active user. A grant never exposes the profile's endpoint, headers, instructions or key. The grantee's calls use the **owner's** key, and the owner's key is never returned to anyone.
 - A grantee sees a shared profile in `GET /api/v1/ai-profiles` with `"access": "granted"` and only non-secret fields. The owner's listing adds `"access": "owner"`. A grantee cannot read, update, delete, validate or set the default on a shared profile, and gets `404`.
 - Revoking a grant, demoting the owner from administrator, or deactivating the owner or the grantee stops new calls at once. The grant row is kept when the owner is demoted or deactivated, so restoring the owner restores the grant. A live call continues until it ends.

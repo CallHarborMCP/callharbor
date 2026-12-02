@@ -56,16 +56,81 @@ func TestAdminRoutesRefuseNonAdminWithDeniedRow(t *testing.T) {
 	}
 }
 
-// TestAdminReadRefusalIsNotAudited: a refused read changes nothing, so it writes
-// no row. This pins the rule that only mutating refusals are audited.
-func TestAdminReadRefusalIsNotAudited(t *testing.T) {
+// TestAdminSettingsReadRefusalsAreAudited: a non-admin GET of the endpoint policy
+// or the installation default is refused with 403 and writes one denied row under
+// the read action, with the caller's real role. This matches audit.read and
+// diagnostics.read.
+func TestAdminSettingsReadRefusalsAreAudited(t *testing.T) {
+	g := newGrantFixture(t)
+	cases := []struct {
+		name, action, path string
+	}{
+		{"endpoint policy", "ai_endpoint_policy.read", "/api/v1/admin/ai-endpoint-policy"},
+		{"installation default", "ai_profile_default.read", "/api/v1/admin/ai-profile-default"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			before := len(deniedAuditRows(t, g.fixture, c.action))
+			if rec := g.call(t, http.MethodGet, c.path, nil, g.userCookie, ""); rec.Code != http.StatusForbidden {
+				t.Fatalf("user get = %d, want 403", rec.Code)
+			}
+			rows := deniedAuditRows(t, g.fixture, c.action)
+			if len(rows) != before+1 {
+				t.Fatalf("denied rows = %d, want %d", len(rows), before+1)
+			}
+			if rows[0].ActorRole != "user" {
+				t.Fatalf("actor role = %q, want user", rows[0].ActorRole)
+			}
+		})
+	}
+}
+
+// TestAdminSettingsReadRefusalsRecordNoPolicyChange: a refused read changes no
+// stored value. The endpoint policy stays at its default after the refusal.
+func TestAdminSettingsReadRefusalsRecordNoPolicyChange(t *testing.T) {
 	g := newGrantFixture(t)
 	before := len(deniedAuditRows(t, g.fixture, "ai_endpoint_policy.update"))
 	if rec := g.call(t, http.MethodGet, "/api/v1/admin/ai-endpoint-policy", nil, g.userCookie, ""); rec.Code != http.StatusForbidden {
 		t.Fatalf("user get = %d, want 403", rec.Code)
 	}
 	if got := len(deniedAuditRows(t, g.fixture, "ai_endpoint_policy.update")); got != before {
-		t.Fatalf("read refusal wrote %d rows, want none", got-before)
+		t.Fatalf("a read refusal wrote %d update rows, want none", got-before)
+	}
+}
+
+// TestGrantRefusalsForUnknownGranteeKeepOneDeniedRow: a grantee id that matches
+// the id pattern but names no user must not lose the denied row. The FK on
+// audit_events.target_user_id would reject it, so the target is left out and the
+// row is still written. Each case asserts exactly one new denied row.
+func TestGrantRefusalsForUnknownGranteeKeepOneDeniedRow(t *testing.T) {
+	g := newGrantFixture(t)
+	const unknown = "u_doesnotexist"
+	url := "/api/v1/ai-profiles/" + g.profileID + "/grants/" + unknown
+
+	cases := []struct {
+		name, action, method string
+		cookie               *http.Cookie
+		csrf                 string
+		want                 int
+	}{
+		{"non-admin grant", actionGrantGrant, http.MethodPut, g.userCookie, g.userCSRF, http.StatusForbidden},
+		{"non-admin revoke", actionGrantRevoke, http.MethodDelete, g.userCookie, g.userCSRF, http.StatusForbidden},
+		{"admin revoke of missing grant", actionGrantRevoke, http.MethodDelete, g.adminCookie, g.adminCSRF, http.StatusNotFound},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			before := len(deniedAuditRows(t, g.fixture, c.action))
+			if rec := g.call(t, c.method, url, nil, c.cookie, c.csrf); rec.Code != c.want {
+				t.Fatalf("status = %d, want %d", rec.Code, c.want)
+			}
+			rows := deniedAuditRows(t, g.fixture, c.action)
+			if len(rows) != before+1 {
+				t.Fatalf("denied rows = %d, want %d", len(rows), before+1)
+			}
+			if rows[0].TargetUserID != "" {
+				t.Fatalf("target = %q, want empty: an unknown user is not written as a target", rows[0].TargetUserID)
+			}
+		})
 	}
 }
 

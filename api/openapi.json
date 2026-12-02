@@ -3224,6 +3224,7 @@
       },
       "AIEndpointPolicy": {
         "type": "object",
+        "description": "A non-empty updated_at with a null updated_by means the setting was set by migration 0016 and no administrator has changed it since. A null updated_at means no row exists and the effective access is administrators.",
         "required": [
           "access",
           "allowed_networks",
