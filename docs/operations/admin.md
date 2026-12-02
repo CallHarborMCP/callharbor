@@ -101,7 +101,17 @@ routes.
   content across users.
 - **You must give a reason.** Each read needs a `reason` query parameter of 3 to
   200 characters with no control characters, such as a ticket number. A read
-  without a valid reason returns `400` and reads nothing.
+  without a valid reason returns `400` and reads nothing. The reason travels in
+  the API query string (`?reason=...`), so the browser sends it with every
+  request in the read. The web console keeps it in memory only: it is never
+  written to session or local storage, the address bar or browser history.
+- **What the request log keeps.** The access log records the matched route
+  pattern (for example `GET /api/v1/admin/calls/{call_id}/recording/audio`), the
+  status and the duration. It does not record the query string, so the reason is
+  not in the log, and it does not record the call or user id from the path. A
+  request that matches no route is logged as `unmatched`. This is covered by
+  `TestAccessLogOmitsReasonOnAdminContentRoute` in `internal/observability`.
+  Reasons are kept only in the audit log, as described below.
 - **Every read is recorded before it happens.** A successful read writes an
   `admin.content_access` row to the audit log, naming you, the owner, the resource
   and your reason. If that record cannot be written, the read fails and returns no
@@ -112,6 +122,15 @@ routes.
 - **The owner's view is unchanged.** Users still see only their own calls. An
   administrator who uses the owner endpoints for another user's call still gets
   `404`.
+
+- **Playback writes one row per request.** A browser plays a recording by
+  sending several `Range` requests, for example for the first chunk, a seek and
+  the tail. Each request is a separate read, so each one writes its own
+  `admin.content_access` success row. A measured playback of three Range requests
+  writes three rows, and a later full read without `Range` writes one more (four
+  in total). Rows are not merged per playback. Use the row count as the number of
+  reads, not the number of listens. This is checked by
+  `TestAdminRecordingAudioRangeWritesOneRowPerRequest` in `internal/api`.
 
 To review administrator reads, filter the audit log by action:
 
