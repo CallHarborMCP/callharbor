@@ -35,7 +35,7 @@ const diagnostics = {
   retention: { last_sweep: null },
 };
 
-const finishedSweep = { finished_at: "2026-11-30T03:00:00Z", recordings_deleted: 2, calls_purged: 1, audit_purged: 4, errors: 0 };
+const finishedSweep = { finished_at: "2026-11-30T03:00:00Z", recordings_deleted: 2, calls_purged: 1, audit_purged: true, errors: 0 };
 
 afterEach(() => {
   cleanup();
@@ -73,7 +73,7 @@ describe("DiagnosticsView", () => {
   it("shows the last sweep counts when a pass has finished", async () => {
     stubRoutes({ "/api/v1/admin/diagnostics": jsonResponse(200, { ...diagnostics, retention: { last_sweep: finishedSweep } }) });
     render(<DiagnosticsView />);
-    expect(await screen.findByText("Audit events purged")).toBeInTheDocument();
+    expect(await screen.findByText("Audit log purged")).toBeInTheDocument();
     expect(screen.getByText("Recordings deleted").nextElementSibling).toHaveTextContent("2");
   });
 

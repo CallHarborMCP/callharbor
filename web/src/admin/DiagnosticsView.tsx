@@ -259,7 +259,7 @@ function RetentionLine({ sweep }: { readonly sweep: RetentionSweep | null }) {
       <div><dt>Last pass finished</dt><dd>{finished ? <time dateTime={finished.iso}>{finished.text}</time> : "Time unknown"}</dd></div>
       <div><dt>Recordings deleted</dt><dd>{sweep.recordings_deleted}</dd></div>
       <div><dt>Calls purged</dt><dd>{sweep.calls_purged}</dd></div>
-      <div><dt>Audit events purged</dt><dd>{sweep.audit_purged}</dd></div>
+      <div><dt>Audit log purged</dt><dd>{sweep.audit_purged ? "Yes" : "No"}</dd></div>
       <div><dt>Errors</dt><dd>{sweep.errors}</dd></div>
     </dl>
   );

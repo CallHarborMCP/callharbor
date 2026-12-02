@@ -75,7 +75,7 @@ describe("policy API", () => {
       recordings_skipped: 0,
       calls_purged: 2,
       call_content_purged: 0,
-      audit_purged: 7,
+      audit_purged: true,
       sessions_purged: 0,
       receipts_purged: 0,
       throttles_purged: 0,
@@ -86,7 +86,7 @@ describe("policy API", () => {
     };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { ...storage, last_sweep: sweep })));
     const usage = await getStorage();
-    expect(usage.last_sweep).toMatchObject({ recordings_deleted: 4, audit_purged: 7, errors: 1 });
+    expect(usage.last_sweep).toMatchObject({ recordings_deleted: 4, audit_purged: true, errors: 1 });
   });
 
   it("rejects a malformed retention pass summary instead of rendering it", async () => {

@@ -91,7 +91,7 @@ export interface RetentionSweep {
   readonly finished_at: string;
   readonly recordings_deleted: number;
   readonly calls_purged: number;
-  readonly audit_purged: number;
+  readonly audit_purged: boolean;
   readonly errors: number;
 }
 
@@ -154,7 +154,7 @@ export function isNullableSweep(value: unknown): value is RetentionSweep | null 
     typeof value.finished_at === "string" &&
     isCount(value.recordings_deleted) &&
     isCount(value.calls_purged) &&
-    isCount(value.audit_purged) &&
+    typeof value.audit_purged === "boolean" &&
     isCount(value.errors)
   );
 }

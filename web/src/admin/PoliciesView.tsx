@@ -590,7 +590,7 @@ function StorageDetails({ usage }: { readonly usage: StorageUsage }) {
           <div><dt>Last retention pass</dt><dd><time dateTime={usage.last_sweep.finished_at}>{formatTime(usage.last_sweep.finished_at)}</time></dd></div>
           <div><dt>Recordings deleted</dt><dd>{usage.last_sweep.recordings_deleted}</dd></div>
           <div><dt>Calls purged</dt><dd>{usage.last_sweep.calls_purged}</dd></div>
-          <div><dt>Audit events purged</dt><dd>{usage.last_sweep.audit_purged}</dd></div>
+          <div><dt>Audit log purged</dt><dd>{usage.last_sweep.audit_purged ? "Yes" : "No"}</dd></div>
           <div><dt>Errors</dt><dd>{usage.last_sweep.errors}</dd></div>
         </dl>
       )}

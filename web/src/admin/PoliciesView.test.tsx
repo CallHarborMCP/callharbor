@@ -165,7 +165,7 @@ describe("PoliciesView", () => {
               recordings_skipped: 0,
               calls_purged: 2,
               call_content_purged: 0,
-              audit_purged: 7,
+              audit_purged: true,
               sessions_purged: 0,
               receipts_purged: 0,
               throttles_purged: 0,
@@ -182,7 +182,7 @@ describe("PoliciesView", () => {
     expect(await screen.findByText("3.0 MB")).toBeInTheDocument();
     // Recordings and transcripts share these values, so both rows show the same text.
     expect(screen.getAllByText("30 days by default, up to 90")).toHaveLength(2);
-    expect(screen.getByText("Audit events purged")).toBeInTheDocument();
+    expect(screen.getByText("Audit log purged")).toBeInTheDocument();
     expect(screen.queryByText("No retention pass has finished yet.")).not.toBeInTheDocument();
   });
 

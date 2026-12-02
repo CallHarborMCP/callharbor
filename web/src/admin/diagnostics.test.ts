@@ -59,9 +59,15 @@ describe("getDiagnostics", () => {
   });
 
   it("accepts a finished retention pass as the last sweep", async () => {
-    const sweep = { finished_at: "2026-11-30T03:00:00Z", recordings_deleted: 2, calls_purged: 1, audit_purged: 0, errors: 0 };
+    const sweep = { finished_at: "2026-11-30T03:00:00Z", recordings_deleted: 2, calls_purged: 1, audit_purged: false, errors: 0 };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { ...diagnostics, retention: { last_sweep: sweep } })));
     await expect(getDiagnostics()).resolves.toMatchObject({ retention: { last_sweep: sweep } });
+  });
+
+  it("rejects a last sweep whose audit_purged is a count rather than the server's boolean", async () => {
+    const sweep = { finished_at: "2026-11-30T03:00:00Z", recordings_deleted: 2, calls_purged: 1, audit_purged: 4, errors: 0 };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { ...diagnostics, retention: { last_sweep: sweep } })));
+    await expect(getDiagnostics()).rejects.toMatchObject({ code: "internal" });
   });
 
   it("rejects a last sweep that is not a retention pass", async () => {
