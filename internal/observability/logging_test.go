@@ -99,7 +99,7 @@ func TestAccessLogOmitsReasonOnAdminContentRoute(t *testing.T) {
 	})
 	handler := AccessLog(logger, mux)
 
-	const reason = "Support ticket 4411 for jane@example.com"
+	// The reason is sent as the query parameter the admin route reads.
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/calls/call_7Q2K9/recording/audio?reason=Support+ticket+4411+for+jane%40example.com", nil)
 	handler.ServeHTTP(httptest.NewRecorder(), req)
 
