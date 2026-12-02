@@ -6,7 +6,8 @@
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { CallsApiError } from "./api";
 import type { RecordingMetadata } from "./detailApi";
-import { useCallDetailSource, type CallDetailSource } from "./CallDetailSource";
+import { useCallDetailSource } from "./callDetailContext";
+import type { CallDetailSource } from "./callDetailSources";
 import { channelNote, clock, flagLabel, isPlayable, recordingStatusLabel, sizeLabel } from "./detailFormat";
 import { SectionError } from "./SectionError";
 import { errorCodeOf, sectionErrorMessage } from "./sectionHooks";

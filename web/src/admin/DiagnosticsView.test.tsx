@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { DiagnosticsView, uptimeLabel } from "./DiagnosticsView";
+import { DiagnosticsView } from "./DiagnosticsView";
+import { uptimeLabel } from "./diagnosticsFormat";
 import { stubRoutes } from "../calls/detailFetchStub";
 
 function jsonResponse(status: number, body: unknown): Response {

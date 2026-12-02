@@ -3,7 +3,7 @@
 // alone. When a recording can play, a turn's start time seeks the player.
 
 import type { Fidelity, TranscriptPage, TranscriptTurn } from "./detailApi";
-import { useCallDetailSource } from "./CallDetailSource";
+import { useCallDetailSource } from "./callDetailContext";
 import { clock, fidelityLabel, fidelityNeedsNote, flagLabel } from "./detailFormat";
 import { SectionError } from "./SectionError";
 import { sectionErrorMessage, usePagedSection } from "./sectionHooks";

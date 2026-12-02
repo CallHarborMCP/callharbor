@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { ContentAccessView, CONTENT_NOTICE, contentErrorMessage } from "./ContentAccessView";
+import { ContentAccessView } from "./ContentAccessView";
+import { CONTENT_NOTICE, contentErrorMessage } from "./contentAccess";
 import { reasonProblem, validateReason } from "./adminClient";
 import { requestedUrls, stubRoutes } from "../calls/detailFetchStub";
-import { adminCallDetailSource, ownerCallDetailSource } from "../calls/CallDetailSource";
+import { adminCallDetailSource, ownerCallDetailSource } from "../calls/callDetailSources";
 import { adminRecordingAudioUrl } from "./content";
 import { AdminApiError } from "./adminClient";
 import { CallsApiError } from "../calls/api";
@@ -177,6 +178,126 @@ describe("ContentAccessView gate", () => {
     expect(await screen.findByText("Users could not be loaded.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByRole("option", { name: "bob" });
+  });
+});
+
+describe("back link from call detail", () => {
+  const detailRoutes = {
+    "/api/v1/admin/calls/call_7Q2K9": jsonResponse(200, call),
+    "/api/v1/admin/calls/call_7Q2K9/brief": jsonResponse(200, { call_id: "call_7Q2K9", available: false, version: 0, sha256: null, brief: null }),
+    "/api/v1/admin/calls/call_7Q2K9/events": jsonResponse(200, { call_id: "call_7Q2K9", events: [], next_cursor: "" }),
+    "/api/v1/admin/calls/call_7Q2K9/transcript": jsonResponse(200, { call_id: "call_7Q2K9", turns: [], quality_flags: [], finalized: true, next_cursor: "" }),
+    "/api/v1/admin/calls/call_7Q2K9/recording": jsonResponse(200, { call_id: "call_7Q2K9", status: "partial", content_type: "audio/wav", duration_ms: 0, byte_count: 0, download_path: "/api/v1/calls/call_7Q2K9/recording/audio", sample_rate: 8000, channels: 2, channel_layout: [], quality_flags: [], partial: true, created_at: "2026-01-01T00:00:00Z", finalized_at: null }),
+  };
+
+  it("returns to the list with no reason prompt, and makes exactly one list request", async () => {
+    window.history.replaceState(null, "", "/admin/content");
+    const fetchMock = stubRoutes({
+      "/api/users": jsonResponse(200, users),
+      "/api/v1/admin/users/u2/calls": jsonResponse(200, listPage),
+      ...detailRoutes,
+    });
+    render(<ShellLikeContent />);
+    await screen.findByRole("option", { name: "bob" });
+    fireEvent.change(screen.getByLabelText("User"), { target: { value: "u2" } });
+    fireEvent.change(screen.getByLabelText("Reason for access"), { target: { value: REASON } });
+    fireEvent.click(screen.getByRole("button", { name: "View calls" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Dental office" }));
+    await screen.findByRole("heading", { name: "Call facts", level: 2 });
+
+    const before = requestedUrls(fetchMock).length;
+    fireEvent.click(screen.getByRole("link", { name: "Back to bob's calls" }));
+
+    // The list is the same mounted view, so the reason is still in memory: no gate, no reason prompt.
+    expect(await screen.findByRole("heading", { name: "Calls for bob", level: 2 })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Reason for access")).toBeNull();
+    expect(window.location.pathname).toBe("/admin/content");
+
+    // Exactly the intended refetch: the list section remounts when the call view closes, so it
+    // loads its first page once, with the reason still in memory. No call-detail request follows.
+    const after = requestedUrls(fetchMock).slice(before);
+    expect(after).toEqual([`/api/v1/admin/users/u2/calls?reason=${encodeURIComponent(REASON)}&limit=20`]);
+  });
+
+  it("asks for the reason again only after a reload, not after the back link", async () => {
+    window.history.replaceState(null, "", "/admin/content/calls/call_7Q2K9");
+    stubRoutes({ "/api/users": jsonResponse(200, users) });
+    render(<ContentAccessView callId={null} />);
+    // A fresh mount (a reload) has no reason in memory, so the gate is shown.
+    expect(await screen.findByRole("heading", { name: "Open a user's calls", level: 2 })).toBeInTheDocument();
+  });
+});
+
+describe("reason storage (D3)", () => {
+  // A distinctive reason, so any place it lands is easy to find.
+  const SECRET_REASON = "Dispute XJ-90217 for the mailbox";
+
+  function snapshotStorage(): string {
+    const parts: string[] = [];
+    for (const store of [window.sessionStorage, window.localStorage]) {
+      for (let i = 0; i < store.length; i += 1) {
+        const key = store.key(i) ?? "";
+        parts.push(key, store.getItem(key) ?? "");
+      }
+    }
+    return parts.join("\n");
+  }
+
+  it("never writes the reason to sessionStorage, localStorage, the URL or history", async () => {
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/admin/content");
+    stubRoutes({
+      "/api/users": jsonResponse(200, users),
+      "/api/v1/admin/users/u2/calls": jsonResponse(200, listPage),
+    });
+    const pushSpy = vi.spyOn(window.history, "pushState");
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    try {
+      render(<ShellLikeContent />);
+      await screen.findByRole("option", { name: "bob" });
+      fireEvent.change(screen.getByLabelText("User"), { target: { value: "u2" } });
+      fireEvent.change(screen.getByLabelText("Reason for access"), { target: { value: SECRET_REASON } });
+      fireEvent.click(screen.getByRole("button", { name: "View calls" }));
+      await screen.findByRole("heading", { name: "Calls for bob", level: 2 });
+
+      expect(snapshotStorage()).not.toContain("XJ-90217");
+      expect(window.location.href).not.toContain("XJ-90217");
+      expect(window.location.href).not.toContain(encodeURIComponent(SECRET_REASON));
+      expect(JSON.stringify(window.history.state ?? null)).not.toContain("XJ-90217");
+      for (const spy of [pushSpy, replaceSpy]) {
+        for (const call of spy.mock.calls) {
+          expect(JSON.stringify(call)).not.toContain("XJ-90217");
+        }
+      }
+    } finally {
+      pushSpy.mockRestore();
+      replaceSpy.mockRestore();
+    }
+  });
+
+  it("keeps the reason out of storage after moving to a call and back", async () => {
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/admin/content");
+    stubRoutes({
+      "/api/users": jsonResponse(200, users),
+      "/api/v1/admin/users/u2/calls": jsonResponse(200, listPage),
+      "/api/v1/admin/calls/call_7Q2K9": jsonResponse(200, call),
+      "/api/v1/admin/calls/call_7Q2K9/brief": jsonResponse(200, { call_id: "call_7Q2K9", available: false, version: 0, sha256: null, brief: null }),
+      "/api/v1/admin/calls/call_7Q2K9/events": jsonResponse(200, { call_id: "call_7Q2K9", events: [], next_cursor: "" }),
+      "/api/v1/admin/calls/call_7Q2K9/transcript": jsonResponse(200, { call_id: "call_7Q2K9", turns: [], quality_flags: [], finalized: true, next_cursor: "" }),
+      "/api/v1/admin/calls/call_7Q2K9/recording": jsonResponse(200, { call_id: "call_7Q2K9", status: "partial", content_type: "audio/wav", duration_ms: 0, byte_count: 0, download_path: "/api/v1/calls/call_7Q2K9/recording/audio", sample_rate: 8000, channels: 2, channel_layout: [], quality_flags: [], partial: true, created_at: "2026-01-01T00:00:00Z", finalized_at: null }),
+    });
+    render(<ShellLikeContent />);
+    await screen.findByRole("option", { name: "bob" });
+    fireEvent.change(screen.getByLabelText("User"), { target: { value: "u2" } });
+    fireEvent.change(screen.getByLabelText("Reason for access"), { target: { value: SECRET_REASON } });
+    fireEvent.click(screen.getByRole("button", { name: "View calls" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Dental office" }));
+    await screen.findByRole("heading", { name: "Call facts", level: 2 });
+    expect(snapshotStorage()).not.toContain("XJ-90217");
+    expect(window.location.href).not.toContain("XJ-90217");
   });
 });
 

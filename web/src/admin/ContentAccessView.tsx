@@ -9,7 +9,8 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { listUserCalls, type Call, type CallsPage } from "./content";
-import { adminErrorMessage, reasonProblem, REASON_MAX_CHARS, REASON_MIN_CHARS } from "./adminClient";
+import { reasonProblem, REASON_MAX_CHARS } from "./adminClient";
+import { CONTENT_NOTICE, CONTENT_PAGE_SIZE, contentErrorMessage, reasonMessageFor } from "./contentAccess";
 import { listUsers, type ManagedUser } from "../identity/users";
 import { OutcomeBadge, TechnicalStatusBadge } from "../calls/CallStatus";
 import {
@@ -26,18 +27,9 @@ import { AppLink } from "../shell/AppLink";
 import { adminCallPath } from "../shell/routes";
 import { PHONE_QUERY, useMediaQuery } from "../shell/useMediaQuery";
 import { usePagedSection } from "../calls/sectionHooks";
-import { adminCallDetailSource, CallDetailSourceProvider } from "../calls/CallDetailSource";
+import { CallDetailSourceProvider } from "../calls/CallDetailSource";
+import { adminCallDetailSource } from "../calls/callDetailSources";
 import { CallDetailView } from "../calls/CallDetailView";
-
-export const CONTENT_PAGE_SIZE = 20;
-
-/** The notice shown on every content screen: the user step, the call list and call detail. */
-export const CONTENT_NOTICE = "This access is recorded in the audit log.";
-
-/** Spec 8.2 and 8.5 copy for a content read failure. Forbidden has its own sentence; others use the shared messages. */
-export function contentErrorMessage(code: string): string {
-  return code === "forbidden" ? "Only administrators can read call content." : adminErrorMessage(code);
-}
 
 /** The chosen user and the reason. Held in React state only. */
 export interface ContentAccess {
@@ -152,12 +144,7 @@ export function ReasonGate({
   const problem = reasonProblem(reason);
   const reasonLength = [...reason.trim()].length;
   // The error appears once something is typed. The button stays disabled until both fields are valid.
-  const reasonMessage =
-    problem === null || reason === ""
-      ? null
-      : problem === "control"
-        ? "Remove line breaks and control characters from the reason."
-        : `Enter a reason of ${REASON_MIN_CHARS} to ${REASON_MAX_CHARS} characters.`;
+  const reasonMessage = reasonMessageFor(reason);
   const selectedUser = (users ?? []).find((candidate) => candidate.id === userId) ?? null;
   const canSubmit = selectedUser !== null && problem === null;
 

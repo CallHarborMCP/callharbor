@@ -3,7 +3,7 @@
 // and failures carry a text marker, so they never depend on colour alone.
 
 import type { CallEvent, CallEventsPage } from "./detailApi";
-import { useCallDetailSource } from "./CallDetailSource";
+import { useCallDetailSource } from "./callDetailContext";
 import { causeLabel, eventLabel, flagLabel, isProblemEvent, reasonLabel } from "./detailFormat";
 import { formatTimestamp, technicalStatusLabel, TECHNICAL_STATUSES } from "./format";
 import type { TechnicalStatus } from "./api";

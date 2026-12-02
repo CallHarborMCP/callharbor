@@ -1,12 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import {
-  adminCallDetailSource,
-  CallDetailSourceProvider,
-  ownerCallDetailSource,
-  useCallDetailSource,
-} from "./CallDetailSource";
+import { CallDetailSourceProvider } from "./CallDetailSource";
+import { useCallDetailSource } from "./callDetailContext";
+import { adminCallDetailSource, ownerCallDetailSource } from "./callDetailSources";
 import { CallsApiError } from "./api";
 import type { RecordingMetadata } from "./detailApi";
 import { downloadHref } from "./detailFormat";

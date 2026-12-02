@@ -265,6 +265,36 @@ func TestAdminRecordingAudioRangeIs206(t *testing.T) {
 	}
 }
 
+// TestAdminRecordingAudioRangeWritesOneRowPerRequest measures the audit cost of
+// playback. A browser sends one Range request per seek or chunk, and each request
+// is a separate read of the recording, so each one writes its own
+// admin.content_access success row. Nothing is deduplicated per playback.
+func TestAdminRecordingAudioRangeWritesOneRowPerRequest(t *testing.T) {
+	f := newFixture(t)
+	ck, _ := admSeedAdmin(t, f)
+	pcm := bytes.Repeat([]byte{1, 2, 3, 4}, 64)
+	writeAliceRecording(t, f, "alice-call", pcm)
+
+	const path = "/api/v1/admin/calls/alice-call/recording/audio?reason=support+ticket"
+	// Three requests: the first chunk, a seek to the middle, then the tail.
+	for _, r := range []string{"bytes=0-9", "bytes=100-199", "bytes=200-"} {
+		rec := adminGet(t, f, path, ck, r)
+		if rec.Code != http.StatusPartialContent {
+			t.Fatalf("range %q = %d, want 206", r, rec.Code)
+		}
+	}
+	if n := len(contentAccessRows(t, f, "success")); n != 3 {
+		t.Fatalf("success access rows after 3 Range requests = %d, want 3", n)
+	}
+	// A request without Range is also one read, one row.
+	if rec := adminGet(t, f, path, ck, ""); rec.Code != http.StatusOK {
+		t.Fatalf("full read = %d, want 200", rec.Code)
+	}
+	if n := len(contentAccessRows(t, f, "success")); n != 4 {
+		t.Fatalf("success access rows after a full read = %d, want 4", n)
+	}
+}
+
 // TestAdminOwnerRoutesStayScopedForAdministrators: an administrator on the owner
 // routes still gets 404 on another user's data, and no admin access row is written.
 func TestAdminOwnerRoutesStayScopedForAdministrators(t *testing.T) {

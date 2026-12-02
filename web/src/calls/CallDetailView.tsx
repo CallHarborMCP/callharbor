@@ -11,7 +11,9 @@ import { EventTimeline } from "./EventTimeline";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { RecordingPlayer } from "./RecordingPlayer";
 import type { CallBrief } from "./detailApi";
-import { CallDetailSourceProvider, useCallDetailSource, type CallDetailSource } from "./CallDetailSource";
+import { CallDetailSourceProvider } from "./CallDetailSource";
+import { useCallDetailSource } from "./callDetailContext";
+import type { CallDetailSource } from "./callDetailSources";
 import { sectionErrorMessage, useSectionLoad, type SectionState } from "./sectionHooks";
 import { AppLink } from "../shell/AppLink";
 

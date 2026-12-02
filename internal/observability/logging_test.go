@@ -87,6 +87,37 @@ func TestAccessLogKeepsFirstStatusWrittenBeforeBody(t *testing.T) {
 	}
 }
 
+// TestAccessLogOmitsReasonOnAdminContentRoute: admin content reads carry the
+// access reason in the query string. A matched route logs its pattern only, so
+// the reason, the call id and the query never reach the access log.
+func TestAccessLogOmitsReasonOnAdminContentRoute(t *testing.T) {
+	var buf bytes.Buffer
+	logger := NewLogger(&buf, slog.LevelInfo)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/admin/calls/{call_id}/recording/audio", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusPartialContent)
+	})
+	handler := AccessLog(logger, mux)
+
+	const reason = "Support ticket 4411 for jane@example.com"
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/calls/call_7Q2K9/recording/audio?reason=Support+ticket+4411+for+jane%40example.com", nil)
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	out := buf.String()
+	for _, leaked := range []string{"Support", "4411", "jane", "example.com", "call_7Q2K9", "reason="} {
+		if strings.Contains(out, leaked) {
+			t.Fatalf("access log leaked %q: %s", leaked, out)
+		}
+	}
+	var record map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &record); err != nil {
+		t.Fatalf("not JSON: %v", err)
+	}
+	if record["path"] != "GET /api/v1/admin/calls/{call_id}/recording/audio" {
+		t.Errorf("path = %v, want the route pattern", record["path"])
+	}
+}
+
 func TestAccessLogRecordsStatusWithoutQueryString(t *testing.T) {
 	var buf bytes.Buffer
 	logger := NewLogger(&buf, slog.LevelInfo)

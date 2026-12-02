@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { AuditView, auditFieldsFromSearch, auditFiltersFromFields, auditRangeError, displayValue, EMPTY_AUDIT_FIELDS, searchFromAuditFields } from "./AuditView";
+import { AuditView } from "./AuditView";
+import { auditFieldsFromSearch, auditFiltersFromFields, auditRangeError, displayValue, EMPTY_AUDIT_FIELDS, searchFromAuditFields } from "./auditFilters";
 import { stubRoutes, requestedUrls } from "../calls/detailFetchStub";
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -121,6 +122,47 @@ describe("AuditView", () => {
     });
     render(<AuditView search="" />);
     expect(await screen.findByRole("alert")).toHaveTextContent("You are not allowed to do that.");
+  });
+
+  it("puts a server invalid_input refusal on the range field when a time filter is set", async () => {
+    // The client accepts this range (start before end), so the refusal must come from the server.
+    stubRoutes({
+      "/api/users": jsonResponse(200, users),
+      "/api/v1/audit-events": jsonResponse(400, { error: { code: "invalid_input" } }),
+    });
+    render(<AuditView search="from=2026-11-30T14:00&to=2026-11-30T15:00" />);
+    const to = await screen.findByLabelText("To");
+    expect(to).toHaveAttribute("aria-invalid", "true");
+    expect(to).toHaveAccessibleDescription(/Check the start and end times/);
+    expect(screen.getByRole("alert")).toHaveTextContent("The server rejected the request.");
+  });
+
+  it("puts a server invalid_input refusal on the action field when only an action is set", async () => {
+    stubRoutes({
+      "/api/users": jsonResponse(200, users),
+      "/api/v1/audit-events": jsonResponse(400, { error: { code: "invalid_input" } }),
+    });
+    render(<AuditView search="action=user.x" />);
+    const action = await screen.findByLabelText("Action");
+    expect(action).toHaveAttribute("aria-invalid", "true");
+    expect(action).toHaveAccessibleDescription(/The action name must be 128 characters or fewer/);
+  });
+
+  it("clears the server field error once a valid search succeeds", async () => {
+    let calls = 0;
+    stubRoutes({
+      "/api/users": jsonResponse(200, users),
+      "/api/v1/audit-events": () => {
+        calls += 1;
+        return calls === 1 ? jsonResponse(400, { error: { code: "invalid_input" } }) : jsonResponse(200, { items: [], next_cursor: null });
+      },
+    });
+    render(<AuditView search="action=user.x" />);
+    await screen.findByLabelText("Action");
+    expect(screen.getByLabelText("Action")).toHaveAttribute("aria-invalid", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No audit events match these filters.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Action")).not.toHaveAttribute("aria-invalid");
   });
 
   it("loads more events with the cursor, keeps earlier rows, and reports the last page", async () => {
