@@ -11,7 +11,7 @@ import (
 func stubAIProfiles() map[string]http.HandlerFunc {
 	out := map[string]http.HandlerFunc{}
 	for _, r := range Routes {
-		if !strings.HasPrefix(r.Path, "/api/v1/ai-profiles") {
+		if !strings.HasPrefix(r.Path, "/api/v1/ai-profiles") && !strings.HasPrefix(r.Path, "/api/v1/admin/ai-") {
 			continue
 		}
 		out[r.Method+" "+r.Path] = func(w http.ResponseWriter, _ *http.Request) {

@@ -201,7 +201,7 @@ func (s *Store) LoadOutcomeFacts(ctx context.Context, callID string) (OutcomeFac
 	var owner string
 	var reason sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT c.owner_user_id, c.status, c.outcome_reason_code, p.protocol
-		FROM calls c JOIN ai_profiles p ON p.id = c.ai_profile_id AND p.owner_user_id = c.owner_user_id
+		FROM calls c JOIN ai_profiles p ON p.id = c.ai_profile_id
 		WHERE c.id = ?`, callID).Scan(&owner, &f.Status, &reason, &f.Protocol)
 	if errors.Is(err, sql.ErrNoRows) {
 		return OutcomeFacts{}, ErrCallNotFound

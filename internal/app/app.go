@@ -212,6 +212,7 @@ func newCallIngress(store *storage.Store, sec *secrets.Service, tokens *callstre
 	if err != nil {
 		return nil, nil, fmt.Errorf("call ai resolver: %w", err)
 	}
+	resolver.WithPrivateEndpointStore(store)
 	dialers := opts.AIDialers
 	if dialers == nil {
 		dialers = realtime.Dialers{
@@ -445,6 +446,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	if err != nil {
 		return fmt.Errorf("ai profile resolver: %w", err)
 	}
+	aiResolver.WithPrivateEndpointStore(store)
 	aiDialers := opts.AIDialers
 	if aiDialers == nil {
 		aiDialers = realtime.Dialers{
@@ -452,7 +454,8 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 			realtime.ProtocolLive:     livews.Dialer,
 		}
 	}
-	profiles := aiprofile.NewHandler(identityHandler, store, secretSvc, aiprofile.ProbeFor(aiResolver, aiDialers), time.Now).WithLogger(logger)
+	profiles := aiprofile.NewHandler(identityHandler, store, secretSvc, aiprofile.ProbeFor(aiResolver, aiDialers), time.Now).
+		WithLogger(logger).WithAllowedNetworks(aiPrivateNetworkStrings(cfg.AIPrivateNetworks))
 	secretsAPI := secrets.NewHandler(identityHandler, secretSvc, store)
 	telSvc, err := telephonyprofile.New(store, secretSvc, telnyxProvider(opts.TelnyxBaseURL), time.Now, newTelephonyProfileID, logger)
 	if err != nil {

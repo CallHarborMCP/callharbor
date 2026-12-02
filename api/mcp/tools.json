@@ -30,7 +30,7 @@
       "name": "get_profiles",
       "status": "implemented",
       "scope": "mcp:read",
-      "description": "Return the caller's AI profiles and the telephony profiles the caller owns or was granted, with non-secret fields only. Each telephony profile reports access (owner or granted) and its last connectivity result.",
+      "description": "Return the AI profiles and telephony profiles the caller owns or was granted, with non-secret fields only. Each profile reports access (owner or granted) and its last connectivity result.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false
@@ -44,7 +44,7 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["id", "name", "protocol", "primary_transport", "model", "voice", "is_default", "connectivity_status", "connectivity_reason"],
+              "required": ["id", "name", "protocol", "primary_transport", "model", "voice", "is_default", "connectivity_status", "connectivity_reason", "access"],
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string" },
@@ -55,7 +55,8 @@
                 "voice": { "type": "string" },
                 "is_default": { "type": "boolean" },
                 "connectivity_status": { "type": "string", "enum": ["unknown", "verified", "failed"] },
-                "connectivity_reason": { "type": "string", "maxLength": 64 }
+                "connectivity_reason": { "type": "string", "maxLength": 64 },
+                "access": { "type": "string", "enum": ["owner", "granted"] }
               }
             }
           },

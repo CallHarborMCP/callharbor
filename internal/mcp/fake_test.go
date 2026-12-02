@@ -27,6 +27,9 @@ type fakeStore struct {
 	aiErr   error
 	listErr error
 	getErr  error
+
+	// aiGranted maps a user id to the AI profile ids shared with that user.
+	aiGranted map[string]map[string]bool
 }
 
 func (f *fakeStore) ListUsableTelephonyProfiles(_ context.Context, owner string) ([]storage.UsableTelephonyProfile, error) {
@@ -57,6 +60,28 @@ func (f *fakeStore) ListAIProfiles(_ context.Context, owner string) ([]storage.A
 	for _, p := range f.ai {
 		if p.OwnerUserID == owner {
 			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// ListUsableAIProfiles returns owned profiles with owner access, then profiles
+// whose id is in aiGranted[userID] with granted access. The fake does not model
+// the owner-admin rule; the storage tests cover it.
+func (f *fakeStore) ListUsableAIProfiles(ctx context.Context, userID string) ([]storage.UsableAIProfile, error) {
+	owned, err := f.ListAIProfiles(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]storage.UsableAIProfile, 0, len(owned))
+	for _, p := range owned {
+		out = append(out, storage.UsableAIProfile{AIProfile: p, Access: storage.AIAccessOwner})
+	}
+	for _, p := range f.ai {
+		if p.OwnerUserID != userID && f.aiGranted[userID][p.ID] {
+			out = append(out, storage.UsableAIProfile{AIProfile: p, Access: storage.AIAccessGranted})
 		}
 	}
 	return out, nil

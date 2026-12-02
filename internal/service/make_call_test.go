@@ -111,6 +111,10 @@ type fakeCallStore struct {
 	lastCost storage.CallCost
 	// audits collects the audit rows written through RequestHangup and InsertAudit.
 	audits []storage.AuditEvent
+	// granted holds AI profiles shared with the caller, returned by ListUsableAIProfiles.
+	granted []storage.AIProfile
+	// installationDefault is the installation default profile id.
+	installationDefault string
 }
 
 func newFakeCallStore(ais ...storage.AIProfile) *fakeCallStore {
@@ -120,8 +124,40 @@ func newFakeCallStore(ais ...storage.AIProfile) *fakeCallStore {
 func (f *fakeCallStore) ListUsableTelephonyProfiles(context.Context, string) ([]storage.UsableTelephonyProfile, error) {
 	return nil, nil
 }
-func (f *fakeCallStore) ListAIProfiles(context.Context, string) ([]storage.AIProfile, error) {
-	return f.ais, nil
+
+// ListAIProfiles returns the caller's own profiles. Profiles in ais are owned by
+// alice in the existing tests, so a caller other than alice owns none.
+func (f *fakeCallStore) ListAIProfiles(_ context.Context, owner string) ([]storage.AIProfile, error) {
+	var out []storage.AIProfile
+	for _, p := range f.ais {
+		if p.OwnerUserID == owner {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// ListUsableAIProfiles returns the caller's own profiles with owner access,
+// then the profiles granted to the caller with granted access. The owner-admin
+// rule is enforced by storage, which is tested there; the fake returns the set
+// it was seeded with.
+func (f *fakeCallStore) ListUsableAIProfiles(ctx context.Context, owner string) ([]storage.UsableAIProfile, error) {
+	own, _ := f.ListAIProfiles(ctx, owner)
+	out := make([]storage.UsableAIProfile, 0, len(own)+len(f.granted))
+	for _, p := range own {
+		out = append(out, storage.UsableAIProfile{AIProfile: p, Access: storage.AIAccessOwner})
+	}
+	for _, p := range f.granted {
+		if p.OwnerUserID != owner {
+			out = append(out, storage.UsableAIProfile{AIProfile: p, Access: storage.AIAccessGranted})
+		}
+	}
+	return out, nil
+}
+
+// GetInstallationAIDefault returns the fake's installation default.
+func (f *fakeCallStore) GetInstallationAIDefault(context.Context) (storage.InstallationAIDefault, error) {
+	return storage.InstallationAIDefault{ProfileID: f.installationDefault}, nil
 }
 func (f *fakeCallStore) ListCalls(context.Context, string, storage.CallFilter, *storage.CallCursor, int) ([]storage.Call, error) {
 	return nil, nil

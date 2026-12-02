@@ -50,6 +50,13 @@ MCP and OAuth tokens are not accepted on `/api/v1`. The MCP endpoint has its own
 | `DELETE` | `/api/v1/ai-profiles/{profile_id}` | Delete an AI profile no call references |
 | `PUT` | `/api/v1/ai-profiles/{profile_id}/default` | Make this AI profile the default |
 | `POST` | `/api/v1/ai-profiles/{profile_id}/validate` | Read-only connectivity check of an AI profile |
+| `GET` | `/api/v1/ai-profiles/{profile_id}/grants` | List grants on an AI profile (admin owner) |
+| `PUT` | `/api/v1/ai-profiles/{profile_id}/grants/{user_id}` | Grant a user use of an AI profile (admin owner) |
+| `DELETE` | `/api/v1/ai-profiles/{profile_id}/grants/{user_id}` | Revoke an AI profile grant (admin owner) |
+| `GET` | `/api/v1/admin/ai-profile-default` | Read the installation default AI profile (administrator) |
+| `PUT` | `/api/v1/admin/ai-profile-default` | Set or clear the installation default AI profile (administrator) |
+| `GET` | `/api/v1/admin/ai-endpoint-policy` | Read who may use private AI endpoints (administrator) |
+| `PUT` | `/api/v1/admin/ai-endpoint-policy` | Set who may use private AI endpoints (administrator) |
 | `GET` | `/api/v1/storage` | Storage usage, recording rows by status, retention policy and last sweep (admin) |
 | `GET` | `/api/v1/admin/diagnostics` | Installation diagnostics: version, uptime, schema, feature flags, counts, 24-hour failures and profile connectivity (admin). See [Diagnostics](#diagnostics) |
 

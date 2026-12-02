@@ -144,3 +144,27 @@ looks wrong. See [api.md](api.md#diagnostics) for every field.
   they change nothing and expose nothing beyond the counts.
 - `calls_enabled` is `false` when the installation has no public origin or no
   master key. Calls then fail closed, and the diagnostics show why.
+
+## Sharing AI profiles and private AI endpoints
+
+Administrators can share an AI profile they own with users, using
+`PUT /api/v1/ai-profiles/{profile_id}/grants/{user_id}`. A grantee's calls use
+the owner's key, and the key is never returned to anyone. See
+[ai-profiles.md](ai-profiles.md#sharing-an-ai-profile).
+
+Private AI endpoints (addresses listed in `CALLHARBOR_AI_PRIVATE_NETWORKS`) are
+governed by `GET`/`PUT /api/v1/admin/ai-endpoint-policy`:
+
+- `all_users` is the default when the setting has never been changed. It keeps
+  existing installations working, but it lets any user's profile reach a listed
+  private address. This is a deliberate compatibility choice, not the
+  recommended setting for an installation where ordinary users should not reach
+  internal networks.
+- **Switch to `administrators` if ordinary users should not reach private
+  endpoints.** Then move any private gateway that users rely on to an
+  administrator-owned profile, and grant that profile to the users who need it.
+  A user's own profile on a private address is refused at dial time, and
+  validation reports `endpoint_blocked`.
+
+The setting is checked on every call and every validation, so a change applies
+to the next call. Each change is audited as `ai_endpoint_policy.update`.

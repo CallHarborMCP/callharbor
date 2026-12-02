@@ -353,6 +353,345 @@
         }
       }
     },
+    "/api/v1/ai-profiles/{profile_id}/grants": {
+      "get": {
+        "operationId": "listAIProfileGrants",
+        "summary": "List grants on an AI profile",
+        "description": "Admin owner only. A non-admin gets 403. Another owner's profile gets 404.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIProfileGrantList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/ai-profiles/{profile_id}/grants/{user_id}": {
+      "put": {
+        "operationId": "grantAIProfile",
+        "summary": "Grant a user use of an AI profile",
+        "description": "Admin owner only. Idempotent. The grant never exposes the profile's endpoint, headers, instructions or key; the grantee's calls use the owner's key. The grantee must be an active user.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Granted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "revokeAIProfileGrant",
+        "summary": "Revoke a grant on an AI profile",
+        "description": "Admin owner only. Takes effect for new calls. A missing grant returns 404.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/ai-profile-default": {
+      "get": {
+        "operationId": "getAIProfileDefault",
+        "summary": "Get the installation default AI profile",
+        "description": "Administrator only. Returns the profile id of the installation default, or null when none is set. Setting the default does not grant the profile to anyone.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIProfileDefault"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setAIProfileDefault",
+        "summary": "Set or clear the installation default AI profile",
+        "description": "Administrator only. The profile must be owned by an active administrator. A null profile_id clears the default. Idempotent.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "profile_id"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "profile_id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIProfileDefault"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/ai-endpoint-policy": {
+      "get": {
+        "operationId": "getAIEndpointPolicy",
+        "summary": "Get the private AI endpoint policy",
+        "description": "Administrator only. access says who may use the operator's private-network allowlist: administrators or all_users. The default is all_users, which keeps existing installations working. Switch to administrators and share admin-owned profiles to restrict private endpoints to administrators.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIEndpointPolicy"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setAIEndpointPolicy",
+        "summary": "Set who may use private AI endpoints",
+        "description": "Administrator only. The operator's CALLHARBOR_AI_PRIVATE_NETWORKS allowlist is the outer bound and cannot be widened here.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "access"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "access": {
+                    "type": "string",
+                    "enum": [
+                      "administrators",
+                      "all_users"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIEndpointPolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/profiles": {
       "get": {
         "operationId": "getProfiles",
@@ -2499,6 +2838,10 @@
           "connectivity_reason": {
             "type": "string",
             "maxLength": 64
+          },
+          "access": {
+            "type": "string",
+            "enum": ["owner", "granted"]
           }
         }
       },
@@ -2623,6 +2966,13 @@
           },
           "updated_at": {
             "$ref": "#/components/schemas/Timestamp"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "owner"
+            ],
+            "description": "Always owner in the owner's own list. Granted profiles use AIProfileGranted."
           }
         }
       },
@@ -2714,8 +3064,207 @@
           "profiles": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/AIProfile"
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/AIProfile"
+                },
+                {
+                  "$ref": "#/components/schemas/AIProfileGranted"
+                }
+              ]
             }
+          }
+        }
+      },
+      "AIProfileGranted": {
+        "type": "object",
+        "description": "A profile an administrator shared with you. It carries no endpoint, headers, instructions, key state or secret reference.",
+        "required": [
+          "id",
+          "name",
+          "protocol",
+          "primary_transport",
+          "model",
+          "voice",
+          "connectivity_status",
+          "connectivity_reason",
+          "connectivity_checked_at",
+          "is_installation_default",
+          "access"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^ai_[A-Za-z0-9_-]{22}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "realtime_ws",
+              "live_ws"
+            ]
+          },
+          "primary_transport": {
+            "type": "string",
+            "enum": [
+              "websocket"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "voice": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "connectivity_status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "verified",
+              "failed"
+            ]
+          },
+          "connectivity_reason": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "connectivity_checked_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_installation_default": {
+            "type": "boolean"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "granted"
+            ]
+          }
+        }
+      },
+      "AIProfileGrant": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "granted_by",
+          "created_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "granted_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        }
+      },
+      "AIProfileGrantList": {
+        "type": "object",
+        "required": [
+          "grants"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AIProfileGrant"
+            }
+          }
+        }
+      },
+      "AIProfileDefault": {
+        "type": "object",
+        "required": [
+          "profile_id",
+          "updated_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AIEndpointPolicy": {
+        "type": "object",
+        "required": [
+          "access",
+          "allowed_networks",
+          "updated_at",
+          "updated_by"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "type": "string",
+            "enum": [
+              "administrators",
+              "all_users"
+            ]
+          },
+          "allowed_networks": {
+            "type": "array",
+            "description": "The operator's CALLHARBOR_AI_PRIVATE_NETWORKS allowlist. Read-only here; it bounds access and cannot be widened through the API.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

@@ -161,6 +161,8 @@ type fixture struct {
 	secrets *secrets.Service
 	aliceID string
 	bobID   string
+	// adminID is the root admin, set by newAdminFixture for grant tests.
+	adminID string
 }
 
 func newFixture(t *testing.T) fixture {

@@ -36,6 +36,7 @@ func CallStates() []string {
 type Store interface {
 	ListUsableTelephonyProfiles(ctx context.Context, userID string) ([]storage.UsableTelephonyProfile, error)
 	ListAIProfiles(ctx context.Context, ownerUserID string) ([]storage.AIProfile, error)
+	ListUsableAIProfiles(ctx context.Context, userID string) ([]storage.UsableAIProfile, error)
 	ListCalls(ctx context.Context, ownerUserID string, filter storage.CallFilter, after *storage.CallCursor, limit int) ([]storage.Call, error)
 	GetCall(ctx context.Context, ownerUserID, id string) (storage.Call, error)
 	CallStats(ctx context.Context, f storage.CallStatsFilter) (storage.CallStats, error)
@@ -145,6 +146,9 @@ type AIProfileView struct {
 	IsDefault          bool   `json:"is_default"`
 	ConnectivityStatus string `json:"connectivity_status"`
 	ConnectivityReason string `json:"connectivity_reason"`
+	// Access is owner for a profile the caller owns, or granted for one an
+	// administrator shared. A granted profile never carries secret references.
+	Access string `json:"access"`
 }
 
 // ProfilesResult is the response of GetProfiles.
@@ -228,7 +232,7 @@ func (s *Service) GetProfiles(ctx context.Context, actor Actor) (ProfilesResult,
 	if err != nil {
 		return ProfilesResult{}, internal(fmt.Errorf("list telephony profiles: %w", err))
 	}
-	aiRows, err := s.store.ListAIProfiles(ctx, actor.UserID)
+	aiRows, err := s.store.ListUsableAIProfiles(ctx, actor.UserID)
 	if err != nil {
 		return ProfilesResult{}, internal(fmt.Errorf("list ai profiles: %w", err))
 	}
@@ -253,7 +257,7 @@ func (s *Service) GetProfiles(ctx context.Context, actor Actor) (ProfilesResult,
 			ID: p.ID, Name: p.Name, Protocol: string(p.Protocol),
 			PrimaryTransport: PrimaryTransportWebSocket, Model: p.Model, Voice: p.Voice,
 			IsDefault: p.IsDefault, ConnectivityStatus: p.ConnectivityStatus,
-			ConnectivityReason: p.ConnectivityReason,
+			ConnectivityReason: p.ConnectivityReason, Access: p.Access,
 		})
 	}
 	return out, nil

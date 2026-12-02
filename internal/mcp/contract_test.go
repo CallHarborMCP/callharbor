@@ -282,16 +282,22 @@ func TestGetProfilesAISchemaAdditiveFields(t *testing.T) {
 	base := func(ai string) string {
 		return `{"ai_profiles":[` + ai + `],"telephony_profiles":[]}`
 	}
-	valid := `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":true,"connectivity_status":"verified","connectivity_reason":"auth_rejected"}`
+	valid := `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":true,"connectivity_status":"verified","connectivity_reason":"auth_rejected","access":"owner"}`
 	if err := profOut.Validate(decodeArgs(t, base(valid))); err != nil {
 		t.Fatalf("complete AI profile refused: %v", err)
 	}
+	granted := `{"id":"ai_2","name":"shared","protocol":"live_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"unknown","connectivity_reason":"","access":"granted"}`
+	if err := profOut.Validate(decodeArgs(t, base(granted))); err != nil {
+		t.Fatalf("granted AI profile refused: %v", err)
+	}
 	for name, ai := range map[string]string{
-		"is_default not boolean":      `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":"yes","connectivity_status":"unknown","connectivity_reason":""}`,
-		"status outside the enum":     `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"healthy","connectivity_reason":""}`,
-		"reason over the bound":       `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"failed","connectivity_reason":"` + strings.Repeat("x", 65) + `"}`,
-		"missing is_default":          `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","connectivity_status":"unknown","connectivity_reason":""}`,
-		"missing connectivity_reason": `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"unknown"}`,
+		"is_default not boolean":      `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":"yes","connectivity_status":"unknown","connectivity_reason":"","access":"owner"}`,
+		"status outside the enum":     `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"healthy","connectivity_reason":"","access":"owner"}`,
+		"reason over the bound":       `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"failed","connectivity_reason":"` + strings.Repeat("x", 65) + `","access":"owner"}`,
+		"missing is_default":          `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","connectivity_status":"unknown","connectivity_reason":"","access":"owner"}`,
+		"missing connectivity_reason": `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"unknown","access":"owner"}`,
+		"access outside the enum":     `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"unknown","connectivity_reason":"","access":"admin"}`,
+		"missing access":              `{"id":"ai_1","name":"a","protocol":"realtime_ws","primary_transport":"websocket","model":"m","voice":"v","is_default":false,"connectivity_status":"unknown","connectivity_reason":""}`,
 	} {
 		if err := profOut.Validate(decodeArgs(t, base(ai))); err == nil {
 			t.Fatalf("%s accepted: %s", name, ai)

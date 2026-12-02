@@ -49,6 +49,27 @@ func (f *fakeStore) ListUsableTelephonyProfiles(_ context.Context, owner string)
 	return out, nil
 }
 
+// ListUsableAIProfiles mirrors the storage rule for the fake: owned profiles
+// report owner access, and profiles in grantedTo report granted access. A
+// granted profile is listed only when its owner is an active admin, which the
+// fake does not model, so the grant set is returned as is.
+func (f *fakeStore) ListUsableAIProfiles(ctx context.Context, userID string) ([]storage.UsableAIProfile, error) {
+	owned, err := f.ListAIProfiles(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]storage.UsableAIProfile, 0, len(owned))
+	for _, p := range owned {
+		out = append(out, storage.UsableAIProfile{AIProfile: p, Access: storage.AIAccessOwner})
+	}
+	for _, p := range f.ai {
+		if p.OwnerUserID != userID && f.grantedTo[p.ID] == userID {
+			out = append(out, storage.UsableAIProfile{AIProfile: p, Access: storage.AIAccessGranted})
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeStore) ListAIProfiles(_ context.Context, owner string) ([]storage.AIProfile, error) {
 	f.lastOwner = owner
 	if f.aiErr != nil {
