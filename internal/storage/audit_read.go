@@ -74,6 +74,7 @@ func (s *Store) ListAuditEvents(ctx context.Context, f AuditFilter, afterID int6
 		LEFT JOIN users a ON a.id = e.actor_user_id
 		LEFT JOIN users t ON t.id = e.target_user_id`
 	if len(where) > 0 {
+		// #nosec G202 -- every where fragment is a fixed SQL string with a ? placeholder; user values travel only in args.
 		query += " WHERE " + strings.Join(where, " AND ")
 	}
 	query += " ORDER BY e.id DESC LIMIT ?"
