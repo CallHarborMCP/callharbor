@@ -46,7 +46,9 @@ test.describe.serial("OIDC sign-in alongside local sign-in", () => {
     await admin.goto("/");
     await signInLocally(admin, ROOT_USERNAME, ROOT_PASSWORD);
     await expect(admin.getByText("Signed in as root (administrator)")).toBeVisible();
-    await admin.getByRole("button", { name: "Users" }).click();
+    // Users lives under Administration (design D1), so open that item and then its Users area.
+    await admin.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Administration", exact: true }).click();
+    await admin.getByRole("navigation", { name: "Administration sections" }).getByRole("link", { name: "Users", exact: true }).click();
     const createForm = admin.getByRole("region", { name: "Create user" });
     await createForm.getByLabel("Username").fill(USERNAME);
     await createForm.getByLabel("Initial password").fill(PASSWORD);
