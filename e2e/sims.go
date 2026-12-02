@@ -141,6 +141,44 @@ func (v *VoiceControl) Connections(ctx context.Context) ([]VoiceConn, error) {
 	return out, nil
 }
 
+// Observation is one request the simulator served, including plain HTTP
+// requests that never upgrade to a WebSocket (the text-only route).
+type Observation struct {
+	Path     string `json:"path"`
+	Protocol string `json:"protocol"`
+	AuthOK   bool   `json:"auth_ok"`
+}
+
+// Observations lists every request served since the last reset.
+func (v *VoiceControl) Observations(ctx context.Context) ([]Observation, error) {
+	status, b, err := v.c.do(ctx, http.MethodGet, "/_sim/observations", nil)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("voice observations = %d", status)
+	}
+	var out []Observation
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("voice observations decode: %w", err)
+	}
+	return out, nil
+}
+
+// resetVoiceSim clears one voice simulator's recorded connections. Scripts are
+// not part of the reset.
+func resetVoiceSim(hc *http.Client, base, key string) error {
+	c := newSimClient(hc, base, key)
+	status, b, err := c.do(context.Background(), http.MethodPut, "/_sim/reset", nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusNoContent {
+		return fmt.Errorf("voice reset = %d %s", status, b)
+	}
+	return nil
+}
+
 // Push sends one raw server event to connection index.
 func (v *VoiceControl) Push(ctx context.Context, index int, event map[string]any) error {
 	status, b, err := v.c.do(ctx, http.MethodPost, fmt.Sprintf("/_sim/connections/%d/events", index), event)

@@ -27,11 +27,18 @@ const callTimeout = 60 * time.Second
 // >20 KB context, constraints and a language. It returns the call id.
 func makeCall(t *testing.T, sess *mcp.ClientSession, profileID, idemKey string) string {
 	t.Helper()
+	return makeCallTo(t, sess, profileID, calleeNumber, idemKey)
+}
+
+// makeCallTo is makeCall with an explicit destination. Error scenarios use it
+// to script the Telnyx sim per number.
+func makeCallTo(t *testing.T, sess *mcp.ClientSession, profileID, to, idemKey string) string {
+	t.Helper()
 	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "make_call",
 		Arguments: map[string]any{
 			"profile_id":       profileID,
-			"to":               calleeNumber,
+			"to":               to,
 			"language":         "en-US",
 			"objective":        "Confirm the appointment",
 			"context":          briefContext,

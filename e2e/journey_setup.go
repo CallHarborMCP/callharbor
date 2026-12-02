@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-// journeyFixtures are the ids the Journey builds once per run.
-type journeyFixtures struct {
-	telephonyID string
-	aiProfileID string
-}
-
 // setupTelephony creates the telephony profile with the REST key and the
 // webhook public key, then validates it. Validation must report verified.
 func setupTelephony(t *testing.T, admin *Session, webhookPub string) string {

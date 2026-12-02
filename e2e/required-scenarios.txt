@@ -4,5 +4,13 @@
 main TestJourney
 main TestJourney/realtime_ws
 main TestJourney/live_ws
+main TestErrors
+main TestErrors/dial_rejected
+main TestErrors/no_answer
+main TestErrors/provider_drop/realtime_ws
+main TestErrors/provider_drop/live_ws
+main TestErrors/incompatible_protocol/live_on_realtime
+main TestErrors/incompatible_protocol/realtime_on_live
+main TestErrors/incompatible_protocol/text_only
 main TestRecoveryPrepare
 recovery TestRecoveryAfterKill

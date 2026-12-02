@@ -21,7 +21,6 @@ type journeyRun struct {
 	cfg       Config
 	protocol  string
 	callID    string
-	aiID      string
 	controlID string
 	baseline  int // highest voice connection index before this call; ours are above it
 	seq       int // next inbound media chunk sequence number

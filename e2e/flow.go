@@ -5,7 +5,6 @@ package e2e
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"testing"
 	"time"
 )
@@ -56,14 +55,4 @@ func dialFor(t *testing.T, tc *TelnyxControl, callID string) (controlID, streamU
 		t.Fatalf("dial for %s has no control id or stream URL", callID)
 	}
 	return controlID, streamURL, webhookURL, body
-}
-
-// mediaStart is the JSON the sut sends first on a media stream. It is built
-// with encoding/json so the shape matches the wire contract.
-func mediaStart(controlID string) []byte { return streamStart(controlID) }
-
-// jsonRaw formats v for a failure message.
-func jsonRaw(v any) string {
-	b, _ := json.Marshal(v)
-	return string(b)
 }

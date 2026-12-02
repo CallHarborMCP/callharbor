@@ -38,13 +38,22 @@ func LoadSigner(path string) (*Signer, error) {
 // Webhook posts one signed Telnyx event for callID. clientState is echoed on
 // every event the way Telnyx echoes the dial's client_state.
 func (s *Signer) Webhook(ctx context.Context, hc *http.Client, base, callID, eventType, eventID, controlID string) error {
+	return s.WebhookWith(ctx, hc, base, callID, eventType, eventID, controlID, nil)
+}
+
+// WebhookWith is Webhook with extra payload fields, such as hangup_cause.
+func (s *Signer) WebhookWith(ctx context.Context, hc *http.Client, base, callID, eventType, eventID, controlID string, extra map[string]any) error {
+	payload := map[string]any{
+		"call_control_id": controlID,
+		"client_state":    base64.StdEncoding.EncodeToString([]byte(callID)),
+	}
+	for k, v := range extra {
+		payload[k] = v
+	}
 	body, err := json.Marshal(map[string]any{"data": map[string]any{
 		"record_type": "event", "id": eventID, "event_type": eventType,
 		"occurred_at": time.Now().UTC().Format(time.RFC3339),
-		"payload": map[string]any{
-			"call_control_id": controlID,
-			"client_state":    base64.StdEncoding.EncodeToString([]byte(callID)),
-		},
+		"payload":     payload,
 	}})
 	if err != nil {
 		return err

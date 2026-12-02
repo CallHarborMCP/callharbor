@@ -49,12 +49,8 @@ func TestJourney(t *testing.T) {
 	}
 	// Setup is once per run: the first admin can only be created once, and
 	// the profiles and the call belong to the one plain user below.
-	admin := setupAdmin(t, cfg)
-	// Private AI endpoints are refused for non-admin owners unless the operator
-	// allows them. The test stack's endpoints are private simulators, so the
-	// operator setting is all_users. The CALLHARBOR_AI_PRIVATE_NETWORKS allowlist
-	// still bounds which private addresses can be dialled.
-	setEndpointPolicy(t, admin, "all_users")
+	ensureAdmin(t, cfg)
+	admin := loginAdmin(t, cfg)
 	createUser(t, admin, journeyUser)
 	user := loginUser(t, cfg, journeyUser)
 	optInRecording(t, user)
