@@ -26,6 +26,11 @@ const (
 	// believed when rate limits pick a client address. Entries are IP addresses
 	// or CIDR prefixes separated by commas. Unset trusts no proxy.
 	EnvTrustedProxies = "CALLHARBOR_TRUSTED_PROXIES"
+	// EnvAIPrivateNetworks lists the non-public IP addresses or CIDR prefixes
+	// that AI provider endpoints may reach, for a self-hosted gateway on a
+	// private network. Entries are separated by commas. Unset allows none, so
+	// every private, loopback and link-local address stays refused.
+	EnvAIPrivateNetworks = "CALLHARBOR_AI_PRIVATE_NETWORKS"
 	// EnvMaxCallBriefBytes bounds the canonical JSON size of one call brief
 	// (context, instructions, constraints and the rest). Oversized briefs are
 	// rejected with brief_too_large, never truncated. The value is in bytes.
@@ -60,6 +65,9 @@ type Config struct {
 	// TrustedProxies are the peer prefixes whose X-Forwarded-For entries are
 	// used to find the client for rate limiting. Empty trusts no peer.
 	TrustedProxies []netip.Prefix
+	// AIPrivateNetworks are the non-public prefixes AI provider endpoints may
+	// reach. Empty allows none.
+	AIPrivateNetworks []netip.Prefix
 	// MaxCallBriefBytes is the largest accepted canonical call brief, in bytes.
 	MaxCallBriefBytes int
 	// CallPolicy is the installation-wide outbound call policy.
@@ -139,6 +147,15 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 
+	if raw := strings.TrimSpace(getenv(EnvAIPrivateNetworks)); raw != "" {
+		prefixes, err := parseAIPrivateNetworks(raw)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", EnvAIPrivateNetworks, err))
+		} else {
+			cfg.AIPrivateNetworks = prefixes
+		}
+	}
+
 	if raw := strings.TrimSpace(getenv(EnvMaxCallBriefBytes)); raw != "" {
 		n, err := strconv.Atoi(raw)
 		switch {
@@ -186,6 +203,80 @@ func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// Minimum prefix lengths for CALLHARBOR_AI_PRIVATE_NETWORKS. The allowlist is
+// installation-wide: every user's provider dial can reach anything listed. A
+// broad entry would therefore expose loopback, cloud metadata and RFC 1918 to
+// every user, so entries narrower than these floors are refused at startup.
+const (
+	minAIPrivateIPv4Bits = 8
+	minAIPrivateIPv6Bits = 16
+)
+
+// ipv4MappedBlock is the whole IPv4-mapped IPv6 range. A prefix that contains it
+// with fewer than 96 bits spans every IPv4 address, whatever its length.
+var ipv4MappedBlock = netip.MustParsePrefix("::ffff:0:0/96")
+
+// parseAIPrivateNetworks parses the AI endpoint allowlist. Entries use the same
+// syntax as trusted proxies, but the floors above apply. A mapped IPv6 entry is
+// judged by its IPv4 value, so ::ffff:10.0.0.0/104 is accepted as 10.0.0.0/8.
+func parseAIPrivateNetworks(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			return nil, errors.New("entries must be IP addresses or CIDR prefixes separated by commas, with no empty entry")
+		}
+		if strings.Contains(entry, "%") {
+			return nil, fmt.Errorf("zoned address %q is not allowed", entry)
+		}
+		p, err := parseTrustedEntry(entry)
+		if err != nil {
+			return nil, fmt.Errorf("%q must be an IP address or CIDR prefix", entry)
+		}
+		if err := checkAIPrivatePrefix(p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// checkAIPrivatePrefix refuses an entry broad enough to cover public and
+// blocked addresses alike. p is already normalized, so mapped entries of 96
+// bits or more are IPv4 here.
+func checkAIPrivatePrefix(p netip.Prefix) error {
+	if p.Addr().Is4() {
+		if p.Bits() < minAIPrivateIPv4Bits {
+			return fmt.Errorf("%q is too broad: IPv4 entries must be /%d or narrower", p, minAIPrivateIPv4Bits)
+		}
+		return nil
+	}
+	if p.Bits() < minAIPrivateIPv6Bits {
+		return fmt.Errorf("%q is too broad: IPv6 entries must be /%d or narrower", p, minAIPrivateIPv6Bits)
+	}
+	if p.Bits() < 96 && p.Contains(ipv4MappedBlock.Addr()) {
+		return fmt.Errorf("%q is too broad: it covers every IPv4-mapped address", p)
+	}
+	// An entry that contains a whole translation prefix covers addresses that
+	// embed IPv4. Refuse it. An entry narrower than a translation prefix is
+	// still refused at dial time by the realtime policy.
+	for _, tp := range aiTranslationPrefixes {
+		if p.Bits() <= tp.Bits() && p.Contains(tp.Addr()) {
+			return fmt.Errorf("%q covers the translation prefix %s, which embeds IPv4 addresses", p, tp)
+		}
+	}
+	return nil
+}
+
+// aiTranslationPrefixes are NAT64, 6to4 and Teredo. Each embeds an IPv4 address,
+// so an entry containing one of them could reach an internal or metadata host.
+var aiTranslationPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
 }
 
 func parseTrustedEntry(entry string) (netip.Prefix, error) {

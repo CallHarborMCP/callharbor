@@ -13,8 +13,9 @@
     "typecheck": "node ./node_modules/typescript7/bin/tsc -b",
     "lint": "eslint .",
     "test": "vitest",
-    "test:coverage": "vitest run --coverage",
-    "test:e2e": "playwright test"
+    "test:coverage": "npm run check:design && vitest run --coverage",
+    "test:e2e": "playwright test",
+    "check:design": "node scripts/check-design-classes.mjs"
   },
   "dependencies": {
     "react": "19.3.1",

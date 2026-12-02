@@ -16,6 +16,343 @@
     }
   ],
   "paths": {
+    "/api/v1/ai-profiles": {
+      "get": {
+        "operationId": "listAIProfiles",
+        "summary": "List the caller's AI profiles",
+        "description": "Owner-scoped. API key values and header values are never returned.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIProfileList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createAIProfile",
+        "summary": "Create an AI voice profile",
+        "description": "Creating a profile does not validate it. The first profile of an owner becomes the default.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIProfileWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/ai-profiles/{profile_id}": {
+      "get": {
+        "operationId": "getAIProfile",
+        "summary": "Read one AI profile",
+        "description": "Owner only.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIProfile"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateAIProfile",
+        "summary": "Replace an AI profile's settings",
+        "description": "Owner only. Any change resets connectivity_status to unknown. Omitted api_key or api_secret_id keeps the stored value.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIProfileWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAIProfile",
+        "summary": "Delete an AI profile",
+        "description": "Owner only. Refused with 409 conflict when calls reference the profile. A key the profile routes sealed is deleted with it.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/ai-profiles/{profile_id}/default": {
+      "put": {
+        "operationId": "setDefaultAIProfile",
+        "summary": "Make an AI profile the default",
+        "description": "Owner only. make_call uses the default when several profiles exist.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIProfile"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/ai-profiles/{profile_id}/validate": {
+      "post": {
+        "operationId": "validateAIProfile",
+        "summary": "Validate an AI profile (read-only)",
+        "description": "Checks the key and the endpoint with a read-only connection. Never places a call and never sends audio. One validation runs per owner, and eight across the installation. A stale result is refused with 409 conflict.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIValidation"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/profiles": {
       "get": {
         "operationId": "getProfiles",
@@ -1293,15 +1630,19 @@
         "format": "date-time",
         "pattern": "Z$"
       },
-      "AIProfile": {
+      "AIProfileSummary": {
         "type": "object",
+        "description": "Compact AI profile row in GET /api/v1/profiles. The full view is AIProfile.",
         "required": [
           "id",
           "name",
           "protocol",
           "primary_transport",
           "model",
-          "voice"
+          "voice",
+          "is_default",
+          "connectivity_status",
+          "connectivity_reason"
         ],
         "additionalProperties": false,
         "properties": {
@@ -1329,6 +1670,280 @@
           },
           "voice": {
             "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "connectivity_status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "verified",
+              "failed"
+            ]
+          },
+          "connectivity_reason": {
+            "type": "string",
+            "maxLength": 64
+          }
+        }
+      },
+      "AIProfile": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "protocol",
+          "primary_transport",
+          "endpoint_url",
+          "model",
+          "voice",
+          "instructions",
+          "has_api_key",
+          "header_names",
+          "handshake_timeout_seconds",
+          "is_default",
+          "connectivity_status",
+          "connectivity_reason",
+          "connectivity_checked_at",
+          "created_at",
+          "updated_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^ai_[A-Za-z0-9_-]{22}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "realtime_ws",
+              "live_ws"
+            ]
+          },
+          "primary_transport": {
+            "type": "string",
+            "enum": [
+              "websocket"
+            ]
+          },
+          "endpoint_url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 2048
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "voice": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "has_api_key": {
+            "type": "boolean",
+            "description": "True when a key is bound. The key itself is never returned."
+          },
+          "header_names": {
+            "type": "array",
+            "description": "Sorted names of the configured headers. Header values are write-only and never returned.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "handshake_timeout_seconds": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 30
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "connectivity_status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "verified",
+              "failed"
+            ]
+          },
+          "connectivity_reason": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Fixed reason code from the last validation; empty when verified or unknown.",
+            "enum": [
+              "",
+              "no_api_key",
+              "secrets_unavailable",
+              "endpoint_blocked",
+              "unreachable",
+              "timeout",
+              "auth_rejected",
+              "not_websocket",
+              "protocol_mismatch",
+              "capability_mismatch",
+              "provider_rejected"
+            ]
+          },
+          "connectivity_checked_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "updated_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        }
+      },
+      "AIProfileWrite": {
+        "type": "object",
+        "required": [
+          "name",
+          "protocol",
+          "endpoint_url",
+          "model",
+          "voice"
+        ],
+        "additionalProperties": false,
+        "description": "Create body. A client-supplied id is refused with invalid_input. Omitted optional fields take their defaults.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "realtime_ws",
+              "live_ws"
+            ]
+          },
+          "endpoint_url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 2048
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "voice": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "instructions": {
+            "type": "string",
+            "maxLength": 8192,
+            "description": "System instructions. The limit of 8192 is measured in UTF-8 bytes, not characters."
+          },
+          "handshake_timeout_seconds": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 30,
+            "default": 10,
+            "description": "Omitted takes the default of 10 on create and keeps the stored value on update. An explicit 0 or any value outside 2 to 30 is refused with invalid_input."
+          },
+          "api_key": {
+            "type": "string",
+            "maxLength": 4096,
+            "writeOnly": true,
+            "description": "Write-only plaintext key, sealed on write. Never returned. Replaces the stored key on update; empty or omitted keeps it."
+          },
+          "api_secret_id": {
+            "description": "Binds an existing ai_api_key secret owned by the caller. On update, null clears the binding and omitted keeps it.",
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "headers": {
+            "type": "object",
+            "writeOnly": true,
+            "maxProperties": 16,
+            "description": "Write-only header map, at most 16 entries. An object replaces the stored set; omitted keeps it. Values are never returned.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AIProfileList": {
+        "type": "object",
+        "required": [
+          "profiles"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AIProfile"
+            }
+          }
+        }
+      },
+      "AIValidation": {
+        "type": "object",
+        "required": [
+          "profile_id",
+          "connectivity_status",
+          "connectivity_reason",
+          "checked_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "profile_id": {
+            "type": "string"
+          },
+          "connectivity_status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "failed"
+            ]
+          },
+          "connectivity_reason": {
+            "type": "string",
+            "maxLength": 64,
+            "enum": [
+              "",
+              "no_api_key",
+              "secrets_unavailable",
+              "endpoint_blocked",
+              "unreachable",
+              "timeout",
+              "auth_rejected",
+              "not_websocket",
+              "protocol_mismatch",
+              "capability_mismatch",
+              "provider_rejected"
+            ]
+          },
+          "checked_at": {
+            "$ref": "#/components/schemas/Timestamp"
           }
         }
       },
@@ -1408,7 +2023,7 @@
           "ai_profiles": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/AIProfile"
+              "$ref": "#/components/schemas/AIProfileSummary"
             }
           },
           "telephony_profiles": {

@@ -45,10 +45,9 @@ func TestOversizeBriefIsRefusedWithoutRow(t *testing.T) {
 	}
 }
 
-// TestMakeCallAIProfileMissingOrAmbiguousIsRefused checks AI selection over
-// REST: no AI profile is ai_profile_required, two are ai_profile_ambiguous, and
-// neither writes a row.
-func TestMakeCallAIProfileMissingOrAmbiguousIsRefused(t *testing.T) {
+// TestMakeCallAIProfileMissingIsRefused checks AI selection over REST: with no
+// AI profile the call is refused as ai_profile_required and writes no row.
+func TestMakeCallAIProfileMissingIsRefused(t *testing.T) {
 	tel := newFakeTelnyx(t, "v3:ctl-ai")
 	env := startCallApp(t, tel, nil)
 	h := env.admin.headers(true)
@@ -60,14 +59,44 @@ func TestMakeCallAIProfileMissingOrAmbiguousIsRefused(t *testing.T) {
 	if status == http.StatusAccepted || !strings.Contains(string(body), "ai_profile_required") {
 		t.Fatalf("no AI profile = %d %s, want ai_profile_required", status, body)
 	}
+	if n := countCallRows(t, env.dataDir); n != 0 {
+		t.Fatalf("refused AI selection wrote %d call rows", n)
+	}
+}
 
+// TestMakeCallAIProfileDefaultSelectsAmongSeveral checks the selection rule over
+// REST: with several profiles the owner's default is used, so the call is
+// accepted rather than refused as ambiguous.
+func TestMakeCallAIProfileDefaultSelectsAmongSeveral(t *testing.T) {
+	tel := newFakeTelnyx(t, "v3:ctl-ai")
+	env := startCallApp(t, tel, nil)
+	h := env.admin.headers(true)
+	tpID := createTelephonyFixture(t, env, h)
 	createAIFixture(t, env, h, realtime.ProtocolRealtime, newFakeAI(t, realtime.ProtocolRealtime).endpoint())
 	createAIFixture(t, env, h, realtime.ProtocolRealtime, newFakeAI(t, realtime.ProtocolRealtime).endpoint())
-	status, _, body = sendJSON(t, env.client, http.MethodPost, env.base+"/api/v1/calls", map[string]any{
+	status, _, body := sendJSON(t, env.client, http.MethodPost, env.base+"/api/v1/calls", map[string]any{
 		"profile_id": tpID, "to": "+14155550111", "objective": "Confirm",
 	}, withIdempotency(h, "ai-two"))
+	if status != http.StatusAccepted {
+		t.Fatalf("several AI profiles with a default = %d %s, want 202", status, body)
+	}
+}
+
+// TestMakeCallAIProfileAmbiguousIsRefused covers the refusal for several
+// profiles and no default, through the storage layer the REST path uses.
+func TestMakeCallAIProfileAmbiguousIsRefused(t *testing.T) {
+	tel := newFakeTelnyx(t, "v3:ctl-ai")
+	env := startCallApp(t, tel, nil)
+	h := env.admin.headers(true)
+	tpID := createTelephonyFixture(t, env, h)
+	createAIFixture(t, env, h, realtime.ProtocolRealtime, newFakeAI(t, realtime.ProtocolRealtime).endpoint())
+	createAIFixture(t, env, h, realtime.ProtocolRealtime, newFakeAI(t, realtime.ProtocolRealtime).endpoint())
+	clearAIDefaults(t, env)
+	status, _, body := sendJSON(t, env.client, http.MethodPost, env.base+"/api/v1/calls", map[string]any{
+		"profile_id": tpID, "to": "+14155550111", "objective": "Confirm",
+	}, withIdempotency(h, "ai-ambiguous"))
 	if status == http.StatusAccepted || !strings.Contains(string(body), "ai_profile_ambiguous") {
-		t.Fatalf("two AI profiles = %d %s, want ai_profile_ambiguous", status, body)
+		t.Fatalf("several AI profiles, no default = %d %s, want ai_profile_ambiguous", status, body)
 	}
 	if n := countCallRows(t, env.dataDir); n != 0 {
 		t.Fatalf("refused AI selection wrote %d call rows", n)

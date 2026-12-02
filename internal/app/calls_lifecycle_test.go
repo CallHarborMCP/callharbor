@@ -112,3 +112,18 @@ func countCallRows(t *testing.T, dataDir string) int {
 	}
 	return n
 }
+
+// clearAIDefaults removes the default flag from every AI profile in the test
+// database. REST always makes the first profile the default, so a test that
+// needs several profiles with no default must clear it directly.
+func clearAIDefaults(t *testing.T, env *callTestEnv) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(env.dataDir, databaseFileName)+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec("UPDATE ai_profiles SET is_default = 0"); err != nil {
+		t.Fatal(err)
+	}
+}

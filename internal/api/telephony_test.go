@@ -197,7 +197,7 @@ func newTelFixtureWith(t *testing.T, keyed bool) *telFixture {
 		f.login(t, u)
 	}
 	f.mux = http.NewServeMux()
-	NewHandler(identity.NewHandler(idSvc), service.New(store), telSvc, nil).Register(f.mux)
+	NewHandler(identity.NewHandler(idSvc), service.New(store), telSvc, nil).WithAIProfiles(stubAIProfiles()).Register(f.mux)
 	return f
 }
 

@@ -37,10 +37,23 @@ if (!existsSync("static/index.html")) {
 }
 
 const port = 4173;
+// The main server must stay worker-less in its env, with no master key, and with
+// no AI allowlist. Its calls spec seeds pending outcomes. A server with a public
+// URL and a master key starts the call worker, whose outcome pass would judge
+// those old pending calls as failed. Keep it on the defaults.
 // The call-detail server runs beside the default one. It has its own data
 // directory and master key, and no public URL, so its call worker never starts
 // and the calls specs' pending outcomes are never touched.
 const detailPort = 4174;
+// The profile and settings server needs a master key (AI profile secrets) and the
+// voice simulator allowlist. It has no public URL, so it starts no worker either.
+// The specs bootstrap their own administrator and users through the first-run UI.
+const profilePort = 4177;
+// The voice provider simulator (internal/voicesim) stands in for Realtime and
+// GPT-Live endpoints. It listens on loopback only. The profile server may dial it
+// because the AI private-network allowlist names exactly this address.
+const voiceSimPort = 4176;
+const voiceSimAllowlist = "127.0.0.1/32";
 // The OIDC simulator is test tooling (internal/oidcsim). It is not a production
 // identity provider. Only the main server is configured to use it.
 const oidcSimPort = 4175;
@@ -91,9 +104,21 @@ if (!process.env.CALLHARBOR_E2E_KEY_DIR) {
   process.env.CALLHARBOR_E2E_KEY_DIR = keyDir;
   process.env.CALLHARBOR_E2E_DETAIL_DATA_DIR = mkdtempSync(join(tmpdir(), "callharbor-e2e-detail-"));
   process.env.CALLHARBOR_E2E_DETAIL_OWNED_DATA_DIR = process.env.CALLHARBOR_E2E_DETAIL_DATA_DIR;
+  process.env.CALLHARBOR_E2E_PROFILE_DATA_DIR = mkdtempSync(join(tmpdir(), "callharbor-e2e-profile-"));
+  process.env.CALLHARBOR_E2E_PROFILE_OWNED_DATA_DIR = process.env.CALLHARBOR_E2E_PROFILE_DATA_DIR;
 }
 const detailDataDir = process.env.CALLHARBOR_E2E_DETAIL_DATA_DIR ?? "";
 const detailKeyFile = join(process.env.CALLHARBOR_E2E_KEY_DIR ?? "", "master.key");
+// One per-run master key is shared by the detail and profile servers. The key
+// lives in the key directory, which globalTeardown removes.
+const profileDataDir = process.env.CALLHARBOR_E2E_PROFILE_DATA_DIR ?? "";
+const profileKeyFile = detailKeyFile;
+
+// The voice simulator key is random per run, like the OIDC secret. It is
+// inherited through the environment and never placed on a command line.
+if (!process.env.CALLHARBOR_E2E_VOICESIM_KEY) {
+  process.env.CALLHARBOR_E2E_VOICESIM_KEY = randomBytes(32).toString("base64url");
+}
 
 // One data directory for the whole run, shared by the server and by specs that
 // seed it. Set once at load time, so workers and the web server inherit it.
@@ -134,9 +159,29 @@ export default defineConfig({
     },
     {
       name: "chromium",
-      testIgnore: [/identity\.spec\.ts/, ...(process.env.CALLHARBOR_CAPTURE_SCREENSHOTS ? [] : [/screenshots\.spec\.ts/])],
+      testIgnore: [
+        /identity\.spec\.ts/,
+        /profile-bootstrap\.spec\.ts/,
+        /profiles\.spec\.ts/,
+        /settings\.spec\.ts/,
+        ...(process.env.CALLHARBOR_CAPTURE_SCREENSHOTS ? [] : [/screenshots\.spec\.ts/]),
+      ],
       dependencies: ["identity"],
       use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      // The profile server (4177) starts with no administrator. profile-bootstrap
+      // creates the first one through the real setup wizard, then the profile
+      // and settings specs run against that server.
+      name: "profile-bootstrap",
+      testMatch: /profile-bootstrap\.spec\.ts/,
+      use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${profilePort}` },
+    },
+    {
+      name: "profile",
+      testMatch: /(profiles|settings)\.spec\.ts/,
+      dependencies: ["profile-bootstrap"],
+      use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${profilePort}` },
     },
   ],
   // gracefulShutdown makes Playwright send SIGTERM before any SIGKILL. Without it,
@@ -162,6 +207,36 @@ export default defineConfig({
         E2E_PORT: String(detailPort),
         E2E_PUBLIC_URL: "",
         E2E_MASTER_KEY_FILE: detailKeyFile,
+      },
+    },
+    {
+      // The profile server has a master key and the sim allowlist, and no public
+      // URL, so no call worker starts on it. The main server stays as it was.
+      command: "bash ../scripts/serve-e2e.sh",
+      url: `http://127.0.0.1:${profilePort}/healthz`,
+      reuseExistingServer: false,
+      timeout: 240_000,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
+      env: {
+        CALLHARBOR_E2E_DATA_DIR: profileDataDir,
+        E2E_PORT: String(profilePort),
+        E2E_PUBLIC_URL: "",
+        E2E_MASTER_KEY_FILE: profileKeyFile,
+        // Allowlist only the loopback simulator. Unrestricted private networks are never enabled.
+        CALLHARBOR_AI_PRIVATE_NETWORKS: voiceSimAllowlist,
+      },
+    },
+    {
+      // The voice simulator has no health route and every route needs the Bearer
+      // key, so readiness is the startup log line. The key comes from the environment only.
+      command: "cd .. && go run ./scripts/voicesim",
+      wait: { stderr: /voice simulator listening/ },
+      reuseExistingServer: false,
+      timeout: 240_000,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
+      env: {
+        VOICESIM_LISTEN: `127.0.0.1:${voiceSimPort}`,
+        VOICESIM_API_KEY: process.env.CALLHARBOR_E2E_VOICESIM_KEY ?? "",
       },
     },
     {

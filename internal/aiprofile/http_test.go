@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -21,12 +22,29 @@ const (
 )
 
 type fixture struct {
-	mux   *http.ServeMux
-	store *storage.Store
-	svc   *identity.Service
+	mux      *http.ServeMux
+	store    *storage.Store
+	svc      *identity.Service
+	inflight *inflightSet
+	logger   *slog.Logger
 }
 
+// newFixture builds the routes with no secrets service and no validator, the
+// production shape of a deployment without a master key.
 func newFixture(t *testing.T) fixture {
+	t.Helper()
+	return newFixtureWith(t, nil, nil)
+}
+
+// newFixtureWith builds the routes with the given secrets and validator. nil
+// values mean the same as in newFixture.
+func newFixtureWith(t *testing.T, sec Secrets, v Validator) fixture {
+	t.Helper()
+	return newFixtureLogged(t, sec, v, nil)
+}
+
+// newFixtureLogged is newFixtureWith with a logger for server-side causes.
+func newFixtureLogged(t *testing.T, sec Secrets, v Validator, logger *slog.Logger) fixture {
 	t.Helper()
 	ctx := context.Background()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "profiles.db"))
@@ -44,8 +62,12 @@ func newFixture(t *testing.T) fixture {
 	authH := identity.NewHandler(svc)
 	mux := http.NewServeMux()
 	authH.Register(mux)
-	NewHandler(authH, store, func() time.Time { return time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC) }).Register(mux)
-	return fixture{mux: mux, store: store, svc: svc}
+	h := NewHandler(authH, store, sec, v, func() time.Time { return time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC) }).WithLogger(logger)
+	h.Register(mux)
+	for pattern, fn := range h.V1Handlers() {
+		mux.HandleFunc(pattern, fn)
+	}
+	return fixture{mux: mux, store: store, svc: svc, inflight: h.inflight, logger: logger}
 }
 
 func (f fixture) call(t *testing.T, method, path string, body any, cookie *http.Cookie, csrf string) *httptest.ResponseRecorder {
@@ -72,7 +94,6 @@ func (f fixture) call(t *testing.T, method, path string, body any, cookie *http.
 
 func validProfile() map[string]any {
 	return map[string]any{
-		"id":           "alice-live",
 		"name":         "Alice Live",
 		"protocol":     "live_ws",
 		"endpoint_url": "wss://ai.example.test/live",
@@ -98,34 +119,69 @@ func TestProfileCRUDIsOwnerScoped(t *testing.T) {
 	aliceCookie, aliceCSRF := f.login(t, "alice")
 	bobCookie, bobCSRF := f.login(t, "bob")
 
-	if rec := f.call(t, http.MethodPost, "/api/ai-profiles", validProfile(), aliceCookie, aliceCSRF); rec.Code != http.StatusCreated {
-		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	created := f.call(t, http.MethodPost, "/api/ai-profiles", validProfile(), aliceCookie, aliceCSRF)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", created.Code, created.Body.String())
 	}
-	if rec := f.call(t, http.MethodGet, "/api/ai-profiles/alice-live", nil, aliceCookie, ""); rec.Code != http.StatusOK {
+	var made map[string]any
+	if err := json.Unmarshal(created.Body.Bytes(), &made); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := made["id"].(string)
+	if id == "" {
+		t.Fatalf("create returned no id: %s", created.Body.String())
+	}
+	if rec := f.call(t, http.MethodGet, "/api/ai-profiles/"+id, nil, aliceCookie, ""); rec.Code != http.StatusOK {
 		t.Fatalf("owner get: %d", rec.Code)
 	}
-	if rec := f.call(t, http.MethodGet, "/api/ai-profiles/alice-live", nil, bobCookie, ""); rec.Code != http.StatusNotFound {
+	if rec := f.call(t, http.MethodGet, "/api/ai-profiles/"+id, nil, bobCookie, ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-owner get: %d, want 404", rec.Code)
 	}
 	bobList := f.call(t, http.MethodGet, "/api/ai-profiles", nil, bobCookie, "")
-	if strings.Contains(bobList.Body.String(), "alice-live") {
+	if strings.Contains(bobList.Body.String(), id) {
 		t.Fatalf("bob's list leaked alice's profile: %s", bobList.Body.String())
 	}
 	upd := validProfile()
 	upd["model"] = "hijacked-model"
-	if rec := f.call(t, http.MethodPut, "/api/ai-profiles/alice-live", upd, bobCookie, bobCSRF); rec.Code != http.StatusNotFound {
+	if rec := f.call(t, http.MethodPut, "/api/ai-profiles/"+id, upd, bobCookie, bobCSRF); rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-owner update: %d, want 404", rec.Code)
 	}
 	alice, err := f.store.GetUserByUsername(ctx, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := f.store.GetAIProfile(ctx, alice.ID, "alice-live")
+	got, err := f.store.GetAIProfile(ctx, alice.ID, id)
 	if err != nil || got.Model != "live-model" {
 		t.Fatalf("cross-owner update changed profile: %+v, %v", got, err)
 	}
-	if rec := f.call(t, http.MethodPut, "/api/ai-profiles/alice-live", upd, aliceCookie, aliceCSRF); rec.Code != http.StatusOK {
+	if rec := f.call(t, http.MethodPut, "/api/ai-profiles/"+id, upd, aliceCookie, aliceCSRF); rec.Code != http.StatusOK {
 		t.Fatalf("owner update: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestProfileCreateWithoutClientIDUsesServerID is the regression for the AI
+// profile create defect: the UI sends no id, and the server must generate one
+// instead of failing the insert with a 500.
+func TestProfileCreateWithoutClientIDUsesServerID(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := f.svc.Setup(ctx, "root", pwAdmin); err != nil {
+		t.Fatal(err)
+	}
+	cookie, csrf := f.login(t, "root")
+	body := validProfile()
+	delete(body, "id")
+	rec := f.call(t, http.MethodPost, "/api/ai-profiles", body, cookie, csrf)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create without id: %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := out["id"].(string)
+	if !strings.HasPrefix(id, "ai_") || len(id) != len("ai_")+22 {
+		t.Fatalf("server id = %q, want ai_ + 16 random bytes base64url", id)
 	}
 }
 
@@ -210,7 +266,6 @@ func TestProfileSecretReferenceIsOwnerAndPurposeScoped(t *testing.T) {
 	}
 	for name, secretID := range bad {
 		body := validProfile()
-		body["id"] = "ref-" + strings.ReplaceAll(name, " ", "-")
 		body["api_secret_id"] = secretID
 		rec := f.call(t, http.MethodPost, "/api/ai-profiles", body, aliceCookie, aliceCSRF)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_input") {
@@ -219,24 +274,27 @@ func TestProfileSecretReferenceIsOwnerAndPurposeScoped(t *testing.T) {
 	}
 
 	good := validProfile()
-	good["id"] = "alice-ref"
 	good["api_secret_id"] = "alice-ai-key"
-	if rec := f.call(t, http.MethodPost, "/api/ai-profiles", good, aliceCookie, aliceCSRF); rec.Code != http.StatusCreated {
-		t.Fatalf("create with own ai key: %d %s", rec.Code, rec.Body.String())
+	goodRec := f.call(t, http.MethodPost, "/api/ai-profiles", good, aliceCookie, aliceCSRF)
+	if goodRec.Code != http.StatusCreated {
+		t.Fatalf("create with own ai key: %d %s", goodRec.Code, goodRec.Body.String())
 	}
+	var madeRef map[string]any
+	if err := json.Unmarshal(goodRec.Body.Bytes(), &madeRef); err != nil {
+		t.Fatal(err)
+	}
+	aliceRef, _ := madeRef["id"].(string)
 
 	for name, secretID := range map[string]string{"foreign secret": "bob-ai-key", "missing secret": "no-such-key", "wrong purpose": "alice-tel-key"} {
 		body := validProfile()
-		body["id"] = "alice-ref"
 		body["api_secret_id"] = secretID
-		rec := f.call(t, http.MethodPut, "/api/ai-profiles/alice-ref", body, aliceCookie, aliceCSRF)
+		rec := f.call(t, http.MethodPut, "/api/ai-profiles/"+aliceRef, body, aliceCookie, aliceCSRF)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_input") {
 			t.Errorf("update %s: %d %s, want 400 invalid_input", name, rec.Code, rec.Body.String())
 		}
 	}
 
 	bobBody := validProfile()
-	bobBody["id"] = "bob-steal"
 	bobBody["api_secret_id"] = "alice-ai-key"
 	if rec := f.call(t, http.MethodPost, "/api/ai-profiles", bobBody, bobCookie, bobCSRF); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bob binds alice's key: %d, want 400", rec.Code)

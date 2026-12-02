@@ -66,7 +66,7 @@ func storageFixture(t *testing.T, dataDir string, last func() (retention.Summary
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	NewHandler(identity.NewHandler(idSvc), service.New(store), nil, nil).WithStorage(StorageDeps{
+	NewHandler(identity.NewHandler(idSvc), service.New(store), nil, nil).WithAIProfiles(stubAIProfiles()).WithStorage(StorageDeps{
 		DatabasePath: filepath.Join(dataDir, "callharbor.db"),
 		DataDir:      dataDir,
 		Counts:       fakeCounts{"complete": 2, "deleted": 1},

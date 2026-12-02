@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"syscall"
+	"time"
 )
 
 // ErrSSRFBlocked reports a dial refused by the endpoint policy. It never
@@ -20,8 +21,12 @@ var ErrSSRFBlocked = errors.New("realtime: endpoint address is not allowed")
 type EndpointPolicy struct {
 	// AllowPrivate permits loopback, RFC 1918, link-local and other non-public
 	// addresses. It is set only by an explicit, admin-approved deployment
-	// policy for self-hosted gateways.
+	// policy for self-hosted gateways and tests.
 	AllowPrivate bool
+	// AllowPrefixes permits the listed non-public prefixes only. It is the
+	// operator's CALLHARBOR_AI_PRIVATE_NETWORKS list. Every other blocked
+	// address stays refused, and an entry never widens to the whole range.
+	AllowPrefixes []netip.Prefix
 }
 
 // blockedPrefixes are the non-public ranges refused unless AllowPrivate is set.
@@ -56,6 +61,16 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("2001::/32"),
 }
 
+// translationPrefixes are the NAT64 (RFC 6052, RFC 8215), 6to4 (RFC 3056) and
+// Teredo (RFC 4380) ranges. Each embeds an IPv4 address, so each is refused
+// under every policy. Operators cannot allowlist them.
+var translationPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
+}
+
 // Allowed reports whether ip may be dialed under the policy. A scoped IPv6
 // address (for example fe80::1%eth0) is refused under every policy: its zone
 // makes it unequal to the prefixes below, so it would otherwise bypass them.
@@ -68,8 +83,27 @@ func (p EndpointPolicy) Allowed(ip netip.Addr) bool {
 	if !ip.IsValid() {
 		return false
 	}
+	// Unspecified and multicast destinations are never a provider endpoint, so
+	// no policy, including AllowPrivate and the operator allowlist, can dial them.
+	if ip.IsUnspecified() || ip.IsMulticast() {
+		return false
+	}
+	// NAT64, 6to4 and Teredo addresses embed an IPv4 address that can point at a
+	// private or metadata host. No policy dials them, not even an allowlist that
+	// names the translation prefix, so the rule is always refused. The config
+	// loader refuses such allowlist entries at startup as well.
+	for _, pre := range translationPrefixes {
+		if pre.Contains(ip) {
+			return false
+		}
+	}
 	if p.AllowPrivate {
 		return true
+	}
+	for _, pre := range p.AllowPrefixes {
+		if pre.Contains(ip) {
+			return true
+		}
 	}
 	for _, pre := range blockedPrefixes {
 		if pre.Contains(ip) {
@@ -97,11 +131,20 @@ func (p EndpointPolicy) control(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-// HTTPClient returns a client for provider WebSocket upgrades. Every
-// connection is checked against the policy, redirects are refused, and the
-// handshake is bounded by HandshakeTimeout.
+// HTTPClient returns a client for provider WebSocket upgrades bounded by the
+// shared HandshakeTimeout.
 func (p EndpointPolicy) HTTPClient() *http.Client {
-	d := &net.Dialer{Timeout: HandshakeTimeout, Control: p.control}
+	return p.HTTPClientWithTimeout(HandshakeTimeout)
+}
+
+// HTTPClientWithTimeout returns a client for provider WebSocket upgrades. Every
+// connection is checked against the policy, redirects are refused, and every
+// stage of the handshake is bounded by timeout. A profile's handshake timeout
+// must match the context bound the adapter sets, so the client is built with
+// the same value.
+func (p EndpointPolicy) HTTPClientWithTimeout(timeout time.Duration) *http.Client {
+	timeout = EffectiveHandshakeTimeout(timeout)
+	d := &net.Dialer{Timeout: timeout, Control: p.control}
 	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
 		conn, err := d.DialContext(ctx, network, addr)
 		if errors.Is(err, ErrSSRFBlocked) {
@@ -113,12 +156,12 @@ func (p EndpointPolicy) HTTPClient() *http.Client {
 	// address instead of the endpoint and bypass the Control check above.
 	tr := &http.Transport{
 		DialContext:           dial,
-		TLSHandshakeTimeout:   HandshakeTimeout,
-		ResponseHeaderTimeout: HandshakeTimeout,
+		TLSHandshakeTimeout:   timeout,
+		ResponseHeaderTimeout: timeout,
 	}
 	return &http.Client{
 		Transport: tr,
-		Timeout:   HandshakeTimeout,
+		Timeout:   timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return fmt.Errorf("%w: redirects are not followed", ErrSSRFBlocked)
 		},

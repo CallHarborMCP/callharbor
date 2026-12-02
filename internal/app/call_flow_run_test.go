@@ -136,7 +136,7 @@ func createAIFixture(t *testing.T, env *callTestEnv, h http.Header, protocol rea
 	}
 	secretID, _ := decodeObject(t, body)["id"].(string)
 	status, _, body = sendJSON(t, env.client, http.MethodPost, env.base+"/api/ai-profiles", map[string]any{
-		"id": "ai-" + secretID, "name": "agent-" + secretID, "protocol": string(protocol), "endpoint_url": endpoint,
+		"name": "agent-" + secretID, "protocol": string(protocol), "endpoint_url": endpoint,
 		"model": "model-x", "voice": "alloy", "instructions": "You are a careful assistant.",
 		"api_secret_id": secretID,
 	}, h)
