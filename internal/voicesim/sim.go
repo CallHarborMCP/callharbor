@@ -69,6 +69,14 @@ type Sim struct {
 
 	mu  sync.Mutex
 	obs []Observation
+
+	// scripted is set only by NewScripted. It enables the control routes and
+	// per-connection capture in scripted.go. Default simulators never touch
+	// the fields below.
+	scripted bool
+	cmu      sync.Mutex
+	connSeq  int
+	conns    []*liveConn
 }
 
 // New builds a simulator that accepts the given key.
@@ -88,6 +96,9 @@ func (s *Sim) Handler() http.Handler {
 	mux.HandleFunc("/v1/stall", s.stall)
 	mux.HandleFunc("GET /_sim/observations", s.observations)
 	mux.HandleFunc("PUT /_sim/reset", s.reset)
+	if s.scripted {
+		s.mountScripted(mux)
+	}
 	return mux
 }
 
@@ -148,6 +159,9 @@ func (s *Sim) realtime(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = conn.CloseNow() }()
 	ctx := r.Context()
+	lc := s.track(r.URL.Path, ProtocolRealtime, conn)
+	defer lc.finish()
+	lc.setModel(model)
 
 	// Server-first: Realtime announces the session before the client speaks.
 	// A request without the model query still gets session.created, so a
@@ -168,6 +182,7 @@ func (s *Sim) realtime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.addEvent(idx, typ)
+	lc.record(typ, msg)
 	if typ != "session.update" {
 		_ = conn.Close(websocket.StatusPolicyViolation, "expected session.update")
 		return
@@ -182,7 +197,7 @@ func (s *Sim) realtime(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		return
 	}
-	s.drain(ctx, conn, idx)
+	s.drainWith(ctx, conn, idx, lc)
 }
 
 // live serves the GPT-Live handshake.
@@ -204,18 +219,22 @@ func (s *Sim) live(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = conn.CloseNow() }()
 	ctx := r.Context()
+	lc := s.track(r.URL.Path, ProtocolLive, conn)
+	defer lc.finish()
 
 	typ, msg, err := readEvent(ctx, conn)
 	if err != nil {
 		return
 	}
 	s.addEvent(idx, typ)
+	lc.record(typ, msg)
 	if typ != "session.start" {
 		_ = conn.Close(websocket.StatusPolicyViolation, "expected session.start")
 		return
 	}
 	model, format := startFields(msg)
 	s.setModel(idx, model)
+	lc.setModel(model)
 	if err := writeJSON(ctx, conn, map[string]any{
 		"type": "session.started",
 		"session": map[string]any{
@@ -227,7 +246,7 @@ func (s *Sim) live(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		return
 	}
-	s.drain(ctx, conn, idx)
+	s.drainWith(ctx, conn, idx, lc)
 }
 
 // text serves a plain JSON route that is not a WebSocket.
@@ -284,18 +303,34 @@ func (s *Sim) reset(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.obs = nil
 	s.mu.Unlock()
+	if s.scripted {
+		s.pruneClosed()
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // drain records client events until the connection ends. The simulator never
 // answers them.
 func (s *Sim) drain(ctx context.Context, conn *websocket.Conn, idx int) {
+	s.drainWith(ctx, conn, idx, nil)
+}
+
+// drainWith is drain plus scripted capture. In scripted mode it answers a Live
+// session.close with session.closed, so the adapter's usage confirmation
+// completes. Default mode never reaches the answer, because lc is nil.
+func (s *Sim) drainWith(ctx context.Context, conn *websocket.Conn, idx int, lc *liveConn) {
 	for {
-		typ, _, err := readEvent(ctx, conn)
+		typ, msg, err := readEvent(ctx, conn)
 		if err != nil {
 			return
 		}
 		s.addEvent(idx, typ)
+		lc.record(typ, msg)
+		if lc != nil && typ == "session.close" {
+			if err := writeJSON(ctx, conn, map[string]any{"type": "session.closed"}); err != nil {
+				return
+			}
+		}
 	}
 }
 

@@ -1,0 +1,188 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx/telnyxfake"
+)
+
+// journeyRun holds what one mode's Journey needs between steps.
+type journeyRun struct {
+	t         *testing.T
+	cfg       Config
+	protocol  string
+	callID    string
+	aiID      string
+	controlID string
+	baseline  int // highest voice connection index before this call; ours are above it
+	seq       int // next inbound media chunk sequence number
+	seen      streamSeen
+	stream    *telnyxfake.Stream
+	tel       *TelnyxControl
+	voice     *VoiceControl
+	signer    *Signer
+	hc        *http.Client
+}
+
+// newJourneyRun builds the run state. It must be called after the AI profile
+// validation, because validation opens and closes its own simulator
+// connections, and those must not be mistaken for the call's connection.
+func newJourneyRun(t *testing.T, cfg Config, protocol string, signer *Signer) *journeyRun {
+	t.Helper()
+	hc := cfg.httpClient()
+	r := &journeyRun{
+		t: t, cfg: cfg, protocol: protocol, seq: 1, signer: signer, hc: hc,
+		tel:   NewTelnyxControl(cfg),
+		voice: NewVoiceControl(hc, voiceBase(cfg, protocol), cfg.VoiceKey),
+	}
+	conns, err := r.voice.Connections(context.Background())
+	if err != nil {
+		t.Fatalf("list voice connections: %v", err)
+	}
+	for _, c := range conns {
+		if c.Index > r.baseline {
+			r.baseline = c.Index
+		}
+	}
+	return r
+}
+
+// dialAndAnswer drives the signed Telnyx side of the call: the dial is read
+// from the Telnyx sim, its body is checked against the telephony allowlist,
+// then call.initiated, call.answered and the media stream start are sent.
+func (r *journeyRun) dialAndAnswer() {
+	t := r.t
+	t.Helper()
+	controlID, streamURL, _, body := dialFor(t, r.tel, r.callID)
+	assertDialBodyTelephonyOnly(t, body)
+	r.controlID = controlID
+	ctx := context.Background()
+	// Provider event ids are deduplicated across the whole deployment, not per
+	// call, so each call's ids carry its own call id.
+	if err := r.signer.Webhook(ctx, r.hc, r.cfg.BaseURL, r.callID, "call.initiated", "evt-init-"+r.callID, controlID); err != nil {
+		t.Fatalf("call.initiated: %v", err)
+	}
+	if err := r.signer.Webhook(ctx, r.hc, r.cfg.BaseURL, r.callID, "call.answered", "evt-ans-"+r.callID, controlID); err != nil {
+		t.Fatalf("call.answered: %v", err)
+	}
+	stream, err := r.signer.MediaStream(ctx, r.cfg, streamURL)
+	if err != nil {
+		t.Fatalf("media stream: %v", err)
+	}
+	r.stream = stream
+	if err := stream.Send(ctx, streamStart(controlID)); err != nil {
+		t.Fatalf("send start: %v", err)
+	}
+}
+
+// sendCallerAudio sends one inbound PCMU chunk on the media stream.
+func (r *journeyRun) sendCallerAudio(payload []byte) {
+	t := r.t
+	t.Helper()
+	enc := base64.StdEncoding.EncodeToString(payload)
+	if err := r.stream.Send(context.Background(), streamMedia(r.seq, enc)); err != nil {
+		t.Fatalf("send caller audio %d: %v", r.seq, err)
+	}
+	r.seq++
+}
+
+// listConns returns every connection the voice simulator has seen since reset.
+func (r *journeyRun) listConns() ([]VoiceConn, error) {
+	return r.voice.Connections(context.Background())
+}
+
+// waitOurConn polls until a connection of this run's protocol, opened after
+// the baseline, satisfies pred, and returns it.
+func (r *journeyRun) waitOurConn(what string, pred func(VoiceConn) bool) VoiceConn {
+	t := r.t
+	t.Helper()
+	var last []VoiceConn
+	deadline := time.Now().Add(callTimeout)
+	for {
+		conns, err := r.listConns()
+		if err == nil {
+			last = conns
+			for _, c := range conns {
+				if c.Index > r.baseline && c.Protocol == simLabel(r.protocol) && pred(c) {
+					return c
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s; baseline=%d sim saw=%s; media frames sent=%d",
+				what, r.baseline, describeConns(last), r.seq-1)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// describeConns is a compact view of the simulator's connections for failures.
+func describeConns(conns []VoiceConn) string {
+	var b strings.Builder
+	for _, c := range conns {
+		fmt.Fprintf(&b, " [index=%d protocol=%s open=%v path=%s]", c.Index, c.Protocol, c.Open, c.Path)
+	}
+	if b.Len() == 0 {
+		return " none"
+	}
+	return b.String()
+}
+
+// connState returns the current view of connection index. A missing connection
+// fails the test, because the sim never forgets a connection until reset.
+func (r *journeyRun) connState(index int) VoiceConn {
+	t := r.t
+	t.Helper()
+	conns, err := r.listConns()
+	if err != nil {
+		t.Fatalf("list voice connections: %v", err)
+	}
+	for _, c := range conns {
+		if c.Index == index {
+			return c
+		}
+	}
+	t.Fatalf("voice connection %d is gone", index)
+	return VoiceConn{}
+}
+
+// instructionsOf returns the instructions the app sent in its session setup
+// (session.update for realtime, session.start for live), or "" if none yet.
+func instructionsOf(c VoiceConn) string {
+	for _, raw := range c.Messages {
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			continue
+		}
+		sess, _ := m["session"].(map[string]any)
+		if s, ok := sess["instructions"].(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// messagesOf returns the decoded client messages of one type, in arrival order.
+// (Used by the barge-in and close checks.)
+func messagesOf(c VoiceConn, typ string) []map[string]any {
+	var out []map[string]any
+	for _, raw := range c.Messages {
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			continue
+		}
+		if m["type"] == typ {
+			out = append(out, m)
+		}
+	}
+	return out
+}

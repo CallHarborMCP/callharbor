@@ -1,0 +1,17 @@
+# Terminates TLS for callharbor.test with the per-run test leaf and forwards
+# everything, including WebSocket upgrades, to the callharbor container. No
+# public certificate issuance: auto_https is off and the leaf comes from init.
+{
+	auto_https off
+	admin off
+}
+
+https://callharbor.test:443 {
+	tls /run/secrets/leaf.pem /run/secrets/leaf.key
+
+	# The proxy is the only hop callharbor trusts for X-Forwarded-For; the
+	# compose file pins this container's static address as TRUSTED_PROXIES.
+	reverse_proxy callharbor:8080 {
+		header_up X-Forwarded-Proto https
+	}
+}

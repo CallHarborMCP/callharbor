@@ -43,17 +43,14 @@ if [[ -f web/package.json ]]; then
 fi
 
 bash -n scripts/update-telnyx-contract.sh
+bash -n scripts/e2e-compose.sh
+go vet -tags e2e ./e2e/...
 
 if [[ "$MODE" == --full ]]; then
   # The committed Telnyx contract must be the mechanical extract of the pinned upstream spec.
   bash scripts/update-telnyx-contract.sh --check
   # Full E2E must test CURRENT production code, not a stale application image.
-  if [[ -f compose.test.yaml ]]; then
-    trap 'docker compose -f compose.test.yaml down --volumes --remove-orphans' EXIT
-    docker compose -f compose.test.yaml up --build --abort-on-container-exit --exit-code-from sut
-    docker compose -f compose.test.yaml down --volumes --remove-orphans
-    trap - EXIT
-  fi
+  bash scripts/e2e-compose.sh
   if [[ -f web/playwright.config.ts ]]; then
     (cd web && npx playwright install --with-deps chromium && npx playwright test)
   fi

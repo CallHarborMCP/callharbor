@@ -1,0 +1,189 @@
+# Compose stack for the end-to-end suite (issue #84). Test-only: no host ports,
+# one internal network with fixed addresses, and every service runs as uid
+# 65532 so the 0600 secrets written by init are readable only by their users.
+#
+# Run only through scripts/e2e-compose.sh, which sets a unique project name.
+# Restarts must use `docker compose start`, never `up`: `up` reruns init, which
+# refuses a non-empty secrets volume by design.
+
+name: callharbor-e2e
+
+x-runas: &runas
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: "no"
+  tmpfs:
+    - /tmp
+
+x-tools-build: &tools-build
+  context: .
+  dockerfile: e2e/Dockerfile
+
+services:
+  init:
+    <<: *runas
+    build: *tools-build
+    image: callharbor-e2e-tools:local
+    entrypoint: ["/usr/local/bin/e2esim", "init", "/run/secrets"]
+    volumes:
+      - secrets:/run/secrets
+
+  callharbor:
+    <<: *runas
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: callharbor-e2e:local
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    environment:
+      CALLHARBOR_LISTEN_ADDR: ":8080"
+      CALLHARBOR_DATA_DIR: /data
+      CALLHARBOR_PUBLIC_URL: https://callharbor.test
+      CALLHARBOR_TRUSTED_PROXIES: 172.30.0.20/32
+      CALLHARBOR_AI_PRIVATE_NETWORKS: 172.30.0.31/32,172.30.0.32/32
+      CALLHARBOR_MASTER_KEY_FILE: /run/secrets/master.key
+      SSL_CERT_FILE: /run/secrets/ca.pem
+    volumes:
+      - data:/data
+      - secrets:/run/secrets:ro
+    networks:
+      net:
+        ipv4_address: 172.30.0.40
+
+  proxy:
+    <<: *runas
+    image: caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    environment:
+      XDG_CONFIG_HOME: /tmp/config
+      XDG_DATA_HOME: /tmp/data
+    volumes:
+      - ./e2e/Caddyfile:/etc/caddy/Caddyfile:ro
+      - secrets:/run/secrets:ro
+    networks:
+      net:
+        ipv4_address: 172.30.0.20
+        aliases:
+          - callharbor.test
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+
+  telnyx-sim:
+    <<: *runas
+    build: *tools-build
+    image: callharbor-e2e-tools:local
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    entrypoint: ["/usr/local/bin/e2esim", "telnyx"]
+    environment:
+      E2ESIM_TLS_CERT: /run/secrets/leaf.pem
+      E2ESIM_TLS_KEY: /run/secrets/leaf.key
+      E2ESIM_REST_LISTEN: 172.30.0.50:443
+      E2ESIM_CONTROL_LISTEN: 172.30.0.50:9090
+      E2ESIM_REST_KEY_FILE: /run/secrets/telnyx-rest.key
+      E2ESIM_CONTROL_KEY_FILE: /run/secrets/telnyx-control.key
+      E2ESIM_TELNYX_CONNECTION_ID: conn-e2e
+      E2ESIM_TELNYX_CALLER_NUMBER: "+14155550100"
+    volumes:
+      - secrets:/run/secrets:ro
+    networks:
+      net:
+        ipv4_address: 172.30.0.50
+        aliases:
+          - api.telnyx.com
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+
+  realtime-sim:
+    <<: *runas
+    build: *tools-build
+    image: callharbor-e2e-tools:local
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    entrypoint: ["/usr/local/bin/e2esim", "voice"]
+    environment:
+      E2ESIM_TLS_CERT: /run/secrets/leaf.pem
+      E2ESIM_TLS_KEY: /run/secrets/leaf.key
+      E2ESIM_LISTEN: 172.30.0.31:443
+      E2ESIM_VOICE_KEY_FILE: /run/secrets/voice-sim.key
+    volumes:
+      - secrets:/run/secrets:ro
+    networks:
+      net:
+        ipv4_address: 172.30.0.31
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+
+  live-sim:
+    <<: *runas
+    build: *tools-build
+    image: callharbor-e2e-tools:local
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    entrypoint: ["/usr/local/bin/e2esim", "voice"]
+    environment:
+      E2ESIM_TLS_CERT: /run/secrets/leaf.pem
+      E2ESIM_TLS_KEY: /run/secrets/leaf.key
+      E2ESIM_LISTEN: 172.30.0.32:443
+      E2ESIM_VOICE_KEY_FILE: /run/secrets/voice-sim.key
+    volumes:
+      - secrets:/run/secrets:ro
+    networks:
+      net:
+        ipv4_address: 172.30.0.32
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+
+  sut:
+    <<: *runas
+    build: *tools-build
+    image: callharbor-e2e-tools:local
+    depends_on:
+      proxy:
+        condition: service_started
+      telnyx-sim:
+        condition: service_started
+      realtime-sim:
+        condition: service_started
+      live-sim:
+        condition: service_started
+    entrypoint: ["/usr/local/bin/e2e.test"]
+    environment:
+      E2E_BASE_URL: https://callharbor.test
+      E2E_CA_FILE: /run/secrets/ca.pem
+      E2E_TELNYX_CONTROL_URL: http://172.30.0.50:9090
+      E2E_TELNYX_CONTROL_KEY_FILE: /run/secrets/telnyx-control.key
+      E2E_TELNYX_REST_KEY_FILE: /run/secrets/telnyx-rest.key
+      E2E_REALTIME_CONTROL_URL: https://realtime-sim:443
+      E2E_LIVE_CONTROL_URL: https://live-sim:443
+      E2E_VOICE_KEY_FILE: /run/secrets/voice-sim.key
+      E2E_WEBHOOK_PRIVATE_KEY_FILE: /run/secrets/telnyx-webhook.key
+      E2E_STATE_DIR: /run/sut-state
+    volumes:
+      - secrets:/run/secrets:ro
+      - sut-state:/run/sut-state
+    networks:
+      net:
+        ipv4_address: 172.30.0.60
+
+networks:
+  net:
+    internal: true
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  secrets:
+  data:
+  sut-state:

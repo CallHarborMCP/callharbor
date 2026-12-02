@@ -1,0 +1,8 @@
+# Each non-comment line is "<phase> <TestName>" or "<phase> <TestName/subtest>".
+# scripts/e2e-compose.sh requires a "pass" action in that phase's test2json
+# report for every line. A fail, a skip, or a missing entry exits nonzero.
+main TestJourney
+main TestJourney/realtime_ws
+main TestJourney/live_ws
+main TestRecoveryPrepare
+recovery TestRecoveryAfterKill
