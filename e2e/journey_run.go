@@ -32,9 +32,10 @@ type journeyRun struct {
 	// mediaStart is when the first caller frame was sent. The timing bound on
 	// the transcript runs from here to the hangup.
 	mediaStart time.Time
-	// sentCaller is every caller PCMU byte the sut sent on the Telnyx stream,
-	// in order. The caller-direction check compares it with the provider appends.
-	sentCaller []byte
+	// sentFrames is every caller PCMU frame the sut sent on the Telnyx stream, in
+	// send order, each as it was sent (tagged by callerFrame). The
+	// caller-direction check looks for these frames in the provider appends.
+	sentFrames [][]byte
 	tel        *TelnyxControl
 	voice      *VoiceControl
 	signer     *Signer
@@ -88,23 +89,27 @@ func (r *journeyRun) dialAndAnswer() {
 	}
 	r.stream = stream
 	r.readCtx, r.stopRead = context.WithCancel(context.Background())
+	t.Cleanup(r.stopRead)
 	if err := stream.Send(ctx, streamStart(controlID)); err != nil {
 		t.Fatalf("send start: %v", err)
 	}
 }
 
-// sendCallerAudio sends one inbound PCMU chunk on the media stream.
+// sendCallerAudio sends one inbound PCMU chunk on the media stream. The chunk
+// is tagged with its sequence number (callerFrame), so the provider side can
+// tell each frame apart and check the frames arrived in order.
 func (r *journeyRun) sendCallerAudio(payload []byte) {
 	t := r.t
 	t.Helper()
-	enc := base64.StdEncoding.EncodeToString(payload)
+	frame := callerFrame(r.seq, payload)
+	enc := base64.StdEncoding.EncodeToString(frame)
 	if err := r.stream.Send(context.Background(), streamMedia(r.seq, enc)); err != nil {
 		t.Fatalf("send caller audio %d: %v", r.seq, err)
 	}
 	if r.mediaStart.IsZero() {
 		r.mediaStart = time.Now()
 	}
-	r.sentCaller = append(r.sentCaller, payload...)
+	r.sentFrames = append(r.sentFrames, frame)
 	r.seq++
 }
 

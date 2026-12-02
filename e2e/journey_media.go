@@ -60,17 +60,25 @@ func (r *journeyRun) readStreamUntil(what string, stop func(streamSeen) bool) {
 	}
 }
 
-// callerAppendBytes returns the decoded caller audio the app appended to the
-// provider, in arrival order. The app forwards caller PCMU without transcoding
-// (audio/pcmu on both protocols), so these bytes must match what the Telnyx
-// stream carried in.
-func callerAppendBytes(c VoiceConn) []byte {
-	var out []byte
-	for _, m := range messagesOf(c, "input_audio_buffer.append") {
-		out = append(out, decodeAppend(m)...)
+// callerAppendFrames returns the caller frames the app appended to the
+// provider, one per append event, in arrival order across both append event
+// types. It fails the test if the simulator truncated its capture, because a
+// missing append would look like a dropped frame.
+func callerAppendFrames(t *testing.T, c VoiceConn) [][]byte {
+	t.Helper()
+	if c.MessagesTruncated {
+		t.Fatalf("voice sim truncated its captured messages; the caller duplex check needs every append")
 	}
-	for _, m := range messagesOf(c, "session.input_audio.append") {
-		out = append(out, decodeAppend(m)...)
+	var out [][]byte
+	for _, raw := range c.Messages {
+		var m map[string]any
+		if json.Unmarshal(raw, &m) != nil {
+			continue
+		}
+		typ, _ := m["type"].(string)
+		if typ == "input_audio_buffer.append" || typ == "session.input_audio.append" {
+			out = append(out, decodeAppend(m))
+		}
 	}
 	return out
 }
@@ -85,19 +93,38 @@ func decodeAppend(m map[string]any) []byte {
 	return b
 }
 
-// assertCallerDuplex checks caller-direction audio: a contiguous run of the
-// caller PCMU the sut sent on the Telnyx stream must appear byte for byte in
-// the audio the app appended to the provider. This is exact because the app
-// passes PCMU through; a transcoding app would fail here by design.
-func assertCallerDuplex(t *testing.T, sent []byte, appended []byte) {
+// assertCallerDuplex checks caller-direction audio, in order. Every caller
+// frame the sut sent carries a sequence tag (callerFrame), so no two sent
+// frames are alike within callerTagPeriod. The test walks the sent frames in
+// send order and looks for each one among the appends, searching forward from
+// the last match. At least 90% of the sent frames must be found. A frame that
+// arrives out of order is counted as missing, so reordering also lowers the
+// count. The 90% bound allows for frames the bridge drops.
+//
+// Matching is exact. The app decodes caller PCMU to linear and encodes it back
+// to the provider's PCMU, and that round trip is the identity for every tagged
+// frame the sut sends (checked against internal/audio). The only code the round
+// trip does not preserve is 0x7F, and no frame the sut sends contains it.
+func assertCallerDuplex(t *testing.T, sent [][]byte, appended [][]byte) {
 	t.Helper()
 	if len(sent) == 0 || len(appended) == 0 {
-		t.Fatalf("caller duplex: sent=%d appended=%d bytes", len(sent), len(appended))
+		t.Fatalf("caller duplex: sent=%d frames, appended=%d frames", len(sent), len(appended))
 	}
-	// The first full loud frame the sut sent must be present in the appends.
-	probe := sent[:agentChunkBytes]
-	if !bytes.Contains(appended, probe) {
-		t.Fatalf("caller duplex: the first %d sent bytes are not in the provider appends", len(probe))
+	if len(sent) > callerTagPeriod {
+		t.Fatalf("caller duplex: %d frames sent, more than the %d-frame tag period; tags would repeat", len(sent), callerTagPeriod)
+	}
+	matched, last := 0, -1
+	for _, f := range sent {
+		for j := last + 1; j < len(appended); j++ {
+			if bytes.Equal(f, appended[j]) {
+				matched++
+				last = j
+				break
+			}
+		}
+	}
+	if matched*10 < len(sent)*9 {
+		t.Fatalf("caller duplex: %d of %d sent frames reached the provider in order; want at least 90%%", matched, len(sent))
 	}
 }
 

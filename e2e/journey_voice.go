@@ -38,6 +38,31 @@ func loudPayload() []byte {
 	return b
 }
 
+// callerTagBytes is how many leading bytes of each caller frame carry the
+// sequence tag. Two bits per byte give callerTagPeriod distinct tags.
+const (
+	callerTagBytes  = 5
+	callerTagPeriod = 1 << (2 * callerTagBytes)
+)
+
+// callerFrame returns the caller frame for sequence seq: payload with the
+// sequence number, modulo callerTagPeriod, in the two lowest bits of each of
+// its first callerTagBytes bytes. Those are the least significant mantissa bits
+// of the mu-law codes, so the tag moves each affected sample by at most about
+// 1k of linear level. Measured over every tag value (internal/audio probe):
+// the loud frames stay between about -32124 and -29052, and between 29052 and
+// 32124, and the quiet frame stays between 0 and 24. The level therefore stays
+// with the VAD's loud or quiet side. Each frame is unique within
+// callerTagPeriod sequence numbers, so the provider side can find each frame it
+// was sent.
+func callerFrame(seq int, payload []byte) []byte {
+	b := append([]byte(nil), payload...)
+	for k := 0; k < callerTagBytes && k < len(b); k++ {
+		b[k] = (b[k] &^ 0x03) | byte((seq>>(2*k))&0x03)
+	}
+	return b
+}
+
 // quietPayload is near-silent caller audio.
 func quietPayload() []byte {
 	b := make([]byte, agentChunkBytes)

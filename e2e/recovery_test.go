@@ -4,12 +4,15 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -66,13 +69,31 @@ func TestRecoveryPrepare(t *testing.T) {
 	// The orchestrator polls for this line, then SIGKILLs callharbor while this
 	// process still holds the media stream open.
 	fmt.Println(prepareReadyLine)
-	dropped := run.holdStreamUntilDropped()
+	dropped, dropErr := run.holdStreamUntilDropped()
 
 	h.StreamDroppedAt = dropped.UTC().Format(time.RFC3339Nano)
+	h.StreamDroppedKind = streamDropKind(dropErr)
 	if err := WriteHandoff(cfg.StateDir, h); err != nil {
 		t.Fatalf("write handoff after drop: %v", err)
 	}
-	fmt.Println(streamDroppedLine, h.StreamDroppedAt)
+	fmt.Println(streamDroppedLine, h.StreamDroppedAt, h.StreamDroppedKind)
+}
+
+// streamDropKind names how the held stream ended, from the read error. A
+// websocket close frame and a bare end of stream are the two ways a peer that
+// goes away ends the stream. Any other error is "other", which recovery fails
+// on, because it may be a protocol fault rather than a dropped connection.
+func streamDropKind(err error) string {
+	if err == nil {
+		return ""
+	}
+	if websocket.CloseStatus(err) != -1 {
+		return "close"
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return "eof"
+	}
+	return "other"
 }
 
 // prepareReadyLine and streamDroppedLine are the stdout sentinels the
@@ -83,9 +104,10 @@ const (
 )
 
 // holdStreamUntilDropped keeps the held call's media stream read until the
-// server drops it. It returns the instant the read failed. A stream that is
-// still open at the deadline fails the test, so the prepare phase exits nonzero.
-func (r *journeyRun) holdStreamUntilDropped() time.Time {
+// server drops it. It returns the instant the read failed and that read error.
+// A stream that is still open at the deadline fails the test, so the prepare
+// phase exits nonzero.
+func (r *journeyRun) holdStreamUntilDropped() (time.Time, error) {
 	t := r.t
 	t.Helper()
 	if r.frames == nil {
@@ -95,7 +117,7 @@ func (r *journeyRun) holdStreamUntilDropped() time.Time {
 	for {
 		_, timedOut, fail := nextFrame("held media stream", r.frames, deadline)
 		if fail != nil {
-			return time.Now()
+			return time.Now(), fail
 		}
 		if timedOut {
 			t.Fatalf("held media stream still open after %s; the server did not drop it", callTimeout)
@@ -127,6 +149,24 @@ func TestRecoveryAfterKill(t *testing.T) {
 	// media stream following SIGKILL. Without it the kill was not observed.
 	if h.StreamDroppedAt == "" {
 		t.Fatal("handoff has no stream_dropped_at; the held media stream was not seen to drop after the kill")
+	}
+	// The drop must follow the kill. Both instants are on the host clock: the
+	// orchestrator stamps the kill, and the prepare sut stamps the drop.
+	dropped, err := time.Parse(time.RFC3339Nano, h.StreamDroppedAt)
+	if err != nil {
+		t.Fatalf("handoff stream_dropped_at %q: %v", h.StreamDroppedAt, err)
+	}
+	killAt, err := ReadKillAt(cfg.StateDir)
+	if err != nil {
+		t.Fatalf("kill time: %v", err)
+	}
+	if killAt.After(dropped) {
+		t.Fatalf("stream dropped at %s, before the kill at %s", dropped.Format(time.RFC3339Nano), killAt.Format(time.RFC3339Nano))
+	}
+	// A close frame or a bare EOF is a dropped connection. Anything else is
+	// a read error the test cannot call a clean drop.
+	if h.StreamDroppedKind != "close" && h.StreamDroppedKind != "eof" {
+		t.Fatalf("held stream ended with %q, want a websocket close or EOF", h.StreamDroppedKind)
 	}
 	// callharbor was restarted by the orchestrator. Wait, bounded, until it
 	// answers /readyz through the proxy before any request that depends on it.

@@ -167,7 +167,7 @@ func assertTwoPartyTurns(t *testing.T, turns []transcriptTurn) {
 	t.Helper()
 	speakers := map[string]bool{}
 	var prevSeq int
-	var prevStart int64 = -1
+	prevStart := map[string]int64{} // latest started_ms per speaker
 	for i, tu := range turns {
 		speakers[tu.Speaker] = true
 		if tu.Finality != "partial" && tu.Finality != "final" {
@@ -182,10 +182,16 @@ func assertTwoPartyTurns(t *testing.T, turns []transcriptTurn) {
 		if i > 0 && tu.Seq <= prevSeq {
 			t.Fatalf("turn seq not strictly increasing: %d after %d", tu.Seq, prevSeq)
 		}
-		if tu.StartedMS < prevStart {
-			t.Fatalf("turn %d started_ms %d before the previous turn's %d", tu.Seq, tu.StartedMS, prevStart)
+		// Order is checked per speaker only. The cross-speaker order is not a
+		// product guarantee: fragments are placed on the provider timeline, so
+		// turns of different speakers may interleave (internal/transcript/
+		// recorder.go:705-731). A single global started_ms order would fail on
+		// a correct transcript.
+		if last, ok := prevStart[tu.Speaker]; ok && tu.StartedMS < last {
+			t.Fatalf("turn %d (%s) started_ms %d before that speaker's earlier turn at %d", tu.Seq, tu.Speaker, tu.StartedMS, last)
 		}
-		prevSeq, prevStart = tu.Seq, tu.StartedMS
+		prevStart[tu.Speaker] = tu.StartedMS
+		prevSeq = tu.Seq
 	}
 	if !speakers["assistant"] || !speakers["callee"] {
 		t.Fatalf("transcript lacks two parties; speakers = %v", speakers)
@@ -202,7 +208,9 @@ func assertTimingWithinMedia(t *testing.T, turns []transcriptTurn, mediaMS int64
 	const slackMS = 5000
 	limit := mediaMS + slackMS
 	for _, tu := range turns {
-		if tu.StartedMS < -slackMS || tu.StartedMS > limit {
+		// Lower bound 0 for both started and ended: no turn may start or end
+		// before the media window opens.
+		if tu.StartedMS < 0 || tu.StartedMS > limit {
 			t.Fatalf("turn %d started_ms %d outside the media window 0..%d", tu.Seq, tu.StartedMS, limit)
 		}
 		if tu.EndedMS != nil && (*tu.EndedMS < 0 || *tu.EndedMS > limit) {

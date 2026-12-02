@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Phase names. The orchestrator runs main, kills and restarts callharbor, then
@@ -34,8 +35,34 @@ type Handoff struct {
 	HeldCallID    string            `json:"held_call_id"`
 	HeldControlID string            `json:"held_control_id"`
 	// StreamDroppedAt is set by phase prepare once the server dropped the held
-	// call's media stream after SIGKILL. Empty means the drop was not seen.
+	// call's media stream after SIGKILL. Empty means the drop was not seen. It
+	// is UTC RFC3339Nano, on the same clock as the kill instant.
 	StreamDroppedAt string `json:"stream_dropped_at"`
+	// StreamDroppedKind is how the drop reached the reader: "close" for a
+	// websocket close frame, "eof" for a bare end of stream. Anything else is
+	// "other" and fails recovery.
+	StreamDroppedKind string `json:"stream_dropped_kind"`
+}
+
+// killAtFileName holds the instant the orchestrator sent SIGKILL to callharbor,
+// as UTC RFC3339Nano. The host writes it into sut-state with docker cp just
+// before the kill, so the recovery phase can check the drop followed the kill.
+const killAtFileName = "kill-at.txt"
+
+// ReadKillAt returns the kill instant the orchestrator recorded in sut-state.
+// A missing or unparseable file is an error: the ordering check needs it.
+func ReadKillAt(dir string) (time.Time, error) {
+	// #nosec G304 -- dir is the per-run sut-state directory from the e2e config,
+	// and killAtFileName is a constant; no request or user input reaches this path.
+	b, err := os.ReadFile(filepath.Join(dir, killAtFileName))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("e2e: read kill time: %w", err)
+	}
+	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(b)))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("e2e: kill time %q: %w", strings.TrimSpace(string(b)), err)
+	}
+	return t, nil
 }
 
 // runUsersFileName lists the usernames the main phase created, one per line.

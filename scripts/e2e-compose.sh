@@ -8,10 +8,10 @@
 #             holds its signed media stream open, and prints a ready line.
 #             After the orchestrator kills callharbor, the server drops the
 #             stream. The sut records stream_dropped_at in sut-state and exits.
-#   kill      The orchestrator waits (bounded) for the ready line, then sends
-#             SIGKILL to callharbor while the prepare sut still holds the stream.
-#             It waits (bounded) for the prepare container to exit. A nonzero
-#             exit fails the run.
+#   kill      The orchestrator waits (bounded) for the ready line, records the
+#             kill instant in sut-state, then sends SIGKILL to callharbor while
+#             the prepare sut still holds the stream. It waits (bounded) for the
+#             prepare container to exit. A nonzero exit fails the run.
 #   recovery  callharbor is started with docker start. TestRecoveryAfterKill
 #             waits for /readyz through the proxy, asserts the handoff shows
 #             stream_dropped_at, then checks the held call ended with the
@@ -51,6 +51,11 @@ PROJECT="ch-e2e-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 PREPARE_NAME="$PROJECT-prepare"
 PREPARE_READY_TIMEOUT="${E2E_PREPARE_READY_TIMEOUT:-90}"
 PREPARE_EXIT_TIMEOUT="${E2E_PREPARE_EXIT_TIMEOUT:-120}"
+# -test.timeout for every sut invocation. The observed phase runtime is about
+# 40 s warm (about 2x that is far below the floor), so the floor of 10 minutes
+# sets it. Go's own timeout fails a hung phase with a stack dump, instead of
+# leaving it to the orchestrator's bounds.
+SUT_TEST_TIMEOUT="${E2E_SUT_TEST_TIMEOUT:-10m}"
 REPORT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ch-e2e-report.XXXXXX")"
 compose() { docker compose -p "$PROJECT" -f "$COMPOSE_FILE" "$@"; }
 
@@ -103,7 +108,7 @@ wait_for_line() {
 # the same image and the same environment as the foreground sut.
 start_prepare() {
   compose run -d --no-deps --name "$PREPARE_NAME" -e "E2E_PHASE=main" sut \
-    -test.v=test2json -test.run "$PREPARE_RUN" >/dev/null
+    -test.v=test2json -test.timeout="$SUT_TEST_TIMEOUT" -test.run "$PREPARE_RUN" >/dev/null
 }
 
 # finish_prepare waits, bounded, for the prepare container to exit and returns
@@ -131,7 +136,7 @@ run_phase() {
   # The sut writes test2json text; go tool test2json turns it into the JSON
   # report the gate reads. The sut's exit code is the phase's exit code.
   compose run --rm --no-deps -e "E2E_PHASE=$phase" sut \
-    -test.v=test2json -test.run "$pattern" > "$raw" 2>&1 || rc=$?
+    -test.v=test2json -test.timeout="$SUT_TEST_TIMEOUT" -test.run "$pattern" > "$raw" 2>&1 || rc=$?
   go tool test2json < "$raw" > "$report"
   echo "e2e-compose: phase $name report $report (exit $rc)" >&2
   return "$rc"
@@ -174,6 +179,21 @@ if ! wait_for_line "$PREPARE_NAME" "E2E_PREPARE_READY" "$PREPARE_READY_TIMEOUT";
 fi
 
 echo "e2e-compose: SIGKILL callharbor while the prepare sut holds the media stream" >&2
+# The kill instant goes into sut-state, in UTC RFC3339Nano, just before the
+# signal. The containers share the host clock, so the prepare sut's drop time
+# and this instant are on one clock. Recovery asserts kill_at <= drop.
+# The tools image is distroless, so the file is copied in with docker cp into a
+# created (never started) container that mounts sut-state. The file is 0644 so
+# uid 65532 can read it; it holds no secret.
+kill_at_file="$REPORT_DIR/kill-at.txt"
+date -u +%Y-%m-%dT%H:%M:%S.%NZ > "$kill_at_file"
+chmod 0644 "$kill_at_file"
+# The image has no entrypoint, so create needs a command; it is never run.
+kill_helper="$(docker create -v "${PROJECT}_sut-state:/run/sut-state" callharbor-e2e-tools:local /usr/local/bin/e2esim)" \
+  || { echo "e2e-compose: could not create the kill-time helper" >&2; exit 1; }
+docker cp "$kill_at_file" "$kill_helper:/run/sut-state/kill-at.txt" \
+  || { docker rm -f "$kill_helper" >/dev/null 2>&1; echo "e2e-compose: could not record the kill time" >&2; exit 1; }
+docker rm -f "$kill_helper" >/dev/null 2>&1 || true
 compose kill -s SIGKILL callharbor
 if ! finish_prepare; then
   echo "e2e-compose: prepare phase failed; the held stream was not seen to drop" >&2

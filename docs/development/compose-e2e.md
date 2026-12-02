@@ -41,7 +41,7 @@ bash scripts/e2e-compose.sh
 
 Support is limited to one run per Docker host at a time. The Compose project name is unique per run, but the subnet `172.30.0.0/24`, the static IPs and the image tags are fixed, so the subnet must be free before a run starts. Reports go to a temporary directory that is removed on exit. On failure it prints the gate summary and the compose logs, then tears the stack down with its volumes.
 
-`scripts/verify-local.sh` runs this script in its default `--full` mode, which is also what required CI runs. The `--quick` mode skips it. Both modes also run `bash -n scripts/e2e-compose.sh` and `go vet -tags e2e ./e2e/...`.
+`scripts/verify-local.sh` runs this script in its default `--full` mode, which is also what required CI runs. The `--quick` mode skips it. Both modes also run these checks on the e2e-tagged code: `bash -n scripts/e2e-compose.sh`, `go vet -tags e2e ./e2e/...`, `golangci-lint run --build-tags e2e ./e2e/...` and `gosec -quiet -tags e2e ./e2e/...`.
 
 For local debugging, `E2E_MAIN_RUN` replaces the regular expression used for the main phase:
 
@@ -57,11 +57,11 @@ The script runs these steps in order:
 
 1. **main**: `TestBoundaries`, `TestConcurrencyIsolation`, `TestErrors`, `TestJourney`, `TestJourneyNoRecord`, `TestJourneyOutcomeRefused` and `TestCleanup`, in one process. `TestCleanup` runs last. It reads the run-user list from `sut-state` and counts calls from the server, so it does not depend on process memory.
 2. **prepare (detached)**: `TestRecoveryPrepare` runs as a detached `sut` container, `compose run -d --no-deps --name <project>-prepare`. It places one realtime call, drives it to active with media open, and writes the held call's ids to the handoff. It prints a ready line, then keeps reading the held call's signed media stream until the server drops it. It records `stream_dropped_at` in the handoff and exits 0. If the stream is still open at its deadline, it exits nonzero.
-3. **kill**: once the ready line appears (bounded wait), the script sends SIGKILL to `callharbor` while the prepare sut still holds the stream. It then waits, bounded, for the prepare container to exit and collects its `test2json` output. A nonzero exit fails the run. The prepare container is removed on every exit path.
+3. **kill**: once the ready line appears (bounded wait), the script writes the kill instant (UTC RFC3339Nano) to `sut-state` as `kill-at.txt`, then sends SIGKILL to `callharbor` while the prepare sut still holds the stream. Both instants come from the host clock, which the containers share. It then waits, bounded, for the prepare container to exit and collects its `test2json` output. A nonzero exit fails the run. The prepare container is removed on every exit path.
 4. **restart**: the script restarts the `callharbor` container with `docker start`. It does not use `compose start`, because that re-runs `init`, which refuses a populated secrets volume.
-5. **recovery**: `TestRecoveryAfterKill`. It waits for `/readyz` through the proxy, asserts the handoff shows `stream_dropped_at`, then checks the held call's state after restart. It also runs `voice_connections_closed` and `dials_resolved`, so the voice connection for the held call must be closed after the kill.
+5. **recovery**: `TestRecoveryAfterKill`. It waits for `/readyz` through the proxy, asserts the handoff shows `stream_dropped_at`, asserts the kill instant is not after the drop, and asserts the drop was a websocket close or EOF (`stream_dropped_kind`). Then it checks the held call's state after restart. It also runs `voice_connections_closed` and `dials_resolved`, so the voice connection for the held call must be closed after the kill.
 
-The wait bounds are `E2E_PREPARE_READY_TIMEOUT` (default 90 s) and `E2E_PREPARE_EXIT_TIMEOUT` (default 120 s). Phase patterns can be overridden with `E2E_MAIN_RUN`, `E2E_PREPARE_RUN` and `E2E_RECOVERY_RUN`.
+The wait bounds are `E2E_PREPARE_READY_TIMEOUT` (default 90 s) and `E2E_PREPARE_EXIT_TIMEOUT` (default 120 s). Phase patterns can be overridden with `E2E_MAIN_RUN`, `E2E_PREPARE_RUN` and `E2E_RECOVERY_RUN`. Every sut invocation runs with `-test.timeout`, which defaults to `E2E_SUT_TEST_TIMEOUT=10m`. The observed phase runtime is about 40 s warm, so the 10-minute floor is far above it.
 
 ## Required scenarios and the gate
 
@@ -80,6 +80,8 @@ Adding a test means adding its line to `required-scenarios.txt` and including it
 - **Cleanup** (`TestCleanup`): all calls are terminal, all voice connections are closed, the Telnyx simulator recorded no unexpected request, and every dial has a matching hangup or terminal call.
 - **No recording** (`TestJourneyNoRecord`): a call placed with `record:false` by a user who has opted in to recording. The recording metadata and audio endpoints return 404, and `get_call` reports `recording_available` false. Per the API contract, `record` is a request, and it never enables recording without the owner's opt-in.
 - **Structured outcome failure** (`TestJourneyOutcomeRefused`): the callee refuses, and the model reports a failed outcome with an unmet criterion. The call must record `task_outcome` `failed` with the `callee_refused` reason in its task assessment. Realtime only.
+- **Caller audio** (inside `TestJourney`): each caller frame carries a sequence tag in its low mu-law bits, so every frame is distinct. The provider's decoded appends must contain at least 90% of the sent frames, in send order. The tag keeps loud frames loud and quiet frames quiet. The app's PCMU decode and re-encode is exact for every tagged frame.
+- **Transcript order** (inside `TestJourney`): sequence numbers strictly increase. Start times are checked per speaker only. Cross-speaker order is not a product guarantee, because fragments are placed on the provider timeline.
 - **Recovery** (`TestRecoveryPrepare`, `TestRecoveryAfterKill`): the detached prepare sut holds the media stream across the SIGKILL, and the server must drop it. After restart, the handoff must show `stream_dropped_at`, the held call must end with the restart reason, and its voice connection and every dial must be resolved (`voice_connections_closed`, `dials_resolved`).
 
 ## Product behaviour the suite pins

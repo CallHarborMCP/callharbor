@@ -160,7 +160,7 @@ func runJourney(t *testing.T, cfg Config, user *Session, protocol, telephonyID s
 	assertTimingWithinMedia(t, turns, time.Since(run.mediaStart).Milliseconds())
 
 	// Caller direction: the PCMU the sut sent must reach the provider intact.
-	assertCallerDuplex(t, run.sentCaller, callerAppendBytes(run.connState(conn.Index)))
+	assertCallerDuplex(t, run.sentFrames, callerAppendFrames(t, run.connState(conn.Index)))
 
 	// Recording: metadata first, then the WAV bytes over REST.
 	status, body := user.Call(http.MethodGet, "/api/v1/calls/"+run.callID+"/recording", nil)
