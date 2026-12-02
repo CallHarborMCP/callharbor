@@ -124,8 +124,13 @@ func TestAIGrantAdminOwnerSuccessAndAudit(t *testing.T) {
 	if got := events["ai_profile.grant"]; got != 2 {
 		t.Fatalf("grant audit rows = %d, want 2 (one per successful grant)", got)
 	}
-	if got := events["ai_profile.revoke"]; got != 1 {
-		t.Fatalf("revoke audit rows = %d, want 1", got)
+	// The second revoke finds no grant and is refused, so it writes a denied row.
+	// Count the outcomes separately: one success for the first revoke, one denied for the refusal.
+	if got := successRows(t, g.fixture, "ai_profile.revoke"); got != 1 {
+		t.Fatalf("revoke success rows = %d, want 1", got)
+	}
+	if got := deniedRows(t, g.fixture, "ai_profile.revoke"); got != 1 {
+		t.Fatalf("revoke denied rows = %d, want 1 for the missing grant", got)
 	}
 }
 
@@ -403,12 +408,15 @@ func TestAIEndpointPolicyDefaultsAndAdminOnly(t *testing.T) {
 	}
 	// The refusals above (unknown access, widening field) are audited as denied.
 	// Only the accepted write is a success row.
+	// Three denied rows: a plain user's PUT, an unknown access value and a widening
+	// field. The plain user's GET is a refused read, which writes no row by design.
+	// Plus the one accepted write.
 	events := auditActions(t, g.fixture, "ai_endpoint_policy.")
-	if events["ai_endpoint_policy.update"] != 3 {
-		t.Fatalf("policy audit rows = %v, want 3 (one success, two denied)", events)
+	if events["ai_endpoint_policy.update"] != 4 {
+		t.Fatalf("policy audit rows = %v, want 4 (one success, three denied)", events)
 	}
-	if n := deniedRows(t, g.fixture, "ai_endpoint_policy.update"); n != 2 {
-		t.Fatalf("denied policy rows = %d, want 2", n)
+	if n := deniedRows(t, g.fixture, "ai_endpoint_policy.update"); n != 3 {
+		t.Fatalf("denied policy rows = %d, want 3", n)
 	}
 	if n := successRows(t, g.fixture, "ai_endpoint_policy.update"); n != 1 {
 		t.Fatalf("success policy rows = %d, want 1", n)

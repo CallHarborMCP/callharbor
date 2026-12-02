@@ -21,6 +21,14 @@ var (
 	errGrantInvalid   = errors.New("aiprofile: invalid input")
 )
 
+// Audit actions for grant operations. A refusal and a success use the same
+// action name and differ only in outcome.
+const (
+	actionGrantGrant  = "ai_profile.grant"
+	actionGrantRevoke = "ai_profile.revoke"
+	actionGrantList   = "ai_profile.grants_list"
+)
+
 // GrantStore is the repository the grant service needs. The owner-scoped
 // profile read decides whether the caller owns the profile. The grant methods
 // write and read the grant rows. Users resolves grantees.
@@ -70,6 +78,21 @@ func requireOwnerAdmin(p *identity.Principal) error {
 	return nil
 }
 
+// refuseGrant records the denial of a grant operation and returns err unchanged,
+// so a caller can write `return g.refuseGrant(...)`. Every refusal the grant
+// service makes is audited through here. An id that fails the id pattern is not
+// written, so caller text never reaches the audit log.
+func (g *GrantService) refuseGrant(ctx context.Context, p *identity.Principal, action, profileID, granteeID string, err error) error {
+	if !validAIID(profileID) {
+		profileID = ""
+	}
+	if granteeID != "" && !validAIID(granteeID) {
+		granteeID = ""
+	}
+	auditDenied(ctx, g.store, g.now, p, action, "ai_profile", profileID, granteeID)
+	return err
+}
+
 // ownedProfile returns the profile when the caller owns it. Another owner's
 // profile is reported as not found, as the profile routes do.
 func (g *GrantService) ownedProfile(ctx context.Context, owner, profileID string) error {
@@ -88,10 +111,10 @@ func (g *GrantService) ownedProfile(ctx context.Context, owner, profileID string
 // ListGrants returns the grants on a profile the caller owns.
 func (g *GrantService) ListGrants(ctx context.Context, p *identity.Principal, profileID string) ([]Grant, error) {
 	if err := requireOwnerAdmin(p); err != nil {
-		return nil, err
+		return nil, g.refuseGrant(ctx, p, actionGrantList, profileID, "", err)
 	}
 	if err := g.ownedProfile(ctx, p.User.ID, profileID); err != nil {
-		return nil, err
+		return nil, g.refuseGrant(ctx, p, actionGrantList, profileID, "", err)
 	}
 	rows, err := g.store.ListAIProfileGrants(ctx, profileID)
 	if err != nil {
@@ -108,22 +131,22 @@ func (g *GrantService) ListGrants(ctx context.Context, p *identity.Principal, pr
 // an active user. The grant never copies secrets or endpoint data.
 func (g *GrantService) Grant(ctx context.Context, p *identity.Principal, profileID, granteeID string) (Grant, error) {
 	if err := requireOwnerAdmin(p); err != nil {
-		return Grant{}, err
+		return Grant{}, g.refuseGrant(ctx, p, actionGrantGrant, profileID, granteeID, err)
 	}
 	if err := g.ownedProfile(ctx, p.User.ID, profileID); err != nil {
-		return Grant{}, err
+		return Grant{}, g.refuseGrant(ctx, p, actionGrantGrant, profileID, granteeID, err)
 	}
 	if !validAIID(granteeID) {
-		return Grant{}, fmt.Errorf("%w: grantee", errGrantInvalid)
+		return Grant{}, g.refuseGrant(ctx, p, actionGrantGrant, profileID, "", fmt.Errorf("%w: grantee", errGrantInvalid))
 	}
 	u, err := g.store.GetUserByID(ctx, granteeID)
 	switch {
 	case errors.Is(err, storage.ErrNotFound):
-		return Grant{}, fmt.Errorf("%w: grantee", errGrantInvalid)
+		return Grant{}, g.refuseGrant(ctx, p, actionGrantGrant, profileID, "", fmt.Errorf("%w: grantee", errGrantInvalid))
 	case err != nil:
 		return Grant{}, err
 	case !u.Active:
-		return Grant{}, fmt.Errorf("%w: grantee", errGrantInvalid)
+		return Grant{}, g.refuseGrant(ctx, p, actionGrantGrant, profileID, granteeID, fmt.Errorf("%w: grantee", errGrantInvalid))
 	}
 	now := g.timestamp()
 	if err := g.store.UpsertAIProfileGrant(ctx, storage.AIProfileGrant{
@@ -138,18 +161,18 @@ func (g *GrantService) Grant(ctx context.Context, p *identity.Principal, profile
 // Revoke removes a grant on a profile the caller owns.
 func (g *GrantService) Revoke(ctx context.Context, p *identity.Principal, profileID, granteeID string) error {
 	if err := requireOwnerAdmin(p); err != nil {
-		return err
+		return g.refuseGrant(ctx, p, actionGrantRevoke, profileID, granteeID, err)
 	}
 	if err := g.ownedProfile(ctx, p.User.ID, profileID); err != nil {
-		return err
+		return g.refuseGrant(ctx, p, actionGrantRevoke, profileID, granteeID, err)
 	}
 	if !validAIID(granteeID) {
-		return errGrantNotFound
+		return g.refuseGrant(ctx, p, actionGrantRevoke, profileID, "", errGrantNotFound)
 	}
 	err := g.store.DeleteAIProfileGrant(ctx, profileID, granteeID)
 	switch {
 	case errors.Is(err, storage.ErrAIProfileGrantNotFound):
-		return errGrantNotFound
+		return g.refuseGrant(ctx, p, actionGrantRevoke, profileID, granteeID, errGrantNotFound)
 	case err != nil:
 		return err
 	}
@@ -164,14 +187,19 @@ func (g *GrantService) timestamp() string {
 // audit records one grant change. The target is the grantee, and the resource
 // is the profile. The detail is fixed JSON, never caller text.
 func (g *GrantService) audit(ctx context.Context, p *identity.Principal, action, profileID, targetUserID, outcome, detail string) {
-	role := "user"
-	if p.User.Role == identity.RoleAdmin {
-		role = "admin"
-	}
 	_ = g.store.InsertAudit(ctx, storage.AuditEvent{
-		OccurredAt: g.timestamp(), ActorUserID: p.User.ID, ActorRole: role, TargetUserID: targetUserID,
+		OccurredAt: g.timestamp(), ActorUserID: p.User.ID, ActorRole: actorRole(p), TargetUserID: targetUserID,
 		Action: action, ResourceType: "ai_profile", ResourceID: profileID, Outcome: outcome, DetailJSON: detail,
 	})
+}
+
+// actorRole is the audit role for the caller: admin for an administrator, user
+// otherwise. Success and denied rows both use it, so the role is never fixed.
+func actorRole(p *identity.Principal) string {
+	if p != nil && p.User.Role == identity.RoleAdmin {
+		return "admin"
+	}
+	return "user"
 }
 
 // writeGrantError maps a grant sentinel to the v1 envelope. Anything else is

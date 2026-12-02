@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/identity"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
@@ -26,7 +27,10 @@ const maxAdminBodyBytes = 4 << 10
 
 // adminSession resolves the session, checks the administrator role, and on a
 // write checks CSRF. It writes the error envelope and returns false on failure.
-func (h *Handler) adminSession(w http.ResponseWriter, r *http.Request, mutating bool) (*identity.Principal, bool) {
+// A refused write records a denied audit row for action. A refused read changes
+// nothing, so it is not audited. Pass an empty action for reads.
+func (h *Handler) adminSession(w http.ResponseWriter, r *http.Request, action, resourceType string) (*identity.Principal, bool) {
+	mutating := action != ""
 	var p *identity.Principal
 	var ok bool
 	if mutating {
@@ -38,10 +42,32 @@ func (h *Handler) adminSession(w http.ResponseWriter, r *http.Request, mutating 
 		return nil, false
 	}
 	if p.User.Role != identity.RoleAdmin {
+		if mutating {
+			auditDenied(r.Context(), h.store, h.now, p, action, resourceType, "", "")
+		}
 		writeError(w, http.StatusForbidden, "forbidden", msgAdminOnly)
 		return nil, false
 	}
 	return p, true
+}
+
+// auditDenied records a refused AI route as one denied audit row. Every AI
+// route that refuses a caller calls this, so the action, role and fields come
+// from the same place. The actor role is the caller's real role, never a fixed
+// value. The resource id and the target are fixed keys or ids the caller has
+// already been checked against, never free caller text. A denied row is
+// written only for a signed-in caller; an unauthenticated request has no actor.
+func auditDenied(ctx context.Context, store interface {
+	InsertAudit(context.Context, storage.AuditEvent) error
+}, now func() time.Time, p *identity.Principal, action, resourceType, resourceID, targetUserID string) {
+	if p == nil || p.User.ID == "" {
+		return
+	}
+	_ = store.InsertAudit(ctx, storage.AuditEvent{
+		OccurredAt: now().UTC().Format(storage.TimeLayout), ActorUserID: p.User.ID, ActorRole: actorRole(p),
+		TargetUserID: targetUserID, Action: action, ResourceType: resourceType, ResourceID: resourceID,
+		Outcome: "denied", DetailJSON: "{}",
+	})
 }
 
 // decodeAdminBody reads a strict JSON object into v. It writes the invalid_input
@@ -60,16 +86,6 @@ func decodeAdminBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-// auditAdminDenied records a refused admin settings write as a denied row. The
-// resource id is only ever a fixed key or empty, never caller text.
-func (h *Handler) auditAdminDenied(ctx context.Context, p *identity.Principal, action, resourceType, resourceID string) {
-	_ = h.store.InsertAudit(ctx, storage.AuditEvent{
-		OccurredAt: h.timestamp(), ActorUserID: p.User.ID, ActorRole: "admin",
-		Action: action, ResourceType: resourceType, ResourceID: resourceID,
-		Outcome: "denied", DetailJSON: "{}",
-	})
-}
-
 // installationDefaultBody is the PUT body. A null profile_id clears the default.
 type installationDefaultBody struct {
 	ProfileID *string `json:"profile_id"`
@@ -82,7 +98,7 @@ type installationDefaultView struct {
 }
 
 func (h *Handler) getInstallationDefault(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.adminSession(w, r, false); !ok {
+	if _, ok := h.adminSession(w, r, "", ""); !ok {
 		return
 	}
 	def, err := h.store.GetInstallationAIDefault(r.Context())
@@ -94,18 +110,18 @@ func (h *Handler) getInstallationDefault(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) setInstallationDefault(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.adminSession(w, r, true)
+	const action, resourceType = "ai_profile.installation_default", "ai_profile"
+	p, ok := h.adminSession(w, r, action, resourceType)
 	if !ok {
 		return
 	}
-	const action, resourceType = "ai_profile.installation_default", "ai_profile"
 	var body installationDefaultBody
 	if !decodeAdminBody(w, r, &body) {
-		h.auditAdminDenied(r.Context(), p, action, resourceType, "")
+		auditDenied(r.Context(), h.store, h.now, p, action, resourceType, "", "")
 		return
 	}
 	if body.ProfileID != nil && !validAIID(*body.ProfileID) {
-		h.auditAdminDenied(r.Context(), p, action, resourceType, "")
+		auditDenied(r.Context(), h.store, h.now, p, action, resourceType, "", "")
 		writeError(w, http.StatusBadRequest, "invalid_input", msgDefaultInvalid)
 		return
 	}
@@ -121,7 +137,7 @@ func (h *Handler) setInstallationDefault(w http.ResponseWriter, r *http.Request)
 	err := h.store.SetInstallationAIDefault(r.Context(), body.ProfileID, now, audit)
 	switch {
 	case errors.Is(err, storage.ErrAIProfileNotFound), errors.Is(err, storage.ErrAIDefaultNotAdminOwned):
-		h.auditAdminDenied(r.Context(), p, action, resourceType, "")
+		auditDenied(r.Context(), h.store, h.now, p, action, resourceType, "", "")
 		writeError(w, http.StatusBadRequest, "invalid_input", msgDefaultInvalid)
 		return
 	case err != nil:
@@ -164,7 +180,7 @@ type endpointPolicyView struct {
 }
 
 func (h *Handler) getEndpointPolicy(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.adminSession(w, r, false); !ok {
+	if _, ok := h.adminSession(w, r, "", ""); !ok {
 		return
 	}
 	pol, err := h.store.GetAIEndpointPolicy(r.Context())
@@ -176,18 +192,18 @@ func (h *Handler) getEndpointPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) setEndpointPolicy(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.adminSession(w, r, true)
+	const action, resourceType = "ai_endpoint_policy.update", "ai_endpoint_policy"
+	p, ok := h.adminSession(w, r, action, resourceType)
 	if !ok {
 		return
 	}
-	const action, resourceType = "ai_endpoint_policy.update", "ai_endpoint_policy"
 	var body endpointPolicyBody
 	if !decodeAdminBody(w, r, &body) {
-		h.auditAdminDenied(r.Context(), p, action, resourceType, storage.AIPrivateEndpointAccessKey)
+		auditDenied(r.Context(), h.store, h.now, p, action, resourceType, storage.AIPrivateEndpointAccessKey, "")
 		return
 	}
 	if body.Access != storage.AIPrivateAccessAdministrators && body.Access != storage.AIPrivateAccessAllUsers {
-		h.auditAdminDenied(r.Context(), p, action, resourceType, storage.AIPrivateEndpointAccessKey)
+		auditDenied(r.Context(), h.store, h.now, p, action, resourceType, storage.AIPrivateEndpointAccessKey, "")
 		writeError(w, http.StatusBadRequest, "invalid_input", msgEndpointPolicyInvalid)
 		return
 	}
