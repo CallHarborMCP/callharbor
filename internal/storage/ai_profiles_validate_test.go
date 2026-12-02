@@ -28,8 +28,12 @@ func TestValidateAIProfileFieldLengths(t *testing.T) {
 		{"model 257 bytes", func(p *AIProfile) { p.Model = long(257) }, false},
 		{"voice 128 bytes", func(p *AIProfile) { p.Voice = long(128) }, true},
 		{"voice 129 bytes", func(p *AIProfile) { p.Voice = long(129) }, false},
-		{"endpoint 2048 bytes", func(p *AIProfile) { p.EndpointURL = "wss://ai.example.test/" + long(2048-len("wss://ai.example.test/")) }, true},
-		{"endpoint 2049 bytes", func(p *AIProfile) { p.EndpointURL = "wss://ai.example.test/" + long(2049-len("wss://ai.example.test/")) }, false},
+		{"endpoint 2048 bytes", func(p *AIProfile) {
+			p.EndpointURL = "wss://ai.example.test/" + long(2048-len("wss://ai.example.test/"))
+		}, true},
+		{"endpoint 2049 bytes", func(p *AIProfile) {
+			p.EndpointURL = "wss://ai.example.test/" + long(2049-len("wss://ai.example.test/"))
+		}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
