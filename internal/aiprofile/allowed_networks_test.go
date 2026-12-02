@@ -75,7 +75,7 @@ func TestEndpointPolicyReportsAllowedNetworksWithoutChangingAccess(t *testing.T)
 	if len(body.AllowedNetworks) != 2 || body.AllowedNetworks[0] != "127.0.0.1/32" || body.AllowedNetworks[1] != "10.0.0.0/8" {
 		t.Fatalf("allowed_networks = %v, want the networks set on the handler", body.AllowedNetworks)
 	}
-	if body.Access != "all_users" {
-		t.Fatalf("access = %q, want the default all_users; reporting networks must not change it", body.Access)
+	if body.Access != "administrators" {
+		t.Fatalf("access = %q, want the fresh-install default administrators; reporting networks must not change it", body.Access)
 	}
 }

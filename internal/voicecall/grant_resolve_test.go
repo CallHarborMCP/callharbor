@@ -164,8 +164,8 @@ func TestResolverDemotedOwnerRefusesGrantees(t *testing.T) {
 
 // TestResolverPrivateEndpointPolicy covers the dial-time rule. The operator
 // allowlist covers loopback. It applies when the profile owner is an active
-// admin, or when the setting is all_users (the default when unset). Otherwise
-// the dial is public-only and loopback is refused.
+// admin, or when the setting is all_users. Otherwise the dial is public-only and
+// loopback is refused. An unset setting reads as administrators.
 func TestResolverPrivateEndpointPolicy(t *testing.T) {
 	ctx := context.Background()
 	allowlist := realtime.EndpointPolicy{AllowPrefixes: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
@@ -178,7 +178,7 @@ func TestResolverPrivateEndpointPolicy(t *testing.T) {
 		wantAllow bool
 	}{
 		{"user owner, all_users", storage.AIPrivateAccessAllUsers, "user", "user", true},
-		{"user owner, unset defaults to all_users", "", "user", "user", true},
+		{"user owner, unset defaults to administrators", "", "user", "user", false},
 		{"user owner, administrators", storage.AIPrivateAccessAdministrators, "user", "user", false},
 		{"admin owner, administrators", storage.AIPrivateAccessAdministrators, "admin", "admin", true},
 		{"admin owner, all_users", storage.AIPrivateAccessAllUsers, "admin", "admin", true},
@@ -254,13 +254,14 @@ func TestResolverPolicyChangeTakesEffectOnNextResolve(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.WithPrivateEndpointStore(f.store)
+	setPolicy(t, f, storage.AIPrivateAccessAllUsers)
 
 	prof, err := res.Resolve(ctx, f.aliceID, "ai-private")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !dialAllowed(t, prof, httpURL) {
-		t.Fatal("all_users default refused loopback")
+		t.Fatal("all_users refused loopback for a user owner")
 	}
 	setPolicy(t, f, storage.AIPrivateAccessAdministrators)
 	prof, err = res.Resolve(ctx, f.aliceID, "ai-private")

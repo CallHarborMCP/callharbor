@@ -142,10 +142,10 @@ To allow a self-hosted gateway on a private network, list its address or prefix 
 
 - `CALLHARBOR_AI_PRIVATE_NETWORKS` is the outer bound. No UI or API can widen it.
 - Who may use the allowlist is an administrator setting, `GET`/`PUT /api/v1/admin/ai-endpoint-policy`, with `access` set to one of:
-  - `all_users`: any profile owner may reach a listed address. This is the default when the setting has never been changed, so an existing installation keeps working after upgrade.
-  - `administrators`: only a profile owned by an active administrator may reach a listed address. A user's profile on a listed address is refused at dial time, and validation reports `endpoint_blocked`. Public addresses are unaffected.
+  - `all_users`: any profile owner may reach a listed address. An installation that already had users when migration 0016 ran keeps this value, so an upgrade does not break existing gateways.
+  - `administrators`: only a profile owned by an active administrator may reach a listed address. A user's profile on a listed address is refused at dial time, and validation reports `endpoint_blocked`. Public addresses are unaffected. This is the default for a new installation.
 - The check is made on every call and every validation, so a change applies to the next call. A granted profile follows the owner's rule: a grantee reaches a listed address only through an administrator-owned profile under `administrators`.
-- **Recommended for installations with users who should not reach internal networks:** set `administrators`, then share the administrator-owned gateway profile with users who need it. The default `all_users` is a deliberate compatibility choice, not a recommendation. Changing it can break a user whose profile points at a private gateway until that profile is moved to an administrator.
+- **Recommended for installations with users who should not reach internal networks:** keep `administrators`, then share the administrator-owned gateway profile with users who need it. An upgraded installation that still has `all_users` should switch. Changing it can break a user whose profile points at a private gateway until that profile is moved to an administrator.
 - The allowlist is installation-wide for the owners it admits. Do not list a range that also holds other services, databases or metadata endpoints.
 - List only the gateway host itself (for example `10.20.0.7/32`) or a narrow range that contains only your gateways. Do not list a broad range that also holds other services, databases or metadata endpoints.
 - Format: comma-separated IPv4 or IPv6 addresses and CIDR prefixes. Example: `CALLHARBOR_AI_PRIVATE_NETWORKS=10.20.0.7/32,fd12:3456::/48`.

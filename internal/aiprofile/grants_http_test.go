@@ -383,7 +383,7 @@ func TestAIEndpointPolicyDefaultsAndAdminOnly(t *testing.T) {
 	}
 
 	rec := g.call(t, http.MethodGet, path, nil, g.adminCookie, "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"access":"all_users"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"access":"administrators"`) {
 		t.Fatalf("default policy = %d %s", rec.Code, rec.Body.String())
 	}
 

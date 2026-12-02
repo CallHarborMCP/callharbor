@@ -122,7 +122,8 @@ func TestEndpointPolicyRefusalIsAudited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pol.Access != storage.AIPrivateAccessAllUsers {
+	// The fixture migrates an empty installation, so the stored default is administrators.
+	if pol.Access != storage.AIPrivateAccessAdministrators {
 		t.Fatalf("refused write changed access to %q", pol.Access)
 	}
 }

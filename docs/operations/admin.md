@@ -174,16 +174,15 @@ the owner's key, and the key is never returned to anyone. See
 Private AI endpoints (addresses listed in `CALLHARBOR_AI_PRIVATE_NETWORKS`) are
 governed by `GET`/`PUT /api/v1/admin/ai-endpoint-policy`:
 
-- `all_users` is the default when the setting has never been changed. It keeps
-  existing installations working, but it lets any user's profile reach a listed
-  private address. This is a deliberate compatibility choice, not the
-  recommended setting for an installation where ordinary users should not reach
-  internal networks.
-- **Switch to `administrators` if ordinary users should not reach private
-  endpoints.** Then move any private gateway that users rely on to an
-  administrator-owned profile, and grant that profile to the users who need it.
-  A user's own profile on a private address is refused at dial time, and
-  validation reports `endpoint_blocked`.
+- `administrators` is the default for a new installation. A user's own profile
+  on a private address is refused at dial time, and validation reports
+  `endpoint_blocked`. To give users a private gateway, move it to an
+  administrator-owned profile and grant that profile to the users who need it.
+- An installation that already had users when migration 0016 ran keeps
+  `all_users`, so an upgrade does not break existing private gateways. That
+  setting lets any user's profile reach a listed private address. **Switch to
+  `administrators` if ordinary users should not reach private endpoints.** Then
+  move any private gateway that users rely on to an administrator-owned profile.
 
 The setting is checked on every call and every validation, so a change applies
 to the next call. Each change is audited as `ai_endpoint_policy.update`.

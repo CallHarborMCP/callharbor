@@ -606,7 +606,7 @@
       "get": {
         "operationId": "getAIEndpointPolicy",
         "summary": "Get the private AI endpoint policy",
-        "description": "Administrator only. access says who may use the operator's private-network allowlist: administrators or all_users. The default is all_users, which keeps existing installations working. Switch to administrators and share admin-owned profiles to restrict private endpoints to administrators.",
+        "description": "Administrator only. access says who may use the operator's private-network allowlist: administrators or all_users. A new installation defaults to administrators. An installation that already had users when migration 0016 ran keeps all_users. Share admin-owned profiles with users to give them private gateways under administrators.",
         "security": [
           {
             "sessionCookie": []

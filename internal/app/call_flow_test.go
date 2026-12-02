@@ -172,6 +172,11 @@ func startCallAppPolicy(t *testing.T, tel *fakeTelnyx, aiDialers realtime.Dialer
 		t.Fatalf("setup = %d %s", status, body)
 	}
 	env.admin = login(t, client, cfg.PublicURL, "admin")
+	// A fresh installation defaults to administrators. Most call-flow tests
+	// create user-owned profiles on the loopback fake and expect them to dial,
+	// which is the all_users behaviour, so the harness sets it once. Tests that
+	// exercise the setting set their own value.
+	setEndpointPolicy(t, env, env.admin.headers(true), "all_users")
 	return env
 }
 

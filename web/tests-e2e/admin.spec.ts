@@ -9,8 +9,10 @@ import AxeBuilder from "@axe-core/playwright";
 //
 // Serialization: playwright.config.ts runs this file in the single-worker profile project, the same
 // as profiles.spec.ts and settings.spec.ts (workers: 1, fullyParallel: false). The private-endpoint
-// test changes a server-wide setting that the loopback profiles in profiles.spec.ts depend on, so it
-// restores "all_users" in a finally block before any other test runs.
+// test changes a server-wide setting that the loopback profiles in profiles.spec.ts depend on. The
+// setting starts at administrators on a fresh profile server, and profiles.spec.ts sets all_users
+// in its setup. The private-endpoint test restores all_users in a finally block, so later tests find
+// the value they expect.
 
 const ROOT_USERNAME = "root";
 const ROOT_PASSWORD = "correct horse battery root";

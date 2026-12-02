@@ -41,15 +41,18 @@ func TestAIValidatePrivatePolicyByOwner(t *testing.T) {
 	aliceKey := createKey(t, env, ah, "policy alice key", simKey)
 	aliceProfile := createProfile(t, env, ah, "alice-private", string(realtime.ProtocolRealtime), ws+"/v1/realtime", aliceKey)
 
-	// Default is all_users, so the user owner verifies.
-	expectValidation(t, env, ah, aliceProfile, "verified", "")
-
+	// The harness sets all_users. Start from the fresh-install default, which
+	// blocks the user owner.
 	setEndpointPolicy(t, env, admin, "administrators")
 	expectValidation(t, env, ah, aliceProfile, "failed", "endpoint_blocked")
 	expectValidation(t, env, admin, adminProfile, "verified", "")
 
 	setEndpointPolicy(t, env, admin, "all_users")
 	expectValidation(t, env, ah, aliceProfile, "verified", "")
+	expectValidation(t, env, admin, adminProfile, "verified", "")
+
+	setEndpointPolicy(t, env, admin, "administrators")
+	expectValidation(t, env, ah, aliceProfile, "failed", "endpoint_blocked")
 	expectValidation(t, env, admin, adminProfile, "verified", "")
 }
 

@@ -604,11 +604,11 @@ function StorageDetails({ usage }: { readonly usage: StorageUsage }) {
 const ACCESS_COPY: Readonly<Record<AIEndpointAccess, { readonly heading: string; readonly body: string }>> = {
   all_users: {
     heading: "All users",
-    body: "Any user's AI profile can reach a private address on the operator's allowlist. This is the default. It keeps existing installations working.",
+    body: "Any user's AI profile can reach a private address on the operator's allowlist.",
   },
   administrators: {
     heading: "Administrators only",
-    body: "Only administrator-owned profiles can reach private addresses. To give users a private gateway, share an administrator-owned profile with them.",
+    body: "Only administrator-owned profiles can reach private addresses. This is the default for a new installation. To give users a private gateway, share an administrator-owned profile with them.",
   },
 };
 

@@ -22,9 +22,9 @@ const (
 	// AIPrivateAccessAdministrators allows the allowlist only for profiles
 	// owned by an active administrator.
 	AIPrivateAccessAdministrators = "administrators"
-	// AIPrivateAccessAllUsers allows the allowlist for every owner. It is the
-	// default when the setting is unset, so an existing installation keeps its
-	// behavior after upgrade.
+	// AIPrivateAccessAllUsers allows the allowlist for every owner. Migration
+	// 0016 stores it for an installation that already had users, so an upgrade
+	// keeps its behavior.
 	AIPrivateAccessAllUsers = "all_users"
 )
 
@@ -37,15 +37,16 @@ type AIEndpointPolicy struct {
 	UpdatedBy string
 }
 
-// GetAIEndpointPolicy returns the private endpoint setting. With no stored row
-// the access is all_users, the upgrade-compatible default, and UpdatedAt and
-// UpdatedBy are empty.
+// GetAIEndpointPolicy returns the private endpoint setting. Migration 0016
+// writes the row on every installation, so a missing row is unexpected. It
+// falls back to administrators, the narrower value, so a missing row never
+// widens access. UpdatedAt and UpdatedBy are empty in that case.
 func (s *Store) GetAIEndpointPolicy(ctx context.Context) (AIEndpointPolicy, error) {
 	var out AIEndpointPolicy
 	err := s.db.QueryRowContext(ctx, `SELECT value, updated_at FROM settings WHERE key = ?`,
 		AIPrivateEndpointAccessKey).Scan(&out.Access, &out.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return AIEndpointPolicy{Access: AIPrivateAccessAllUsers}, nil
+		return AIEndpointPolicy{Access: AIPrivateAccessAdministrators}, nil
 	}
 	if err != nil {
 		return AIEndpointPolicy{}, fmt.Errorf("storage: read ai endpoint policy: %w", err)

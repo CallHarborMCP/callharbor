@@ -199,8 +199,9 @@ func TestAIEndpointPolicyDefaultsAndActor(t *testing.T) {
 	seedAIGrantUsers(t, s)
 	ctx := context.Background()
 
+	// openMigrated runs on an empty database, so migration 0016 stores administrators.
 	def, err := s.GetAIEndpointPolicy(ctx)
-	if err != nil || def.Access != AIPrivateAccessAllUsers || def.UpdatedAt != "" {
+	if err != nil || def.Access != AIPrivateAccessAdministrators {
 		t.Fatalf("default policy = %+v, %v", def, err)
 	}
 	if err := s.SetAIEndpointPolicy(ctx, AIPrivateAccessAdministrators, testTime, AuditEvent{
