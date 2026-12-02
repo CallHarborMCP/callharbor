@@ -48,6 +48,7 @@ export function AIProfileList({ csrfToken }: AIProfileListProps) {
   const [reloadKey, setReloadKey] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
+  const sharedHeadingId = useId();
   // Set when the user leaves the form, so focus moves to the list heading once it has rendered.
   const focusHeadingRef = useRef(false);
 
@@ -181,7 +182,7 @@ export function AIProfileList({ csrfToken }: AIProfileListProps) {
 
       <p role="status" className="ch-status">{notice}</p>
       {actionError ? <p role="alert" className="ch-alert">{actionError}</p> : null}
-      {profiles !== null && needsDefault(profiles) ? (
+      {profiles !== null && needsDefault(ownedOnly(profiles)) ? (
         <p role="alert" className="ch-alert">
           {NO_DEFAULT_WARNING}
         </p>
@@ -196,14 +197,14 @@ export function AIProfileList({ csrfToken }: AIProfileListProps) {
         </>
       ) : profiles === null ? (
         <p aria-busy="true">Loading AI profiles...</p>
-      ) : profiles.length === 0 ? (
+      ) : ownedOnly(profiles).length === 0 && sharedWithYou(profiles).length === 0 ? (
         <div className="ch-empty">
           <p>You have no AI profiles yet.</p>
           <p className="ch-muted">Create a profile with the voice provider endpoint, model and voice you want to use for calls.</p>
         </div>
       ) : (
         <ul className="ch-profile-list" aria-label="AI profiles">
-          {profiles.map((profile) => (
+          {ownedOnly(profiles).map((profile) => (
             <ProfileItem
               key={profile.id}
               profile={profile}
@@ -224,7 +225,65 @@ export function AIProfileList({ csrfToken }: AIProfileListProps) {
           ))}
         </ul>
       )}
+
+      {profiles !== null && sharedWithYou(profiles).length > 0 ? (
+        <section aria-labelledby={sharedHeadingId}>
+          <h2 id={sharedHeadingId}>Shared with you</h2>
+          <p className="ch-muted">An administrator shared this profile with you. Your calls can use it, but you cannot change it.</p>
+          <ul className="ch-profile-list" aria-label="Shared with you">
+            {sharedWithYou(profiles).map((profile) => (
+              <SharedProfileItem key={profile.id} profile={profile} />
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </section>
+  );
+}
+
+/** Profiles the caller owns. A list entry with no access value is an owner entry, as before. */
+function ownedOnly(profiles: readonly AIProfile[]): readonly AIProfile[] {
+  return profiles.filter((profile) => profile.access !== "granted");
+}
+
+/** Profiles an administrator shared with the caller. They are read-only and have no actions. */
+function sharedWithYou(profiles: readonly AIProfile[]): readonly AIProfile[] {
+  return profiles.filter((profile) => profile.access === "granted");
+}
+
+/**
+ * A profile shared by an administrator. The list gives only non-secret fields for these,
+ * so this card renders no endpoint, headers, key state or instructions.
+ */
+function SharedProfileItem({ profile }: { readonly profile: AIProfile }) {
+  const titleId = useId();
+  return (
+    <li className="ch-profile">
+      <div className="ch-profile-main">
+        <p className="ch-profile-name" id={titleId}>
+          {profile.name}
+        </p>
+        <div className="ch-badges">
+          <span className="ch-badge ch-badge--default">Shared by administrator</span>
+          <span className="ch-badge">{PROTOCOL_LABELS[profile.protocol]}</span>
+          {profile.is_installation_default ? <span className="ch-badge">Installation default</span> : null}
+        </div>
+        <dl className="ch-profile-facts">
+          <div>
+            <dt>Model</dt>
+            <dd>{profile.model}</dd>
+          </div>
+          <div>
+            <dt>Voice</dt>
+            <dd>{profile.voice}</dd>
+          </div>
+          <div>
+            <dt>Last checked</dt>
+            <dd>{formatChecked(profile.connectivity_checked_at)}</dd>
+          </div>
+        </dl>
+      </div>
+    </li>
   );
 }
 

@@ -49,9 +49,17 @@ const MESSAGES: Readonly<Record<AdminErrorCode, string>> = {
   network: "The server could not be reached. Check your connection and try again.",
 };
 
-/** The English message for an administration error. Unknown errors read as internal. */
+/**
+ * The English message for an administration error. Accepts AdminApiError and the identity
+ * clients' errors, which carry the same server code vocabulary on a `code` property.
+ * Unknown errors read as internal.
+ */
 export function describeAdminError(error: unknown): string {
-  return error instanceof AdminApiError ? MESSAGES[error.code] : MESSAGES.internal;
+  if (error instanceof AdminApiError) return MESSAGES[error.code];
+  if (error instanceof Error && "code" in error && typeof error.code === "string" && Object.hasOwn(MESSAGES, error.code)) {
+    return MESSAGES[error.code as AdminErrorCode];
+  }
+  return MESSAGES.internal;
 }
 
 /** Access reasons are 3 to 200 characters after trimming, with no control characters. */

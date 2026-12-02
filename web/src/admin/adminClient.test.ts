@@ -81,6 +81,16 @@ describe("describeAdminError", () => {
     expect(describeAdminError(new AdminApiError("network"))).toMatch(/could not be reached/);
   });
 
+  it("maps the identity clients' errors by their server code", () => {
+    const forbidden = Object.assign(new Error("forbidden"), { code: "forbidden" });
+    expect(describeAdminError(forbidden)).toMatch(/not allowed/);
+    expect(describeAdminError(Object.assign(new Error("network"), { code: "network" }))).toMatch(/could not be reached/);
+  });
+
+  it("returns the internal copy for an error code it does not know", () => {
+    expect(describeAdminError(Object.assign(new Error("x"), { code: "not_a_code" }))).toBe(describeAdminError(new AdminApiError("internal")));
+  });
+
   it("returns the internal copy for anything else", () => {
     expect(describeAdminError(new Error("raw server text"))).toBe(describeAdminError(new AdminApiError("internal")));
   });

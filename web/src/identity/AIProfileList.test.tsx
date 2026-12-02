@@ -292,4 +292,37 @@ describe("no default AI profile warning", () => {
     await screen.findByRole("list", { name: "AI profiles" });
     expect(screen.queryByText(NO_DEFAULT_WARNING)).not.toBeInTheDocument();
   });
+
+  it("shows profiles shared by an administrator under Shared with you, read-only, with no actions or secrets", async () => {
+    const shared = { ...profile({ id: "ai_shared", name: "Gateway", is_installation_default: true }), access: "granted" as const };
+    await loadedList([profile({ id: "ai_own", name: "Front desk" }), shared]);
+
+    const section = screen.getByRole("heading", { level: 2, name: "Shared with you" }).closest("section");
+    expect(section).not.toBeNull();
+    const card = within(section as HTMLElement).getByText("Gateway", { selector: "p.ch-profile-name" }).closest("li");
+    expect(card).not.toBeNull();
+    const scoped = within(card as HTMLElement);
+    expect(scoped.getByText("Shared by administrator")).toBeInTheDocument();
+    expect(scoped.getByText("Installation default")).toBeInTheDocument();
+    expect(within(section as HTMLElement).getByText("An administrator shared this profile with you. Your calls can use it, but you cannot change it.")).toBeInTheDocument();
+    expect(scoped.queryByRole("button")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/sk-|api_key|X-Team/);
+    expect(itemFor("Front desk").querySelector("button")).not.toBeNull();
+  });
+
+  it("hides Shared with you entirely when nothing is shared", async () => {
+    await loadedList([profile({ id: "ai_own", name: "Front desk" })]);
+    expect(screen.queryByRole("heading", { name: "Shared with you" })).toBeNull();
+  });
+
+  it("counts only owned profiles for the no-default warning", async () => {
+    // Two profiles with no default overall, but only one is owned, so the warning must not show.
+    const shared = { ...profile({ id: "ai_shared", name: "Gateway" }), access: "granted" as const };
+    routes({
+      "GET /api/v1/ai-profiles": () => json(200, { profiles: [profile({ id: "ai_a", name: "A" }), shared] }),
+    });
+    render(<AIProfileList csrfToken="csrf" />);
+    await screen.findByRole("list", { name: "AI profiles" });
+    expect(screen.queryByText(NO_DEFAULT_WARNING)).not.toBeInTheDocument();
+  });
 });

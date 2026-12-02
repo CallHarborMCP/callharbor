@@ -83,7 +83,16 @@ export interface StorageUsage {
     readonly backup_retention_days: number;
     readonly sweep_interval_seconds: number;
   };
-  readonly last_sweep: unknown | null;
+  readonly last_sweep: RetentionSweep | null;
+}
+
+/** The last completed retention pass. Only the fields the Policies screen shows are typed here. */
+export interface RetentionSweep {
+  readonly finished_at: string;
+  readonly recordings_deleted: number;
+  readonly calls_purged: number;
+  readonly audit_purged: number;
+  readonly errors: number;
 }
 
 const STATUS_KEYS = ["recording", "complete", "partial", "failed", "deleted"] as const;
@@ -133,7 +142,20 @@ function isStorageUsage(value: unknown): value is StorageUsage {
     isCount(retention.transcript_max_days) &&
     isCount(retention.audit_retention_days) &&
     isCount(retention.backup_retention_days) &&
-    isCount(retention.sweep_interval_seconds)
+    isCount(retention.sweep_interval_seconds) &&
+    isNullableSweep(value.last_sweep)
+  );
+}
+
+function isNullableSweep(value: unknown): value is RetentionSweep | null {
+  if (value === null) return true;
+  return (
+    hasKeys(value, ["finished_at", "recordings_deleted", "calls_purged", "audit_purged", "errors"]) &&
+    typeof value.finished_at === "string" &&
+    isCount(value.recordings_deleted) &&
+    isCount(value.calls_purged) &&
+    isCount(value.audit_purged) &&
+    isCount(value.errors)
   );
 }
 

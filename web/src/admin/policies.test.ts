@@ -68,6 +68,32 @@ describe("policy API", () => {
     vi.unstubAllGlobals();
   });
 
+  it("reads the last retention pass summary when one has finished", async () => {
+    const sweep = {
+      finished_at: "2026-12-01T03:00:00Z",
+      recordings_deleted: 4,
+      recordings_skipped: 0,
+      calls_purged: 2,
+      call_content_purged: 0,
+      audit_purged: 7,
+      sessions_purged: 0,
+      receipts_purged: 0,
+      throttles_purged: 0,
+      orphan_files_removed: 0,
+      probes_removed: 0,
+      staging_dirs_removed: 0,
+      errors: 1,
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { ...storage, last_sweep: sweep })));
+    const usage = await getStorage();
+    expect(usage.last_sweep).toMatchObject({ recordings_deleted: 4, audit_purged: 7, errors: 1 });
+  });
+
+  it("rejects a malformed retention pass summary instead of rendering it", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { ...storage, last_sweep: { finished_at: 12 } })));
+    await expect(getStorage()).rejects.toMatchObject({ code: "internal" });
+  });
+
   it("reads and writes the installation call policy defaults with CSRF on the write", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(200, defaults)).mockResolvedValueOnce(jsonResponse(200, defaults));
     vi.stubGlobal("fetch", fetchMock);

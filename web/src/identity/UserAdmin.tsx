@@ -1,15 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, USERNAME_PATTERN } from "./api";
 import { unlinkUserOIDC } from "./oidc";
-import {
-  createUser,
-  listUsers,
-  resetPassword,
-  updateUser,
-  UserAdminError,
-  type ManagedUser,
-  type Role,
-} from "./users";
+import { createUser, listUsers, resetPassword, updateUser, UserAdminError, type ManagedUser, type Role } from "./users";
+import { revokeUserSessions } from "../admin/users";
+import { ConfirmGroup } from "../admin/ConfirmGroup";
+import { PHONE_QUERY, useMediaQuery } from "../shell/useMediaQuery";
 
 export interface UserAdminProps {
   readonly csrfToken: string;
@@ -26,17 +21,31 @@ const messages: Record<string, string> = {
   internal: "Something went wrong. Try again.",
 };
 
+const REVOKE_FAILED = "Access could not be revoked. Try again.";
+const SELF_HINT = "You cannot change your own role or status. Another administrator must do it.";
+
 function describe(error: unknown): string {
   const code = error instanceof UserAdminError ? error.code : "internal";
   return messages[code] ?? messages.internal;
 }
 
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+function formatCount(count: number | undefined): string {
+  return count === undefined ? "—" : String(count);
+}
+
 export function UserAdmin({ csrfToken, currentUserId }: UserAdminProps) {
   const [users, setUsers] = useState<ManagedUser[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const phone = useMediaQuery(PHONE_QUERY);
 
   useEffect(() => {
     let active = true;
@@ -44,10 +53,10 @@ export function UserAdmin({ csrfToken, currentUserId }: UserAdminProps) {
       .then((loaded) => {
         if (!active) return;
         setUsers(loaded);
-        setError(null);
+        setLoadError(null);
       })
       .catch((caught: unknown) => {
-        if (active) setError(describe(caught));
+        if (active) setLoadError(describe(caught));
       });
     return () => {
       active = false;
@@ -69,50 +78,84 @@ export function UserAdmin({ csrfToken, currentUserId }: UserAdminProps) {
     }
   }
 
+  async function revoke(user: ManagedUser) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await revokeUserSessions(csrfToken, user.id);
+      setConfirmingId(null);
+      setNotice(
+        `Revoked ${plural(result.sessions_revoked, "session", "sessions")} and ${plural(result.oauth_grants_revoked, "connected app", "connected apps")} for ${user.username}.`,
+      );
+      setReloadKey((key) => key + 1);
+    } catch {
+      // The confirm stays open so the administrator can try again or keep access.
+      setError(REVOKE_FAILED);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const rows = users?.map((user) => (
+    <UserRow
+      key={user.id}
+      user={user}
+      phone={phone}
+      isSelf={user.id === currentUserId}
+      disabled={busy}
+      confirming={confirmingId === user.id}
+      onChangeRole={(role) => run(() => updateUser(csrfToken, user.id, { role }), `Role updated for ${user.username}.`)}
+      onToggleActive={() =>
+        run(
+          () => updateUser(csrfToken, user.id, { active: !user.active }),
+          `${user.username} ${user.active ? "deactivated" : "activated"}.`,
+        )
+      }
+      onResetPassword={(password) =>
+        run(() => resetPassword(csrfToken, user.id, password), `Password reset for ${user.username}. Their sessions were revoked.`)
+      }
+      onUnlinkSSO={() => run(() => unlinkUserOIDC(user.id, csrfToken), `Linked sign-in removed for ${user.username}.`)}
+      onStartRevoke={() => setConfirmingId(user.id)}
+      onCancelRevoke={() => setConfirmingId(null)}
+      onConfirmRevoke={() => void revoke(user)}
+    />
+  ));
+
   return (
-    <section aria-labelledby="users-heading">
-      <h2 id="users-heading">Users</h2>
-      {error ? <p role="alert">{error}</p> : null}
-      {notice ? <p role="status">{notice}</p> : null}
-      {users === null ? (
-        <p aria-busy="true">Loading users...</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Username</th>
-              <th scope="col">Role</th>
-              <th scope="col">Status</th>
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {users.map((user) => (
-              <UserRow
-                key={user.id}
-                user={user}
-                isSelf={user.id === currentUserId}
-                disabled={busy}
-                onChangeRole={(role) =>
-                  run(() => updateUser(csrfToken, user.id, { role }), `Role updated for ${user.username}.`)
-                }
-                onToggleActive={() =>
-                  run(
-                    () => updateUser(csrfToken, user.id, { active: !user.active }),
-                    `${user.username} ${user.active ? "deactivated" : "activated"}.`,
-                  )
-                }
-                onResetPassword={(password) =>
-                  run(() => resetPassword(csrfToken, user.id, password), `Password reset for ${user.username}. Their sessions were revoked.`)
-                }
-                onUnlinkSSO={() =>
-                  run(() => unlinkUserOIDC(user.id, csrfToken), `Linked sign-in removed for ${user.username}.`)
-                }
-              />
-            ))}
-          </tbody>
-        </table>
-      )}
+    <section aria-labelledby="all-users-heading">
+      <h2 id="all-users-heading">All users</h2>
+      {error ? <p role="alert" className="ch-error">{error}</p> : null}
+      {notice ? <p role="status" className="ch-status">{notice}</p> : null}
+      {loadError ? (
+        <div role="alert" className="ch-error">
+          <p>The users list could not be loaded.</p>
+          <p>{loadError}</p>
+          <button type="button" onClick={() => setReloadKey((key) => key + 1)}>
+            Try again
+          </button>
+        </div>
+      ) : null}
+      {users === null && loadError === null ? <p role="status" aria-busy="true">Loading users…</p> : null}
+      {users !== null && phone ? <ul className="ch-profile-list" aria-label="Users">{rows}</ul> : null}
+      {users !== null && !phone ? (
+        <div className="ch-table-wrap" role="region" aria-label="Users. Scroll sideways to see more." tabIndex={0}>
+          <table>
+            <caption className="sr-only">Users</caption>
+            <thead>
+              <tr>
+                <th scope="col">Username</th>
+                <th scope="col">Role</th>
+                <th scope="col">Status</th>
+                <th scope="col">Sessions</th>
+                <th scope="col">Connected apps</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody>{rows}</tbody>
+          </table>
+        </div>
+      ) : null}
       <CreateUserForm
         disabled={busy}
         onCreate={(input) =>
@@ -127,18 +170,46 @@ export function UserAdmin({ csrfToken, currentUserId }: UserAdminProps) {
 
 interface UserRowProps {
   readonly user: ManagedUser;
+  readonly phone: boolean;
   readonly isSelf: boolean;
   readonly disabled: boolean;
+  readonly confirming: boolean;
   readonly onChangeRole: (role: Role) => void;
   readonly onToggleActive: () => void;
   readonly onResetPassword: (password: string) => void;
   readonly onUnlinkSSO: () => void;
+  readonly onStartRevoke: () => void;
+  readonly onCancelRevoke: () => void;
+  readonly onConfirmRevoke: () => void;
 }
 
-function UserRow({ user, isSelf, disabled, onChangeRole, onToggleActive, onResetPassword, onUnlinkSSO }: UserRowProps) {
+function UserRow({
+  user,
+  phone,
+  isSelf,
+  disabled,
+  confirming,
+  onChangeRole,
+  onToggleActive,
+  onResetPassword,
+  onUnlinkSSO,
+  onStartRevoke,
+  onCancelRevoke,
+  onConfirmRevoke,
+}: UserRowProps) {
   const [password, setPassword] = useState("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  const revokeTrigger = useRef<HTMLButtonElement>(null);
+  const wasConfirming = useRef(false);
   const nextRole: Role = user.role === "admin" ? "user" : "admin";
+  const status = user.active ? "Active" : "Deactivated";
+  const selfHintId = `self-hint-${user.id}`;
+
+  // Escape or Keep access closes the confirm; focus returns to the trigger that opened it.
+  useEffect(() => {
+    if (wasConfirming.current && !confirming) revokeTrigger.current?.focus();
+    wasConfirming.current = confirming;
+  }, [confirming]);
 
   function handleReset(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -151,43 +222,118 @@ function UserRow({ user, isSelf, disabled, onChangeRole, onToggleActive, onReset
     setPassword("");
   }
 
-  return (
-    <tr>
-      <td>{user.username}{isSelf ? " (you)" : ""}</td>
-      <td>{user.role}</td>
-      <td>
-        {user.active ? "Active" : "Deactivated"}
-        {user.oidc_linked === true ? <span> · Linked to SSO</span> : null}
-      </td>
-      <td>
-        <button type="button" disabled={disabled || isSelf} onClick={() => onChangeRole(nextRole)}>
-          {user.role === "admin" ? `Make ${user.username} a user` : `Make ${user.username} an admin`}
-        </button>{" "}
-        <button type="button" disabled={disabled || isSelf} onClick={onToggleActive}>
-          {user.active ? `Deactivate ${user.username}` : `Activate ${user.username}`}
+  const actions = (
+    <>
+      <div className="ch-profile-actions">
+        <button
+          type="button"
+          aria-label={user.role === "admin" ? `Make ${user.username} a user` : `Make ${user.username} an administrator`}
+          aria-describedby={isSelf ? selfHintId : undefined}
+          disabled={disabled || isSelf}
+          onClick={() => onChangeRole(nextRole)}
+        >
+          {user.role === "admin" ? "Make user" : "Make admin"}
+        </button>
+        <button
+          type="button"
+          aria-label={user.active ? `Deactivate ${user.username}` : `Activate ${user.username}`}
+          aria-describedby={isSelf ? selfHintId : undefined}
+          disabled={disabled || isSelf}
+          onClick={onToggleActive}
+        >
+          {user.active ? "Deactivate" : "Activate"}
         </button>
         {user.oidc_linked === true ? (
-          <>
-            {" "}
-            <button type="button" disabled={disabled} onClick={onUnlinkSSO}>
-              {`Unlink SSO for ${user.username}`}
-            </button>
-          </>
+          <button type="button" aria-label={`Unlink SSO for ${user.username}`} disabled={disabled} onClick={onUnlinkSSO}>
+            Unlink SSO
+          </button>
         ) : null}
-        <form onSubmit={handleReset} noValidate>
-          <label htmlFor={`reset-${user.id}`}>New password for {user.username}</label>
-          <input
-            id={`reset-${user.id}`}
-            type="password"
-            autoComplete="new-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            aria-describedby={passwordError ? `reset-${user.id}-error` : undefined}
-          />
-          <button type="submit" disabled={disabled}>Reset password</button>
-          {passwordError ? <p id={`reset-${user.id}-error`} role="alert">{passwordError}</p> : null}
-        </form>
+        {isSelf ? null : (
+          <button
+            ref={revokeTrigger}
+            type="button"
+            className="ch-button-danger-quiet"
+            aria-label={`Revoke sessions and app access for ${user.username}`}
+            disabled={disabled}
+            onClick={onStartRevoke}
+          >
+            Revoke sessions and app access
+          </button>
+        )}
+      </div>
+      {isSelf ? (
+        <p id={selfHintId} className="ch-field-hint">
+          {SELF_HINT}
+        </p>
+      ) : null}
+      {confirming ? (
+        <ConfirmGroup
+          label={`Revoke sessions and app access for ${user.username}`}
+          body={`End all of ${user.username}'s web sessions and connected app access. They must sign in again and reconnect any app. This cannot be undone.`}
+          confirmLabel="Revoke sessions and app access"
+          cancelLabel="Keep access"
+          busy={disabled}
+          onConfirm={onConfirmRevoke}
+          onCancel={onCancelRevoke}
+        />
+      ) : null}
+      <form onSubmit={handleReset} noValidate>
+        <label htmlFor={`reset-${user.id}`}>New password for {user.username}</label>
+        <input
+          id={`reset-${user.id}`}
+          type="password"
+          autoComplete="new-password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          aria-describedby={passwordError ? `reset-${user.id}-error` : undefined}
+        />
+        <button type="submit" disabled={disabled}>Reset password</button>
+        {passwordError ? <p id={`reset-${user.id}-error`} role="alert">{passwordError}</p> : null}
+      </form>
+    </>
+  );
+
+  const sessions = isSelf ? "Your session" : formatCount(user.active_sessions);
+  const apps = isSelf ? "—" : formatCount(user.oauth_connections);
+  const name = `${user.username}${isSelf ? " (you)" : ""}`;
+
+  if (phone) {
+    return (
+      <li className="ch-profile">
+        <div className="ch-profile-main">
+          <p className="ch-profile-name">{name}</p>
+          <div className="ch-badges">
+            <span className="ch-badge">{user.role}</span>
+            <span className="ch-badge">{status}</span>
+            {user.oidc_linked === true ? <span className="ch-badge">Linked to SSO</span> : null}
+          </div>
+          <dl className="ch-profile-facts">
+            <div>
+              <dt>Sessions</dt>
+              <dd>{sessions}</dd>
+            </div>
+            <div>
+              <dt>Connected apps</dt>
+              <dd>{apps}</dd>
+            </div>
+          </dl>
+        </div>
+        {actions}
+      </li>
+    );
+  }
+
+  return (
+    <tr>
+      <td>{name}</td>
+      <td>{user.role}</td>
+      <td>
+        {status}
+        {user.oidc_linked === true ? <span> · Linked to SSO</span> : null}
       </td>
+      <td>{sessions}</td>
+      <td>{apps}</td>
+      <td>{actions}</td>
     </tr>
   );
 }
@@ -221,7 +367,7 @@ function CreateUserForm({ disabled, onCreate }: CreateUserFormProps) {
 
   return (
     <section aria-labelledby="create-user-heading">
-      <h3 id="create-user-heading">Create user</h3>
+      <h2 id="create-user-heading">Create user</h2>
       <form onSubmit={handleSubmit} noValidate>
         <div>
           <label htmlFor="new-username">Username</label>

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { UserAdmin } from "./UserAdmin";
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -57,7 +57,7 @@ describe("UserAdmin", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Make alice an admin" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make alice an administrator" }));
 
     expect(await screen.findByText("That user no longer exists. Refresh the list.")).toBeInTheDocument();
   });
@@ -86,7 +86,7 @@ describe("UserAdmin", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Make alice an admin" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make alice an administrator" }));
     expect(await screen.findByText("Role updated for alice.")).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole("button", { name: "Activate bob" }));
@@ -154,6 +154,118 @@ describe("UserAdmin", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create user" }));
     expect(await screen.findByText("Password must be 12 to 1024 characters.")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows session and connected-app counts, and 'Your session' for the signed-in administrator", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        jsonResponse(200, {
+          users: [
+            { ...alice, active_sessions: 2, oauth_connections: 1 },
+            { ...bob, id: "admin-1", username: "root", role: "admin", active: true },
+          ],
+        }),
+      ),
+    );
+    render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
+
+    const table = await screen.findByRole("region", { name: /Users/ });
+    const aliceRow = within(table).getByText("alice").closest("tr");
+    expect(aliceRow).not.toBeNull();
+    expect(within(aliceRow as HTMLElement).getByText("2")).toBeInTheDocument();
+    expect(within(aliceRow as HTMLElement).getByText("1")).toBeInTheDocument();
+    const rootRow = within(table).getByText(/root \(you\)/).closest("tr");
+    expect(within(rootRow as HTMLElement).getByText("Your session")).toBeInTheDocument();
+    expect(within(rootRow as HTMLElement).queryByRole("button", { name: /Revoke sessions and app access/ })).toBeNull();
+    expect(within(rootRow as HTMLElement).getByText(/You cannot change your own role or status/)).toBeInTheDocument();
+  });
+
+  it("opens the revoke confirm with focus on Keep access, cancels on Escape, and returns focus to the trigger", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(200, { users: [{ ...alice, active_sessions: 1, oauth_connections: 0 }] })));
+    render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
+
+    const trigger = await screen.findByRole("button", { name: "Revoke sessions and app access for alice" });
+    fireEvent.click(trigger);
+
+    const group = screen.getByRole("group", { name: "Revoke sessions and app access for alice" });
+    expect(within(group).getByRole("button", { name: "Keep access" })).toHaveFocus();
+    expect(within(group).getByText(/This cannot be undone/)).toBeInTheDocument();
+
+    fireEvent.keyDown(group, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Revoke sessions and app access for alice" })).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("keeps access unchanged when Keep access is chosen", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(200, { users: [alice] }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke sessions and app access for alice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep access" }));
+
+    expect(screen.queryByRole("group")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("revokes sessions and app access after confirmation and reports singular and plural counts", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { users: [{ ...alice, active_sessions: 1, oauth_connections: 3 }] }))
+      .mockResolvedValueOnce(jsonResponse(200, { sessions_revoked: 1, oauth_grants_revoked: 3 }))
+      .mockResolvedValueOnce(jsonResponse(200, { users: [{ ...alice, active_sessions: 0, oauth_connections: 0 }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke sessions and app access for alice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revoke sessions and app access" }));
+
+    expect(await screen.findByText("Revoked 1 session and 3 connected apps for alice.")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/users/user-1/sessions/revoke",
+      expect.objectContaining({ method: "POST", headers: expect.objectContaining({ "X-CSRF-Token": "tok" }) }),
+    );
+  });
+
+  it("keeps the confirm open and shows an alert when revoking fails", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { users: [alice] }))
+      .mockResolvedValueOnce(jsonResponse(500, { error: { code: "internal" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke sessions and app access for alice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revoke sessions and app access" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Access could not be revoked. Try again.");
+    expect(screen.getByRole("group", { name: "Revoke sessions and app access for alice" })).toBeInTheDocument();
+  });
+
+  it("uses the phone card layout without a table below 768px", async () => {
+    const original = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(max-width: 768px)",
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(200, { users: [alice] })));
+      render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
+
+      await screen.findByRole("list", { name: "Users" });
+      expect(screen.queryByRole("table")).toBeNull();
+      expect(screen.getByRole("button", { name: "Revoke sessions and app access for alice" })).toBeInTheDocument();
+    } finally {
+      window.matchMedia = original;
+    }
   });
 
   it("creates a user and reports the new username", async () => {
