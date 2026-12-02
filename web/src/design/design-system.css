@@ -574,7 +574,8 @@ h2[tabindex="-1"]:focus { outline: none; }
 /* ---------------------------------------------------------------------------
  * Identity: AI and Telnyx profiles, their forms, and the recording consent
  * modal. Colors come from tokens only. Every ch-* class used in src/ must be
- * defined in this file; src/design/designSystem.test.ts enforces that.
+ * defined in this file; scripts/check-design-classes.mjs enforces that
+ * (npm run check:design, which npm run test:coverage runs first).
  * ------------------------------------------------------------------------- */
 
 textarea {

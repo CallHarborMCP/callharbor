@@ -319,8 +319,23 @@ async function expectModalGeometry(page: Page, viewportWidth: number, viewportHe
   // Vertically the panel fits in the viewport and sits near the middle when it is short.
   expect(g.panel.top).toBeGreaterThanOrEqual(0);
   expect(g.panel.height, "panel fits within the viewport height").toBeLessThanOrEqual(viewportHeight);
-  // Width matches the spec: min(100% - 2*space, 32rem) at a 16px root.
-  const expectedWidth = Math.min(viewportWidth - 2 * 16, 32 * 16);
+  // Width matches the spec: min(100% - 2*space, 32rem). The space and the rem size are read from the page,
+  // so the expected width follows the design tokens rather than a hard-coded 16px.
+  const sizes = await page.evaluate(() => {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue("--space-4").trim();
+    // Resolve --space-4 through a probe element, since the token may be a calc() or rem value.
+    const probe = document.createElement("div");
+    probe.style.position = "absolute";
+    probe.style.visibility = "hidden";
+    probe.style.width = "var(--space-4)";
+    document.body.appendChild(probe);
+    const space = parseFloat(getComputedStyle(probe).width);
+    probe.remove();
+    return { space4Raw: raw, space, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+  });
+  expect(Number.isFinite(sizes.space) && sizes.space > 0, `--space-4 resolves to a length (${sizes.space4Raw})`).toBe(true);
+  expect(Number.isFinite(sizes.rem) && sizes.rem > 0, "root font size resolves").toBe(true);
+  const expectedWidth = Math.min(viewportWidth - 2 * sizes.space, 32 * sizes.rem);
   expect(Math.abs(g.panel.width - expectedWidth), `panel width ${g.panel.width} vs ${expectedWidth}`).toBeLessThanOrEqual(1);
 }
 

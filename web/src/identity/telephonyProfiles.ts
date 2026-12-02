@@ -67,6 +67,14 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = {
  * text is a closed set in internal/telephonyprofile; it is never shown raw. Anything not listed
  * falls back to the generic invalid-input message, so new server text cannot leak through.
  */
+/**
+ * The server's invalid-input text is "invalid input: <detail>" (internal/api/telephony.go,
+ * invalidMessage, which drops only the "telephonyprofile: " package prefix). The keys below are
+ * the exact <detail> strings from internal/telephonyprofile/service.go, so each one must match a
+ * real server message, not a shortened form.
+ */
+const INVALID_INPUT_PREFIX = "invalid input: ";
+
 const INVALID_INPUT_COPY: Readonly<Record<string, string>> = {
   name: "Enter a profile name of at most 128 bytes.",
   "caller_number must be E.164": "Enter the caller number in international format, such as +15550001234.",
@@ -80,13 +88,21 @@ const INVALID_INPUT_COPY: Readonly<Record<string, string>> = {
   secret: "The stored secret could not be used. Re-enter the key.",
 };
 
+/**
+ * Removes the server's "invalid input: " prefix so the detail can be looked up. A detail without
+ * the prefix is returned unchanged, so the lookup stays exact.
+ */
+export function invalidInputDetail(detail: string): string {
+  return detail.startsWith(INVALID_INPUT_PREFIX) ? detail.slice(INVALID_INPUT_PREFIX.length) : detail;
+}
+
 /** The English message for a Telnyx profile error. Server detail is never shown raw. */
 export function describeTelephonyError(error: unknown): string {
   if (!(error instanceof TelephonyError)) {
     return ERROR_MESSAGES.internal;
   }
   if (error.code === "invalid_input") {
-    const copy = INVALID_INPUT_COPY[error.detail];
+    const copy = INVALID_INPUT_COPY[invalidInputDetail(error.detail)];
     return copy !== undefined ? `${ERROR_MESSAGES.invalid_input} ${copy}` : ERROR_MESSAGES.invalid_input;
   }
   return ERROR_MESSAGES[error.code] ?? ERROR_MESSAGES.internal;

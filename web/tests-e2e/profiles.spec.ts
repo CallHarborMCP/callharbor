@@ -407,6 +407,41 @@ test.describe("Telnyx profiles", () => {
     expect(results.violations).toEqual([]);
   });
 
+  test("a webhook key the server rejects shows the specific server copy, not the raw text", async ({ page, request }) => {
+    const users = await prepareUsers(request);
+    await signIn(page, users.a, users.password);
+    await openProfiles(page);
+
+    // The client only checks that the webhook key is non-empty, so this value reaches the server. The server
+    // rejects it as invalid input: "invalid input: webhook_public_key must be a base64 Ed25519 key".
+    await page.getByRole("button", { name: "New Telnyx profile", exact: true }).click();
+    const form = page.getByRole("form", { name: "New Telnyx profile", exact: true });
+    await form.getByLabel("Name", { exact: true }).fill("Bad key line");
+    await form.getByLabel("Caller number", { exact: true }).fill("+15550001234");
+    await form.getByLabel("Connection ID", { exact: true }).fill("conn-e2e-bad-key");
+    await form.getByLabel("Telnyx API key", { exact: true }).fill(`KEY_telnyx_${randomBytes(4).toString("hex")}`);
+    await form.getByLabel("Webhook public key", { exact: true }).fill("not-a-base64-ed25519-key");
+    await form.getByRole("button", { name: "Create profile", exact: true }).click();
+
+    const alert = form.getByRole("alert");
+    await expect(alert).toHaveText(
+      "The server rejected the profile. Check the name, caller number, connection ID and keys. The webhook public key must be a base64 Ed25519 public key.",
+    );
+    await expect(alert).not.toContainText("webhook_public_key");
+
+    // The exact server string the unit test mocks. Asked directly, so the copy above is tied to real output.
+    const csrf = await signInAPI(request, users.a, users.password);
+    const probe = await request.post("/api/v1/telephony-profiles", {
+      headers: { "X-CSRF-Token": csrf },
+      data: { name: "Probe", caller_number: "+15550001234", connection_id: "conn-probe", api_key: "KEY_probe", webhook_public_key: "not-a-base64-ed25519-key" },
+    });
+    expect(probe.status()).toBe(400);
+    expect((await probe.json()).error).toMatchObject({
+      code: "invalid_input",
+      message: "invalid input: webhook_public_key must be a base64 Ed25519 key",
+    });
+  });
+
   test("create, edit and delete a Telnyx profile without contacting Telnyx", async ({ page, request }) => {
     const users = await prepareUsers(request);
     const token = randomBytes(4).toString("hex");

@@ -119,7 +119,8 @@ describe("telephony profile API client", () => {
   });
 
   it("raises the envelope code, keeps invalid-input detail, and maps network failure", async () => {
-    routes({ "POST /api/v1/telephony-profiles": () => json(400, { error: { code: "invalid_input", message: "caller_number must be E.164" } }) });
+    // The exact text the server sends: "invalid input: " plus the detail (internal/api/telephony.go, invalidMessage).
+    routes({ "POST /api/v1/telephony-profiles": () => json(400, { error: { code: "invalid_input", message: "invalid input: caller_number must be E.164" } }) });
     const error = await createTelephonyProfile("c", { name: "x", caller_number: "bad", connection_id: "c" }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(TelephonyError);
     // The raw detail is never shown; the known detail maps to fixed copy.
@@ -130,15 +131,39 @@ describe("telephony profile API client", () => {
     await expect(listTelephonyProfiles()).rejects.toMatchObject({ code: "network" });
   });
 
+  // Each row is an exact server invalid-input message from internal/telephonyprofile/service.go,
+  // with the "invalid input: " prefix the API adds. The expected copy is the mapped English line.
+  const serverInvalidInput: ReadonlyArray<readonly [string, string]> = [
+    ["invalid input: name", "Enter a profile name of at most 128 bytes."],
+    ["invalid input: caller_number must be E.164", "Enter the caller number in international format, such as +15550001234."],
+    ["invalid input: connection_id required, at most 128 bytes", "Enter the Telnyx connection ID, at most 128 bytes."],
+    ["invalid input: api_key required", "Enter the Telnyx API key."],
+    ["invalid input: api_key too long", "The Telnyx API key is too long."],
+    ["invalid input: webhook_public_key too long", "The webhook public key is too long."],
+    ["invalid input: webhook_public_key must be a base64 Ed25519 key", "The webhook public key must be a base64 Ed25519 public key."],
+    ["invalid input: webhook_public_key cannot be null on create", "A webhook public key cannot be removed when a profile is created."],
+    ["invalid input: grantee", "Choose a valid recipient."],
+    ["invalid input: secret", "The stored secret could not be used. Re-enter the key."],
+  ];
+
+  it.each(serverInvalidInput)("maps the real server message %j to its specific copy", (message, copy) => {
+    const shown = describeTelephonyError(new TelephonyError("invalid_input", message));
+    expect(shown).toBe(`The server rejected the profile. Check the name, caller number, connection ID and keys. ${copy}`);
+    // The raw server text (with its prefix) is never shown, even though some words also appear in the copy.
+    expect(shown).not.toContain(message);
+    expect(shown).not.toContain("invalid input:");
+  });
+
   it("maps known invalid-input details to fixed English copy and never shows raw server text", () => {
-    expect(describeTelephonyError(new TelephonyError("invalid_input", "caller_number must be E.164"))).toBe(
-      "The server rejected the profile. Check the name, caller number, connection ID and keys. Enter the caller number in international format, such as +15550001234.",
-    );
-    expect(describeTelephonyError(new TelephonyError("invalid_input", "grantee"))).toMatch(/Choose a valid recipient/);
     // An unknown detail cannot leak: the generic invalid-input copy is shown instead.
-    const unknown = describeTelephonyError(new TelephonyError("invalid_input", "some new server text with <b>markup</b>"));
+    const unknown = describeTelephonyError(new TelephonyError("invalid_input", "invalid input: some new server text with <b>markup</b>"));
     expect(unknown).toBe("The server rejected the profile. Check the name, caller number, connection ID and keys.");
     expect(unknown).not.toMatch(/some new server text|markup/);
+    // A bare detail with no prefix is still matched exactly against the fixed keys, and its copy is the mapped line.
+    // It cannot reach the page as raw text: the copy is always the fixed English line, never the detail itself.
+    const bare = describeTelephonyError(new TelephonyError("invalid_input", "caller_number must be E.164"));
+    expect(bare).toContain("Enter the caller number in international format");
+    expect(bare).not.toContain("caller_number must be E.164");
     // An invalid-input error with no detail gets the generic copy too.
     expect(describeTelephonyError(new TelephonyError("invalid_input"))).toBe("The server rejected the profile. Check the name, caller number, connection ID and keys.");
   });
