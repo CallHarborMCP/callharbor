@@ -305,6 +305,36 @@ func TestGetProfilesAISchemaAdditiveFields(t *testing.T) {
 	}
 }
 
+// TestGetProfilesDocumentsGrantedIsDefault: the manifest states what is_default
+// means for a granted AI profile. The rule is the installation default, never the
+// owner's personal default, and the description is the reviewed contract a client
+// reads, so it must keep saying so.
+func TestGetProfilesDocumentsGrantedIsDefault(t *testing.T) {
+	raw, err := os.ReadFile(toolsManifest)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	var doc struct {
+		Tools []struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	var desc string
+	for _, tool := range doc.Tools {
+		if tool.Name == ToolGetProfiles {
+			desc = tool.Description
+		}
+	}
+	const want = "true only when that profile is the installation default"
+	if !strings.Contains(desc, want) {
+		t.Fatalf("get_profiles description does not document the granted is_default rule: %q", desc)
+	}
+}
+
 // TestListCallsSchemaRejectsInvalidArguments validates concrete argument
 // objects against the served input schema, so unknown statuses, oversized
 // limits and extra fields are refused.

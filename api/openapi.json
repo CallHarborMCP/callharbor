@@ -696,7 +696,7 @@
       "get": {
         "operationId": "getProfiles",
         "summary": "List the caller's AI and telephony profiles",
-        "description": "Returns non-secret profile fields only. Endpoint URLs, headers, instructions and secret references are never returned. Telephony connectivity_status is the last read-only validation result (unknown until a validation runs). access is owner or granted.",
+        "description": "Returns non-secret profile fields only. Endpoint URLs, headers, instructions and secret references are never returned. Telephony connectivity_status is the last read-only validation result (unknown until a validation runs). access is owner or granted. is_default is the caller's own default for an owned AI profile; for a granted AI profile it is true only when that profile is the installation default, and the owner's personal default is never shown to a grantee.",
         "responses": {
           "200": {
             "description": "Profiles owned by the caller",

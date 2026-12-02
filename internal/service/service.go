@@ -37,6 +37,7 @@ type Store interface {
 	ListUsableTelephonyProfiles(ctx context.Context, userID string) ([]storage.UsableTelephonyProfile, error)
 	ListAIProfiles(ctx context.Context, ownerUserID string) ([]storage.AIProfile, error)
 	ListUsableAIProfiles(ctx context.Context, userID string) ([]storage.UsableAIProfile, error)
+	GetInstallationAIDefault(ctx context.Context) (storage.InstallationAIDefault, error)
 	ListCalls(ctx context.Context, ownerUserID string, filter storage.CallFilter, after *storage.CallCursor, limit int) ([]storage.Call, error)
 	GetCall(ctx context.Context, ownerUserID, id string) (storage.Call, error)
 	CallStats(ctx context.Context, f storage.CallStatsFilter) (storage.CallStats, error)
@@ -236,6 +237,12 @@ func (s *Service) GetProfiles(ctx context.Context, actor Actor) (ProfilesResult,
 	if err != nil {
 		return ProfilesResult{}, internal(fmt.Errorf("list ai profiles: %w", err))
 	}
+	// is_default means the installation default for the caller. A granted profile
+	// is the owner's, so the owner's personal flag is never reported to a grantee.
+	def, err := s.store.GetInstallationAIDefault(ctx)
+	if err != nil {
+		return ProfilesResult{}, internal(fmt.Errorf("read installation ai default: %w", err))
+	}
 	out := ProfilesResult{
 		AIProfiles:        make([]AIProfileView, 0, len(aiRows)),
 		TelephonyProfiles: make([]TelephonyProfileView, 0, len(telRows)),
@@ -253,10 +260,14 @@ func (s *Service) GetProfiles(ctx context.Context, actor Actor) (ProfilesResult,
 		out.TelephonyProfiles = append(out.TelephonyProfiles, v)
 	}
 	for _, p := range aiRows {
+		isDefault := p.IsDefault
+		if p.Access == storage.AIAccessGranted {
+			isDefault = def.ProfileID != "" && def.ProfileID == p.ID
+		}
 		out.AIProfiles = append(out.AIProfiles, AIProfileView{
 			ID: p.ID, Name: p.Name, Protocol: string(p.Protocol),
 			PrimaryTransport: PrimaryTransportWebSocket, Model: p.Model, Voice: p.Voice,
-			IsDefault: p.IsDefault, ConnectivityStatus: p.ConnectivityStatus,
+			IsDefault: isDefault, ConnectivityStatus: p.ConnectivityStatus,
 			ConnectivityReason: p.ConnectivityReason, Access: p.Access,
 		})
 	}

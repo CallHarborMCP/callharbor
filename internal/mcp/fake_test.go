@@ -26,7 +26,10 @@ type fakeStore struct {
 	telErr  error
 	aiErr   error
 	listErr error
-	getErr  error
+
+	// installationDefault is the profile id the installation default names; "" is none.
+	installationDefault string
+	getErr              error
 
 	// aiGranted maps a user id to the AI profile ids shared with that user.
 	aiGranted map[string]map[string]bool
@@ -85,6 +88,12 @@ func (f *fakeStore) ListUsableAIProfiles(ctx context.Context, userID string) ([]
 		}
 	}
 	return out, nil
+}
+
+// GetInstallationAIDefault returns the fake's installation default, which the
+// get_profiles is_default rule reads for granted profiles.
+func (f *fakeStore) GetInstallationAIDefault(context.Context) (storage.InstallationAIDefault, error) {
+	return storage.InstallationAIDefault{ProfileID: f.installationDefault}, nil
 }
 
 func (f *fakeStore) ListCalls(_ context.Context, owner string, filter storage.CallFilter, after *storage.CallCursor, limit int) ([]storage.Call, error) {
