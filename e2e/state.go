@@ -60,6 +60,8 @@ func WriteHandoff(dir string, h Handoff) error {
 // ReadHandoff loads the ids phase main wrote. A missing file is an error: the
 // recovery phase cannot run without phase main.
 func ReadHandoff(dir string) (Handoff, error) {
+	// #nosec G304 -- dir is the per-run sut-state directory from the e2e config,
+	// and stateFileName is a constant; no request or user input reaches this path.
 	b, err := os.ReadFile(filepath.Join(dir, stateFileName))
 	if errors.Is(err, fs.ErrNotExist) {
 		return Handoff{}, fmt.Errorf("e2e: no handoff in %s; run phase main first", dir)

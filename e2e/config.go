@@ -86,6 +86,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 }
 
 func readKey(path string) (string, error) {
+	// #nosec G304 -- path is a key file the e2e config names (from the init
+	// output directory the operator set), never request or user input.
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("e2e: read key: %w", err)

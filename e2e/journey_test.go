@@ -54,6 +54,7 @@ func TestJourney(t *testing.T) {
 	createUser(t, admin, journeyUser)
 	user := loginUser(t, cfg, journeyUser)
 	optInRecording(t, user)
+	registerRunUser(user)
 
 	webhookSigner, err := LoadSigner(cfg.WebhookKeyFile)
 	if err != nil {

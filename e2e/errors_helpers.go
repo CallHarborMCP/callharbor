@@ -29,7 +29,18 @@ func telephonyUser(t *testing.T, cfg Config, admin *Session, name string) (*Sess
 	user := loginUser(t, cfg, name)
 	optInRecording(t, user)
 	telID := setupTelephony(t, user, readPublicFile(t, "telnyx-webhook.pub"))
+	registerRunUser(user)
 	return user, telID
+}
+
+// runUsers records every user session the main phase created, so TestCleanup
+// can list each user's calls. The main phase runs in one process, so a
+// package-level list covers every test in it.
+var runUsers []*Session
+
+// registerRunUser appends one user session to the run's list.
+func registerRunUser(s *Session) {
+	runUsers = append(runUsers, s)
 }
 
 // waitFailed polls get_call until the call is failed, bounded by callTimeout,

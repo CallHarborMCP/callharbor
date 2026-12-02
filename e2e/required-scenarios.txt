@@ -20,5 +20,11 @@ main TestBoundaries/mcp_no_token
 main TestBoundaries/revoked_token
 main TestBoundaries/rest_unauthenticated
 main TestBoundaries/media_bad_signature
-main TestRecoveryPrepare
+main TestConcurrencyIsolation
+main TestCleanup
+main TestCleanup/calls_terminal
+main TestCleanup/voice_connections_closed
+main TestCleanup/telnyx_clean
+main TestCleanup/dials_resolved
+prepare TestRecoveryPrepare
 recovery TestRecoveryAfterKill

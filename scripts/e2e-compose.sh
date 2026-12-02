@@ -17,7 +17,11 @@ cd "$(dirname "$0")/.."
 
 COMPOSE_FILE="compose.test.yaml"
 REQUIRED="e2e/required-scenarios.txt"
-MAIN_RUN="${E2E_MAIN_RUN:-^(TestBoundaries|TestErrors|TestJourney|TestRecoveryPrepare)$}"
+# TestCleanup is in the main run and must run last there, so it reads the run
+# users registered in that process. Go runs Test functions in file-name order,
+# and zz_cleanup_test.go sorts after every other main file.
+MAIN_RUN="${E2E_MAIN_RUN:-^(TestBoundaries|TestConcurrencyIsolation|TestErrors|TestJourney|TestCleanup)$}"
+PREPARE_RUN="${E2E_PREPARE_RUN:-^TestRecoveryPrepare$}"
 RECOVERY_RUN="${E2E_RECOVERY_RUN:-^TestRecoveryAfterKill$}"
 
 if [[ ! -f "$COMPOSE_FILE" ]]; then
@@ -100,6 +104,7 @@ compose build
 compose up -d callharbor proxy telnyx-sim realtime-sim live-sim
 
 run_phase main main "$MAIN_RUN"
+run_phase prepare main "$PREPARE_RUN"
 
 echo "e2e-compose: SIGKILL and start callharbor with the held call active" >&2
 compose kill -s SIGKILL callharbor

@@ -67,7 +67,27 @@ func boundaryDialedCall(t *testing.T, cfg Config, admin *Session, name string) (
 	callID := makeCallTo(t, sess, telID, calleeNumber, name+"-call")
 	controlID, streamURL, _, body := dialFor(t, NewTelnyxControl(cfg), callID)
 	assertDialBodyTelephonyOnly(t, body)
+	signer, err := LoadSigner(cfg.WebhookKeyFile)
+	if err != nil {
+		t.Fatalf("webhook signer: %v", err)
+	}
+	t.Cleanup(func() { endBoundaryCall(t, cfg, signer, sess, callID, controlID) })
 	return sess, user, callID, controlID, streamURL
+}
+
+// endBoundaryCall ends a boundary call with a signed call.hangup carrying a
+// unique event id, then waits for a terminal state. No boundary call may stay
+// live after its subtest.
+func endBoundaryCall(t *testing.T, cfg Config, signer *Signer, sess *mcp.ClientSession, callID, controlID string) {
+	t.Helper()
+	if err := signer.Webhook(context.Background(), cfg.httpClient(), cfg.BaseURL,
+		callID, "call.hangup", "evt-hup-"+callID, controlID); err != nil {
+		t.Fatalf("call.hangup for boundary call %s: %v", callID, err)
+	}
+	pollUntil(t, "boundary call "+callID+" to be terminal", callTimeout, func() bool {
+		s := getCallByID(t, sess, callID).TechnicalStatus
+		return s == "ended" || s == "failed"
+	})
 }
 
 // callSnapshot is the call's technical status plus its event list, read
