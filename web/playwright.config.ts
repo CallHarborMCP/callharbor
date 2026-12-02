@@ -179,7 +179,7 @@ export default defineConfig({
     },
     {
       name: "profile",
-      testMatch: /(profiles|settings)\.spec\.ts/,
+      testMatch: /(profiles|settings|admin)\.spec\.ts/,
       dependencies: ["profile-bootstrap"],
       use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${profilePort}` },
     },
