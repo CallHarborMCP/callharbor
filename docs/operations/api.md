@@ -27,6 +27,13 @@ MCP and OAuth tokens are not accepted on `/api/v1`. The MCP endpoint has its own
 | `PUT` | `/api/v1/admin/call-policy-defaults` | Replace the global defaults; strict JSON, CSRF, audited in the same transaction (admin). See [Call policy defaults](#call-policy-defaults) |
 | `POST` | `/api/v1/users/{user_id}/sessions/revoke` | End a user's live web sessions and OAuth connections; refuses the caller's own id (admin, CSRF). See [User sessions and connections](#user-sessions-and-connections) |
 | `GET` | `/api/v1/audit-events` | One page of the audit log, newest first, with filters (admin). See [Audit log](#audit-log) |
+| `GET` | `/api/v1/admin/users/{user_id}/calls` | One page of a user's calls, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
+| `GET` | `/api/v1/admin/calls/{call_id}` | One call, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
+| `GET` | `/api/v1/admin/calls/{call_id}/brief` | A call's brief, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
+| `GET` | `/api/v1/admin/calls/{call_id}/events` | One page of a call's event timeline, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
+| `GET` | `/api/v1/admin/calls/{call_id}/transcript` | One page of a call's transcript, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
+| `GET` | `/api/v1/admin/calls/{call_id}/recording` | A call's recording metadata, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
+| `GET` | `/api/v1/admin/calls/{call_id}/recording/audio` | A call's recording audio, read by an administrator with a stated reason (admin). See [Administrator content access](#administrator-content-access) |
 | `GET` | `/api/v1/telephony-profiles` | Telephony profiles the caller owns or was granted |
 | `POST` | `/api/v1/telephony-profiles` | Create a telephony profile (owner) |
 | `GET` | `/api/v1/telephony-profiles/{profile_id}` | One usable telephony profile |
@@ -519,6 +526,51 @@ Rules that apply to the log:
 - The writers of `detail_json` use fixed JSON constants, or fixed codes encoded with `json`, and never embed a secret. This was reviewed for every existing writer. See [admin.md](admin.md#audit-detail-review).
 
 The contract is `AuditEventsPage` in `api/openapi.json`. The indexes behind the filters are added by migration `0014_audit_read_indexes`.
+
+## Administrator content access
+
+Administrators can read another user's call content, but only on purpose. The
+`/api/v1/admin/...` content routes are GET only and take the same query
+parameters, paging, `Range` behavior and response bodies as their owner
+endpoints:
+
+- `GET /api/v1/admin/users/{user_id}/calls`: one page of the user's calls.
+- `GET /api/v1/admin/calls/{call_id}`: one call.
+- `GET /api/v1/admin/calls/{call_id}/brief`, `/events`, `/transcript`,
+  `/recording`, and `/recording/audio`: the call's content.
+
+Rules that apply to these routes:
+
+- **No implicit browsing.** An administrator reads one named user or one named
+  call. Nothing lists across users.
+- **A reason is required.** Every route takes a `reason` query parameter. It is
+  trimmed, must be 3 to 200 characters, and must not contain control
+  characters. A missing or invalid reason is `400 invalid_input`. Nothing is
+  read and no audit row is written.
+- **Administrator only.** A session without the administrator role gets
+  `403 forbidden` and a `denied` `admin.content_access` audit row. An anonymous
+  request gets `401`.
+- **An unknown call or user is `404 not_found`.** A `denied` row is written with
+  `reason: not_found`. Its target is empty, because the owner is unknown, and the
+  id the administrator asked for is in `resource_id`.
+- **The access is recorded before the content is read.** On success an
+  `admin.content_access` row is written with the administrator as actor, the
+  owner as target, the resource type and id, and the detail
+  `{"reason":"...","resource":"call|brief|events|transcript|recording|recording_audio|calls"}`.
+  If that row cannot be written, the request fails with `500 internal` and no
+  content is returned.
+- **The read is audited again, as usual.** The content read then writes its
+  normal per-resource row (for example `transcript.read`), with the administrator
+  as actor, role `admin`, and the owner as target.
+
+The owner endpoints are unchanged. An administrator who calls them for another
+user's call still gets `404`, the same as any other user. Administrator access
+exists only on the `/api/v1/admin/...` routes, and it is never a side effect of
+the administrator role.
+
+Successful administrator audit-log reads are not audited, as described under
+[Audit log](#audit-log). Content access is audited because it is the access
+itself.
 
 ## Errors
 

@@ -1763,6 +1763,543 @@
         }
       }
     },
+  "/api/v1/admin/users/{user_id}/calls": {
+    "get": {
+      "operationId": "getAdminUserCalls",
+      "summary": "List one user's calls (administrator)",
+      "description": "Administrator only. Pages the calls of the named user, with the same filters, paging and response as GET /api/v1/calls. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "description": "Opaque cursor from a previous next_cursor."
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          }
+        },
+        {
+          "name": "status",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "$ref": "#/components/schemas/TechnicalStatus"
+          }
+        },
+        {
+          "name": "outcome",
+          "in": "query",
+          "required": false,
+          "description": "Filter by task outcome. pending matches calls with no outcome recorded yet.",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "success",
+              "partial",
+              "failed",
+              "unknown",
+              "pending"
+            ]
+          }
+        },
+        {
+          "name": "q",
+          "in": "query",
+          "required": false,
+          "description": "Case-insensitive literal substring search over the to number and the brief recipient. Spaces, dashes and parentheses are ignored when matching the to number. Trimmed; at most 100 characters.",
+          "schema": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        {
+          "name": "user_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "One page of calls",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallsPage"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/calls/{call_id}": {
+    "get": {
+      "operationId": "getAdminCall",
+      "summary": "Read one call (administrator)",
+      "description": "Administrator only. Returns the call the owner sees at GET /api/v1/calls/{call_id}. The call's owner is resolved from the call id. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The call",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Call"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "404": {
+          "$ref": "#/components/responses/Error"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/calls/{call_id}/brief": {
+    "get": {
+      "operationId": "getAdminCallBrief",
+      "summary": "Read one call's brief (administrator)",
+      "description": "Administrator only. Returns the brief the owner sees at GET /api/v1/calls/{call_id}/brief. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Brief, or available false when purged",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallBrief"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "404": {
+          "$ref": "#/components/responses/Error"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/calls/{call_id}/events": {
+    "get": {
+      "operationId": "getAdminCallEvents",
+      "summary": "Read one call's events (administrator)",
+      "description": "Administrator only. Returns the event page the owner sees at GET /api/v1/calls/{call_id}/events. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 512
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Event page",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallEventsPage"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "404": {
+          "$ref": "#/components/responses/Error"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/calls/{call_id}/transcript": {
+    "get": {
+      "operationId": "getAdminCallTranscript",
+      "summary": "Read one call's transcript (administrator)",
+      "description": "Administrator only. Returns the transcript page the owner sees at GET /api/v1/calls/{call_id}/transcript. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 512
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Transcript page",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranscriptPage"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "404": {
+          "$ref": "#/components/responses/Error"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/calls/{call_id}/recording": {
+    "get": {
+      "operationId": "getAdminCallRecording",
+      "summary": "Read one call's recording metadata (administrator)",
+      "description": "Administrator only. Returns the recording metadata the owner sees at GET /api/v1/calls/{call_id}/recording. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Recording metadata",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingMetadata"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "404": {
+          "$ref": "#/components/responses/Error"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        },
+        "503": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
+  "/api/v1/admin/calls/{call_id}/recording/audio": {
+    "get": {
+      "operationId": "getAdminCallRecordingAudio",
+      "summary": "Stream one call's recording audio (administrator)",
+      "description": "Administrator only. Streams the audio the owner gets at GET /api/v1/calls/{call_id}/recording/audio, with the same Range, 206, 416, 409 and stream-failure behavior. Administrator only: the session must have the administrator role, or the read is refused with 403 and a denied admin.content_access audit row. The required reason query parameter is validated before any data is read. Every successful read first writes an admin.content_access audit row naming the administrator, the owner, the resource and the reason; the read then writes its usual per-resource audit row with the administrator as actor and the owner as target. Nothing is browsed implicitly.",
+      "security": [
+        {
+          "sessionCookie": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "reason",
+          "in": "query",
+          "required": true,
+          "description": "Why the administrator is reading this content. Trimmed; 3 to 200 characters; no control characters. It is written to the audit trail.",
+          "schema": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "name": "Range",
+          "in": "header",
+          "required": false,
+          "description": "Single byte range, for example bytes=0-1023.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Full audio",
+          "content": {
+            "audio/wav": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "206": {
+          "description": "Partial audio for a Range request",
+          "content": {
+            "audio/wav": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "400": {
+          "$ref": "#/components/responses/Error"
+        },
+        "401": {
+          "$ref": "#/components/responses/Error"
+        },
+        "403": {
+          "$ref": "#/components/responses/Error"
+        },
+        "404": {
+          "$ref": "#/components/responses/Error"
+        },
+        "409": {
+          "$ref": "#/components/responses/Error"
+        },
+        "416": {
+          "description": "Range not satisfiable"
+        },
+        "500": {
+          "$ref": "#/components/responses/Error"
+        },
+        "503": {
+          "$ref": "#/components/responses/Error"
+        }
+      }
+    }
+  },
     "/api/v1/storage": {
       "get": {
         "operationId": "getStorageUsage",

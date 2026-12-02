@@ -46,13 +46,23 @@ func (h *Handler) getCallRecordingAudio(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	h.serveRecordingAudio(w, r, func(rangeHeader string) (service.RecordingAudio, error) {
+		return h.svc.OpenRecordingAudio(r.Context(), actor, r.PathValue("call_id"), rangeHeader)
+	})
+}
+
+// serveRecordingAudio opens the audio through open and streams it. The owner
+// and administrator audio routes share it, so both get the same headers, the
+// same Range behavior, and the same stream-failure handling. open is called
+// with the request's Range header.
+func (h *Handler) serveRecordingAudio(w http.ResponseWriter, r *http.Request, open func(rangeHeader string) (service.RecordingAudio, error)) {
 	rangeHeader := r.Header.Get("Range")
-	open, err := h.svc.OpenRecordingAudio(r.Context(), actor, r.PathValue("call_id"), rangeHeader)
+	opened, err := open(rangeHeader)
 	if err != nil {
 		h.fail(w, err)
 		return
 	}
-	defer func() { _ = open.Close() }()
+	defer func() { _ = opened.Close() }()
 
 	name := callDownloadName(r.PathValue("call_id"))
 	header := w.Header()
@@ -67,8 +77,8 @@ func (h *Handler) getCallRecordingAudio(w http.ResponseWriter, r *http.Request) 
 	}
 	// Zero modtime: no Last-Modified and no conditional requests. Audio is
 	// immutable once finalized, but a validator would add cache state for no gain.
-	http.ServeContent(w, r, name, time.Time{}, open.Audio)
-	h.abortOnStreamError(open.Audio)
+	http.ServeContent(w, r, name, time.Time{}, opened.Audio)
+	h.abortOnStreamError(opened.Audio)
 }
 
 // abortOnStreamError ends the response when the audio stream failed during the

@@ -86,6 +86,19 @@ func (f *fakeStore) ListCalls(_ context.Context, owner string, filter storage.Ca
 	return out, nil
 }
 
+// CallOwner resolves a call's owner across all owners, as the storage lookup
+// does. A missing call is ErrCallNotFound.
+func (f *fakeStore) CallOwner(_ context.Context, id string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls {
+		if c.ID == id {
+			return c.OwnerUserID, nil
+		}
+	}
+	return "", storage.ErrCallNotFound
+}
+
 func (f *fakeStore) GetCall(_ context.Context, owner, id string) (storage.Call, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

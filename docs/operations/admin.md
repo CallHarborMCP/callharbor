@@ -90,6 +90,39 @@ transcript text. A row whose detail does not parse as an object is shown as `{}`
 Any new audit writer must keep this property. Its detail must contain only fixed
 codes and counts.
 
+## Reading a user's call content
+
+Administrators can read another user's call content through the
+`/api/v1/admin/...` routes. This is for support and investigation, and it is
+deliberately narrow. See [api.md](api.md#administrator-content-access) for the
+routes.
+
+- **Nothing is browsed.** You name one user or one call. There is no list of
+  content across users.
+- **You must give a reason.** Each read needs a `reason` query parameter of 3 to
+  200 characters with no control characters, such as a ticket number. A read
+  without a valid reason returns `400` and reads nothing.
+- **Every read is recorded before it happens.** A successful read writes an
+  `admin.content_access` row to the audit log, naming you, the owner, the resource
+  and your reason. If that record cannot be written, the read fails and returns no
+  content.
+- **Refused reads are recorded too.** A non-administrator gets `403` and a
+  `denied` row. A call or user that does not exist gets `404` and a `denied` row
+  with no target.
+- **The owner's view is unchanged.** Users still see only their own calls. An
+  administrator who uses the owner endpoints for another user's call still gets
+  `404`.
+
+To review administrator reads, filter the audit log by action:
+
+```
+GET /api/v1/audit-events?action=admin.content_access
+```
+
+Each row names the administrator, the owner, the resource and the reason. The
+content read that followed also has its own row, such as `transcript.read`, with
+the administrator as actor and the owner as target.
+
 ## Retention and storage
 
 Storage usage and the last retention pass are described in

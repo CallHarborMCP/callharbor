@@ -102,7 +102,8 @@ func newFixtureWithPlanned(t *testing.T, planned ...Route) *fixture {
 	f.dataDir = t.TempDir()
 	f.mux = http.NewServeMux()
 	svc := service.New(store).WithTranscripts(store).WithCallDetails(store).WithCallPolicy(store, config.CallPolicy{}).
-		WithRecordings(store, ring, f.dataDir).WithUserSessions(store).WithAuditEvents(store)
+		WithRecordings(store, ring, f.dataDir).WithUserSessions(store).WithAuditEvents(store).
+		WithAdminContent(store)
 	// Production mounts the identity routes beside the v1 routes (app.go).
 	idHandler.Register(f.mux)
 	NewHandler(idHandler, svc, telSvc, nil).WithAIProfiles(stubAIProfiles()).WithPlannedRoutes(planned...).Register(f.mux)

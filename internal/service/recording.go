@@ -98,7 +98,12 @@ func (a *RecordingAudio) Close() error {
 // a foreign call and a missing call get the same not_found, so existence is not
 // revealed. Every read, served or refused, writes a recording.read audit row.
 func (s *Service) GetRecording(ctx context.Context, actor Actor, callID string) (RecordingView, error) {
-	if err := actor.Require(ScopeRead); err != nil {
+	return s.recording(ctx, ownerScope(actor), callID)
+}
+
+// recording serves the metadata of the scope owner's recording.
+func (s *Service) recording(ctx context.Context, scope contentScope, callID string) (RecordingView, error) {
+	if err := scope.actor.Require(ScopeRead); err != nil {
 		return RecordingView{}, err
 	}
 	if s.recordings == nil {
@@ -107,7 +112,7 @@ func (s *Service) GetRecording(ctx context.Context, actor Actor, callID string) 
 	if callID == "" || len(callID) > MaxIDLength {
 		return RecordingView{}, invalidInput("call_id must be 1 to %d characters", MaxIDLength)
 	}
-	rec, err := s.lookupRecording(ctx, actor, callID, auditRecordingRead, "{}")
+	rec, err := s.lookupRecording(ctx, scope, callID, auditRecordingRead, "{}")
 	if err != nil {
 		return RecordingView{}, err
 	}
@@ -115,7 +120,7 @@ func (s *Service) GetRecording(ctx context.Context, actor Actor, callID string) 
 	if err != nil {
 		return RecordingView{}, err
 	}
-	if err := s.auditRecording(ctx, actor, callID, auditRecordingRead, auditOutcomeSuccess, "{}"); err != nil {
+	if err := s.auditRecording(ctx, scope, callID, auditRecordingRead, auditOutcomeSuccess, "{}"); err != nil {
 		return RecordingView{}, err
 	}
 	return view, nil
@@ -128,7 +133,12 @@ func (s *Service) GetRecording(ctx context.Context, actor Actor, callID string) 
 // "" when there is none. A refusal is audited, and so is a success. The caller
 // closes the returned audio.
 func (s *Service) OpenRecordingAudio(ctx context.Context, actor Actor, callID, rangeHeader string) (RecordingAudio, error) {
-	if err := actor.Require(ScopeRead); err != nil {
+	return s.openRecordingAudio(ctx, ownerScope(actor), callID, rangeHeader)
+}
+
+// openRecordingAudio opens the scope owner's recording for one audio read.
+func (s *Service) openRecordingAudio(ctx context.Context, scope contentScope, callID, rangeHeader string) (RecordingAudio, error) {
+	if err := scope.actor.Require(ScopeRead); err != nil {
 		return RecordingAudio{}, err
 	}
 	if s.recordings == nil {
@@ -138,19 +148,19 @@ func (s *Service) OpenRecordingAudio(ctx context.Context, actor Actor, callID, r
 		return RecordingAudio{}, invalidInput("call_id must be 1 to %d characters", MaxIDLength)
 	}
 	detail := auditRangeDetail(rangeHeader)
-	rec, err := s.lookupRecording(ctx, actor, callID, auditRecordingAudioRead, detail)
+	rec, err := s.lookupRecording(ctx, scope, callID, auditRecordingAudioRead, detail)
 	if err != nil {
 		return RecordingAudio{}, err
 	}
 	if rec.Status == storage.RecordingStatusRecording {
-		if err := s.auditRecording(ctx, actor, callID, auditRecordingAudioRead, auditOutcomeDenied, auditDetailWithReason(detail, "in_progress")); err != nil {
+		if err := s.auditRecording(ctx, scope, callID, auditRecordingAudioRead, auditOutcomeDenied, auditDetailWithReason(detail, "in_progress")); err != nil {
 			return RecordingAudio{}, err
 		}
 		return RecordingAudio{}, newError(CodeConflict, "recording in progress")
 	}
 	f, pcm, err := s.openRecordingFile(rec)
 	if err != nil {
-		if auditErr := s.auditRecording(ctx, actor, callID, auditRecordingAudioRead, auditOutcomeDenied, auditDetailWithReason(detail, "unreadable")); auditErr != nil {
+		if auditErr := s.auditRecording(ctx, scope, callID, auditRecordingAudioRead, auditOutcomeDenied, auditDetailWithReason(detail, "unreadable")); auditErr != nil {
 			return RecordingAudio{}, auditErr
 		}
 		return RecordingAudio{}, err
@@ -165,7 +175,7 @@ func (s *Service) OpenRecordingAudio(ctx context.Context, actor Actor, callID, r
 		_ = f.Close()
 		return RecordingAudio{}, err
 	}
-	if err := s.auditRecording(ctx, actor, callID, auditRecordingAudioRead, auditOutcomeSuccess, detail); err != nil {
+	if err := s.auditRecording(ctx, scope, callID, auditRecordingAudioRead, auditOutcomeSuccess, detail); err != nil {
 		_ = f.Close()
 		return RecordingAudio{}, err
 	}
@@ -182,15 +192,15 @@ func (s *Service) OpenRecordingAudio(ctx context.Context, actor Actor, callID, r
 // the first two are the same answer, so a caller cannot tell a foreign call from
 // a missing one. Each refusal is audited under action with a reason code. An
 // in-progress recording is returned as is; the audio path decides what it means.
-func (s *Service) lookupRecording(ctx context.Context, actor Actor, callID, action, detail string) (storage.Recording, error) {
-	if _, err := s.store.GetCall(ctx, actor.UserID, callID); errors.Is(err, storage.ErrCallNotFound) {
-		return storage.Recording{}, s.refuseRecording(ctx, actor, callID, action, detail, "call_not_found", "call not found")
+func (s *Service) lookupRecording(ctx context.Context, scope contentScope, callID, action, detail string) (storage.Recording, error) {
+	if _, err := s.store.GetCall(ctx, scope.ownerUserID, callID); errors.Is(err, storage.ErrCallNotFound) {
+		return storage.Recording{}, s.refuseRecording(ctx, scope, callID, action, detail, "call_not_found", "call not found")
 	} else if err != nil {
 		return storage.Recording{}, internal(fmt.Errorf("get call: %w", err))
 	}
-	rec, err := s.recordings.store.GetRecordingForCall(ctx, actor.UserID, callID)
+	rec, err := s.recordings.store.GetRecordingForCall(ctx, scope.ownerUserID, callID)
 	if errors.Is(err, storage.ErrRecordingNotFound) {
-		return storage.Recording{}, s.refuseRecording(ctx, actor, callID, action, detail, "no_recording", "recording not available")
+		return storage.Recording{}, s.refuseRecording(ctx, scope, callID, action, detail, "no_recording", "recording not available")
 	}
 	if err != nil {
 		return storage.Recording{}, internal(fmt.Errorf("get recording: %w", err))
@@ -200,18 +210,18 @@ func (s *Service) lookupRecording(ctx context.Context, actor Actor, callID, acti
 		return rec, nil
 	case storage.RecordingStatusComplete, storage.RecordingStatusPartial:
 		if rec.ByteCount == 0 {
-			return storage.Recording{}, s.refuseRecording(ctx, actor, callID, action, detail, "no_audio", "recording not available")
+			return storage.Recording{}, s.refuseRecording(ctx, scope, callID, action, detail, "no_audio", "recording not available")
 		}
 		// The sweep removes expired files on its own schedule. Between sweeps an
 		// expired recording must not be served: the expiry instant is the policy.
 		if expired, err := recordingExpired(rec.ExpiresAt, s.now()); err != nil {
 			return storage.Recording{}, internal(fmt.Errorf("recording expiry: %w", err))
 		} else if expired {
-			return storage.Recording{}, s.refuseRecording(ctx, actor, callID, action, detail, "expired", "recording not available")
+			return storage.Recording{}, s.refuseRecording(ctx, scope, callID, action, detail, "expired", "recording not available")
 		}
 		return rec, nil
 	default:
-		return storage.Recording{}, s.refuseRecording(ctx, actor, callID, action, detail, "not_servable", "recording not available")
+		return storage.Recording{}, s.refuseRecording(ctx, scope, callID, action, detail, "not_servable", "recording not available")
 	}
 }
 
@@ -232,8 +242,8 @@ func recordingExpired(expiresAt string, now time.Time) (bool, error) {
 // refuseRecording audits a denied or unavailable read and returns the not_found
 // error for it. The audit reason is a fixed code; it never names a call's owner
 // or a path.
-func (s *Service) refuseRecording(ctx context.Context, actor Actor, callID, action, detail, reason, message string) error {
-	if err := s.auditRecording(ctx, actor, callID, action, auditOutcomeDenied, auditDetailWithReason(detail, reason)); err != nil {
+func (s *Service) refuseRecording(ctx context.Context, scope contentScope, callID, action, detail, reason, message string) error {
+	if err := s.auditRecording(ctx, scope, callID, action, auditOutcomeDenied, auditDetailWithReason(detail, reason)); err != nil {
 		return err
 	}
 	return newError(CodeNotFound, message)
@@ -337,12 +347,13 @@ func recordingViewOf(rec storage.Recording) (RecordingView, error) {
 
 // auditRecording writes one recording read. A failed write returns internal so
 // the read never passes unrecorded.
-func (s *Service) auditRecording(ctx context.Context, actor Actor, callID, action, outcome, detail string) error {
+func (s *Service) auditRecording(ctx context.Context, scope contentScope, callID, action, outcome, detail string) error {
+	role, target := scope.auditFields()
 	err := s.recordings.store.InsertAudit(ctx, storage.AuditEvent{
 		OccurredAt:   s.now().UTC().Format(storageTimeLayout),
-		ActorUserID:  actor.UserID,
-		ActorRole:    auditRoleUser,
-		TargetUserID: actor.UserID,
+		ActorUserID:  scope.actor.UserID,
+		ActorRole:    role,
+		TargetUserID: target,
 		Action:       action,
 		ResourceType: auditResourceCall,
 		ResourceID:   callID,

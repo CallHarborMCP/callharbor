@@ -82,6 +82,13 @@ type BriefView struct {
 // success with available false. Every read writes a call.brief_read audit event,
 // and a failed audit write fails the request.
 func (s *Service) GetCallBrief(ctx context.Context, actor Actor, callID string) (CallBriefResult, error) {
+	return s.callBrief(ctx, ownerScope(actor), callID)
+}
+
+// callBrief serves the brief for the scope's owner. Owner and administrator
+// reads share it; the scope decides the storage owner and the audit fields.
+func (s *Service) callBrief(ctx context.Context, scope contentScope, callID string) (CallBriefResult, error) {
+	actor := scope.actor
 	if err := actor.Require(ScopeRead); err != nil {
 		return CallBriefResult{}, err
 	}
@@ -91,8 +98,8 @@ func (s *Service) GetCallBrief(ctx context.Context, actor Actor, callID string) 
 	if callID == "" || len(callID) > MaxIDLength {
 		return CallBriefResult{}, invalidInput("call_id must be 1 to %d characters", MaxIDLength)
 	}
-	if _, err := s.store.GetCall(ctx, actor.UserID, callID); errors.Is(err, storage.ErrCallNotFound) {
-		if err := s.auditCallDetail(ctx, actor, callID, auditCallBriefRead, auditOutcomeDenied, `{"reason":"not_found"}`); err != nil {
+	if _, err := s.store.GetCall(ctx, scope.ownerUserID, callID); errors.Is(err, storage.ErrCallNotFound) {
+		if err := s.auditCallDetail(ctx, scope, callID, auditCallBriefRead, auditOutcomeDenied, `{"reason":"not_found"}`); err != nil {
 			return CallBriefResult{}, err
 		}
 		return CallBriefResult{}, newError(CodeNotFound, "call not found")
@@ -100,7 +107,7 @@ func (s *Service) GetCallBrief(ctx context.Context, actor Actor, callID string) 
 		return CallBriefResult{}, internal(fmt.Errorf("get call: %w", err))
 	}
 	res := CallBriefResult{CallID: callID}
-	b, err := s.details.GetCallBrief(ctx, actor.UserID, callID)
+	b, err := s.details.GetCallBrief(ctx, scope.ownerUserID, callID)
 	switch {
 	case errors.Is(err, storage.ErrCallNotFound):
 		// The call exists and its brief row does not: the brief was purged.
@@ -118,7 +125,7 @@ func (s *Service) GetCallBrief(ctx context.Context, actor Actor, callID string) 
 	if res.Available {
 		detail = `{"available":true}`
 	}
-	if err := s.auditCallDetail(ctx, actor, callID, auditCallBriefRead, auditOutcomeSuccess, detail); err != nil {
+	if err := s.auditCallDetail(ctx, scope, callID, auditCallBriefRead, auditOutcomeSuccess, detail); err != nil {
 		return CallBriefResult{}, err
 	}
 	return res, nil
@@ -198,7 +205,12 @@ type eventCursorPayload struct {
 // A foreign or missing call is not_found with the same message. Every read,
 // served or refused, writes a call.events_read audit event.
 func (s *Service) GetCallEvents(ctx context.Context, actor Actor, in GetCallEventsInput) (CallEventsPage, error) {
-	if err := actor.Require(ScopeRead); err != nil {
+	return s.callEvents(ctx, ownerScope(actor), in)
+}
+
+// callEvents serves one page of the scope owner's event timeline.
+func (s *Service) callEvents(ctx context.Context, scope contentScope, in GetCallEventsInput) (CallEventsPage, error) {
+	if err := scope.actor.Require(ScopeRead); err != nil {
 		return CallEventsPage{}, err
 	}
 	if s.details == nil {
@@ -211,8 +223,8 @@ func (s *Service) GetCallEvents(ctx context.Context, actor Actor, in GetCallEven
 	if err != nil {
 		return CallEventsPage{}, err
 	}
-	if _, err := s.store.GetCall(ctx, actor.UserID, in.CallID); errors.Is(err, storage.ErrCallNotFound) {
-		if err := s.auditCallDetail(ctx, actor, in.CallID, auditCallEventsRead, auditOutcomeDenied, `{"reason":"not_found"}`); err != nil {
+	if _, err := s.store.GetCall(ctx, scope.ownerUserID, in.CallID); errors.Is(err, storage.ErrCallNotFound) {
+		if err := s.auditCallDetail(ctx, scope, in.CallID, auditCallEventsRead, auditOutcomeDenied, `{"reason":"not_found"}`); err != nil {
 			return CallEventsPage{}, err
 		}
 		return CallEventsPage{}, newError(CodeNotFound, "call not found")
@@ -220,7 +232,7 @@ func (s *Service) GetCallEvents(ctx context.Context, actor Actor, in GetCallEven
 		return CallEventsPage{}, internal(fmt.Errorf("get call: %w", err))
 	}
 	// Fetch one extra event to learn whether another page exists.
-	rows, err := s.details.ListCallEvents(ctx, actor.UserID, in.CallID, afterSeq, MaxLimit+1)
+	rows, err := s.details.ListCallEvents(ctx, scope.ownerUserID, in.CallID, afterSeq, MaxLimit+1)
 	if err != nil {
 		return CallEventsPage{}, internal(fmt.Errorf("list call events: %w", err))
 	}
@@ -239,7 +251,7 @@ func (s *Service) GetCallEvents(ctx context.Context, actor Actor, in GetCallEven
 	if hasMore {
 		page.NextCursor = encodeEventCursor(rows[len(rows)-1].Seq)
 	}
-	if err := s.auditCallDetail(ctx, actor, in.CallID, auditCallEventsRead, auditOutcomeSuccess, fmt.Sprintf(`{"events":%d}`, len(page.Events))); err != nil {
+	if err := s.auditCallDetail(ctx, scope, in.CallID, auditCallEventsRead, auditOutcomeSuccess, fmt.Sprintf(`{"events":%d}`, len(page.Events))); err != nil {
 		return CallEventsPage{}, err
 	}
 	return page, nil
@@ -376,12 +388,13 @@ func boundedFlags(raw json.RawMessage) []string {
 
 // auditCallDetail records one call detail read. A failed write returns internal
 // so the read never passes unrecorded.
-func (s *Service) auditCallDetail(ctx context.Context, actor Actor, callID, action, outcome, detail string) error {
+func (s *Service) auditCallDetail(ctx context.Context, scope contentScope, callID, action, outcome, detail string) error {
+	role, target := scope.auditFields()
 	err := s.details.InsertAudit(ctx, storage.AuditEvent{
 		OccurredAt:   s.now().UTC().Format(storageTimeLayout),
-		ActorUserID:  actor.UserID,
-		ActorRole:    auditRoleUser,
-		TargetUserID: actor.UserID,
+		ActorUserID:  scope.actor.UserID,
+		ActorRole:    role,
+		TargetUserID: target,
 		Action:       action,
 		ResourceType: auditResourceCall,
 		ResourceID:   callID,

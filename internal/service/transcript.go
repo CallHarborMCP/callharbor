@@ -25,6 +25,7 @@ const (
 	auditTranscriptRead = "transcript.read"
 	auditResourceCall   = "call"
 	auditRoleUser       = "user"
+	auditRoleAdmin      = "admin"
 	auditOutcomeSuccess = "success"
 	auditOutcomeDenied  = "denied"
 )
@@ -93,7 +94,13 @@ type transcriptCursorPayload struct {
 // call. Every read that returns a page, or refuses a foreign or missing call,
 // writes a transcript.read audit event. A failed audit write fails the request.
 func (s *Service) GetTranscript(ctx context.Context, actor Actor, in GetTranscriptInput) (TranscriptPage, error) {
-	if err := actor.Require(ScopeRead); err != nil {
+	return s.transcript(ctx, ownerScope(actor), in)
+}
+
+// transcript serves one page of the scope owner's transcript. Owner and
+// administrator reads share it.
+func (s *Service) transcript(ctx context.Context, scope contentScope, in GetTranscriptInput) (TranscriptPage, error) {
+	if err := scope.actor.Require(ScopeRead); err != nil {
 		return TranscriptPage{}, err
 	}
 	if s.transcripts == nil {
@@ -108,9 +115,9 @@ func (s *Service) GetTranscript(ctx context.Context, actor Actor, in GetTranscri
 	}
 	// Ownership comes from the call row. The turn and summary reads return
 	// nothing for another owner, so they cannot replace this check.
-	call, err := s.store.GetCall(ctx, actor.UserID, in.CallID)
+	call, err := s.store.GetCall(ctx, scope.ownerUserID, in.CallID)
 	if errors.Is(err, storage.ErrCallNotFound) {
-		if err := s.auditTranscript(ctx, actor, in.CallID, auditOutcomeDenied, `{"reason":"not_found"}`); err != nil {
+		if err := s.auditTranscript(ctx, scope, in.CallID, auditOutcomeDenied, `{"reason":"not_found"}`); err != nil {
 			return TranscriptPage{}, err
 		}
 		return TranscriptPage{}, newError(CodeNotFound, "call not found")
@@ -118,12 +125,12 @@ func (s *Service) GetTranscript(ctx context.Context, actor Actor, in GetTranscri
 	if err != nil {
 		return TranscriptPage{}, internal(fmt.Errorf("get call: %w", err))
 	}
-	summary, err := s.transcripts.GetTranscriptSummary(ctx, actor.UserID, in.CallID)
+	summary, err := s.transcripts.GetTranscriptSummary(ctx, scope.ownerUserID, in.CallID)
 	if err != nil {
 		return TranscriptPage{}, internal(fmt.Errorf("transcript summary: %w", err))
 	}
 	// Fetch one extra turn to learn whether another page exists.
-	rows, err := s.transcripts.ListTranscriptTurns(ctx, actor.UserID, in.CallID, afterSeq, MaxLimit+1)
+	rows, err := s.transcripts.ListTranscriptTurns(ctx, scope.ownerUserID, in.CallID, afterSeq, MaxLimit+1)
 	if err != nil {
 		return TranscriptPage{}, internal(fmt.Errorf("list transcript turns: %w", err))
 	}
@@ -143,7 +150,7 @@ func (s *Service) GetTranscript(ctx context.Context, actor Actor, in GetTranscri
 	if hasMore {
 		page.NextCursor = encodeTranscriptCursor(rows[len(rows)-1].Seq)
 	}
-	if err := s.auditTranscript(ctx, actor, in.CallID, auditOutcomeSuccess, fmt.Sprintf(`{"turns":%d}`, len(page.Turns))); err != nil {
+	if err := s.auditTranscript(ctx, scope, in.CallID, auditOutcomeSuccess, fmt.Sprintf(`{"turns":%d}`, len(page.Turns))); err != nil {
 		return TranscriptPage{}, err
 	}
 	return page, nil
@@ -152,12 +159,13 @@ func (s *Service) GetTranscript(ctx context.Context, actor Actor, in GetTranscri
 // auditTranscript records one transcript read. The audit row is the security
 // record, so a failed write returns internal rather than letting the read
 // pass unrecorded.
-func (s *Service) auditTranscript(ctx context.Context, actor Actor, callID, outcome, detail string) error {
+func (s *Service) auditTranscript(ctx context.Context, scope contentScope, callID, outcome, detail string) error {
+	role, target := scope.auditFields()
 	err := s.transcripts.InsertAudit(ctx, storage.AuditEvent{
 		OccurredAt:   s.now().UTC().Format(storageTimeLayout),
-		ActorUserID:  actor.UserID,
-		ActorRole:    auditRoleUser,
-		TargetUserID: actor.UserID,
+		ActorUserID:  scope.actor.UserID,
+		ActorRole:    role,
+		TargetUserID: target,
 		Action:       auditTranscriptRead,
 		ResourceType: auditResourceCall,
 		ResourceID:   callID,
