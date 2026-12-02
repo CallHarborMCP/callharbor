@@ -1,0 +1,34 @@
+# Each non-comment line is "<phase> <TestName>" or "<phase> <TestName/subtest>".
+# scripts/e2e-compose.sh requires a "pass" action in that phase's test2json
+# report for every line. A fail, a skip, or a missing entry exits nonzero.
+main TestJourney
+main TestJourney/realtime_ws
+main TestJourney/live_ws
+main TestJourneyNoRecord
+main TestJourneyOutcomeRefused
+main TestErrors
+main TestErrors/dial_rejected
+main TestErrors/no_answer
+main TestErrors/provider_drop/realtime_ws
+main TestErrors/provider_drop/live_ws
+main TestErrors/incompatible_protocol/live_on_realtime
+main TestErrors/incompatible_protocol/realtime_on_live
+main TestErrors/incompatible_protocol/text_only
+main TestBoundaries
+main TestBoundaries/unsigned_webhook
+main TestBoundaries/bad_signature_webhook
+main TestBoundaries/replayed_webhook
+main TestBoundaries/mcp_no_token
+main TestBoundaries/revoked_token
+main TestBoundaries/rest_unauthenticated
+main TestBoundaries/media_bad_signature
+main TestConcurrencyIsolation
+main TestCleanup
+main TestCleanup/calls_terminal
+main TestCleanup/voice_connections_closed
+main TestCleanup/telnyx_clean
+main TestCleanup/dials_resolved
+prepare TestRecoveryPrepare
+recovery TestRecoveryAfterKill
+recovery TestRecoveryAfterKill/voice_connections_closed
+recovery TestRecoveryAfterKill/dials_resolved

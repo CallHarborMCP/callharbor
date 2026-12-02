@@ -52,6 +52,9 @@ const sessionID = "sim_session_1"
 // ErrKeyRequired reports a simulator started without a usable key.
 var ErrKeyRequired = errors.New("voicesim: an api key of at least 16 bytes is required")
 
+// ErrKeysShared refuses a control key equal to the provider key.
+var ErrKeysShared = errors.New("voicesim: the control key must differ from the provider key")
+
 // Observation is one recorded connection. It carries the route, the protocol,
 // the requested model, whether the key matched and the client event types in
 // arrival order. It never carries the key, headers or any payload.
@@ -66,9 +69,20 @@ type Observation struct {
 // Sim is the simulator. Build it with New and serve Handler.
 type Sim struct {
 	key []byte
+	// controlKey, when set, guards /_sim/* instead of key. Only the scripted
+	// e2e simulators set it; the default simulator uses one key everywhere.
+	controlKey []byte
 
 	mu  sync.Mutex
 	obs []Observation
+
+	// scripted is set only by NewScripted. It enables the control routes and
+	// per-connection capture in scripted.go. Default simulators never touch
+	// the fields below.
+	scripted bool
+	cmu      sync.Mutex
+	connSeq  int
+	conns    []*liveConn
 }
 
 // New builds a simulator that accepts the given key.
@@ -88,16 +102,36 @@ func (s *Sim) Handler() http.Handler {
 	mux.HandleFunc("/v1/stall", s.stall)
 	mux.HandleFunc("GET /_sim/observations", s.observations)
 	mux.HandleFunc("PUT /_sim/reset", s.reset)
+	if s.scripted {
+		s.mountScripted(mux)
+	}
 	return mux
 }
 
-// authorized reports whether the request carries the simulator key.
+// authorized reports whether the request carries the provider key. It guards
+// the /v1 routes, which are the surface callharbor sends its AI secret to.
 func (s *Sim) authorized(r *http.Request) bool {
+	return bearerMatches(r, s.key)
+}
+
+// controlAuthorized reports whether the request may use the /_sim control
+// routes. In a simulator built with a separate control key only that key
+// passes, so the provider key the app stores cannot read or reset the sim. In
+// a single-key simulator the control routes accept the provider key, as before.
+func (s *Sim) controlAuthorized(r *http.Request) bool {
+	if s.controlKey == nil {
+		return bearerMatches(r, s.key)
+	}
+	return bearerMatches(r, s.controlKey)
+}
+
+// bearerMatches compares the request's Bearer token with want in constant time.
+func bearerMatches(r *http.Request, want []byte) bool {
 	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(got), s.key) == 1
+	return subtle.ConstantTimeCompare([]byte(got), want) == 1
 }
 
 // begin records a connection and returns its index. The index stays valid for
@@ -148,6 +182,9 @@ func (s *Sim) realtime(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = conn.CloseNow() }()
 	ctx := r.Context()
+	lc := s.track(r.URL.Path, ProtocolRealtime, conn)
+	defer lc.finish()
+	lc.setModel(model)
 
 	// Server-first: Realtime announces the session before the client speaks.
 	// A request without the model query still gets session.created, so a
@@ -168,6 +205,7 @@ func (s *Sim) realtime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.addEvent(idx, typ)
+	lc.record(typ, msg)
 	if typ != "session.update" {
 		_ = conn.Close(websocket.StatusPolicyViolation, "expected session.update")
 		return
@@ -182,7 +220,7 @@ func (s *Sim) realtime(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		return
 	}
-	s.drain(ctx, conn, idx)
+	s.drainWith(ctx, conn, idx, lc)
 }
 
 // live serves the GPT-Live handshake.
@@ -204,18 +242,22 @@ func (s *Sim) live(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = conn.CloseNow() }()
 	ctx := r.Context()
+	lc := s.track(r.URL.Path, ProtocolLive, conn)
+	defer lc.finish()
 
 	typ, msg, err := readEvent(ctx, conn)
 	if err != nil {
 		return
 	}
 	s.addEvent(idx, typ)
+	lc.record(typ, msg)
 	if typ != "session.start" {
 		_ = conn.Close(websocket.StatusPolicyViolation, "expected session.start")
 		return
 	}
 	model, format := startFields(msg)
 	s.setModel(idx, model)
+	lc.setModel(model)
 	if err := writeJSON(ctx, conn, map[string]any{
 		"type": "session.started",
 		"session": map[string]any{
@@ -227,7 +269,7 @@ func (s *Sim) live(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		return
 	}
-	s.drain(ctx, conn, idx)
+	s.drainWith(ctx, conn, idx, lc)
 }
 
 // text serves a plain JSON route that is not a WebSocket.
@@ -264,7 +306,7 @@ func (s *Sim) stall(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Sim) observations(w http.ResponseWriter, r *http.Request) {
-	if !s.authorized(r) {
+	if !s.controlAuthorized(r) {
 		refuse(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -277,25 +319,41 @@ func (s *Sim) observations(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Sim) reset(w http.ResponseWriter, r *http.Request) {
-	if !s.authorized(r) {
+	if !s.controlAuthorized(r) {
 		refuse(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
 	s.mu.Lock()
 	s.obs = nil
 	s.mu.Unlock()
+	if s.scripted {
+		s.pruneClosed()
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // drain records client events until the connection ends. The simulator never
 // answers them.
 func (s *Sim) drain(ctx context.Context, conn *websocket.Conn, idx int) {
+	s.drainWith(ctx, conn, idx, nil)
+}
+
+// drainWith is drain plus scripted capture. In scripted mode it answers a Live
+// session.close with session.closed, so the adapter's usage confirmation
+// completes. Default mode never reaches the answer, because lc is nil.
+func (s *Sim) drainWith(ctx context.Context, conn *websocket.Conn, idx int, lc *liveConn) {
 	for {
-		typ, _, err := readEvent(ctx, conn)
+		typ, msg, err := readEvent(ctx, conn)
 		if err != nil {
 			return
 		}
 		s.addEvent(idx, typ)
+		lc.record(typ, msg)
+		if lc != nil && typ == "session.close" {
+			if err := writeJSON(ctx, conn, map[string]any{"type": "session.closed"}); err != nil {
+				return
+			}
+		}
 	}
 }
 

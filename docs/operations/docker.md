@@ -2,7 +2,7 @@
 
 This guide covers the single CallHarbor container image: building it, running it with one persistent volume, checking health and stopping it safely. It documents only behavior that exists in the current `main` branch.
 
-Not covered here yet: Docker Compose, reverse proxy and WebSocket (WSS) ingress, Telnyx and AI gateway setup, and the web UI. These are tracked by their feature issues and will be documented when they ship.
+Not covered here yet: a production Docker Compose setup, reverse proxy and WebSocket (WSS) ingress, Telnyx and AI gateway setup, and the web UI. These are tracked by their feature issues and will be documented when they ship. A test-only Compose stack exists for the end-to-end suite; see [compose-e2e.md](../development/compose-e2e.md).
 
 Related guides:
 
