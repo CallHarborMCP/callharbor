@@ -1,0 +1,99 @@
+# Compose end-to-end suite
+
+This is a test-only Docker Compose stack that runs the production CallHarbor image against simulated Telnyx, OpenAI Realtime and GPT-Live endpoints. It exercises the real HTTP, MCP, webhook, media and restart paths. It is not a production deployment guide: see [docker.md](../operations/docker.md) for the single container.
+
+## Purpose
+
+The suite checks the behaviour that unit tests cannot reach: TLS and proxy ingress, signed Telnyx webhooks and media streams, the voice WebSocket protocols, call state across a SIGKILL and restart, and the refusal edges. Nothing in it calls a real provider, and nothing in it incurs a charge.
+
+## Topology
+
+All services run on the internal Compose network `net` (`172.30.0.0/24`, `internal: true`). The stack publishes no host ports.
+
+| Service | Address | Role |
+| --- | --- | --- |
+| `init` | none | One-shot. Writes the test CA, leaf certificate and keys into the `secrets` volume, then exits. |
+| `callharbor` | `172.30.0.40` | The production image, built from the root `Dockerfile`. Data in the named `data` volume at `/data`. |
+| `proxy` | `172.30.0.20`, alias `callharbor.test` | Caddy, pinned by digest. Terminates TLS with the test leaf certificate and reverse-proxies to `callharbor:8080`. |
+| `telnyx-sim` | `172.30.0.50`, alias `api.telnyx.com` | Simulated Telnyx REST on `:443` and a separate control listener on `:9090`. |
+| `realtime-sim` | `172.30.0.31` | Simulated OpenAI Realtime endpoint over TLS. |
+| `live-sim` | `172.30.0.32` | Simulated GPT-Live endpoint over TLS. |
+| `sut` | `172.30.0.60` | The Go e2e test binary. It drives every scenario. |
+
+Other details:
+
+- **Secrets.** `init` writes the secrets as 0600 files owned by uid 65532, so only the service that needs each key can read it. Public material is the exception: `ca.pem`, `leaf.pem` and `telnyx-webhook.pub` are 0644. The `init` service, the simulators, the `sut`, and `callharbor` all run as `65532:65532`.
+- **Trust.** `callharbor` trusts the per-run test CA through `SSL_CERT_FILE`. The production binary is unchanged; no production Telnyx override exists.
+- **Hardening.** Every service is `read_only`, drops all capabilities, sets `no-new-privileges`, and has `/tmp` as tmpfs.
+- **Sut state.** The `sut-state` volume holds only identifiers handed from one phase to the next, not secrets.
+
+## The sut as carrier edge
+
+The `sut` plays the role of the carrier edge. It holds the Ed25519 webhook private key, so it signs every Telnyx webhook with `telnyx.Sign`, and it opens the signed media stream. After a REST hangup from CallHarbor, the `sut` also sends the carrier's signed `call.hangup`, because in production Telnyx sends that teardown event. This stand-in is noted in the test code and is a limit of this suite: the carrier's own teardown timing is not reproduced.
+
+## Running
+
+Run the full suite from the repository root:
+
+```sh
+bash scripts/e2e-compose.sh
+```
+
+The script uses a unique Compose project name, so runs do not collide. Reports go to a temporary directory that is removed on exit. On failure it prints the gate summary and the compose logs, then tears the stack down with its volumes.
+
+`scripts/verify-local.sh` runs this script in its default `--full` mode, which is also what required CI runs. The `--quick` mode skips it. Both modes also run `bash -n scripts/e2e-compose.sh` and `go vet -tags e2e ./e2e/...`.
+
+For local debugging, `E2E_MAIN_RUN` replaces the regular expression used for the main phase:
+
+```sh
+E2E_MAIN_RUN='^TestErrors$' bash scripts/e2e-compose.sh
+```
+
+A subset run fails the gate by design. The gate requires every line in `required-scenarios.txt`, so any scenario the subset omits is reported as missing, and the later phases depend on the main phase's handoff. Use a subset run to iterate on one scenario, then run the full suite before relying on the result.
+
+## Phases
+
+The script runs four steps in order:
+
+1. **main**: `TestBoundaries`, `TestConcurrencyIsolation`, `TestErrors`, `TestJourney` and `TestCleanup`, in one process. `TestCleanup` depends on the users that the earlier tests register in that process, and it runs last.
+2. **prepare**: `TestRecoveryPrepare`. It leaves one realtime call active with media open, the held call, and records its ids in the handoff.
+3. **kill and restart**: the script sends SIGKILL to `callharbor` while the held call is active, then restarts that container with `docker start`. It does not use `compose start`, because that re-runs `init`, which refuses a populated secrets volume.
+4. **recovery**: `TestRecoveryAfterKill`. It waits for `/readyz` through the proxy, then checks the held call's state after restart.
+
+## Required scenarios and the gate
+
+`e2e/required-scenarios.txt` lists one line per required test or subtest, in the form `<phase> <TestName[/subtest]>`. Blank lines and `#` comments are ignored.
+
+After all phases run, the gate reads each phase's `test2json` report. A line passes only if its test has a `pass` action in that phase's report. The gate fails if any listed test has a `fail` action, a `skip` action (a skip counts as a failure), or no action at all. The gate checks only pass or fail. The reason strings are asserted inside each test.
+
+Adding a test means adding its line to `required-scenarios.txt` and including it in the phase's pattern in `scripts/e2e-compose.sh`. A test outside the list is run but not required.
+
+## Scenarios
+
+- **Journey** (`TestJourney`): profile setup, OAuth grant, `make_call`, signed call flow, transcript, recording, and a successful outcome, for the realtime and live protocols.
+- **Errors** (`TestErrors`): dial rejection, no answer, media drop on each protocol, and incompatible protocol combinations.
+- **Boundaries** (`TestBoundaries`): unsigned and bad-signature webhooks, a replayed webhook, MCP without a token, a revoked token, unauthenticated REST, and a media stream with a bad signature.
+- **Concurrency and isolation** (`TestConcurrencyIsolation`): two users, three concurrent calls across both protocols. Each call gets its own transcript and recording, its agent audio appears only on its own stream, and the other user gets `not_found`.
+- **Cleanup** (`TestCleanup`): all calls are terminal, all voice connections are closed, the Telnyx simulator recorded no unexpected request, and every dial has a matching hangup or terminal call.
+- **Recovery** (`TestRecoveryPrepare`, `TestRecoveryAfterKill`): the restart behaviour described above.
+
+## Product behaviour the suite pins
+
+These are the current observed behaviours. The suite asserts them so that a change is noticed, not because they are endorsed as final design.
+
+- A replayed signed webhook returns 200 and changes nothing. The receipt deduplicates on `(provider, provider_event_id)`, so the second delivery is accepted and silently dropped. Unsigned and bad-signature webhooks return 401 and change nothing.
+- `make_call` checks telephony readiness but not AI profile connectivity. An unverified AI profile can still place a call. The call goes `ending`, then `ended`, with reason `ai_dial_failed`. It does not fall back to the other protocol. This is accepted product behaviour, and the suite asserts it.
+- A provider-side media drop ends the call with reason `media_failed`.
+- After a restart with a live call, the call stays `ending` until the carrier's `call.hangup` arrives. Recovery moves the call to `ending` with `restart_reconciled` and sends the REST hangup at once. The reconcile sweep that would complete the call without a carrier event is not part of this run.
+
+## Not verified
+
+The suite does not verify:
+
+- live Telnyx, including its real webhook delivery, call control, and media behaviour;
+- the real OpenAI Realtime or GPT-Live services, including their protocol changes;
+- real reverse proxies or gateways beyond the pinned Caddy configuration in this stack;
+- real network conditions: NAT, packet loss, jitter, or real codec quality;
+- paid behaviour, rate limits, or billing of any provider.
+
+Results from this suite show that CallHarbor behaves correctly against the simulators. They are not evidence about the live services.
