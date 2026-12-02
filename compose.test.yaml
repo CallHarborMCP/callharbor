@@ -1,10 +1,15 @@
 # Compose stack for the end-to-end suite (issue #84). Test-only: no host ports,
-# one internal network with fixed addresses, and every service runs as uid
-# 65532 so the 0600 secrets written by init are readable only by their users.
+# one internal network with fixed addresses.
+#
+# Secrets: every service mounts the whole secrets volume as uid 65532. File
+# mode does not separate the services; they share that uid on an isolated test
+# network. The 0600 mode only keeps other host users out of the volume.
 #
 # Run only through scripts/e2e-compose.sh, which sets a unique project name.
-# Restarts must use `docker compose start`, never `up`: `up` reruns init, which
-# refuses a non-empty secrets volume by design.
+# Restarts must use `docker start` on the callharbor container, never `up` and
+# never `compose start`: `up` and `compose start` both re-run the one-shot init
+# (compose start resolves depends_on), and init refuses a non-empty secrets
+# volume by design.
 
 name: callharbor-e2e
 

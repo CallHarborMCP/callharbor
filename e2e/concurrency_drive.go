@@ -8,6 +8,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,11 +22,12 @@ type concurrentCall struct {
 	protocol   string // realtime_ws or live_ws
 	tag        byte   // unique per call; salts the agent payload
 	callID     string
-	objective  string   // unique per call; carried in the brief the sim records
-	transcript string   // the agent's words for this call
-	controlID  string   // filled by drive
-	sent       []byte   // agent bytes pushed, in order; filled by drive
-	received   [][]byte // outbound frames read from this call's Telnyx stream
+	objective  string     // unique per call; carried in the brief the sim records
+	transcript string     // the agent's words for this call
+	controlID  string     // filled by drive
+	sent       []byte     // agent bytes pushed, in order; filled by drive
+	received   [][]byte   // outbound frames read from this call's Telnyx stream
+	mu         sync.Mutex // guards received while the reader runs
 }
 
 // concurrencyChunks is the number of agent audio chunks per call.
@@ -47,10 +50,11 @@ func drive(ctx context.Context, cfg Config, signer *Signer, tel *TelnyxControl, 
 	hc := cfg.httpClient()
 	voice := NewVoiceControl(hc, voiceBase(cfg, c.protocol), cfg.VoiceKey)
 
-	ctl, streamURL, err := dialForCtx(ctx, tel, c.callID)
+	d, err := waitDial(ctx, tel, c.callID, callTimeout)
 	if err != nil {
 		return fmt.Errorf("dial: %w", err)
 	}
+	ctl, streamURL := d.controlID, d.streamURL
 	c.controlID = ctl
 	if err := signer.Webhook(ctx, hc, cfg.BaseURL, c.callID, "call.initiated", "evt-init-"+c.callID, ctl); err != nil {
 		return fmt.Errorf("call.initiated: %w", err)
@@ -63,16 +67,28 @@ func drive(ctx context.Context, cfg Config, signer *Signer, tel *TelnyxControl, 
 		return fmt.Errorf("media stream: %w", err)
 	}
 	defer func() { _ = stream.Close() }()
-	readDone := make(chan struct{})
+	readCtx, stopRead := context.WithCancel(ctx)
+	defer stopRead()
+	frames := startStreamReader(readCtx, stream)
+	// closing is set before the driver closes its own stream. A read error
+	// after that point is the expected end of the reader, not a failure.
+	var closing atomic.Bool
+	readErr := make(chan error, 1)
 	go func() {
-		defer close(readDone)
-		for {
-			f, err := stream.Recv(ctx)
-			if err != nil {
+		for it := range frames {
+			if it.err != nil {
+				if closing.Load() {
+					readErr <- nil
+				} else {
+					readErr <- it.err
+				}
 				return
 			}
-			c.received = append(c.received, f)
+			c.mu.Lock()
+			c.received = append(c.received, it.frame)
+			c.mu.Unlock()
 		}
+		readErr <- nil
 	}()
 	if err := stream.Send(ctx, streamStart(ctl)); err != nil {
 		return fmt.Errorf("send start: %w", err)
@@ -98,40 +114,27 @@ func drive(ctx context.Context, cfg Config, signer *Signer, tel *TelnyxControl, 
 	if err := pushTranscript(ctx, voice, conn.Index, c.protocol, c.tag, c.transcript); err != nil {
 		return fmt.Errorf("agent transcript: %w", err)
 	}
+	// Wait until the agent bytes this call sent have all arrived on its stream
+	// before closing it, so a close cannot drop frames still in flight. The
+	// wait is bounded by the same poll limit as every other wait.
+	if err := waitStreamHas(ctx, c, callTimeout); err != nil {
+		return err
+	}
+	// The driver closes the stream itself, so the reader's read ends with the
+	// close error. That end is expected; only a read error before this point is
+	// a failure, and the reader is joined after the close.
+	closing.Store(true)
 	if err := stream.Close(); err != nil {
 		return fmt.Errorf("close media: %w", err)
 	}
-	<-readDone
+	stopRead()
+	if err := <-readErr; err != nil {
+		return fmt.Errorf("media read before close: %w", err)
+	}
 	if err := signer.Webhook(ctx, hc, cfg.BaseURL, c.callID, "call.hangup", "evt-hup-"+c.callID, ctl); err != nil {
 		return fmt.Errorf("call.hangup: %w", err)
 	}
 	return nil
-}
-
-// dialForCtx is dialFor without t: it polls the Telnyx sim for the dial whose
-// client_state names callID, bounded by callTimeout.
-func dialForCtx(ctx context.Context, tel *TelnyxControl, callID string) (string, string, error) {
-	deadline := time.Now().Add(callTimeout)
-	for {
-		st, err := tel.State(ctx)
-		if err == nil {
-			for _, d := range st.Dials {
-				raw, _ := d.Body["client_state"].(string)
-				b, derr := base64.StdEncoding.DecodeString(raw)
-				if derr != nil || string(b) != callID {
-					continue
-				}
-				streamURL, _ := d.Body["stream_url"].(string)
-				if d.CallControlID != "" && streamURL != "" {
-					return d.CallControlID, streamURL, nil
-				}
-			}
-		}
-		if time.Now().After(deadline) {
-			return "", "", fmt.Errorf("no dial for call %s within %s", callID, callTimeout)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 }
 
 // pollConnByObjective waits for the voice connection whose recorded brief
@@ -201,4 +204,26 @@ func streamAudioFor(frames [][]byte) []byte {
 		}
 	}
 	return out.Bytes()
+}
+
+// waitStreamHas polls until every agent byte the call pushed has arrived on its
+// own Telnyx stream, or the bound passes. It reads received under the lock.
+func waitStreamHas(ctx context.Context, c *concurrentCall, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		c.mu.Lock()
+		got := streamAudioFor(c.received)
+		c.mu.Unlock()
+		if bytes.Contains(got, c.sent) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("agent bytes did not reach own stream within %s (got %d of %d)", timeout, len(got), len(c.sent))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }

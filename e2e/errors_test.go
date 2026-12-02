@@ -70,7 +70,7 @@ func testDialRejected(t *testing.T, cfg Config, admin *Session) {
 	}
 	t.Cleanup(func() { _ = tel.Script(context.Background(), map[string]any{}, map[string]any{}) })
 
-	callID := makeCallTo(t, sess, telID, dialRejectedTo, "errors-dial-1")
+	callID := makeCallTo(t, sess, telID, dialRejectedTo, "errors-dial-1", "Confirm the appointment", briefContext)
 	v := waitFailed(t, sess, callID)
 	assertFailedReason(t, v, "dial_rejected")
 
@@ -103,7 +103,7 @@ func testNoAnswer(t *testing.T, cfg Config, admin *Session, signer *Signer) {
 	t.Helper()
 	user, telID := errorsUser(t, cfg, admin, "errors-noanswer", "realtime_ws")
 	sess := errorsMCP(t, cfg, user)
-	callID := makeCallTo(t, sess, telID, noAnswerTo, "errors-noanswer-1")
+	callID := makeCallTo(t, sess, telID, noAnswerTo, "errors-noanswer-1", "Confirm the appointment", briefContext)
 
 	tel := NewTelnyxControl(cfg)
 	controlID, _, _, body := dialFor(t, tel, callID)

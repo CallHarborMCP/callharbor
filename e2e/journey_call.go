@@ -27,12 +27,13 @@ const callTimeout = 60 * time.Second
 // >20 KB context, constraints and a language. It returns the call id.
 func makeCall(t *testing.T, sess *mcp.ClientSession, profileID, idemKey string) string {
 	t.Helper()
-	return makeCallTo(t, sess, profileID, calleeNumber, idemKey)
+	return makeCallTo(t, sess, profileID, calleeNumber, idemKey, "Confirm the appointment", briefContext)
 }
 
-// makeCallTo is makeCall with an explicit destination. Error scenarios use it
-// to script the Telnyx sim per number.
-func makeCallTo(t *testing.T, sess *mcp.ClientSession, profileID, to, idemKey string) string {
+// makeCallTo is makeCall with an explicit destination, objective and context.
+// Error scenarios use it to script the Telnyx sim per number; concurrency uses
+// a unique objective per call so the sim can tell the calls apart.
+func makeCallTo(t *testing.T, sess *mcp.ClientSession, profileID, to, idemKey, objective, callContext string) string {
 	t.Helper()
 	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "make_call",
@@ -40,8 +41,8 @@ func makeCallTo(t *testing.T, sess *mcp.ClientSession, profileID, to, idemKey st
 			"profile_id":       profileID,
 			"to":               to,
 			"language":         "en-US",
-			"objective":        "Confirm the appointment",
-			"context":          briefContext,
+			"objective":        objective,
+			"context":          callContext,
 			"instructions":     briefInstructions,
 			"constraints":      []string{"Do not share payment details"},
 			"success_criteria": []string{"A table for two is booked"},

@@ -18,6 +18,9 @@ import (
 // this alone; the signed hangup does that.
 func (r *journeyRun) closeMedia() {
 	r.t.Helper()
+	if r.stopRead != nil {
+		r.stopRead()
+	}
 	if err := r.stream.Close(); err != nil {
 		r.t.Logf("close media stream: %v", err)
 	}

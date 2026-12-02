@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"time"
@@ -17,24 +16,25 @@ type streamSeen struct {
 	frames int
 }
 
-// readStreamUntil reads outbound frames until stop reports true, or the bounded
-// deadline passes. Each read is individually bounded, so a stalled app fails
-// the test instead of hanging it. The accumulated state persists across calls
-// on the same journeyRun, so a later step sees earlier frames.
+// readStreamUntil consumes outbound frames from the run's reader until stop
+// reports true, or the overall deadline passes. The accumulated state persists
+// across calls on the same journeyRun, so a later step sees earlier frames. A
+// broken stream fails the test with its real error.
 func (r *journeyRun) readStreamUntil(what string, stop func(streamSeen) bool) {
 	t := r.t
 	t.Helper()
+	if r.frames == nil {
+		r.frames = startStreamReader(r.readCtx, r.stream)
+	}
 	deadline := time.Now().Add(callTimeout)
 	for !stop(r.seen) {
-		if time.Now().After(deadline) {
+		b, timedOut, fail := nextFrame(what, r.frames, deadline)
+		if fail != nil {
+			t.Fatalf("media stream failed while waiting for %s: %v", what, fail)
+		}
+		if timedOut {
 			t.Fatalf("timed out waiting for %s; media=%d bytes clear=%v frames=%d",
 				what, len(r.seen.media), r.seen.clear, r.seen.frames)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		b, err := r.stream.Recv(ctx)
-		cancel()
-		if err != nil {
-			continue // an idle read timeout is normal; the overall deadline bounds it
 		}
 		r.seen.frames++
 		var f struct {
@@ -118,8 +118,8 @@ func (r *journeyRun) bargeAfterPlayout(index int) {
 }
 
 // barge asserts the cut reaches the Telnyx stream as a clear. Realtime also
-// requires conversation.item.truncate at the sim. The cut is driven by
-// callerTrackAfterAgent, so this only observes it.
+// requires conversation.item.truncate at the sim. The app makes the cut when
+// caller speech starts during agent playout; this only observes the result.
 func (r *journeyRun) barge(index int) {
 	t := r.t
 	t.Helper()

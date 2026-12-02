@@ -26,7 +26,7 @@ func testProviderDrop(t *testing.T, cfg Config, admin *Session, signer *Signer, 
 	sess := errorsMCP(t, cfg, user)
 
 	run := newJourneyRun(t, cfg, protocol, signer)
-	run.callID = makeCallTo(t, sess, telID, providerDropTo, "drop-"+protocol)
+	run.callID = makeCallTo(t, sess, telID, providerDropTo, "drop-"+protocol, "Confirm the appointment", briefContext)
 	run.dialAndAnswer()
 	run.pacedCallerAudio(25, loudPayload())
 	conn := run.waitOurConn("voice connection for "+protocol, func(c VoiceConn) bool { return c.Open })

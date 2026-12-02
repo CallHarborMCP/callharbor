@@ -31,21 +31,8 @@ func setupTelephony(t *testing.T, admin *Session, webhookPub string) string {
 // of the given protocol against the matching simulator, and validates it.
 func setupAIProfile(t *testing.T, admin *Session, cfg Config, protocol, endpoint string) string {
 	t.Helper()
-	status, body := admin.Call(http.MethodPost, "/api/secrets", map[string]any{
-		"name": "ai-" + protocol, "purpose": "ai_api_key", "value": cfg.VoiceKey,
-	})
-	expectStatus(t, "create ai secret", status, http.StatusCreated, body)
-	secretID := objectID(t, body, "id")
-
-	status, body = admin.Call(http.MethodPost, "/api/v1/ai-profiles", map[string]any{
-		"name": "agent-" + protocol, "protocol": protocol, "endpoint_url": endpoint,
-		"model": "model-x", "voice": "alloy", "instructions": "You are a careful assistant.",
-		"api_secret_id": secretID,
-	})
-	expectStatus(t, "create ai profile "+protocol, status, http.StatusCreated, body)
-	id := objectID(t, body, "id")
-
-	status, body = admin.Call(http.MethodPost, "/api/v1/ai-profiles/"+id+"/validate", nil)
+	id := createAIProfile(t, admin, cfg, protocol, protocol, endpoint)
+	status, body := admin.Call(http.MethodPost, "/api/v1/ai-profiles/"+id+"/validate", nil)
 	expectStatus(t, "validate ai profile "+protocol, status, http.StatusOK, body)
 	if got := objectField(t, body, "connectivity_status"); got != "verified" {
 		t.Fatalf("ai validation %s = %q, want verified: %s", protocol, got, truncate(body))

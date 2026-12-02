@@ -57,7 +57,7 @@ func testIncompatibleProtocol(t *testing.T, cfg Config, admin *Session, signer *
 	// Setup runs when the media stream starts, so the call is answered and the
 	// stream is opened exactly as in the Journey.
 	run := newJourneyRun(t, cfg, c.protocol, signer)
-	run.callID = makeCallTo(t, sess, telID, calleeNumber, "proto-"+c.name)
+	run.callID = makeCallTo(t, sess, telID, calleeNumber, "proto-"+c.name, "Confirm the appointment", briefContext)
 	run.dialAndAnswer()
 
 	// A setup failure after the control id is bound ends the leg locally. The

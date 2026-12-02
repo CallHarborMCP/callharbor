@@ -51,11 +51,11 @@ func TestConcurrencyIsolation(t *testing.T) {
 	// Each call places on the test goroutine with its own profile and objective.
 	// make_call failures are fatal here, before any goroutine starts.
 	setDefaultAIProfile(t, userA, aReal)
-	calls[0].callID = makeConcurrentCall(t, sessA, telA, calls[0].objective)
+	calls[0].callID = makeCallTo(t, sessA, telA, calleeNumber, "conc-"+calls[0].objective, calls[0].objective, "Concurrency isolation check for "+calls[0].objective+".")
 	setDefaultAIProfile(t, userA, aLive)
-	calls[1].callID = makeConcurrentCall(t, sessA, telA, calls[1].objective)
+	calls[1].callID = makeCallTo(t, sessA, telA, calleeNumber, "conc-"+calls[1].objective, calls[1].objective, "Concurrency isolation check for "+calls[1].objective+".")
 	setDefaultAIProfile(t, userB, bReal)
-	calls[2].callID = makeConcurrentCall(t, sessB, telB, calls[2].objective)
+	calls[2].callID = makeCallTo(t, sessB, telB, calleeNumber, "conc-"+calls[2].objective, calls[2].objective, "Concurrency isolation check for "+calls[2].objective+".")
 
 	tel := NewTelnyxControl(cfg)
 	errs := driveAll(context.Background(), cfg, signer, tel, calls)
@@ -68,41 +68,6 @@ func TestConcurrencyIsolation(t *testing.T) {
 		t.FailNow()
 	}
 	assertConcurrentCalls(t, cfg, sessA, sessB, userA, userB, calls)
-}
-
-// makeConcurrentCall places one call with a unique objective and returns its
-// id. It mirrors makeCallTo but takes the objective, which tags the brief.
-func makeConcurrentCall(t *testing.T, sess *mcp.ClientSession, profileID, objective string) string {
-	t.Helper()
-	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "make_call",
-		Arguments: map[string]any{
-			"profile_id":       profileID,
-			"to":               calleeNumber,
-			"language":         "en-US",
-			"objective":        objective,
-			"context":          "Concurrency isolation check for " + objective + ".",
-			"instructions":     "Confirm the reservation briefly.",
-			"constraints":      []string{"Do not share payment details"},
-			"success_criteria": []string{"A table for two is booked"},
-			"record":           true,
-			"idempotency_key":  "conc-" + objective,
-		},
-	})
-	if err != nil {
-		t.Fatalf("make_call %s: %v", objective, err)
-	}
-	if res.IsError {
-		t.Fatalf("make_call %s returned an error result: %s", objective, toolText(res))
-	}
-	var out struct {
-		CallID string `json:"call_id"`
-	}
-	mustJSON(t, toolJSON(t, res), &out)
-	if out.CallID == "" {
-		t.Fatalf("make_call %s returned no call_id", objective)
-	}
-	return out.CallID
 }
 
 // driveAll runs one goroutine per call and returns each call's error, in the

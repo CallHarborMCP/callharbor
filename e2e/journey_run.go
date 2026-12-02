@@ -26,6 +26,9 @@ type journeyRun struct {
 	seq       int // next inbound media chunk sequence number
 	seen      streamSeen
 	stream    *telnyxfake.Stream
+	readCtx   context.Context    // lives for the run; cancelled by stopStreamReader
+	stopRead  context.CancelFunc // stops the media reader goroutine
+	frames    <-chan streamItem  // outbound frames from the single reader
 	tel       *TelnyxControl
 	voice     *VoiceControl
 	signer    *Signer
@@ -78,6 +81,7 @@ func (r *journeyRun) dialAndAnswer() {
 		t.Fatalf("media stream: %v", err)
 	}
 	r.stream = stream
+	r.readCtx, r.stopRead = context.WithCancel(context.Background())
 	if err := stream.Send(ctx, streamStart(controlID)); err != nil {
 		t.Fatalf("send start: %v", err)
 	}

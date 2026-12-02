@@ -39,8 +39,8 @@ func simEndpoint(protocol string) string {
 }
 
 // TestJourney is design scenario 1, run once per AI protocol. Each subtest is
-// self-contained: it sets up its own users, profiles and call. The phase
-// selection and the post-restart checks are later steps.
+// self-contained: it sets up its own users, profiles and call. Phase selection
+// and the post-restart checks live in the recovery tests.
 func TestJourney(t *testing.T) {
 	requirePhase(t, phaseMain)
 	cfg, err := LoadConfig(os.Getenv)

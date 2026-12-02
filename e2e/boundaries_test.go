@@ -64,7 +64,7 @@ func boundaryDialedCall(t *testing.T, cfg Config, admin *Session, name string) (
 	aiID := setupAIProfile(t, user, cfg, "realtime_ws", simEndpoint("realtime_ws"))
 	setDefaultAIProfile(t, user, aiID)
 	sess := errorsMCP(t, cfg, user)
-	callID := makeCallTo(t, sess, telID, calleeNumber, name+"-call")
+	callID := makeCallTo(t, sess, telID, calleeNumber, name+"-call", "Confirm the appointment", briefContext)
 	controlID, streamURL, _, body := dialFor(t, NewTelnyxControl(cfg), callID)
 	assertDialBodyTelephonyOnly(t, body)
 	signer, err := LoadSigner(cfg.WebhookKeyFile)

@@ -22,7 +22,7 @@ All services run on the internal Compose network `net` (`172.30.0.0/24`, `intern
 
 Other details:
 
-- **Secrets.** `init` writes the secrets as 0600 files owned by uid 65532, so only the service that needs each key can read it. Public material is the exception: `ca.pem`, `leaf.pem` and `telnyx-webhook.pub` are 0644. The `init` service, the simulators, the `sut`, and `callharbor` all run as `65532:65532`.
+- **Secrets.** `init` writes the secrets into the `secrets` volume: keys are 0600 and public material (`ca.pem`, `leaf.pem`, `telnyx-webhook.pub`) is 0644. Every service mounts the whole volume and runs as uid 65532. File mode does not separate the services from each other; they share that uid on an isolated test network. The modes only keep other host users out.
 - **Trust.** `callharbor` trusts the per-run test CA through `SSL_CERT_FILE`. The production binary is unchanged; no production Telnyx override exists.
 - **Hardening.** Every service is `read_only`, drops all capabilities, sets `no-new-privileges`, and has `/tmp` as tmpfs.
 - **Sut state.** The `sut-state` volume holds only identifiers handed from one phase to the next, not secrets.
@@ -39,7 +39,7 @@ Run the full suite from the repository root:
 bash scripts/e2e-compose.sh
 ```
 
-The script uses a unique Compose project name, so runs do not collide. Reports go to a temporary directory that is removed on exit. On failure it prints the gate summary and the compose logs, then tears the stack down with its volumes.
+Support is limited to one run per Docker host at a time. The Compose project name is unique per run, but the subnet `172.30.0.0/24`, the static IPs and the image tags are fixed, so the subnet must be free before a run starts. Reports go to a temporary directory that is removed on exit. On failure it prints the gate summary and the compose logs, then tears the stack down with its volumes.
 
 `scripts/verify-local.sh` runs this script in its default `--full` mode, which is also what required CI runs. The `--quick` mode skips it. Both modes also run `bash -n scripts/e2e-compose.sh` and `go vet -tags e2e ./e2e/...`.
 
@@ -82,7 +82,7 @@ Adding a test means adding its line to `required-scenarios.txt` and including it
 These are the current observed behaviours. The suite asserts them so that a change is noticed, not because they are endorsed as final design.
 
 - A replayed signed webhook returns 200 and changes nothing. The receipt deduplicates on `(provider, provider_event_id)`, so the second delivery is accepted and silently dropped. Unsigned and bad-signature webhooks return 401 and change nothing.
-- `make_call` checks telephony readiness but not AI profile connectivity. An unverified AI profile can still place a call. The call goes `ending`, then `ended`, with reason `ai_dial_failed`. It does not fall back to the other protocol. This is accepted product behaviour, and the suite asserts it.
+- `make_call` checks telephony readiness but not AI profile connectivity. An unverified AI profile can still place a call. The call goes `ending`, then `ended`, with reason `ai_dial_failed`. It does not fall back to the other protocol. This is current behaviour pinned for change detection; it is not a product decision.
 - A provider-side media drop ends the call with reason `media_failed`.
 - After a restart with a live call, the call stays `ending` until the carrier's `call.hangup` arrives. Recovery moves the call to `ending` with `restart_reconciled` and sends the REST hangup at once. The reconcile sweep that would complete the call without a carrier event is not part of this run.
 
