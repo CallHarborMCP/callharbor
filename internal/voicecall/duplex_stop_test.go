@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -293,53 +292,68 @@ func TestDuplexLiveStopMidBargeIn(t *testing.T) {
 	}
 }
 
-// TestDuplexLiveStaleCutReplyAfterEndIsDropped checks that stale cut-reply
-// audio is suppressed. Audio the provider produced for a cut reply carries no
-// item ID. When it arrives after the caller's speech-end edge has reopened the
-// anonymous gate, the stale drain (telnyx.StaleReplyGap) must still drop it.
-// A genuine reply after a quiet gap then plays in full. The barge-in turn
-// draws no reply, so the late audio is the only anonymous audio in that window.
+// TestDuplexLiveStaleCutReplyAfterEndIsDropped checks that a cut reply still
+// streaming through the caller's barge-in turn is suppressed, including its
+// tail after the caller's speech-end edge. Live audio carries no item ID. The
+// provider keeps streaming the cut reply one chunk per silent caller frame, so
+// consecutive chunks are at most 40 ms apart, well inside telnyx.StaleReplyGap.
+// The tail after the end edge is dropped by the stale drain and never reaches
+// Telnyx or the ledger.
+// A genuine reply after a quiet gap of StaleReplyGap then plays in full.
 //
-// See docs/protocol/FEASIBILITY.md, Release blockers item 3 and the
-// Limitations entry "Live stale audio".
+// Its counterpart, a cut reply that goes quiet for StaleReplyGap and then
+// resumes, plays by design. It is pinned in internal/telephony/telnyx
+// (TestStaleTailAfterQuietGapPlaysPinned). See docs/protocol/FEASIBILITY.md,
+// Release blockers item 3 and the Limitations entry "Live stale audio".
 //
-// Determinism: the late audio is released only after the barge-in turn has
-// ended, and it is followed by a sentinel. The test waits for the sentinel, so
-// every late chunk has reached the sink, all at one clock instant before the
-// clock is advanced. No sleeps are used.
+// Determinism: during the barge-in turn the clock advances 20 ms per caller
+// frame, and the test sends each silent frame only after the previous tail
+// chunk's sentinel has been processed. Between two consecutive tail chunks the
+// clock therefore moves by at most two advances, 40 ms, which is well under
+// StaleReplyGap whichever side of the advance the sink reads it. No sleeps.
+//
+// Tone frames draw no tail. Audio that arrives before the cut is processed is
+// legitimately played turn0 audio, which TestDuplexLivePathBargeIn covers.
 func TestDuplexLiveStaleCutReplyAfterEndIsDropped(t *testing.T) {
 	turn0 := dxChunks(20, 1)
 	turn2 := dxChunks(10, 7)
-	late := dxChunks(5, 8)
+	// The fake streams one tail chunk per silent frame of the cut turn, through
+	// its end edge and tailAfterEnd frames beyond it.
+	const tailAfterEnd = 5
+	tail := dxChunks(dxHangoverFrames+tailAfterEnd, 8)
 	prov := &dxLive{
-		t:            t,
-		turns:        [][][]byte{turn0, nil, turn2},
-		late:         late,
-		lateGate:     make(chan struct{}),
-		lateSentinel: true,
-		closeEv:      make(chan struct{}, 1),
-		turnEnd:      make(chan int, 8),
-		speech:       make(chan time.Time, 4),
+		t:       t,
+		turns:   [][][]byte{turn0, nil, turn2},
+		tail:    tail,
+		closeEv: make(chan struct{}, 1),
+		turnEnd: make(chan int, 8),
+		speech:  make(chan time.Time, 4),
 	}
 	srv := httptest.NewServer(http.HandlerFunc(prov.ServeHTTP))
 	t.Cleanup(srv.Close)
 	endpoint := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/live/sessions"
 
-	// lateSeen is closed when the client's downlink processes the late sentinel.
-	// The late audio precedes it on the same read path, so by then every late
-	// chunk has been handed to the bridge.
-	lateSeen := make(chan struct{})
-	var lateOnce sync.Once
+	// tailSeen[i] receives one value when the client's downlink processes tail
+	// chunk i's sentinel. The chunk precedes its sentinel on the same read path,
+	// so by then the chunk has been handed to the bridge. The observer runs on
+	// that single goroutine, so the buffered channels need no lock.
+	tailSeen := make([]chan struct{}, len(tail))
+	for i := range tailSeen {
+		tailSeen[i] = make(chan struct{}, 1)
+	}
+	observe := func(ev realtime.Event) {
+		for i := range tailSeen {
+			if ev.EventID == dxTailSentinelID(i) {
+				tailSeen[i] <- struct{}{}
+			}
+		}
+	}
 
 	clk := newDxClock()
 	h := newDxHandle()
 	s, errs, ctx, stop := dxStartWith(t, func(ctx context.Context) (realtime.Session, error) {
 		return livews.Connect(ctx, livews.Config{Endpoint: endpoint, APIKey: "sk-test", Model: "gpt-live-1.1", Voice: "marin", Instructions: "Test.", Format: dxLeg})
-	}, realtime.LiveCapabilities, clk, 0, func(ev realtime.Event) {
-		if ev.EventID == dxLateSentinelID {
-			lateOnce.Do(func() { close(lateSeen) })
-		}
-	}, h)
+	}, realtime.LiveCapabilities, clk, 0, observe, h)
 
 	pl := telnyxfake.NewPlayout(8000, clk.Now())
 	seq := 0
@@ -364,21 +378,47 @@ func TestDuplexLiveStaleCutReplyAfterEndIsDropped(t *testing.T) {
 	dxAdvance(clk, pl, 100*time.Millisecond)
 	dxEcho(t, s, ctx, pl, &seq)
 
-	// Barge-in cuts turn0.
-	for i := 0; i < 3; i++ {
+	// The barge-in turn, one caller frame at a time. Each frame advances the
+	// shared clock by one frame of media time. The first three frames are tones
+	// (the onset), then the caller falls silent. The cut reply's tail arrives
+	// paced by the silent frames, and each waits for its tail sentinel.
+	//
+	// sendTone sends one onset frame. Tone frames draw no tail: the cut reply's
+	// stream continues through the caller's silence, and the cut happens here.
+	sendTone := func() {
+		t.Helper()
 		if err := s.Send(ctx, dxInbound(t, dxTone(), seqNext())); err != nil {
 			t.Fatal(err)
 		}
+		dxAdvance(clk, pl, 20*time.Millisecond)
+	}
+	// sendSilence sends silent frame k. The fake answers it with tail chunk k and
+	// a sentinel, which the test waits for before the next frame, so the clock
+	// moves by at most two 20 ms advances between consecutive tail chunks.
+	sendSilence := func(k int) {
+		t.Helper()
+		if err := s.Send(ctx, dxInbound(t, dxSilence(), seqNext())); err != nil {
+			t.Fatal(err)
+		}
+		dxAdvance(clk, pl, 20*time.Millisecond)
+		select {
+		case <-tailSeen[k]:
+		case <-ctx.Done():
+			t.Fatalf("tail chunk %d was never processed", k)
+		}
+	}
+	// Onset: three tones. The first frame cuts turn0. The clear is the first
+	// frame from Telnyx that is not turn0 audio or its marks.
+	for i := 0; i < 3; i++ {
+		sendTone()
 	}
 	dxReceiveUntilClear(t, s, ctx, pl)
 	dxEcho(t, s, ctx, pl, &seq)
 
-	// The caller stops. The end edge reopens the anonymous gate. The barge-in
-	// turn draws no reply (turns[1] is nil), so nothing else is anonymous yet.
-	for i := 0; i < dxHangoverFrames; i++ {
-		if err := s.Send(ctx, dxInbound(t, dxSilence(), seqNext())); err != nil {
-			t.Fatal(err)
-		}
+	// The caller falls silent. The tail keeps arriving with the frames. The end
+	// edge arrives after dxHangoverFrames silent frames and reopens the gate.
+	for k := 0; k < dxHangoverFrames; k++ {
+		sendSilence(k)
 	}
 	select {
 	case <-prov.turnEnd:
@@ -387,38 +427,26 @@ func TestDuplexLiveStaleCutReplyAfterEndIsDropped(t *testing.T) {
 	}
 	dxSync(t, s, ctx, h, &seq)
 
-	// The late audio is released after the end edge has reopened the gate. It
-	// is the cut reply's tail, arriving with no item ID. The sentinel follows
-	// it, so once lateSeen is closed every late chunk has reached the sink.
-	close(prov.lateGate)
-	select {
-	case <-lateSeen:
-	case <-ctx.Done():
-		t.Fatal("the late cut-reply audio was never processed")
-	}
-	// Premise of the scenario: turn0 was the last anonymous audio before the
-	// cut, and the late audio follows 100 ms after it on the shared clock (the
-	// 100 ms playout advance before the barge-in). That gap must sit inside
-	// StaleReplyGap, or the drain could not be expected to cover the late audio.
-	if premise := 100 * time.Millisecond; premise >= telnyx.StaleReplyGap {
-		t.Fatalf("premise broken: stale-to-late gap %v is not inside StaleReplyGap %v", premise, telnyx.StaleReplyGap)
+	// The tail is still arriving after the end edge. Each remaining chunk is
+	// paced by a silent frame too, so none is preceded by a quiet gap.
+	for k := dxHangoverFrames; k < len(tail); k++ {
+		sendSilence(k)
 	}
 
-	// A quiet gap of StaleReplyGap follows the late audio. Only after it does
-	// the next reply count as genuine.
+	// A quiet gap of StaleReplyGap follows the last tail chunk. Only after it
+	// does the next reply count as genuine.
 	dxAdvance(clk, pl, telnyx.StaleReplyGap)
 
-	// A new caller turn ends and its reply, turn2, must play in full. The late
-	// audio never reached Telnyx, so the first media after the turn is turn2.
+	// A new caller turn ends and its reply, turn2, must play in full. No tail
+	// chunk reached Telnyx, so the first media after the turn is turn2.
 	for i := 0; i < 3; i++ {
-		if err := s.Send(ctx, dxInbound(t, dxTone(), seqNext())); err != nil {
-			t.Fatal(err)
-		}
+		sendTone()
 	}
 	for i := 0; i < dxHangoverFrames; i++ {
 		if err := s.Send(ctx, dxInbound(t, dxSilence(), seqNext())); err != nil {
 			t.Fatal(err)
 		}
+		dxAdvance(clk, pl, 20*time.Millisecond)
 	}
 	select {
 	case <-prov.turnEnd:
@@ -430,21 +458,23 @@ func TestDuplexLiveStaleCutReplyAfterEndIsDropped(t *testing.T) {
 	dxEcho(t, s, ctx, pl, &seq)
 	dxSync(t, s, ctx, h, &seq)
 
-	// Played audio is exactly turn0's 100 ms prefix, then all of turn2. The late
-	// chunks never played.
+	// Played audio is turn0's prefix up to the clear, then all of turn2. The
+	// prefix is 160 ms: 100 ms played before the onset, plus the 60 ms of the
+	// three onset tones, which advance the playout clock before the clear is
+	// received. No tail chunk played.
 	var want []byte
-	for _, c := range turn0[:5] {
+	for _, c := range turn0[:8] {
 		want = append(want, dxExpect(t, c)...)
 	}
 	for _, c := range turn2 {
 		want = append(want, dxExpect(t, c)...)
 	}
 	if got := pl.Played(); !bytes.Equal(got, want) {
-		t.Fatalf("played %d bytes, want turn0 prefix + turn2 (%d bytes); stale late audio must not play", len(got), len(want))
+		t.Fatalf("played %d bytes, want turn0 prefix + turn2 (%d bytes); stale tail audio must not play", len(got), len(want))
 	}
-	// The dropped late chunks never reached the playout ledger. Only turn0
+	// The dropped tail chunks never reached the playout ledger. Only turn0
 	// (utterance 2) and turn2 (utterance 4) have items; the barge-in turn's
-	// utterance 3, where late audio would have been accounted, has none. No mark
+	// utterance 3, where tail audio would have been accounted, has none. No mark
 	// is left unclassified.
 	if n := h.bridge.Pending(); n != 0 {
 		t.Fatalf("%d playout mark(s) were never classified", n)
@@ -453,7 +483,7 @@ func TestDuplexLiveStaleCutReplyAfterEndIsDropped(t *testing.T) {
 		t.Fatalf("ledger has %d item(s), want 2 (turn0 and turn2 only)", got)
 	}
 	if _, ok := h.bridge.Item(audio.SourceRef{Utterance: 3}); ok {
-		t.Fatal("dropped late audio was accounted in the playout ledger")
+		t.Fatal("dropped stale tail audio was accounted in the playout ledger")
 	}
 	dxStopRun(t, s, errs, stop)
 }

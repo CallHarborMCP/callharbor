@@ -159,8 +159,8 @@ type BridgeSink struct {
 	// passes. While it is set, anonymous audio that keeps arriving with gaps
 	// shorter than StaleReplyGap, within StaleDrainMax of the reopen, is
 	// treated as the cut reply's tail and dropped. anonLast is the arrival time
-	// of the last anonymous chunk, sent or dropped; anonEnd is when anonClosed
-	// was last reopened.
+	// of the last anonymous chunk, sent or dropped. anonEnd is when the gate
+	// last went from closed to open; reopening an open gate does not move it.
 	anonDrain bool
 	anonLast  time.Time
 	anonEnd   time.Time
@@ -212,19 +212,22 @@ var ErrPlayoutBackpressure = errors.New("telnyx: playout marks awaiting echo exc
 // this is also force-ended, so a long monologue reopens the gate early.
 const MaxCallerTurn = 15 * time.Second
 
-// StaleReplyGap is the quiet gap that ends the stale-audio drain after a cut.
-// Live audio carries no item ID, so audio the provider generated for the cut
-// reply can keep arriving after the caller's end edge. After a cut, anonymous
-// audio resumes only once the provider's anonymous stream has been quiet this
-// long. It is below audio.VADHangover, so a stream that stopped before the
-// caller went silent is never affected, and about three times a 100 ms delta
-// cadence. It is a live-unverified constant: a provider that pauses longer
-// mid-reply will have its continuation dropped.
+// StaleReplyGap is the quiet gap that ends the stale-audio drain. Live audio
+// carries no item ID, so the tail of a cut reply that keeps streaming can
+// arrive after the caller's end edge. After a cut, unidentified audio is
+// dropped while its gaps stay shorter than this, and the first chunk after a
+// quiet gap of at least this length plays. The drain therefore covers a cut
+// reply that streams through the caller's turn. A cut reply whose stream
+// pauses for this long, including while the caller speaks, is indistinguishable
+// from a new reply and plays. The value is below audio.VADHangover and about
+// three times a 100 ms delta cadence. It is a live-unverified constant.
 const StaleReplyGap = 300 * time.Millisecond
 
-// StaleDrainMax bounds the stale-audio drain after the anonymous gate reopens.
-// A stream that never goes quiet cannot mute the agent past this bound. It is
-// a live-unverified constant.
+// StaleDrainMax bounds the stale-audio drain. It is measured from the first
+// reopen after a cut, so unidentified audio is never held past it, however
+// continuous the stream and however many short caller turns follow. Later
+// reopens within the drain do not extend it. A new cut starts a new window. It
+// is a live-unverified constant.
 const StaleDrainMax = 2 * time.Second
 
 // SpeechEvent is one caller speech edge with its wall-clock time.
@@ -337,19 +340,24 @@ func (s *BridgeSink) expireTurnLocked(now time.Time) (SpeechEvent, bool) {
 	return SpeechEvent{Started: false, At: now, Turn: s.turn}, true
 }
 
-// reopenAnonLocked reopens the anonymous gate and records when it opened, which
-// starts the stale-drain window. The caller holds mu.
+// reopenAnonLocked reopens the anonymous gate. Only the closed→open transition
+// starts the stale-drain window: a reopen of an already open gate leaves
+// anonEnd alone, so short caller turns cannot extend the bound. The caller
+// holds mu.
 func (s *BridgeSink) reopenAnonLocked(now time.Time) {
+	if s.anonClosed {
+		s.anonEnd = now
+	}
 	s.anonClosed = false
-	s.anonEnd = now
 }
 
 // anonGatedLocked reports whether an anonymous chunk arriving at now is
 // suppressed. A closed gate always suppresses. After a cut, the first reopen
-// is followed by a drain: while the anonymous stream keeps arriving with gaps
-// shorter than StaleReplyGap, and within StaleDrainMax of the reopen, the
-// stream is the cut reply's tail and is dropped. The first chunk that passes
-// after a quiet gap, or after the bound, ends the drain. The caller holds mu.
+// starts a drain bounded at StaleDrainMax from that reopen. While the anonymous
+// stream keeps arriving with gaps shorter than StaleReplyGap, within the bound,
+// the stream is the cut reply's tail and is dropped. The first chunk that
+// passes after a quiet gap, or after the bound, ends the drain. The caller
+// holds mu.
 func (s *BridgeSink) anonGatedLocked(now time.Time) bool {
 	if s.anonClosed {
 		return true
