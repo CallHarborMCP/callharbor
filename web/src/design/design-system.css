@@ -474,6 +474,10 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-detail-section code,
 .ch-hash { overflow-wrap: anywhere; word-break: break-all; }
 .ch-hash { font-size: 0.8em; }
+/* An opaque id may contain "-", which is a line-break point, so an inline id could wrap at a different
+   place per run. As an inline-block it is one rectangle: it either sits after the type word or wraps to its
+   own line as a whole, and its width depends only on its fixed length in monospace. */
+.ch-resource-id { display: inline-block; max-width: 100%; word-break: break-all; }
 .ch-immutable { font-size: 0.82rem; margin: var(--space-3) 0 0; }
 
 /* Brief: the full text, always visible. Pre-wrap keeps the author's line breaks; no clipping. */
@@ -820,10 +824,10 @@ textarea {
 .ch-nav li.ch-nav-admin { border-top: 1px solid var(--line); padding-top: var(--space-1); }
 @media (max-width: 768px) {
   .ch-nav li.ch-nav-admin { border-top: none; padding-top: 0; }
-  .ch-nav button { white-space: normal; line-height: 1.15; padding-block: 0.3rem; }
-  /* "Administration" is one word. Phone cells are about 100px at 320px, so the word may break
-     inside its cell rather than overflow it. The bottom bar never scrolls horizontally. */
-  .ch-nav li.ch-nav-admin button { overflow-wrap: anywhere; min-width: 0; }
+  /* The label is one word. Phone cells are about 100px at 320px, so below 340px the font steps
+     down to keep "Administration" on one line. hyphens: auto lets the browser hyphenate the word
+     at a cell edge if it still does not fit. The button sizing is the bottom bar's rule at line 179. */
+  .ch-nav li.ch-nav-admin button { hyphens: auto; }
 }
 @media (max-width: 340px) {
   .ch-nav li.ch-nav-admin button { font-size: 0.75rem; }

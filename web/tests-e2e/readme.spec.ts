@@ -30,18 +30,19 @@ const images: { file: string; width: keyof typeof widths; appearance: Appearance
   { file: "dashboard-phone-dark.png", width: 390, appearance: DARK, screen: "dashboard" },
 ];
 
-async function openScreen(page: Page, screen: Screen) {
+/** Opens the screen. Returns the call id when the screen is a call detail, so the capture can check its player. */
+async function openScreen(page: Page, screen: Screen): Promise<string | undefined> {
   if (screen === "dashboard") {
     await openDashboardAllTime(page);
-    return;
+    return undefined;
   }
   if (screen === "calls") {
     await openCalls(page);
-    return;
+    return undefined;
   }
   if (screen === "settings") {
     await openSettingsSettled(page);
-    return;
+    return undefined;
   }
   const recorded = readManifest().owners[0].showcase?.recorded;
   if (!recorded) throw new Error("showcase manifest names no recorded call");
@@ -51,6 +52,7 @@ async function openScreen(page: Page, screen: Screen) {
   await page.goto(`/calls/${recorded}`);
   await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
   await waitForRecordingSettled(page);
+  return recorded;
 }
 
 for (const image of images) {
@@ -59,11 +61,12 @@ for (const image of images) {
     await page.setViewportSize(size);
     await signInAsVisualUser(page);
     await applyAppearance(page, image.appearance);
-    await openScreen(page, image.screen);
+    const callId = await openScreen(page, image.screen);
 
     // The shared capture path runs the viewport, overflow and axe checks, makes the phone
     // navigation static for a full-page capture, and compares against docs/assets/screenshots.
-    await captureChecked(page, size, image.file.replace(/\.png$/, ""));
+    // README images are never masked: the call detail's player is filled by playback and checked instead.
+    await captureChecked(page, size, image.file.replace(/\.png$/, ""), { callId });
   });
 }
 

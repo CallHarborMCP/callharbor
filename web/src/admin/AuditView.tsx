@@ -323,7 +323,7 @@ function ResourceText({ event }: { readonly event: AuditEvent }) {
     <>
       {event.resource_type}
       {event.resource_type !== "" && event.resource_id !== "" ? " " : null}
-      {event.resource_id !== "" ? <code>{event.resource_id}</code> : null}
+      {event.resource_id !== "" ? <code className="ch-resource-id">{event.resource_id}</code> : null}
     </>
   );
 }

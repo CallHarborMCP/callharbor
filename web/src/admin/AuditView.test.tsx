@@ -109,9 +109,26 @@ describe("AuditView", () => {
     const region = screen.getByRole("region", { name: "Audit events. Scroll sideways to see more." });
     const withId = within(region).getByText("usr_abc123");
     expect(withId.tagName).toBe("CODE");
+    expect(withId).toHaveClass("ch-resource-id");
     expect(withId.parentElement).toHaveTextContent("user usr_abc123");
     const rows = within(region).getAllByRole("row");
     expect(within(rows[2]).getAllByRole("cell")[4]).toHaveTextContent(/^—$/);
+  });
+
+  // Random ids are base64url, so they can contain "-". The dash is a line-break point, so the id must
+  // render whole, in one code element, with the break class that keeps its height length-driven.
+  it("renders a resource id that contains a dash as one code element", async () => {
+    stubRoutes({
+      "/api/users": jsonResponse(200, users),
+      "/api/v1/audit-events": jsonResponse(200, {
+        items: [event(1, { resource_type: "user", resource_id: "usr_0123-456789abcdef" })],
+        next_cursor: null,
+      }),
+    });
+    render(<AuditView search="" />);
+    const id = await screen.findByText("usr_0123-456789abcdef");
+    expect(id.tagName).toBe("CODE");
+    expect(id).toHaveClass("ch-resource-id");
   });
 
   it("shows the resource id in monospace on the phone card, with its type", async () => {

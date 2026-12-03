@@ -97,7 +97,7 @@ test.describe("presets, states and detail at 1440px", () => {
       await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
       await expect(page.locator("li[id^='turn-']")).toHaveCount(showcase.transcript_turns);
       await waitForRecordingSettled(page);
-      await captureChecked(page, size, `call-detail-recorded-${width}`);
+      await captureChecked(page, size, `call-detail-recorded-${width}`, { callId: showcase.recorded });
     });
   }
 
@@ -109,7 +109,7 @@ test.describe("presets, states and detail at 1440px", () => {
     await page.goto(`/calls/${showcase.recorded}`);
     await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
     await waitForRecordingSettled(page);
-    await captureChecked(page, size, "call-detail-recorded-dark-390");
+    await captureChecked(page, size, "call-detail-recorded-dark-390", { callId: showcase.recorded });
   });
 
   test("admin screen for a non-admin user shows the restricted message at 1440px", async ({ page }) => {

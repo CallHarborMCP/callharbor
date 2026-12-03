@@ -40,8 +40,10 @@ const ADMIN_AREAS = ["Users", "Policies", "Audit log", "Diagnostics"] as const;
  * no exclusions. Inline text links inside running prose are not in this list, because
  * WCAG 2.5.8 exempts targets in a sentence; none of the checked screens need an exception.
  */
+// The recording switch is a label (.ch-switch, 44px tall) around a visually drawn 44x24 checkbox. Its tap
+// target is the label, so the label is measured and the checkbox inside it is skipped (see expectTouchTargets).
 const TOUCH_TARGETS =
-  "nav[aria-label='Sections'] button:visible, main button:visible, main a:visible, main input:visible, main select:visible, main textarea:visible";
+  "nav[aria-label='Sections'] button:visible, main button:visible, main a:visible, main label.ch-switch:visible, main input:visible, main select:visible, main textarea:visible";
 
 async function readAppearanceAsUser(page: Page) {
   const response = await page.request.get("/api/preferences/appearance");
@@ -132,6 +134,8 @@ async function expectTouchTargets(page: Page, screen: string) {
   const undersized: string[] = [];
   for (let i = 0; i < count; i += 1) {
     const target = targets.nth(i);
+    // A checkbox inside a switch label is covered by the label's own 44px measurement.
+    if (await target.evaluate((el) => el.tagName === "INPUT" && el.closest("label.ch-switch") !== null)) continue;
     const box = await target.boundingBox();
     if (!box) continue;
     if (box.width < MIN_TARGET || box.height < MIN_TARGET) {
@@ -315,6 +319,10 @@ test.describe("touch navigation and target sizes on a phone", () => {
 
     await navButton(page, "Settings").tap();
     await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
+    // Measure only once the recording setting has loaded, so its switch and text have their final size.
+    await expect(page.getByRole("switch", { name: "Record my calls" })).toBeVisible();
+    await expect(page.locator("[aria-busy='true']")).toHaveCount(0);
+    await expect(page.getByText("Loading recording setting...")).toHaveCount(0);
     await expectTouchTargets(page, "settings");
   });
 });

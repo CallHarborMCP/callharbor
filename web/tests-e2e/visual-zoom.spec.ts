@@ -32,11 +32,15 @@ async function signInAtZoom(page: Page, zoom: ZoomName) {
   await expectViewport(page, ZOOMS[zoom].viewport.width, ZOOMS[zoom].viewport.height);
 }
 
-function recordedCallPath(): string {
+function recordedCallId(): string {
   const owner = readManifest().owners.find((o) => o.username === VISUAL_USER);
   const recorded = owner?.showcase?.recorded;
   if (!recorded) throw new Error("showcase manifest names no recorded call");
-  return `/calls/${recorded}`;
+  return recorded;
+}
+
+function recordedCallPath(): string {
+  return `/calls/${recordedCallId()}`;
 }
 
 for (const zoom of [200, 400] as const) {
@@ -53,7 +57,7 @@ for (const zoom of [200, 400] as const) {
       await signInAtZoom(page, zoom);
       await page.goto(recordedCallPath());
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-      await captureChecked(page, ZOOMS[zoom].viewport, `zoom-${zoom}-call-detail`);
+      await captureChecked(page, ZOOMS[zoom].viewport, `zoom-${zoom}-call-detail`, { callId: recordedCallId() });
     });
   });
 

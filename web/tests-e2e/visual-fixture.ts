@@ -50,8 +50,11 @@ export function readManifest(): VisualManifest {
   return JSON.parse(readFileSync(manifestPath(), "utf8")) as VisualManifest;
 }
 
-/** The visual accounts that sign in: the administrator, the showcase owner and the empty-state user. */
-export type VisualAccount = "root" | "user" | typeof EMPTY_USER;
+/** The OAuth user, created by visual-oauth.spec.ts. Its name is fixed, like the other visual accounts. */
+export const OAUTH_USER = "visual-app-user";
+
+/** The visual accounts that sign in: the administrator, the showcase owner, the empty-state user and the OAuth user. */
+export type VisualAccount = "root" | "user" | typeof EMPTY_USER | typeof OAUTH_USER;
 
 /**
  * The passwords the visual accounts sign in with. They are derived from the run's

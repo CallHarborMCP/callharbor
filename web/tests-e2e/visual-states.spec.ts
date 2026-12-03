@@ -97,7 +97,7 @@ test.describe("error and not-found states", () => {
     // The recording section loads on its own request, so the capture waits for it as well.
     await waitForRecordingSettled(page);
 
-    await captureChecked(page, size, "call-detail-section-error-1440");
+    await captureChecked(page, size, "call-detail-section-error-1440", { callId: showcase.recorded });
     await page.unroute(`**/api/v1/calls/${showcase.recorded}/transcript**`);
   });
 
@@ -134,14 +134,5 @@ test.describe("empty and compact screens", () => {
     const size = await openAt(page, 1440, { ...LIGHT, density: "compact" });
     await openCalls(page);
     await captureChecked(page, size, "calls-compact-1440");
-  });
-
-  test("call detail in light theme at 390px", async ({ page }) => {
-    const size = await openAt(page, 390, LIGHT);
-    const showcase = readManifest().owners[0].showcase;
-    if (!showcase) throw new Error("showcase manifest names no recorded call");
-    await page.goto(`/calls/${showcase.recorded}`);
-    await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
-    await captureChecked(page, size, "call-detail-light-390");
   });
 });

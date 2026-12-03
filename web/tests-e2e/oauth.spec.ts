@@ -260,6 +260,8 @@ test.describe.serial("OAuth consent and connected apps", () => {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow).toBeLessThanOrEqual(0);
       await page.getByRole("button", { name: "Deny" }).click();
+      // Let the redirect to the callback finish, so the next width's navigation is not aborted mid-redirect.
+      await page.waitForURL(`${CALLBACK_ORIGIN}/**`);
     });
   }
 });

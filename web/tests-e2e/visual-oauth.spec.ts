@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page, type Playwright } from "@playwright/test";
-import { captureChecked, widths } from "./visual-helpers";
+import { captureChecked, expectNoHorizontalScroll, expectNoSeriousA11y, expectViewport, widths } from "./visual-helpers";
+import { OAUTH_USER, visualPassword } from "./visual-fixture";
 
 // Visual regression of the main server (4173), which is the only server with OAuth, MCP and
 // OIDC sign-in in the visual matrix. The visual server has no public URL, so OAuth and MCP
@@ -38,19 +39,15 @@ async function ensureAdministrator(api: APIRequestContext) {
 
 /**
  * The OAuth user has a fixed name, so the "Signed in as" header is the same on every run and needs no
- * mask. It is created once per run by the first test that needs it: the main server's data directory is
- * fresh per run, and no other spec creates this name, so a second create can only come from a repeat
- * in the same process, which is skipped. Its password is random per run and held in memory only. Each
- * test revokes the user's existing grants before it grants its own client (see clearGrants), so the
+ * mask. Its password is derived from the run key, like the other visual accounts, so it is the same in
+ * every process of the run: a restarted worker signs in with the same password. Each test calls
+ * createUser, and the first call creates the user. Later calls, from this process or a restarted
+ * worker, get 409 username_taken, which means the user already exists, so the test continues. Each test
+ * revokes the user's existing grants before it grants its own client (see clearGrants), so the
  * connected-apps list shows exactly that test's row on every width and repeat.
  */
-const OAUTH_USER = "visual-app-user";
-const OAUTH_PASSWORD = `visual-app-${randomBytes(24).toString("base64url")}`;
-let oauthUserCreated = false;
-
 async function createUser(playwright: Playwright): Promise<{ username: string; password: string }> {
-  const user = { username: OAUTH_USER, password: OAUTH_PASSWORD };
-  if (oauthUserCreated) return user;
+  const user = { username: OAUTH_USER, password: visualPassword(OAUTH_USER) };
   const api = await playwright.request.newContext({ baseURL: ORIGIN });
   await ensureAdministrator(api);
   const login = await api.post("/api/session", { data: { username: ROOT_USERNAME, password: ROOT_PASSWORD } });
@@ -60,9 +57,13 @@ async function createUser(playwright: Playwright): Promise<{ username: string; p
     headers: { "X-CSRF-Token": csrf },
     data: { ...user, role: "user" },
   });
-  expect(created.status(), `create ${OAUTH_USER}`).toBe(201);
+  if (created.status() === 409) {
+    const body = (await created.json()) as { error?: { code?: string } };
+    expect(body.error?.code, `create ${OAUTH_USER} conflict`).toBe("username_taken");
+  } else {
+    expect(created.status(), `create ${OAUTH_USER}`).toBe(201);
+  }
   await api.dispose();
-  oauthUserCreated = true;
   return user;
 }
 
@@ -134,9 +135,9 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-// The consent and connected-apps screens at 390, 768 and 1440. The visual server has no OAuth, so
-// these run here. 320 and 360 are left out: at those widths the consent card is one column with
-// the same controls as at 390, so 390 already covers the narrowest phone layout.
+// The consent and connected-apps screens at 390, 768 and 1440 have baselines. 320 and 360 have no
+// baseline: at those widths the consent card is one column with the same controls as at 390. They
+// get the layout checks without a screenshot, in the test below the loop.
 for (const width of [390, 768, 1440] as const) {
   test.describe(`consent screen at ${width}px`, () => {
     test(`consent screen at ${width}px`, async ({ page, playwright }) => {
@@ -207,5 +208,28 @@ for (const width of [390, 768, 1440] as const) {
     expect(linkBox!.height, "provider link height").toBeGreaterThanOrEqual(24);
     expect(linkBox!.y - (button!.y + button!.height), "space between the button and the provider link").toBeGreaterThanOrEqual(8);
     await captureChecked(page, size, `oidc-sign-in-${width}`);
+  });
+}
+
+// The consent screen at the two narrowest phone widths. No screenshot: the 390 baseline already
+// covers the layout, and this checks what a baseline cannot fail on by itself: the viewport, no
+// horizontal scroll, the Allow control in view, and the axe rules.
+for (const width of [320, 360] as const) {
+  test(`consent screen at ${width}px has no horizontal scroll and no serious accessibility violations`, async ({ page, playwright }) => {
+    const size = widths[width];
+    await page.setViewportSize(size);
+    const user = await createUser(playwright);
+    const clientID = await registerClient(playwright, "Harbor Assistant");
+    await signInAs(page, user);
+    await page.goto(authorizeURL(clientID));
+    await expect(page.getByRole("heading", { level: 1, name: CONSENT_HEADING })).toBeVisible();
+    await expectViewport(page, size.width, size.height);
+    await expectNoHorizontalScroll(page);
+    // The Allow control is below the first screen on a phone, so the check scrolls it into view and
+    // then asserts it is in the viewport. That proves it can be reached at this width.
+    const allow = page.getByRole("button", { name: "Allow", exact: true });
+    await allow.scrollIntoViewIfNeeded();
+    await expect(allow).toBeInViewport();
+    await expectNoSeriousA11y(page);
   });
 }

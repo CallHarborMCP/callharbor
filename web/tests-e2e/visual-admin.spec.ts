@@ -104,6 +104,48 @@ test.describe("administration screens on the visual server", () => {
     });
   }
 
+  // The type word ("user") sits before the id in the Resource cell. The id is an inline-block, so its
+  // box must not cover the word: the word's text range and the id's box must not intersect. The check
+  // runs on whichever layout is shown at each width (the table, or the phone cards).
+  for (const width of WIDTH_NAMES) {
+    test(`audit resource type stays outside the id box at ${width}px`, async ({ page }) => {
+      await page.setViewportSize(widths[width]);
+      await signInAsRoot(page);
+      await applyRootAppearance(page, LIGHT);
+      await openAdminArea(page, "Audit log");
+      await filterToSeededEvent(page);
+      const boxes = await page.evaluate(() => {
+        const code = Array.from(document.querySelectorAll("code")).find((c) => /^usr_/.test(c.textContent ?? "")) as HTMLElement | undefined;
+        if (!code) return null;
+        const holder = code.parentElement as HTMLElement;
+        const word = Array.from(holder.childNodes).find((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "") as Text | undefined;
+        if (!word) return null;
+        const range = document.createRange();
+        range.selectNodeContents(word);
+        const text = Array.from(range.getClientRects()).map((r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom }));
+        const id = code.getBoundingClientRect();
+        return {
+          word: word.textContent?.trim() ?? "",
+          text,
+          id: { left: id.left, right: id.right, top: id.top, bottom: id.bottom },
+          idScrollWidth: code.scrollWidth,
+          idClientWidth: code.clientWidth,
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: document.documentElement.clientWidth,
+        };
+      });
+      expect(boxes, "the audit id and its type word are rendered").not.toBeNull();
+      expect(boxes!.word, "type word before the id").toBe("user");
+      expect(boxes!.scrollWidth, "no horizontal page scroll").toBeLessThanOrEqual(boxes!.clientWidth);
+      // The id's own content fits its box, so the id is not clipped.
+      expect(boxes!.idScrollWidth, "the id's content is not clipped").toBeLessThanOrEqual(boxes!.idClientWidth + 1);
+      for (const r of boxes!.text) {
+        const intersects = r.left < boxes!.id.right && r.right > boxes!.id.left && r.top < boxes!.id.bottom && r.bottom > boxes!.id.top;
+        expect(intersects, `the word "user" (${JSON.stringify(r)}) must not intersect the id box (${JSON.stringify(boxes!.id)})`).toBe(false);
+      }
+    });
+  }
+
   // The same single seeded event at every width: the table from 1024 up, and the card list below
   // it (the product switches layout at its phone breakpoint). The only per-run value is the
   // target's random id, in its <code>, so that is the only mask at every width.
@@ -150,6 +192,11 @@ async function filterToSeededEvent(page: Page) {
   await page.getByLabel("From", { exact: true }).fill("2026-11-28T11:00");
   await page.getByLabel("To", { exact: true }).fill("2026-11-28T13:00");
   await page.getByRole("button", { name: "Apply filters", exact: true }).click();
+  // The filter is in the URL once applied, the list has finished loading, and exactly one row or card
+  // is shown. Waiting for each one means the capture cannot run between the filter and its result.
+  await expect(page).toHaveURL(/[?&]action=recording\.preference_changed(&|$)/);
+  await expect(page.getByRole("status").filter({ hasText: "Loading audit events" })).toHaveCount(0);
+  await expect(page.locator("table tbody tr, ul[aria-label='Audit events'] > li")).toHaveCount(1);
   await expect(page.getByText("recording.preference_changed", { exact: true })).toHaveCount(1);
   // The filter's focus ring would be captured in the Action field, so focus moves to the page
   // body before the image. The control keeps its value; only the ring is removed.
