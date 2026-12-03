@@ -45,6 +45,35 @@ export async function applyAppearance(page: Page, appearance: Appearance) {
 }
 
 /**
+ * Sets the signed-in user's recording preference through PUT /api/preferences/recording, with the
+ * CSRF token from the session. Turning it on sends acknowledged=true, the same confirmation the
+ * consent dialog sends, so a test can restore the seeded state without opening the dialog. The
+ * request writes a recording.preference_changed audit event at the live clock, which the audit
+ * capture's seed-clock window excludes.
+ */
+export async function setRecording(page: Page, enabled: boolean) {
+  const session = await page.request.get("/api/session");
+  expect(session.status(), "read session").toBe(200);
+  const { csrf_token } = (await session.json()) as { csrf_token: string };
+  const saved = await page.request.put("/api/preferences/recording", {
+    headers: { "X-CSRF-Token": csrf_token },
+    data: { enabled, acknowledged: enabled },
+  });
+  expect(saved.status(), `set recording ${enabled ? "on" : "off"}`).toBe(200);
+}
+
+/**
+ * Makes recording on for the signed-in user, the state the seeder leaves. Every capture that shows
+ * the recording preference calls this first, so its image does not depend on an earlier test.
+ */
+export async function ensureRecordingOn(page: Page) {
+  const current = await page.request.get("/api/preferences/recording");
+  expect(current.status(), "read recording preference").toBe(200);
+  if (((await current.json()) as { enabled: boolean }).enabled) return;
+  await setRecording(page, true);
+}
+
+/**
  * Opens the dashboard on the All time window. The baselines never use "Last 7 days":
  * that window is computed from the live server clock, so its rows drift.
  */

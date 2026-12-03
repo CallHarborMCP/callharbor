@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
+import { ensureRecordingOn } from "./visual-session";
 
 // Shared checks for the visual regression projects. Every screenshot in those
 // projects goes through captureChecked, so the viewport, overflow and accessibility
@@ -18,13 +19,118 @@ export const widths = {
 export type WidthName = keyof typeof widths;
 
 /**
- * The tolerated fraction of differing pixels. A full-page capture at 1440 by 900 is
- * over a million pixels, so 0.2% still allows about two thousand differing pixels.
- * That margin covers sub-pixel anti-aliasing noise from the pinned container, and it
- * is still far too small for a moved control, a changed word or a shifted column,
- * which change hundreds of pixels at once.
+ * The tolerated number of differing pixels, with Playwright's default colour threshold. A
+ * ratio grows with the page: at 0.2% a 1440 by 2000 page allowed about 5,000 pixels, enough to
+ * hide a moved control. An absolute budget keeps the same margin on every capture.
+ * MEASURED_NOISE_PIXELS below records the largest difference seen between two identical runs.
  */
-export const maxDiffPixelRatio = 0.002;
+export const maxDiffPixels = 100;
+/** Largest run-to-run difference measured on an identical build, in pixels. See browser-e2e.md. */
+export const MEASURED_NOISE_PIXELS = 0;
+
+/**
+ * Opens Settings and waits until the recording section has loaded. The section fetches its
+ * preference separately from the heading, and shows "Loading recording setting..." until then. A
+ * capture taken during that fetch catches a different layout, so it waits for the loaded switch, the
+ * final busy state and the animations to end.
+ */
+export async function openSettingsSettled(page: Page) {
+  // Set the precondition first, through the API, so the page loads the seeded state.
+  await ensureRecordingOn(page);
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Record my calls" })).toBeVisible();
+  await expect(page.locator("[aria-busy='true']")).toHaveCount(0);
+  await expect(page.getByText("Loading recording setting...")).toHaveCount(0);
+  // The seeded state is recording on. Asserting it here means a capture can never show a state a
+  // spec before it left behind.
+  await expect(page.getByRole("switch", { name: "Record my calls" })).toBeChecked();
+  await expect(page.getByText("Recording on", { exact: true })).toBeVisible();
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+}
+
+/**
+ * Waits until the recording section of a call detail has settled. Its metadata loads in its own
+ * request, and the audio element then takes its real controls size, so a capture during either step
+ * changes the text and player height. The wait ends when the loading note is gone and the audio
+ * metadata is loaded.
+ */
+export async function waitForRecordingSettled(page: Page) {
+  // The call detail loads five sections in separate requests: the call, its brief, its transcript,
+  // its timeline and its recording. Each shows a loading note until it arrives, and the page height
+  // changes as each one fills in. The transcript is the last of them, so the capture waits for every
+  // note to clear and for the transcript's turns and the timeline's events to be in the document.
+  for (const note of ["Loading call…", "Loading brief…", "Loading transcript…", "Loading timeline…", "Loading recording…"]) {
+    await expect(page.getByText(note, { exact: true })).toHaveCount(0);
+  }
+  await expect(page.locator("[aria-busy='true']")).toHaveCount(0);
+  const audio = page.getByLabel("Call recording", { exact: true });
+  await expect(audio).toBeVisible();
+  await expect
+    .poll(() => audio.evaluate((el: HTMLAudioElement) => el.readyState >= HTMLMediaElement.HAVE_METADATA))
+    .toBe(true);
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+}
+
+/**
+ * Checks the call recording player when the page has one, and returns the locator to mask in the
+ * capture. A call with no recording has no player, so this returns no masks.
+ *
+ * The mask is needed because the player is Chromium's native audio control, which the product does
+ * not style. With preload="metadata" the browser fetches the file in ranges, and the progress track
+ * paints whatever part it has buffered. How much that is when the capture runs depends on network
+ * timing, so the same page produced diffs of 250 to 320 pixels on the track between runs. A wait
+ * cannot fix that, so the player is masked, and the assertions below cover what the mask hides:
+ * its presence and controls, its size and fit, its duration against the seeded recording, and the
+ * duration the product shows.
+ */
+export async function checkRecordingPlayer(page: Page): Promise<Locator[]> {
+  // Only the product's recording section. The prototype pages have their own audio controls, which
+  // are not part of the product and are masked or captured by their own spec.
+  const player = page.getByRole("region", { name: "Recording" }).getByLabel("Call recording", { exact: true });
+  if ((await player.count()) === 0) return [];
+
+  await expect(player).toBeVisible();
+  await expect.poll(() => player.evaluate((el: HTMLAudioElement) => el.controls)).toBe(true);
+
+  // The control must be at least the product's touch target (--control-min, 44px) tall.
+  const box = await player.boundingBox();
+  expect(box?.height ?? 0, "player height in px").toBeGreaterThanOrEqual(44);
+
+  // The player fills its column and stays inside it, so it cannot overflow on a narrow screen.
+  const fit = await player.evaluate((el: HTMLAudioElement) => {
+    const parent = el.parentElement;
+    if (!parent) return null;
+    const style = getComputedStyle(parent);
+    const inner = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const rect = el.getBoundingClientRect();
+    return { width: rect.width, inner, right: rect.right, parentRight: parent.getBoundingClientRect().right };
+  });
+  expect(fit, "player has a containing column").not.toBeNull();
+  expect(Math.abs((fit?.width ?? 0) - (fit?.inner ?? 0)), "player width against its column").toBeLessThanOrEqual(1);
+  expect(fit?.right ?? 0, "player right edge against its column").toBeLessThanOrEqual((fit?.parentRight ?? 0) + 1);
+
+  // The duration the audio element reports must match the seeded recording's metadata.
+  const callId = decodeURIComponent(new URL(page.url()).pathname.split("/").pop() ?? "");
+  const meta = await page.request.get(`/api/v1/calls/${encodeURIComponent(callId)}/recording`);
+  expect(meta.status(), "recording metadata").toBe(200);
+  const { duration_ms } = (await meta.json()) as { duration_ms: number };
+  await expect
+    .poll(() => player.evaluate((el: HTMLAudioElement) => el.readyState >= HTMLMediaElement.HAVE_METADATA))
+    .toBe(true);
+  const seconds = await player.evaluate((el: HTMLAudioElement) => el.duration);
+  expect(Math.abs(seconds - duration_ms / 1000), `audio duration ${seconds}s against seeded ${duration_ms}ms`).toBeLessThanOrEqual(1);
+
+  // The product's visible duration uses m:ss, the same as the clock in detailFormat.ts.
+  const total = Math.floor(duration_ms / 1000);
+  const shown = `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+  await expect(
+    page.locator(".ch-recording-facts > div", { has: page.locator("dt", { hasText: /^Duration$/ }) }).locator("dd"),
+  ).toHaveText(shown);
+
+  return [player];
+}
 
 /** Fails unless the page is exactly the viewport size the test asked for. */
 export async function expectViewport(page: Page, width: number, height: number) {
@@ -68,6 +174,35 @@ export async function captureChecked(
   await expectViewport(page, size.width, size.height);
   await expectNoHorizontalScroll(page);
   await expectNoSeriousA11y(page);
+  // The recording player is masked in every capture where it appears, and its checks run here.
+  const playerMask = await checkRecordingPlayer(page);
+  // A web font that finishes loading after the first paint reflows the text, so the capture waits
+  // for the document's font set to settle.
+  await page.evaluate(() => document.fonts.ready);
+  // A backstop for layout that still changes after the named waits: the capture waits until the
+  // page height is the same across three consecutive animation frames. The named waits in each spec
+  // remain the primary guard, so this only catches a change they do not name.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            new Promise<boolean>((resolve) => {
+              let last = document.documentElement.scrollHeight;
+              let stable = 0;
+              const tick = () => {
+                const now = document.documentElement.scrollHeight;
+                stable = now === last ? stable + 1 : 0;
+                last = now;
+                if (stable >= 3) resolve(true);
+                else requestAnimationFrame(tick);
+              };
+              requestAnimationFrame(tick);
+            }),
+        ),
+      { timeout: 10_000 },
+    )
+    .toBe(true);
   // On phones the primary navigation is a fixed bar at the bottom of the viewport. In a tall
   // full-page capture that bar would sit at the first screen's position and cover the content, so
   // setPhoneNavPosition makes it static for the capture. It does this only when the page is taller
@@ -80,9 +215,10 @@ export async function captureChecked(
       animations: "disabled",
       caret: "hide",
       scale: "css",
-      maxDiffPixelRatio,
-      // Only values generated per run are masked, such as random client ids and user names.
-      mask: options.mask,
+      maxDiffPixels,
+      // Only values that change between runs are masked: per-run client ids and grant dates, and the
+      // native recording player, whose buffered range depends on network timing (see checkRecordingPlayer).
+      mask: [...(options.mask ?? []), ...playerMask],
     });
   } finally {
     if (phoneNav) await setPhoneNavPosition(page, null);

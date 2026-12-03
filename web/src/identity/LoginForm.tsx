@@ -91,7 +91,7 @@ export function LoginForm({ onSignedIn }: LoginFormProps) {
         </button>
       </form>
       {providers.length > 0 ? (
-        <div aria-label="Other sign-in options">
+        <div className="ch-provider-links" aria-label="Other sign-in options">
           {providers.map((provider) => (
             <p key={provider.id}>
               <a href={providerLoginPath(provider.id, "/")}>Continue with {provider.display_name}</a>

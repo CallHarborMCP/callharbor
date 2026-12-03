@@ -92,16 +92,6 @@ export function actorLabel(event: AuditEvent): string {
   return event.actor_username === "" ? "Unknown user" : event.actor_username;
 }
 
-/**
- * Resource in "type id" form, or "—" when the event has none. The table and the phone card render
- * the id in monospace (see ResourceText in AuditView.tsx); this is the same text as a plain string,
- * for assistive technology and tests.
- */
-export function resourceLabel(event: AuditEvent): string {
-  if (event.resource_type === "" && event.resource_id === "") return "—";
-  return [event.resource_type, event.resource_id].filter((part) => part !== "").join(" ");
-}
-
 /** Nested values become JSON text, so they render as text and never as markup. */
 export function displayValue(value: unknown): string {
   if (typeof value === "string") return value;

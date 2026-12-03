@@ -11,13 +11,11 @@ The browser suite in `web/tests-e2e` runs Playwright against the production bina
 | `identity` | `identity.spec.ts` | local Chromium | First-run setup and role checks. Runs first. |
 | `chromium` | most functional specs | local Chromium | Calls, call detail, appearance, OAuth and OIDC on the main server. |
 | `profile-bootstrap`, `profile` | profile and settings specs | local Chromium | AI profiles, settings and admin on the profile server. |
-| `visual-setup` | `visual-setup.spec.ts` | local Chromium | Creates the administrator and visual user, seeds the showcase. |
-| `functional-gaps` | `functional-gaps.spec.ts` | local Chromium | Cross-device appearance, English-only output under cs-CZ, keyboard focus, 44px touch targets. |
-| `visual-wizard` | `visual-wizard.spec.ts` | pinned container | First-run setup wizard screens, on a fresh server. |
-| `visual-setup` | `visual-setup.spec.ts` | local Chromium | Creates the administrator and visual user, seeds the showcase. |
 | `functional-gaps` | `functional-gaps.spec.ts` | local Chromium | Cross-device appearance, English-only output under cs-CZ, keyboard-only journey, touch targets, recording-off coverage. |
+| `visual-wizard` | `visual-wizard.spec.ts` | pinned container | First-run setup wizard screens on a fresh server, then creates the administrator through the real form. |
+| `visual-setup` | `visual-setup.spec.ts` | local Chromium | Creates the visual user and the empty-state user once, and seeds the showcase history. |
 | `visual` | `visual-screens.spec.ts`, `visual-states.spec.ts`, `visual-admin.spec.ts`, `visual-zoom.spec.ts` | pinned container | Signed-in screens at six widths, both themes, presets, AI profiles, consent and error states, administration screens, empty-state users, and 200% and 400% zoom with reflow checks. |
-| `visual-oauth` | `visual-oauth.spec.ts` | pinned container | OAuth consent and connected apps, and sign-in with the "Continue with Sim" link, on the main server (4173). |
+| `visual-oauth` | `visual-oauth.spec.ts` | pinned container | OAuth consent, connected apps and the "Continue with Sim" sign-in link, on the main server (4173). |
 | `readme` | `readme.spec.ts` | pinned container | Compares the README screenshots in `docs/assets/screenshots` and checks that every reference and every PNG is used. |
 | `prototypes` | `prototypes.spec.ts` | pinned container | Design prototypes A and B at 390 and 1440, against `docs/design/screenshots`. |
 
@@ -40,7 +38,9 @@ The visual server has no public URL, so OAuth and MCP routes do not exist on it.
 
 Visual projects render in the pinned image `mcr.microsoft.com/playwright`, so screenshots match on any host. `web/tests-e2e/browser.Dockerfile` holds the one `FROM` line that names the image. Renovate tracks that file and groups it with `@playwright/test` under the `playwright` group.
 
-`web/tests-e2e/browser-server.sh` starts the container in the foreground with `docker run --name`, a unique per-run name, `--network host`, `--init`, `--rm`, and a read-only mount of `web/node_modules`. Playwright connects to it over `ws://127.0.0.1:4180/`. The script removes the container by name on exit, and on SIGTERM, so a killed run leaves no container behind.
+`web/tests-e2e/browser-server.sh` starts the container in the foreground with `docker run --name`, a unique per-run name, `--network host`, `--init`, `--rm`, and a read-only mount of `web/node_modules`. Playwright connects to it over `ws://127.0.0.1:4180/`. The script's EXIT trap removes the container by name when the script exits normally. A killed run may not reach the trap, so `--rm` (the container is removed when it stops) and the unique per-run name are the backstop. A leftover container from a killed run is removed by `docker rm` if you need to clear it by hand.
+
+**Shared hosts.** The browser server is unauthenticated and listens on 127.0.0.1 with `--network host`, so every local user and process can reach it on port 4180 while a run is active. It drives a real browser with no login. On a shared host, run the visual projects only on a machine you control, or stop the run as soon as it finishes.
 
 The script checks that the image tag matches the installed `@playwright/test` version and fails before starting if they differ. Update both together, through the Renovate group.
 
@@ -58,21 +58,35 @@ Every visual capture uses the same settings, set in `web/tests-e2e/visual-helper
 
 - animations disabled, caret hidden, CSS pixel scale
 - `timezoneId: "UTC"` and `locale: "en-US"`
-- `maxDiffPixelRatio: 0.002`. The value leaves room for sub-pixel anti-aliasing noise, and fails a moved control or changed word, which changes hundreds of pixels at once.
+- `maxDiffPixels: 100`, with Playwright's default colour `threshold`. An absolute budget keeps the same margin on every capture, where a ratio would allow more pixels on a taller page. A moved control or a changed word changes hundreds of pixels at once, so it still fails. The budget is not raised to hide a change: a capture that differs by more than 100 pixels is investigated, and the cause is fixed in the test or the product. `MEASURED_NOISE_PIXELS` in `visual-helpers.ts` is 0: no sub-budget noise was measured to justify a value. The final two visual runs and the two full runs passed with no diff. One audit log capture (a 22px page-height difference at 360, 390 and 768) failed once in an earlier visual run and did not recur in 36 isolated repeats or in the later runs. Its cause is not identified, so it is not counted as noise.
 - every capture asserts its viewport size, runs an axe check for WCAG 2.2 A/AA (zero critical or serious violations) and asserts no horizontal scroll, before the image is compared
 
 Two rules keep the images honest:
 
-- **Masks cover only per-run values, and each mask has a reason in its spec.** Every mask is one of these:
-  - OAuth captures (`visual-oauth.spec.ts`): the generated client id (on the consent and connected-apps screens), the per-run user name and the grant dates, which come from the run's clock.
-  - Users table (`visual-admin.spec.ts`): the session and connected-app counts, which change with each run's sign-ins.
-  - Audit log (`visual-admin.spec.ts`): the Resource id `<code>` in the 1440 table and the 390 card, which holds the target's random user id. The captures filter to the seeder's `recording.preference_changed` for `maya.chen` in a window at the seed clock (`2026-11-28T11:00` to `13:00`), so each shows exactly one event with a fixed "When". The cell texts of that row are also asserted as text, and overflow is checked by `audit cells hold their content without overflow`.
-  - Connected apps (`visual-oauth.spec.ts`): only the client id `<code>` in each grant. The scope codes (`mcp:read`, `mcp:call`) are fixed and stay visible.
+- **Masks cover only values that change between runs, and each mask has a reason in its spec.** The current masks are:
+  - Call recording player (`checkRecordingPlayer` in `visual-helpers.ts`, applied by `captureChecked` in every capture that shows the player, including the call-detail README image and the 200% and 400% zoom captures): the native audio control. Chromium draws its progress track from the part of the file the browser has buffered, and `preload="metadata"` fetches that part in ranges, so the amount differs between runs (8 to 39 seconds of a 134-second file were measured, a 250 to 320 pixel diff). No wait fixes that, so the control is masked. The assertions that run before every masked capture cover what the mask hides: the player is visible with `controls`, it is at least 44px tall (the `--control-min` touch target), it fills its column without overflow, its duration matches the seeded recording metadata, and the product's "Duration" text shows the same m:ss value.
+  - Audit log (`visual-admin.spec.ts`): the Resource id `<code>`, which holds the target's random user id, in the 1440 table and the 390 and 768 cards. The captures filter to the seeder's `recording.preference_changed` for `maya.chen` in a window at the seed clock (`2026-11-28T11:00` to `13:00`), so each shows exactly one event with a fixed "When". The cell texts of that row are also asserted as text, and overflow is checked by `audit cells hold their content without overflow`.
+  - Users table (`visual-admin.spec.ts`, `sessionCounts`): the session and connected-app counts, in table columns 4 and 5 and the profile facts. They change with each run's sign-ins.
+  - OAuth consent (`visual-oauth.spec.ts`): the generated client id only (`.ch-identity-value`). The user name is fixed, so the footer, including "Not you? Sign out", is not masked and stays part of the baseline.
+  - Connected apps (`visual-oauth.spec.ts`): the client id `<code>` in each grant (`.ch-grant-main > .ch-break > code`) and the grant dates (`.ch-grant-dates`), which come from the run's clock. The scope codes (`mcp:read`, `mcp:call`) are fixed and stay visible, and the signed-in header is not masked.
 
-  The empty-state user is `sam.rivera`, created once by `visual-setup.spec.ts` with a password derived from the run key (`visualPassword("sam.rivera")`). Specs only sign in; no spec creates a user, so repeats and retries do not collide. The name is fixed, so its "Signed in as" header is not masked.
+  The fixed visual accounts are created once per run, never by a test: the empty-state user `sam.rivera` by `visual-setup.spec.ts`, and the OAuth user `visual-app-user` by the first test in `visual-oauth.spec.ts`. Each has a password derived from the run key (`visualPassword(...)` and `OAUTH_PASSWORD`). Specs only sign in. The OAuth tests revoke that user's existing grants before they grant their own client, so the connected-apps list shows only the test's own grant.
 
-  The AI profile names are not masked. The showcase gives the owner fixed names ("Telnyx main line" and "Appointment assistant"), so the profile list is the same on every run.
+  The showcase owner's AI profiles use fixed names ("Telnyx main line" and "Appointment assistant"), so the profile list is not masked.
+
+  **Recording state.** The seeder leaves recording on for the visual user. A capture that shows the preference or the player asserts that state first with `ensureRecordingOn`. The consent test turns recording off, and its `finally` block turns it back on, so a failure cannot leak "off" into later specs.
+
 - **The phone navigation is static during a capture.** On phones the primary navigation is a fixed bar at the bottom of the viewport. A full-page capture would draw it over the content, so `captureChecked` and the README captures make it static for the capture only. The product's fixed behaviour is unchanged.
+
+**Widths.** The signed-in screens (dashboard, calls, call detail, settings in light), the admin users list, the admin audit log, AI profiles and the recording consent dialog are captured at all six widths (320, 360, 390, 768, 1024, 1440) in light. Dashboard and calls are also captured in dark at all six widths. Settings in dark is captured at 390 and 1440, and the call detail in dark at 390. The admin users list is also captured in dark at 1440. The setup wizard, sign-in, OAuth consent and connected apps are captured at 390, 768 and 1440.
+
+Deliberate omissions, and why:
+
+- **320 and 360 for OAuth consent, connected apps and the Sim sign-in link.** These screens are one column of the same controls at every phone width, so 390 already covers the narrowest phone layout. The visual server has no OAuth routes, so these run on the main server, which keeps that matrix small.
+- **320 and 360 for the setup wizard and sign-in.** Both are one column of the same controls. The label-geometry regression in `visual-wizard.spec.ts` runs at 390, the narrowest width that still shows the label column.
+- **Dark settings at widths other than 390 and 1440, and dark admin screens other than the desktop users list.** Those screens use the same tokens as the captured dark views, so the two bracketing widths cover the theme.
+
+**README images.** Some README images duplicate matrix baselines on purpose: `dashboard-desktop.png` and `call-detail-desktop.png` capture the same screens as `dashboard-light-1440` and `call-detail-recorded-1440`. The README set is compared by `readme.spec.ts` in its own folder, so a README image that drifts from the product fails the build even if the matrix one still passes.
 
 Dashboard captures use the **All time** window. The "Last 7 days" window is computed from the live server clock, not the seed clock, so its rows drift as real time passes. No baseline captures it.
 
@@ -100,6 +114,8 @@ cd web
 npx playwright test                 # every project; zero skipped in a clean run
 npx playwright test --retries=0     # to see flakes without CI's retry
 ```
+
+Do not run the OAuth group (`oauth.spec.ts`) with a high `--repeat-each` against one server: it registers five clients per pass, and dynamic client registration is rate-limited to 20 per window per client IP, so repeats are refused with HTTP 429. A single pass is well within the limit.
 
 Failures keep their traces and screenshots in `web/test-results`, and the HTML report is in `web/playwright-report`. CI uploads both folders as an artifact when a run fails, for 14 days.
 

@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { captureChecked, widths } from "./visual-helpers";
+import { captureChecked, openSettingsSettled, waitForRecordingSettled, widths } from "./visual-helpers";
 import { readManifest } from "./visual-fixture";
-import { DARK, LIGHT, applyAppearance, openCalls, openDashboardAllTime, signInAsVisualUser, type Appearance } from "./visual-session";
+import { DARK, LIGHT, applyAppearance, ensureRecordingOn, openCalls, openDashboardAllTime, signInAsVisualUser, type Appearance } from "./visual-session";
 
 // README screenshots. Each image is a real capture of the production build on the
 // visual server, with synthetic showcase data. The committed PNGs in
@@ -40,14 +40,17 @@ async function openScreen(page: Page, screen: Screen) {
     return;
   }
   if (screen === "settings") {
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
+    await openSettingsSettled(page);
     return;
   }
   const recorded = readManifest().owners[0].showcase?.recorded;
   if (!recorded) throw new Error("showcase manifest names no recorded call");
+  // The call detail's recording section reflects the stored preference at capture time, so the
+  // precondition is set before the page loads.
+  await ensureRecordingOn(page);
   await page.goto(`/calls/${recorded}`);
   await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
+  await waitForRecordingSettled(page);
 }
 
 for (const image of images) {

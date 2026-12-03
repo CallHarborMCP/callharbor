@@ -45,7 +45,7 @@ export function FirstAdminWizard({ onCreated }: FirstAdminWizardProps) {
   }
 
   return (
-    <section aria-labelledby="first-admin-heading" className="ch-form">
+    <section aria-labelledby="first-admin-heading">
       <h1 id="first-admin-heading">Create the first administrator</h1>
       <p>This account manages users and has full administrative access to CallHarbor.</p>
       <form className="ch-form" onSubmit={handleSubmit} noValidate>

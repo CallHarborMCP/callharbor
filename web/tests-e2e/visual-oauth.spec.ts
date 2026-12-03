@@ -36,22 +36,54 @@ async function ensureAdministrator(api: APIRequestContext) {
   }
 }
 
-/** Creates a user with a per-run name and password through the admin API. */
+/**
+ * The OAuth user has a fixed name, so the "Signed in as" header is the same on every run and needs no
+ * mask. It is created once per run by the first test that needs it: the main server's data directory is
+ * fresh per run, and no other spec creates this name, so a second create can only come from a repeat
+ * in the same process, which is skipped. Its password is random per run and held in memory only. Each
+ * test revokes the user's existing grants before it grants its own client (see clearGrants), so the
+ * connected-apps list shows exactly that test's row on every width and repeat.
+ */
+const OAUTH_USER = "visual-app-user";
+const OAUTH_PASSWORD = `visual-app-${randomBytes(24).toString("base64url")}`;
+let oauthUserCreated = false;
+
 async function createUser(playwright: Playwright): Promise<{ username: string; password: string }> {
+  const user = { username: OAUTH_USER, password: OAUTH_PASSWORD };
+  if (oauthUserCreated) return user;
   const api = await playwright.request.newContext({ baseURL: ORIGIN });
   await ensureAdministrator(api);
   const login = await api.post("/api/session", { data: { username: ROOT_USERNAME, password: ROOT_PASSWORD } });
   expect(login.status()).toBe(200);
   const csrf = ((await login.json()) as { csrf_token: string }).csrf_token;
-  const token = randomBytes(5).toString("hex");
-  const user = { username: `visual-app-${token}`, password: `visual-app-pass-${token}-long` };
   const created = await api.post("/api/users", {
     headers: { "X-CSRF-Token": csrf },
     data: { ...user, role: "user" },
   });
-  expect(created.status()).toBe(201);
+  expect(created.status(), `create ${OAUTH_USER}`).toBe(201);
   await api.dispose();
+  oauthUserCreated = true;
   return user;
+}
+
+/**
+ * Revokes every grant the user holds, through the product's grant API, so the next capture lists only
+ * the grant it makes. The user signs in first, and the revoke is sent with the CSRF token from the
+ * session, as the product's own Connected apps screen does.
+ */
+async function clearGrants(page: Page, user: { username: string; password: string }) {
+  const response = await page.request.get(`${ORIGIN}/api/oauth/grants`);
+  expect(response.status(), "list grants").toBe(200);
+  const body = (await response.json()) as { grants?: { id: string }[] };
+  if (!body.grants?.length) return;
+  const session = await page.request.get(`${ORIGIN}/api/session`);
+  const csrf = ((await session.json()) as { csrf_token: string }).csrf_token;
+  for (const grant of body.grants) {
+    const revoked = await page.request.delete(`${ORIGIN}/api/oauth/grants/${encodeURIComponent(grant.id)}`, {
+      headers: { "X-CSRF-Token": csrf },
+    });
+    expect(revoked.status(), `revoke grant ${grant.id} for ${user.username}`).toBe(204);
+  }
 }
 
 /** Registers a public client with the real dynamic registration endpoint. */
@@ -102,7 +134,10 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-for (const width of [390, 1440] as const) {
+// The consent and connected-apps screens at 390, 768 and 1440. The visual server has no OAuth, so
+// these run here. 320 and 360 are left out: at those widths the consent card is one column with
+// the same controls as at 390, so 390 already covers the narrowest phone layout.
+for (const width of [390, 768, 1440] as const) {
   test.describe(`consent screen at ${width}px`, () => {
     test(`consent screen at ${width}px`, async ({ page, playwright }) => {
       const size = widths[width];
@@ -112,9 +147,10 @@ for (const width of [390, 1440] as const) {
       await signInAs(page, user);
       await page.goto(authorizeURL(clientID));
       await expect(page.getByRole("heading", { level: 1, name: CONSENT_HEADING })).toBeVisible();
-      // The client id and the signed-in user name are generated per run, so they are masked.
+      // The client id is generated per run, so it is masked. The user name is fixed, so the footer
+      // is not masked: its layout and its "Not you? Sign out" button are part of the baseline.
       await captureChecked(page, size, `oauth-consent-${width}`, {
-        mask: [page.locator(".ch-identity-value"), page.locator(".ch-consent-footer")],
+        mask: [page.locator(".ch-identity-value")],
       });
     });
   });
@@ -125,6 +161,9 @@ for (const width of [390, 1440] as const) {
     const user = await createUser(playwright);
     const clientID = await registerClient(playwright, "Notes Sync");
     await signInAs(page, user);
+    // Earlier widths and repeats leave grants on this user. Revoke them, so this capture lists only
+    // the grant it makes below.
+    await clearGrants(page, user);
     // The grant is created through the product's own consent screen: the user allows the client.
     await page.goto(authorizeURL(clientID));
     await expect(page.getByRole("heading", { level: 1, name: CONSENT_HEADING })).toBeVisible();
@@ -138,15 +177,11 @@ for (const width of [390, 1440] as const) {
     await expect(page.getByRole("heading", { level: 1, name: "Connected apps" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Revoke access" }).first()).toBeVisible();
     await expect(page.locator(".ch-grant-list").getByText("Notes Sync", { exact: true })).toBeVisible();
-    // The client id is generated per run, the grant dates come from the run's clock, and the
-    // signed-in header names the per-run user, so all three are masked. Only the client id's
-    // <code> is masked. The scope codes (mcp:read, mcp:call) are fixed and stay visible.
+    // The client id is generated per run and the grant dates come from the run's clock, so both are
+    // masked. The user name is fixed, so the signed-in header is not masked. The scope codes
+    // (mcp:read, mcp:call) are fixed and stay visible.
     await captureChecked(page, size, `connected-apps-${width}`, {
-      mask: [
-        page.locator(".ch-grant-main > .ch-break > code"),
-        page.locator(".ch-grant-dates"),
-        page.getByText(`Signed in as ${user.username} (user)`),
-      ],
+      mask: [page.locator(".ch-grant-main > .ch-break > code"), page.locator(".ch-grant-dates")],
     });
   });
 

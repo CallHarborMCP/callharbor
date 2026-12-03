@@ -3,10 +3,15 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 
-# Rebuild when the embedded assets are missing or older than the web sources. The check used to be
-# only "index.html exists", so a bundle built before a source change was served until someone
-# deleted web/static by hand.
-if [[ ! -f web/static/index.html ]] || [[ -n "$(find web/src web/index.html web/package.json -newer web/static/index.html -print -quit 2>/dev/null)" ]]; then
+# Rebuild when the embedded assets are missing or older than anything that shapes the bundle. The
+# check used to be only "index.html exists", so a bundle built before a source change was served
+# until someone deleted web/static by hand. Each path is watched only when it exists, so a project
+# without public/ or a tsconfig variant does not fail the check.
+build_inputs=()
+for path in web/src web/index.html web/package.json web/package-lock.json web/vite.config.ts web/public web/tsconfig.json web/tsconfig.app.json web/tsconfig.node.json; do
+  if [[ -e "$path" ]]; then build_inputs+=("$path"); fi
+done
+if [[ ! -f web/static/index.html ]] || [[ -n "$(find "${build_inputs[@]}" -newer web/static/index.html -print -quit 2>/dev/null)" ]]; then
   bash scripts/build-web.sh
 fi
 

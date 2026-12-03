@@ -4,8 +4,11 @@
 #
 # The browser runs in the Playwright image that web/tests-e2e/browser.Dockerfile
 # pins, so screenshots do not depend on the host's fonts or Chromium build. The
-# container runs in the foreground, so Playwright's SIGTERM reaches it through
-# --init and the EXIT trap removes it by name. --rm removes it on a normal exit too.
+# container runs in the foreground, under --init, so a signal sent to docker
+# reaches it. The EXIT trap below is best effort: bash may not run it when the
+# script is killed by a signal or SIGKILL. The backstop is --rm, which removes the
+# container when it stops, and the unique per-run name, which keeps a leftover
+# container from colliding with another run.
 set -Eeuo pipefail
 cd "$(dirname "$0")/../.."
 

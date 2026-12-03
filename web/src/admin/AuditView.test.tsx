@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AuditView } from "./AuditView";
-import type { AuditEvent } from "./audit";
-import { auditFieldsFromSearch, auditFiltersFromFields, auditRangeError, displayValue, EMPTY_AUDIT_FIELDS, resourceLabel, searchFromAuditFields } from "./auditFilters";
+import { auditFieldsFromSearch, auditFiltersFromFields, auditRangeError, displayValue, EMPTY_AUDIT_FIELDS, searchFromAuditFields } from "./auditFilters";
 import { stubRoutes, requestedUrls } from "../calls/detailFetchStub";
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -113,8 +112,6 @@ describe("AuditView", () => {
     expect(withId.parentElement).toHaveTextContent("user usr_abc123");
     const rows = within(region).getAllByRole("row");
     expect(within(rows[2]).getAllByRole("cell")[4]).toHaveTextContent(/^—$/);
-    expect(resourceLabel(event(1, { resource_type: "user", resource_id: "usr_abc123" }) as unknown as AuditEvent)).toBe("user usr_abc123");
-    expect(resourceLabel(event(2, { resource_type: "", resource_id: "" }) as unknown as AuditEvent)).toBe("—");
   });
 
   it("shows the resource id in monospace on the phone card, with its type", async () => {

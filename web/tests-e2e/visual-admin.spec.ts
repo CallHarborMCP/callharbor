@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { captureChecked, widths } from "./visual-helpers";
+import { captureChecked, widths, type WidthName } from "./visual-helpers";
 import { EMPTY_USER, ROOT_USERNAME, VISUAL_USER, visualPassword } from "./visual-fixture";
 import { DARK, LIGHT, openDashboardAllTime, type Appearance } from "./visual-session";
+
+const WIDTH_NAMES = Object.keys(widths) as WidthName[];
 
 // Administration screens on the visual server, signed in as root. They capture the users
 // list and the audit log, and the empty state for a user who has no calls.
@@ -47,22 +49,18 @@ async function applyRootAppearance(page: Page, appearance: Appearance) {
 test.describe("administration screens on the visual server", () => {
   test.setTimeout(ADMIN_TIMEOUT_MS);
 
-  test("admin users at 1440px, light", async ({ page }) => {
-    await page.setViewportSize(widths[1440]);
-    await signInAsRoot(page);
-    await applyRootAppearance(page, LIGHT);
-    await openAdminArea(page, "Users");
-    await captureChecked(page, widths[1440], "admin-users-light-1440", { mask: sessionCounts(page) });
-  });
+  // Every width in light: the users table at 1024 and up, and the card list below it.
+  for (const width of WIDTH_NAMES) {
+    test(`admin users at ${width}px, light`, async ({ page }) => {
+      await page.setViewportSize(widths[width]);
+      await signInAsRoot(page);
+      await applyRootAppearance(page, LIGHT);
+      await openAdminArea(page, "Users");
+      await captureChecked(page, widths[width], `admin-users-light-${width}`, { mask: sessionCounts(page) });
+    });
+  }
 
-  test("admin users at 390px", async ({ page }) => {
-    await page.setViewportSize(widths[390]);
-    await signInAsRoot(page);
-    await applyRootAppearance(page, LIGHT);
-    await openAdminArea(page, "Users");
-    await captureChecked(page, widths[390], "admin-users-390", { mask: sessionCounts(page) });
-  });
-
+  // Dark users at 1440 stays as the desktop dark reference; the other widths are light only.
   test("admin users in dark at 1440px", async ({ page }) => {
     await page.setViewportSize(widths[1440]);
     await signInAsRoot(page);
@@ -106,18 +104,21 @@ test.describe("administration screens on the visual server", () => {
     });
   }
 
-  // The 1440 table capture is the desktop view of the same single event. Its only per-run value is the
-  // target's random id, in the Resource cell's <code>, so that is the only mask.
-  test("admin audit log at 1440px, light", async ({ page }) => {
-    await page.setViewportSize(widths[1440]);
-    await signInAsRoot(page);
-    await applyRootAppearance(page, LIGHT);
-    await openAdminArea(page, "Audit log");
-    await filterToSeededEvent(page);
-    await captureChecked(page, widths[1440], "admin-audit-light-1440", {
-      mask: [page.locator("table tbody tr td code").filter({ hasText: /^usr_/ })],
+  // The same single seeded event at every width: the table from 1024 up, and the card list below
+  // it (the product switches layout at its phone breakpoint). The only per-run value is the
+  // target's random id, in its <code>, so that is the only mask at every width.
+  for (const width of WIDTH_NAMES) {
+    test(`admin audit log at ${width}px, light`, async ({ page }) => {
+      await page.setViewportSize(widths[width]);
+      await signInAsRoot(page);
+      await applyRootAppearance(page, LIGHT);
+      await openAdminArea(page, "Audit log");
+      await filterToSeededEvent(page);
+      await captureChecked(page, widths[width], `admin-audit-light-${width}`, {
+        mask: [page.locator("code").filter({ hasText: /^usr_/ })],
+      });
     });
-  });
+  }
 
   // The cell texts of the same row are asserted as text, so the table is covered without an image
   // alone. Its column layout is not compared pixel by pixel here.
@@ -136,16 +137,6 @@ test.describe("administration screens on the visual server", () => {
     await expect(cells.nth(5)).toHaveText("Success");
   });
 
-  test("admin audit log at 390px, light", async ({ page }) => {
-    await page.setViewportSize(widths[390]);
-    await signInAsRoot(page);
-    await applyRootAppearance(page, LIGHT);
-    await openAdminArea(page, "Audit log");
-    await filterToSeededEvent(page);
-    // The phone layout shows each event as a card with no table, so the image has no column widths.
-    // The only per-run value is the target's random id, in its <code> element.
-    await captureChecked(page, widths[390], "admin-audit-light-390", { mask: [page.locator("code").filter({ hasText: /^usr_/ })] });
-  });
 });
 
 /**

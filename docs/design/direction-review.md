@@ -63,7 +63,11 @@ Flows the prototypes cannot show:
 - **Prototype B has no separate forbidden page.** Its denied state is the admin tab after "Simulate non-admin", and that is what is captured as its forbidden view.
 - Neither prototype has onboarding, sign-in, AI profiles, recording consent, audit, an error state or zoom behaviour. These were designed in production and are reviewed from the production baselines in `web/tests-e2e/__screenshots__/`, not here.
 
-None of these weaknesses reverse the decision. The ones in B support it: B's layout suits small lists and loses density on desktop, which matters most for an operations tool. A's gaps (header on phone, appearance controls, admin layout) were addressed in the production design.
+None of these weaknesses reverse the decision. The ones in B support it: B's layout suits small lists and loses density on desktop, which matters most for an operations tool. For A's gaps, the production baselines in `web/tests-e2e/__screenshots__/` show the following:
+
+- **Appearance controls:** present in production. `visual-screens.spec.ts/settings-light-*.png` shows the theme, preset, accent, density and preview controls.
+- **Admin layout:** present in production. `visual-admin.spec.ts/admin-users-*.png` and `admin-audit-*.png` show the user list with actions, the create-user form and the filtered audit log.
+- **Phone header:** still open. At phone widths production shows the navigation and the "Signed in as" line, but no "CallHarbor" app name (for example `settings-light-320.png`). Whether phones should show the app name is a design question for the DEV-32 review. This review does not decide it.
 
 ## Decision
 

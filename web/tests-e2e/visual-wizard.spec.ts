@@ -27,7 +27,10 @@ test("setup form labels sit above their inputs at 390px", async ({ page }) => {
   }
 });
 
-for (const width of [390, 1440] as const) {
+// The wizard at 390, 768 and 1440. 320 and 360 are covered by the label regression above and by the
+// signed-in screens; the wizard has the same single column at each, so the phone and tablet
+// reading cases are the ones that differ.
+for (const width of [390, 768, 1440] as const) {
   test(`first administrator wizard at ${width}px`, async ({ page }) => {
     const size = widths[width];
     await page.setViewportSize(size);

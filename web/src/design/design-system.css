@@ -200,9 +200,9 @@ th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
   padding: var(--space-6) var(--space-4);
 }
 .ch-gate > * { width: min(100%, 26rem); min-width: 0; }
-/* The sign-in provider links are touch targets: a 24px minimum box and space from the form's button. */
-.ch-gate [aria-label="Other sign-in options"] { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
-.ch-gate [aria-label="Other sign-in options"] a {
+/* The sign-in provider links are touch targets at least --control-min (44px) tall, with space from the form's button. */
+.ch-gate .ch-provider-links { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
+.ch-gate .ch-provider-links a {
   display: inline-flex;
   align-items: center;
   min-height: var(--control-min);
@@ -816,14 +816,15 @@ textarea {
 /* Content access and diagnostics roots: a grid child may shrink, so wide content cannot widen the page. */
 .ch-content-access, .ch-diagnostics { min-width: 0; display: grid; gap: var(--space-4); }
 
-/* The Administration item sits below a divider in the sidebar. The short label shows on very narrow phones. */
+/* The Administration item sits below a divider in the sidebar. Its full label is always shown. */
 .ch-nav li.ch-nav-admin { border-top: 1px solid var(--line); padding-top: var(--space-1); }
-.ch-nav-short { display: none; }
-@media (max-width: 340px) {
-  .ch-nav-full { display: none; }
-  .ch-nav-short { display: inline; }
-}
 @media (max-width: 768px) {
   .ch-nav li.ch-nav-admin { border-top: none; padding-top: 0; }
   .ch-nav button { white-space: normal; line-height: 1.15; padding-block: 0.3rem; }
+  /* "Administration" is one word. Phone cells are about 100px at 320px, so the word may break
+     inside its cell rather than overflow it. The bottom bar never scrolls horizontally. */
+  .ch-nav li.ch-nav-admin button { overflow-wrap: anywhere; min-width: 0; }
+}
+@media (max-width: 340px) {
+  .ch-nav li.ch-nav-admin button { font-size: 0.75rem; }
 }

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { captureChecked, widths, type WidthName } from "./visual-helpers";
+import { captureChecked, openSettingsSettled, waitForRecordingSettled, widths, type WidthName } from "./visual-helpers";
 import { readManifest } from "./visual-fixture";
-import { DARK, LIGHT, applyAppearance, openCalls, openDashboardAllTime, signInAsVisualUser, type Appearance } from "./visual-session";
+import { DARK, LIGHT, applyAppearance, ensureRecordingOn, openCalls, openDashboardAllTime, signInAsVisualUser, type Appearance } from "./visual-session";
 
 // Production-build visual regression of the signed-in screens on the visual server.
 //
@@ -49,10 +49,18 @@ for (const width of WIDTH_NAMES) {
 
     test(`settings light ${width}px`, async ({ page }) => {
       const size = await openAt(page, width, LIGHT);
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
-      await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
+      await openSettingsSettled(page);
       await captureChecked(page, size, `settings-light-${width}`);
     });
+
+    // Dark settings are captured at the two widths the README and the design review use most.
+    if (width === "390" || width === "1440") {
+      test(`settings dark ${width}px`, async ({ page }) => {
+        const size = await openAt(page, width, DARK);
+        await openSettingsSettled(page);
+        await captureChecked(page, size, `settings-dark-${width}`);
+      });
+    }
   });
 }
 
@@ -78,22 +86,29 @@ test.describe("presets, states and detail at 1440px", () => {
     await captureChecked(page, size, "calls-empty-search-1440");
   });
 
-  test("call detail with the recording, transcript and outcome at 1440px", async ({ page }) => {
-    const size = await openAt(page, "1440", LIGHT);
-    const showcase = readManifest().owners[0].showcase;
-    if (!showcase) throw new Error("showcase manifest names no recorded call");
-    await page.goto(`/calls/${showcase.recorded}`);
-    await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
-    await expect(page.locator("li[id^='turn-']")).toHaveCount(showcase.transcript_turns);
-    await captureChecked(page, size, "call-detail-recorded-1440");
-  });
+  // The recorded call detail at every width, in light, plus dark at 390 (the phone reading case).
+  for (const width of WIDTH_NAMES) {
+    test(`call detail with the recording, transcript and outcome at ${width}px`, async ({ page }) => {
+      const size = await openAt(page, width, LIGHT);
+      const showcase = readManifest().owners[0].showcase;
+      if (!showcase) throw new Error("showcase manifest names no recorded call");
+      await ensureRecordingOn(page);
+      await page.goto(`/calls/${showcase.recorded}`);
+      await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
+      await expect(page.locator("li[id^='turn-']")).toHaveCount(showcase.transcript_turns);
+      await waitForRecordingSettled(page);
+      await captureChecked(page, size, `call-detail-recorded-${width}`);
+    });
+  }
 
   test("call detail with the recording, transcript and outcome in dark at 390px", async ({ page }) => {
     const size = await openAt(page, "390", DARK);
     const showcase = readManifest().owners[0].showcase;
     if (!showcase) throw new Error("showcase manifest names no recorded call");
+    await ensureRecordingOn(page);
     await page.goto(`/calls/${showcase.recorded}`);
     await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
+    await waitForRecordingSettled(page);
     await captureChecked(page, size, "call-detail-recorded-dark-390");
   });
 

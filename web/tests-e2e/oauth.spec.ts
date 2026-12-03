@@ -226,6 +226,10 @@ test.describe.serial("OAuth consent and connected apps", () => {
     expect(redirect.searchParams.get("error")).toBe("access_denied");
     expect(redirect.searchParams.get("state")).toBe(STATE);
     expect(redirect.searchParams.get("code")).toBeNull();
+    // The callback is recorded when the route handler sees the request, which is before the browser
+    // finishes the navigation. Wait for the browser to leave the consent page, so the next test does
+    // not start a navigation during this one.
+    await page.waitForURL(`${CALLBACK_ORIGIN}/**`);
   });
 
   test("a request that was already answered shows a clear message and no decision buttons", async ({ playwright }) => {
