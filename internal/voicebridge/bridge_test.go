@@ -36,7 +36,7 @@ func TestNewRejectsInvalidFormats(t *testing.T) {
 func TestPassthroughG711IsByteExact(t *testing.T) {
 	b := newT(t, g711, g711)
 	in := tone(440, 20*time.Millisecond)
-	out, err := b.CallerAudio(in)
+	out, err := b.CallerAudio(in, time.Unix(0, 0))
 	if err != nil || string(out) != string(in) {
 		t.Fatalf("caller passthrough changed bytes: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestPCMAPassthroughIsByteExact(t *testing.T) {
 	alaw := audio.Format{Encoding: audio.PCMA, SampleRate: 8000}
 	b := newT(t, alaw, alaw)
 	in := alawTone(440, 20*time.Millisecond)
-	out, err := b.CallerAudio(in)
+	out, err := b.CallerAudio(in, time.Unix(0, 0))
 	if err != nil || string(out) != string(in) {
 		t.Fatalf("caller A-law passthrough changed bytes: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestPCMAToL16ConvertsCodecAndRate(t *testing.T) {
 	alaw := audio.Format{Encoding: audio.PCMA, SampleRate: 8000}
 	b := newT(t, alaw, l24k)
 	in := alawTone(440, 40*time.Millisecond)
-	up, err := b.CallerAudio(in)
+	up, err := b.CallerAudio(in, time.Unix(0, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestPCMAToL16ConvertsCodecAndRate(t *testing.T) {
 func TestCodecAndRateConversionRoundTrip(t *testing.T) {
 	b := newT(t, g711, l24k)
 	in := tone(440, 40*time.Millisecond)
-	up, err := b.CallerAudio(in)
+	up, err := b.CallerAudio(in, time.Unix(0, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestOddLengthL16Rejected(t *testing.T) {
 	if _, _, err := b.AgentAudio(audio.SourceRef{ItemID: "a"}, []byte{1, 2, 3}, time.Unix(0, 0)); err == nil {
 		t.Fatal("odd L16 accepted")
 	}
-	if _, err := b.CallerAudio(nil); err == nil {
+	if _, err := b.CallerAudio(nil, time.Unix(0, 0)); err == nil {
 		t.Fatal("empty caller payload accepted")
 	}
 }

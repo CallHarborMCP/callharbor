@@ -280,9 +280,9 @@ func (s *BridgeSink) Media(f Frame) error {
 		return nil
 	}
 	s.mu.Lock()
-	p, err := s.bridge.CallerAudio(f.Payload)
-	edges := s.bridge.TakeSpeech()
 	now := s.now()
+	p, err := s.bridge.CallerAudio(f.Payload, now)
+	edges := s.bridge.TakeSpeech()
 	if err == nil && s.Tap != nil {
 		s.Tap.CallerPayload(f.Timestamp, f.Payload, now)
 	}
