@@ -50,26 +50,32 @@ func gateChunk() []byte {
 // Audio without an item ID must not bypass a closed turn gate, across
 // interleavings of caller frames, cuts and agent audio. The gate is closed by a
 // cut and reopened by a caller speech end edge in Media (or by the turn bound).
-// This asserts the current behaviour; it is not a record of a fixed defect.
+// After a reopen, unidentified audio that keeps arriving without a quiet gap of
+// StaleReplyGap is still the cut reply's tail and is dropped. The "tick" op
+// advances the clock by StaleReplyGap, so the drain releases the next chunk.
 func TestAnonymousAudioStaysGatedAcrossInterleavings(t *testing.T) {
 	ctx := context.Background()
 	chunk := gateChunk()
 	cases := []struct {
 		name string
-		ops  []string // "anon", "item", "cut", "reopen", "cutitem"
-		// wantDelivered is the number of media frames expected for the trailing "anon".
+		ops  []string // "anon", "item", "cut", "reopen", "tick"
+		// wantLastAnonMedia is whether the trailing "anon" reaches Telnyx.
 		wantLastAnonMedia bool
 	}{
 		{"anon after cut is dropped", []string{"anon", "cut", "anon"}, false},
 		{"repeated cut keeps gate closed", []string{"cut", "anon", "cut", "anon"}, false},
 		{"item audio does not reopen anon", []string{"cut", "item", "anon"}, false},
-		{"reopen opens anon", []string{"cut", "reopen", "anon"}, true},
+		{"immediate reopen after cut drops the tail", []string{"cut", "reopen", "anon"}, false},
+		{"reopen opens anon once the stale window passes", []string{"cut", "reopen", "tick", "anon"}, true},
 		{"anon before any cut plays", []string{"anon"}, true},
 		{"reopen then cut closes again", []string{"reopen", "cut", "anon"}, false},
+		{"anon inside the drain after reopen is dropped", []string{"anon", "cut", "reopen", "anon"}, false},
+		{"anon after reopen and a quiet gap plays", []string{"anon", "cut", "reopen", "tick", "anon"}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s, events := newGateSink(t, nil)
+			clock := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+			s, events := newGateSink(t, func() time.Time { return clock })
 			// mark the event count before the final operation; anything sent by
 			// that operation is what the expectation is about.
 			before := 0
@@ -92,6 +98,8 @@ func TestAnonymousAudioStaysGatedAcrossInterleavings(t *testing.T) {
 					}
 				case "reopen":
 					s.ReopenTurn()
+				case "tick":
+					clock = clock.Add(telnyx.StaleReplyGap)
 				}
 			}
 			delivered := countAfter(*events, before) > 0
@@ -113,11 +121,15 @@ func countAfter(events []string, i int) int {
 	return n
 }
 
-// Empty-ID audio after a cut is dropped; it is sent again only after ReopenTurn,
-// and an identified item cut earlier stays suppressed.
+// Empty-ID audio after a cut is dropped. After ReopenTurn it is sent again once
+// the cut's quiet-gap window has passed: the cut starts the window, so an
+// unidentified chunk within StaleReplyGap of the cut is still the cut reply's
+// tail. An identified item cut earlier stays suppressed. Continuous drain
+// behaviour is in turn_test.go.
 func TestCutItemStaysSuppressedAfterReopen(t *testing.T) {
 	ctx := context.Background()
-	s, events := newGateSink(t, nil)
+	clock := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	s, events := newGateSink(t, func() time.Time { return clock })
 	chunk := gateChunk()
 	if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "cut-me"}, chunk); err != nil {
 		t.Fatal(err)
@@ -133,6 +145,7 @@ func TestCutItemStaysSuppressedAfterReopen(t *testing.T) {
 	if len(*events) != before {
 		t.Fatal("cut item resumed after ReopenTurn")
 	}
+	clock = clock.Add(telnyx.StaleReplyGap)
 	if err := s.AgentAudio(ctx, audio.SourceRef{}, chunk); err != nil {
 		t.Fatal(err)
 	}

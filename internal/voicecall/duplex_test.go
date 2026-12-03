@@ -711,14 +711,17 @@ type dxLive struct {
 	closeEv  chan struct{}
 	turnEnd  chan int // one value per caller turn that ends, with the turn index
 	speech   chan time.Time
-	// late is streamed after lateGate is closed. It carries no item ID and was
-	// generated before any cut, so it models a cut reply that arrives after the
-	// caller's end edge.
-	late     [][]byte
-	lateGate chan struct{}
+	// tail, when set, is the cut reply's stream that continues through the
+	// caller's silence: one chunk per silent frame of the cut turn, including
+	// the frames after its end edge. Each chunk is followed by a sentinel with
+	// event_id dxTailSentinelID(i). Tone frames send none.
+	tail [][]byte
 	// closed, when non-nil, receives one value when the connection handler ends.
 	closed chan struct{}
 }
+
+// dxTailSentinelID is the event_id of the sentinel after tail chunk i.
+func dxTailSentinelID(i int) string { return fmt.Sprintf("evt_tail_sentinel_%d", i) }
 
 // dxProviderTurnFrames is the silent frames after which the fake provider ends
 // a caller turn. It is a scripted provider value, not derived from the local
@@ -764,19 +767,6 @@ func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return map[string]any{"type": "session.output_audio.delta", "delta": base64.StdEncoding.EncodeToString(chunk)}
 	}
 
-	if p.lateGate != nil {
-		go func() {
-			select {
-			case <-p.lateGate:
-			case <-ctx.Done():
-				return
-			}
-			for _, ch := range p.late {
-				send(delta(ch))
-			}
-		}()
-	}
-
 	// Turn tracking. A turn starts on the first loud frame and ends after
 	// dxHangover silent frames. The fake replies at the end of each turn with
 	// the next scripted reply; during the first turn it also streams stale
@@ -785,6 +775,18 @@ func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	turn := -1 // index of the current caller turn, -1 before any speech
 	inSpeech := false
 	silent := 0
+	// sendTail streams the next tail chunk and its sentinel. It is called once
+	// per silent frame of the cut turn, so the chunks are paced by the caller's
+	// media.
+	tailNext := 0
+	sendTail := func() {
+		if tailNext >= len(p.tail) {
+			return
+		}
+		send(delta(p.tail[tailNext]))
+		send(map[string]any{"type": "session.output_transcript.delta", "event_id": dxTailSentinelID(tailNext), "delta": "tail", "start_ms": 0, "end_ms": 0})
+		tailNext++
+	}
 	for {
 		_, raw, err := c.Read(ctx)
 		if err != nil {
@@ -830,6 +832,12 @@ func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				continue
+			}
+			// The cut reply's stream continues through the caller's silence,
+			// including the frames after its end edge. It is sent before the
+			// turn-state checks so that it does not stop when the turn ends.
+			if turn == 1 {
+				sendTail()
 			}
 			if !inSpeech {
 				continue
@@ -1017,6 +1025,11 @@ func TestDuplexLivePathBargeIn(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the client never processed the stale-audio sentinel")
 	}
+	// The stale tail ends with a quiet gap of at least StaleReplyGap before the
+	// caller's silence. Only then is the reply that follows the end edge a
+	// genuine reply rather than stale audio. The gap is advanced on the shared
+	// clock, so the test stays deterministic.
+	dxAdvance(clk, pl, telnyx.StaleReplyGap)
 	for i := 0; i < dxHangoverFrames; i++ {
 		if err := s.Send(ctx, dxInbound(t, dxSilence(), seqNext())); err != nil {
 			t.Fatal(err)
