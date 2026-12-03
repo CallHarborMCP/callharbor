@@ -58,6 +58,43 @@ const voiceSimAllowlist = "127.0.0.1/32";
 // identity provider. Only the main server is configured to use it.
 const oidcSimPort = 4175;
 const oidcProviderID = "sim";
+// The visual server is a fresh production server with its own data directory and the
+// shared master key. It has no public URL, so no call worker starts. The product
+// rejects an OIDC provider file without a public URL, so this server has no OIDC
+// provider; the visual projects cover signed-in screens, not the OIDC sign-in path.
+// Its retention windows are the maximum, so the data seeded at a fixed past clock
+// never expires against the real clock.
+const visualPort = 4178;
+const visualRetentionDays = 3650;
+// The design prototypes are built by vite.prototypes.config.ts and served by vite preview.
+const prototypePort = 4179;
+// The browser for the visual projects runs in a pinned container (browser-server.sh).
+const browserPort = 4180;
+const browserWsEndpoint = `ws://127.0.0.1:${browserPort}/`;
+// Quick verification (scripts/verify-local.sh --quick) runs without Docker. It sets
+// this variable, and only it, so the container browser and the visual projects are
+// left out. Full verification and CI never set it.
+const skipBrowserServer = process.env.CALLHARBOR_E2E_SKIP_BROWSER_SERVER === "1";
+
+/**
+ * Options shared by every visual project. The clock is fixed to the seed clock by
+ * the specs, and the time zone and locale are pinned so every render is identical.
+ * Baselines have no platform suffix, because the container is the same everywhere.
+ */
+function visualUse() {
+  return {
+    ...devices["Desktop Chrome"],
+    baseURL: `http://127.0.0.1:${visualPort}`,
+    connectOptions: { wsEndpoint: browserWsEndpoint },
+    timezoneId: "UTC",
+    locale: "en-US",
+  };
+}
+
+// Baselines live beside their spec, under __screenshots__, with no platform suffix:
+// the pinned container renders the same on every host. The template is a project
+// option, so each visual project names its own folder.
+const visualSnapshotPath = "{testDir}/__screenshots__/{testFilePath}/{arg}{ext}";
 
 // Like the key directory, the OIDC client secret and provider file are created
 // once by the main process and inherited through the environment. The secret
@@ -106,13 +143,17 @@ if (!process.env.CALLHARBOR_E2E_KEY_DIR) {
   process.env.CALLHARBOR_E2E_DETAIL_OWNED_DATA_DIR = process.env.CALLHARBOR_E2E_DETAIL_DATA_DIR;
   process.env.CALLHARBOR_E2E_PROFILE_DATA_DIR = mkdtempSync(join(tmpdir(), "callharbor-e2e-profile-"));
   process.env.CALLHARBOR_E2E_PROFILE_OWNED_DATA_DIR = process.env.CALLHARBOR_E2E_PROFILE_DATA_DIR;
+  process.env.CALLHARBOR_E2E_VISUAL_DATA_DIR = mkdtempSync(join(tmpdir(), "callharbor-e2e-visual-"));
+  process.env.CALLHARBOR_E2E_VISUAL_OWNED_DATA_DIR = process.env.CALLHARBOR_E2E_VISUAL_DATA_DIR;
 }
 const detailDataDir = process.env.CALLHARBOR_E2E_DETAIL_DATA_DIR ?? "";
 const detailKeyFile = join(process.env.CALLHARBOR_E2E_KEY_DIR ?? "", "master.key");
-// One per-run master key is shared by the detail and profile servers. The key
-// lives in the key directory, which globalTeardown removes.
+// One per-run master key is shared by the detail, profile and visual servers. The
+// key lives in the key directory, which globalTeardown removes.
 const profileDataDir = process.env.CALLHARBOR_E2E_PROFILE_DATA_DIR ?? "";
 const profileKeyFile = detailKeyFile;
+const visualDataDir = process.env.CALLHARBOR_E2E_VISUAL_DATA_DIR ?? "";
+const visualKeyFile = detailKeyFile;
 
 // The voice simulator key is random per run, like the OIDC secret. It is
 // inherited through the environment and never placed on a command line.
@@ -134,6 +175,28 @@ if (process.env.CALLHARBOR_E2E_DATA_DIR) {
   process.env.CALLHARBOR_E2E_OWNED_DATA_DIR = process.env.CALLHARBOR_E2E_DATA_DIR;
 }
 const e2eDataDir = process.env.CALLHARBOR_E2E_DATA_DIR;
+
+// The servers that exist only for the visual projects. Quick verification leaves
+// them out, so it needs neither Docker nor the built prototypes. The browser runs
+// in a pinned container, and readiness is its listening line.
+const browserWebServers = [
+  {
+    command: "bash tests-e2e/browser-server.sh",
+    wait: { stdout: /Listening on ws:\/\// },
+    reuseExistingServer: false,
+    timeout: 240_000,
+    gracefulShutdown: { signal: "SIGTERM" as const, timeout: 5000 },
+  },
+  {
+    // The prototypes are built from vite.prototypes.config.ts into prototypes-dist.
+    // The build runs first, so a fresh checkout needs no separate step.
+    command: `node ./node_modules/vite/bin/vite.js build --config vite.prototypes.config.ts && node ./node_modules/vite/bin/vite.js preview --config vite.prototypes.config.ts --outDir prototypes-dist --port ${prototypePort} --strictPort --host 127.0.0.1`,
+    url: `http://127.0.0.1:${prototypePort}/prototypes/a/`,
+    reuseExistingServer: false,
+    timeout: 240_000,
+    gracefulShutdown: { signal: "SIGTERM" as const, timeout: 5000 },
+  },
+];
 
 export default defineConfig({
   testDir: "./tests-e2e",
@@ -165,8 +228,12 @@ export default defineConfig({
         /profiles\.spec\.ts/,
         /settings\.spec\.ts/,
         // admin.spec.ts needs the profile server's master key and simulator allowlist.
-        /admin\.spec\.ts/,
-        ...(process.env.CALLHARBOR_CAPTURE_SCREENSHOTS ? [] : [/screenshots\.spec\.ts/]),
+        /(^|\/)admin\.spec\.ts$/,
+        // The visual specs run in their own projects, in the pinned browser container.
+        /visual[^/]*\.spec\.ts/,
+        /readme\.spec\.ts/,
+        /prototypes\.spec\.ts/,
+        /functional-gaps\.spec\.ts/,
       ],
       dependencies: ["identity"],
       use: { ...devices["Desktop Chrome"] },
@@ -181,9 +248,75 @@ export default defineConfig({
     },
     {
       name: "profile",
-      testMatch: /(profiles|settings|admin)\.spec\.ts/,
+      // Anchored to the file name, so visual-admin.spec.ts runs only in the visual project.
+      testMatch: /(^|\/)(profiles|settings|admin)\.spec\.ts$/,
       dependencies: ["profile-bootstrap"],
       use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${profilePort}` },
+    },
+    // The visual projects render in the pinned Playwright container, so their
+    // screenshots match the committed baselines on any host. The visual setup
+    // wizard and seeding run in visual-setup, then the visual specs run after it.
+    {
+      // The first-run wizard is captured on the fresh visual server, before any administrator
+      // exists, then the administrator is created through the real form. It needs the pinned
+      // browser for its captures, so quick verification leaves it out.
+      name: "visual-wizard",
+      testMatch: /visual-wizard\.spec\.ts/,
+      use: visualUse(),
+      snapshotPathTemplate: visualSnapshotPath,
+      ...(skipBrowserServer ? { testIgnore: /.*/ } : {}),
+    },
+    {
+      // Seeding is API and CLI only, so it runs on the local chromium, with or without Docker.
+      // Full verification runs it after the wizard has created the administrator through the form.
+      // Quick verification has no wizard project, so it creates the administrator itself.
+      name: "visual-setup",
+      testMatch: /visual-setup\.spec\.ts/,
+      ...(skipBrowserServer ? {} : { dependencies: ["visual-wizard"] }),
+      use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${visualPort}` },
+    },
+    {
+      name: "visual",
+      testMatch: /visual-(?!setup|oauth|wizard).*\.spec\.ts/,
+      dependencies: ["visual-setup"],
+      use: visualUse(),
+      snapshotPathTemplate: visualSnapshotPath,
+      ...(skipBrowserServer ? { testIgnore: /.*/ } : {}),
+    },
+    {
+      // The consent and connected-apps screens need the main server's public URL.
+      name: "visual-oauth",
+      testMatch: /visual-oauth\.spec\.ts/,
+      dependencies: ["chromium"],
+      use: visualUse(),
+      snapshotPathTemplate: visualSnapshotPath,
+      ...(skipBrowserServer ? { testIgnore: /.*/ } : {}),
+    },
+    {
+      // The README images are committed under docs/assets/screenshots and compared on every run.
+      name: "readme",
+      testMatch: /readme\.spec\.ts/,
+      dependencies: ["visual-setup"],
+      use: visualUse(),
+      snapshotPathTemplate: "{testDir}/../../docs/assets/screenshots/{arg}{ext}",
+      ...(skipBrowserServer ? { testIgnore: /.*/ } : {}),
+    },
+    {
+      // Functional checks on the visual server, on local chromium: cross-device appearance,
+      // cs-CZ English only, keyboard focus and touch targets. They need no container and
+      // run in quick verification too.
+      name: "functional-gaps",
+      testMatch: /functional-gaps\.spec\.ts/,
+      dependencies: ["visual-setup"],
+      use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${visualPort}` },
+    },
+    {
+      name: "prototypes",
+      testMatch: /prototypes\.spec\.ts/,
+      use: { ...devices["Desktop Chrome"], connectOptions: { wsEndpoint: browserWsEndpoint }, baseURL: `http://127.0.0.1:${prototypePort}`, timezoneId: "UTC", locale: "en-US" },
+      // Prototype baselines are the design evidence in docs/design/screenshots, one per prototype and view.
+      snapshotPathTemplate: "{testDir}/../../docs/design/screenshots/{arg}{ext}",
+      ...(skipBrowserServer ? { testIgnore: /.*/ } : {}),
     },
   ],
   // gracefulShutdown makes Playwright send SIGTERM before any SIGKILL. Without it,
@@ -229,6 +362,24 @@ export default defineConfig({
       },
     },
     {
+      // The visual server is the release-like production server. Its data directory
+      // holds only the synthetic showcase, seeded by visual-setup.spec.ts. The key
+      // and provider file are shared with the other servers, and retention is raised
+      // to the maximum so the fixed-clock seed never expires.
+      command: "bash ../scripts/serve-e2e.sh",
+      url: `http://127.0.0.1:${visualPort}/healthz`,
+      reuseExistingServer: false,
+      timeout: 240_000,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
+      env: {
+        CALLHARBOR_E2E_DATA_DIR: visualDataDir,
+        E2E_PORT: String(visualPort),
+        E2E_PUBLIC_URL: "",
+        E2E_MASTER_KEY_FILE: visualKeyFile,
+        E2E_RETENTION_DAYS: String(visualRetentionDays),
+      },
+    },
+    {
       // The voice simulator has no health route and every route needs the Bearer
       // key, so readiness is the startup log line. The key comes from the environment only.
       command: "cd .. && go run ./scripts/voicesim",
@@ -257,5 +408,7 @@ export default defineConfig({
         OIDCSIM_REDIRECT_URIS: `http://127.0.0.1:${port}/api/oidc/${oidcProviderID}/callback`,
       },
     },
+    // Quick verification sets CALLHARBOR_E2E_SKIP_BROWSER_SERVER and gets none of these.
+    ...(skipBrowserServer ? [] : browserWebServers),
   ],
 });

@@ -6,6 +6,7 @@
 *.sqlite*
 node_modules/
 dist/
+prototypes-dist/
 coverage/
 coverage*.out
 playwright-report/

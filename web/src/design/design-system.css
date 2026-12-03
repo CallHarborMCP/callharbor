@@ -177,7 +177,11 @@ th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
   .ch-nav ul { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
   .ch-nav li { display: flex; min-width: 0; }
   .ch-nav button { text-align: center; white-space: normal; line-height: 1.15; padding-block: 0.3rem; min-width: 0; font-size: 0.85rem; }
-  .ch-main { padding: var(--space-4) var(--space-4) 7rem; }
+  /* Clears the fixed bottom bar. Equals 7rem at --phone-nav-height 6.5rem, so full-page captures are unchanged. */
+  .ch-main { padding: var(--space-4) var(--space-4) calc(var(--phone-nav-height) + var(--space-2)); }
+  /* A control focused with Tab is scrolled only to the viewport's bottom edge, which is under the fixed bar.
+     Scroll padding keeps it clear of the bar (WCAG 2.4.11). */
+  html { scroll-padding-bottom: calc(var(--phone-nav-height) + var(--space-3)); }
 }
 
 @media (max-width: 360px) {
@@ -190,6 +194,25 @@ th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
   display: grid;
   place-items: start center;
   padding: var(--space-6) var(--space-4);
+}
+
+/* Screens shown before sign-in (setup, sign-in, gate error): one padded column, centred. */
+.ch-gate {
+  min-height: 100vh;
+  display: grid;
+  place-items: start center;
+  padding: var(--space-6) var(--space-4);
+}
+.ch-gate > * { width: min(100%, 26rem); min-width: 0; }
+/* The sign-in provider links are touch targets at least --control-min (44px) tall, with space from the form's button. */
+.ch-gate .ch-provider-links { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
+.ch-gate .ch-provider-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-min);
+  color: var(--accent);
+  font-weight: 600;
+  text-underline-offset: 3px;
 }
 .ch-consent-card {
   width: min(100%, 36rem);
@@ -455,6 +478,10 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-detail-section code,
 .ch-hash { overflow-wrap: anywhere; word-break: break-all; }
 .ch-hash { font-size: 0.8em; }
+/* An opaque id may contain "-", which is a line-break point, so an inline id could wrap at a different
+   place per run. As an inline-block it is one rectangle: it either sits after the type word or wraps to its
+   own line as a whole, and its width depends only on its fixed length in monospace. */
+.ch-resource-id { display: inline-block; max-width: 100%; word-break: break-all; }
 .ch-immutable { font-size: 0.82rem; margin: var(--space-3) 0 0; }
 
 /* Brief: the full text, always visible. Pre-wrap keeps the author's line breaks; no clipping. */
@@ -797,14 +824,14 @@ textarea {
 /* Content access and diagnostics roots: a grid child may shrink, so wide content cannot widen the page. */
 .ch-content-access, .ch-diagnostics { min-width: 0; display: grid; gap: var(--space-4); }
 
-/* The Administration item sits below a divider in the sidebar. The short label shows on very narrow phones. */
+/* The Administration item sits below a divider in the sidebar. Its full label is always shown. */
 .ch-nav li.ch-nav-admin { border-top: 1px solid var(--line); padding-top: var(--space-1); }
-.ch-nav-short { display: none; }
-@media (max-width: 340px) {
-  .ch-nav-full { display: none; }
-  .ch-nav-short { display: inline; }
-}
 @media (max-width: 768px) {
   .ch-nav li.ch-nav-admin { border-top: none; padding-top: 0; }
-  .ch-nav button { white-space: normal; line-height: 1.15; padding-block: 0.3rem; }
+}
+/* The label is one word. Phone cells are about 100px at 320px, so below 340px the font steps down
+   to keep "Administration" on one line. admin.spec.ts asserts that it stays on one line at every width.
+   The button sizing comes from the phone bottom-bar `.ch-nav button` rule. */
+@media (max-width: 340px) {
+  .ch-nav li.ch-nav-admin button { font-size: 0.75rem; }
 }

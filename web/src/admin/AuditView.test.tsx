@@ -91,6 +91,73 @@ describe("AuditView", () => {
     expect(requestedUrls(fetchMock).some((url) => url.startsWith("/api/v1/audit-events"))).toBe(true);
   });
 
+  // Resource ids are opaque, so each one sits in monospace, as the action column does. The
+  // type stays as text before it, and an empty resource keeps the dash.
+  it("puts the resource id in monospace after its type, and shows a dash when there is none", async () => {
+    stubRoutes({
+      "/api/users": jsonResponse(200, users),
+      "/api/v1/audit-events": jsonResponse(200, {
+        items: [
+          event(1, { resource_type: "user", resource_id: "usr_abc123" }),
+          event(2, { resource_type: "", resource_id: "", action: "system.start", target_user_id: "", target_username: "" }),
+        ],
+        next_cursor: null,
+      }),
+    });
+    render(<AuditView search="" />);
+    await screen.findByText("system.start");
+    const region = screen.getByRole("region", { name: "Audit events. Scroll sideways to see more." });
+    const withId = within(region).getByText("usr_abc123");
+    expect(withId.tagName).toBe("CODE");
+    expect(withId).toHaveClass("ch-resource-id");
+    expect(withId.parentElement).toHaveTextContent("user usr_abc123");
+    const rows = within(region).getAllByRole("row");
+    expect(within(rows[2]).getAllByRole("cell")[4]).toHaveTextContent(/^—$/);
+  });
+
+  // Random ids are base64url, so they can contain "-". The dash is a line-break point, so the id must
+  // render whole, in one code element, with the break class that keeps its height length-driven.
+  it("gives a resource id that contains a dash the ch-resource-id class in one code element", async () => {
+    stubRoutes({
+      "/api/users": jsonResponse(200, users),
+      "/api/v1/audit-events": jsonResponse(200, {
+        items: [event(1, { resource_type: "user", resource_id: "usr_0123-456789abcdef" })],
+        next_cursor: null,
+      }),
+    });
+    render(<AuditView search="" />);
+    const id = await screen.findByText("usr_0123-456789abcdef");
+    expect(id.tagName).toBe("CODE");
+    expect(id).toHaveClass("ch-resource-id");
+  });
+
+  it("shows the resource id in monospace on the phone card, with its type", async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === "(max-width: 768px)",
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      stubRoutes({
+        "/api/users": jsonResponse(200, users),
+        "/api/v1/audit-events": jsonResponse(200, { items: [event(1, { resource_type: "user", resource_id: "usr_abc123" })], next_cursor: null }),
+      });
+      render(<AuditView search="" />);
+      const list = await screen.findByRole("list", { name: "Audit events" });
+      const id = within(list).getByText("usr_abc123");
+      expect(id.tagName).toBe("CODE");
+      expect(id.parentElement).toHaveTextContent("user usr_abc123");
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
   it("shows the empty state when no event matches", async () => {
     stubRoutes({
       "/api/users": jsonResponse(200, users),

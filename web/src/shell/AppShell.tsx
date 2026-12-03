@@ -156,12 +156,10 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
               <li className="ch-nav-admin">
                 <button
                   type="button"
-                  aria-label="Administration"
                   aria-current={navAdminCurrent ? "page" : undefined}
                   onClick={() => navigate(ADMIN_NAV_ITEM.path)}
                 >
-                  <span className="ch-nav-full">Administration</span>
-                  <span className="ch-nav-short" aria-hidden="true">Admin</span>
+                  {ADMIN_NAV_ITEM.label}
                 </button>
               </li>
             ) : null}

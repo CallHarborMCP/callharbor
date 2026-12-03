@@ -14,7 +14,6 @@ import {
   auditFiltersFromFields,
   auditRangeError,
   displayValue,
-  resourceLabel,
   searchFromAuditFields,
   type AuditFormFields,
 } from "./auditFilters";
@@ -283,7 +282,7 @@ function AuditRow({ event }: { readonly event: AuditEvent }) {
       <td>{actorLabel(event)}</td>
       <td>{targetLabel(event)}</td>
       <td><code>{event.action}</code></td>
-      <td>{resourceLabel(event)}</td>
+      <td><ResourceText event={event} /></td>
       <td><OutcomeBadge outcome={event.outcome} /></td>
       <td><AuditDetails event={event} /></td>
     </tr>
@@ -302,7 +301,7 @@ function AuditCards({ events }: { readonly events: readonly AuditEvent[] }) {
             <dl className="ch-profile-facts">
               <div><dt>Actor</dt><dd>{actorLabel(event)}</dd></div>
               <div><dt>Target</dt><dd>{targetLabel(event)}</dd></div>
-              <div><dt>Resource</dt><dd>{resourceLabel(event)}</dd></div>
+              <div><dt>Resource</dt><dd><ResourceText event={event} /></dd></div>
               <div><dt>Outcome</dt><dd><OutcomeBadge outcome={event.outcome} /></dd></div>
             </dl>
             <AuditDetails event={event} />
@@ -310,6 +309,22 @@ function AuditCards({ events }: { readonly events: readonly AuditEvent[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * The resource type as text, then its id in monospace, as the action column does. Ids are
+ * opaque and fixed in length, so monospace keeps their width the same for every value. An
+ * event with no resource shows the same dash as the other columns.
+ */
+function ResourceText({ event }: { readonly event: AuditEvent }) {
+  if (event.resource_type === "" && event.resource_id === "") return <>—</>;
+  return (
+    <>
+      {event.resource_type}
+      {event.resource_type !== "" && event.resource_id !== "" ? " " : null}
+      {event.resource_id !== "" ? <code className="ch-resource-id">{event.resource_id}</code> : null}
+    </>
   );
 }
 

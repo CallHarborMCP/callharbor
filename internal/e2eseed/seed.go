@@ -58,6 +58,8 @@ type Options struct {
 	// scenario, unchanged. ScenarioDetail seeds only the call-detail fixtures,
 	// for the first owner, and needs Ring and DataDir: the recording is
 	// encrypted under the master key and written into the data directory.
+	// ScenarioShowcase seeds the demo history and the detail fixtures for the
+	// first owner, and needs the same Ring and DataDir.
 	Scenario string
 	Ring     *secrets.Keyring
 	DataDir  string
@@ -85,6 +87,18 @@ type OwnerManifest struct {
 	// Detail names the call-detail fixtures. It is set for the first owner of
 	// the detail scenario only.
 	Detail *DetailManifest `json:"detail,omitempty"`
+	// Showcase names the recorded appointment call of the showcase scenario.
+	Showcase *ShowcaseManifest `json:"showcase,omitempty"`
+}
+
+// ShowcaseManifest names the recorded appointment call that the showcase
+// scenario writes, with the values a screenshot or a test checks against.
+type ShowcaseManifest struct {
+	Recorded        string `json:"recorded"`
+	TranscriptTurns int    `json:"transcript_turns"`
+	// RecordingDurationMS and RecordingByteCount describe the complete recording.
+	RecordingDurationMS int64 `json:"recording_duration_ms"`
+	RecordingByteCount  int64 `json:"recording_byte_count"`
 }
 
 // plan describes one call before it is written.
@@ -143,12 +157,23 @@ func Seed(ctx context.Context, store *storage.Store, opts Options) (Manifest, er
 
 	man := Manifest{Token: opts.Token}
 	for i, u := range users {
-		ids, err := setupOwner(ctx, store, sec, u.ID, opts.Now)
+		names := randomProfileNames()
+		if opts.Scenario == ScenarioShowcase {
+			names = showcaseProfileNames()
+		}
+		ids, err := setupOwner(ctx, store, sec, u.ID, opts.Now, names)
 		if err != nil {
 			return Manifest{}, fmt.Errorf("e2eseed: owner %q: %w", u.Username, err)
 		}
 		om := OwnerManifest{Username: u.Username, UserID: u.ID, CallIDs: []string{}}
-		if opts.Scenario == ScenarioDetail {
+		switch opts.Scenario {
+		case ScenarioShowcase:
+			if i == 0 {
+				if err := seedShowcase(ctx, store, opts, ids, &om); err != nil {
+					return Manifest{}, fmt.Errorf("e2eseed: owner %q showcase: %w", u.Username, err)
+				}
+			}
+		case ScenarioDetail:
 			if i == 0 {
 				dm, err := SeedDetail(ctx, store, opts.Ring, opts.DataDir, ids, opts.Now)
 				if err != nil {
@@ -157,7 +182,7 @@ func Seed(ctx context.Context, store *storage.Store, opts Options) (Manifest, er
 				om.Detail = &dm
 				om.CallIDs = append(om.CallIDs, dm.Recorded, dm.PartialRecording, dm.NoRecording, dm.Failed)
 			}
-		} else {
+		default:
 			for j, p := range scenarioFor(i, opts.Token) {
 				id, err := seedCall(ctx, store, ids, p, j, opts.Now)
 				if err != nil {
@@ -206,9 +231,9 @@ func validate(o Options) error {
 	}
 	switch o.Scenario {
 	case "":
-	case ScenarioDetail:
+	case ScenarioDetail, ScenarioShowcase:
 		if o.Ring == nil || o.DataDir == "" {
-			return errors.New("e2eseed: detail scenario needs the master key (CALLHARBOR_MASTER_KEY_FILE or CALLHARBOR_MASTER_KEY) and a data directory")
+			return fmt.Errorf("e2eseed: %s scenario needs the master key (CALLHARBOR_MASTER_KEY_FILE or CALLHARBOR_MASTER_KEY) and a data directory", o.Scenario)
 		}
 	default:
 		return fmt.Errorf("e2eseed: unknown scenario %q", o.Scenario)
@@ -250,18 +275,36 @@ func eventID(callID, kind string) string {
 	return "e2e:" + callID + ":" + kind
 }
 
+// profileNames are the display names of an owner's telephony and AI profiles.
+type profileNames struct {
+	telephony string
+	ai        string
+}
+
+// randomProfileNames names the profiles of the history and detail scenarios. The
+// names are random per run, so no screen that shows them can be a fixed baseline.
+func randomProfileNames() profileNames {
+	label := randomID("e2e")
+	return profileNames{telephony: label, ai: label}
+}
+
+// showcaseProfileNames are the profiles the showcase scenario shows. They are
+// fixed, so the visual baselines of the profile list are the same on every run.
+func showcaseProfileNames() profileNames {
+	return profileNames{telephony: "Telnyx main line", ai: "Appointment assistant"}
+}
+
 // setupOwner creates the telephony and AI profiles one owner's calls use. The
 // profile's secrets are sealed under the run's ephemeral key.
-func setupOwner(ctx context.Context, store *storage.Store, sec *secrets.Service, userID string, now time.Time) (ownerIDs, error) {
+func setupOwner(ctx context.Context, store *storage.Store, sec *secrets.Service, userID string, now time.Time, names profileNames) (ownerIDs, error) {
 	ts := now.UTC().Format(storage.TimeLayout)
-	label := randomID("e2e")
 
-	telSecret, err := sec.Put(ctx, userID, "telnyx "+label, secrets.PurposeTelnyxAPIKey, []byte(placeholderValue))
+	telSecret, err := sec.Put(ctx, userID, "telnyx "+names.telephony, secrets.PurposeTelnyxAPIKey, []byte(placeholderValue))
 	if err != nil {
 		return ownerIDs{}, fmt.Errorf("telephony secret: %w", err)
 	}
 	tel := storage.TelephonyProfileRecord{
-		ID: randomID("tel"), OwnerUserID: userID, Name: label, Provider: "telnyx",
+		ID: randomID("tel"), OwnerUserID: userID, Name: names.telephony, Provider: "telnyx",
 		CallerNumber: "+14155550100", APISecretID: telSecret,
 		ConnectivityStatus: "unknown", CreatedAt: ts, UpdatedAt: ts,
 	}
@@ -269,12 +312,12 @@ func setupOwner(ctx context.Context, store *storage.Store, sec *secrets.Service,
 		return ownerIDs{}, fmt.Errorf("telephony profile: %w", err)
 	}
 
-	aiSecret, err := sec.Put(ctx, userID, "ai "+label, secrets.PurposeAIAPIKey, []byte(placeholderValue))
+	aiSecret, err := sec.Put(ctx, userID, "ai "+names.ai, secrets.PurposeAIAPIKey, []byte(placeholderValue))
 	if err != nil {
 		return ownerIDs{}, fmt.Errorf("ai secret: %w", err)
 	}
 	ai := storage.AIProfile{
-		ID: randomID("ai"), OwnerUserID: userID, Name: label, Protocol: storage.AIProtocolLive,
+		ID: randomID("ai"), OwnerUserID: userID, Name: names.ai, Protocol: storage.AIProtocolLive,
 		EndpointURL: "wss://ai.example.test/live", Model: "e2e-model", Voice: "e2e-voice",
 		APISecretID: aiSecret, CreatedAt: ts, UpdatedAt: ts,
 	}

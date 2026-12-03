@@ -508,17 +508,26 @@ for (const width of [
           // Six items for an administrator: Dashboard, Calls, AI profiles, Connected apps, Settings and Administration.
           await expect(page.getByRole("navigation", { name: "Sections" }).locator("li")).toHaveCount(6);
         }
-        // spec §2.2: the full label at 341px and wider, "Admin" at 340px and narrower.
-        if (width.viewport.width <= 340) {
-          await expect(adminItem.locator(".ch-nav-short")).toBeVisible();
-          await expect(adminItem.locator(".ch-nav-full")).toBeHidden();
-        } else {
-          await expect(adminItem.locator(".ch-nav-full")).toBeVisible();
-          await expect(adminItem.locator(".ch-nav-short")).toBeHidden();
-          // The full label must fit its button: no clipping of "Administration".
-          const clipped = await adminItem.locator("button").evaluate((el) => el.scrollWidth - el.clientWidth);
-          expect(clipped, "Administration label width minus button width").toBeLessThanOrEqual(0);
-        }
+        // The full label at every width, including 320px. Its visible text is also its accessible name
+        // (no aria-label), so the two cannot differ. An earlier short label with an aria-label for the
+        // full word left them different.
+        const adminButton = adminItem.locator("button");
+        await expect(adminButton).toHaveText("Administration");
+        await expect(adminButton).toHaveAccessibleName("Administration");
+        // The label must fit its button: no clipping, and no horizontal scroll inside the button.
+        const clipped = await adminButton.evaluate((el) => el.scrollWidth - el.clientWidth);
+        expect(clipped, "Administration label width minus button width").toBeLessThanOrEqual(0);
+        // scrollWidth alone passes when the word breaks across lines, which is the case this check
+        // must catch. The label is one word, so its text range must be one line box: a range over the
+        // text node has one client rect when it does not wrap.
+        const lines = await adminButton.evaluate((el) => {
+          const text = el.firstChild;
+          if (!text || text.nodeType !== Node.TEXT_NODE) return -1;
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          return range.getClientRects().length;
+        });
+        expect(lines, "Administration label lines at this width").toBe(1);
       } finally {
         await context.close();
       }

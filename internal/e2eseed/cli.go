@@ -44,11 +44,13 @@ func (o *ownerList) Set(v string) error {
 // written to stdout as JSON; diagnostics go to stderr. Its inputs are
 // parameters, so the whole command can be tested without a process.
 func Run(args []string, getenv func(string) string, stdout, stderr io.Writer, now func() time.Time) int {
+	// now is the production clock; --now replaces it for a deterministic run.
 	fs := flag.NewFlagSet("e2eseed", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data-dir", "", "data directory holding "+datadir.DatabaseFile+" (default $"+EnvDataDir+")")
 	token := fs.String("token", "", "letters or digits placed in every seeded recipient")
-	scenario := fs.String("scenario", "", "seed scenario: empty for the call history, or \"detail\" for the call-detail fixtures (needs "+secrets.EnvKey+" or "+secrets.EnvKeyFile+")")
+	scenario := fs.String("scenario", "", "seed scenario: empty for the call history, \"detail\" for the call-detail fixtures (needs "+secrets.EnvKey+" or "+secrets.EnvKeyFile+"), or \"showcase\" for the synthetic demo history plus the detail fixtures (same key requirement)")
+	nowFlag := fs.String("now", "", "fixed clock as an RFC 3339 instant; the seeded calls are placed relative to it (default: the current time)")
 	var owners ownerList
 	fs.Var(&owners, "owner", "existing username to seed; repeat for each owner")
 	if err := fs.Parse(args); err != nil {
@@ -58,9 +60,18 @@ func Run(args []string, getenv func(string) string, stdout, stderr io.Writer, no
 		_, _ = fmt.Fprintf(stderr, "e2eseed: unexpected argument %q\n", fs.Arg(0))
 		return ExitUsage
 	}
-	if *scenario != "" && *scenario != ScenarioDetail {
-		_, _ = fmt.Fprintf(stderr, "e2eseed: unknown --scenario %q (want \"\" or %q)\n", *scenario, ScenarioDetail)
+	if *scenario != "" && !knownScenario(*scenario) {
+		_, _ = fmt.Fprintf(stderr, "e2eseed: unknown --scenario %q (want \"\", %q or %q)\n", *scenario, ScenarioDetail, ScenarioShowcase)
 		return ExitUsage
+	}
+	clock := now
+	if *nowFlag != "" {
+		fixed, err := time.Parse(time.RFC3339, *nowFlag)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "e2eseed: --now must be an RFC 3339 instant: %v\n", err)
+			return ExitUsage
+		}
+		clock = func() time.Time { return fixed }
 	}
 
 	dir := *dataDir
@@ -88,14 +99,16 @@ func Run(args []string, getenv func(string) string, stdout, stderr io.Writer, no
 		ring *secrets.Keyring
 		err  error
 	)
-	if *scenario == ScenarioDetail {
+	// Only the named scenarios write encrypted recordings, so each needs the master key. The empty
+	// scenario does not. The known-scenario check above has already rejected every other name.
+	if *scenario != "" {
 		ring, err = masterKeyring(getenv)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "e2eseed: %v\n", err)
 			return ExitFail
 		}
 	}
-	man, err := SeedDataDirWith(context.Background(), dir, owners, *token, now(), Scenario{Name: *scenario, Ring: ring})
+	man, err := SeedDataDirWith(context.Background(), dir, owners, *token, clock(), Scenario{Name: *scenario, Ring: ring})
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "e2eseed: %v\n", err)
 		return ExitFail
@@ -114,6 +127,11 @@ func Run(args []string, getenv func(string) string, stdout, stderr io.Writer, no
 type Scenario struct {
 	Name string
 	Ring *secrets.Keyring
+}
+
+// knownScenario reports whether name is a scenario Seed accepts.
+func knownScenario(name string) bool {
+	return name == ScenarioDetail || name == ScenarioShowcase
 }
 
 // masterKeyring builds the keyring from the master key the server reads, so a

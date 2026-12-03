@@ -63,8 +63,8 @@ export function LoginForm({ onSignedIn }: LoginFormProps) {
   return (
     <section aria-labelledby="sign-in-heading">
       <h1 id="sign-in-heading">Sign in to CallHarbor</h1>
-      <form onSubmit={handleSubmit} noValidate>
-        <div>
+      <form className="ch-form" onSubmit={handleSubmit} noValidate>
+        <div className="ch-field">
           <label htmlFor="login-username">Username</label>
           <input
             id="login-username"
@@ -74,7 +74,7 @@ export function LoginForm({ onSignedIn }: LoginFormProps) {
             onChange={(event) => setUsername(event.target.value)}
           />
         </div>
-        <div>
+        <div className="ch-field">
           <label htmlFor="login-password">Password</label>
           <input
             id="login-password"
@@ -91,7 +91,7 @@ export function LoginForm({ onSignedIn }: LoginFormProps) {
         </button>
       </form>
       {providers.length > 0 ? (
-        <div aria-label="Other sign-in options">
+        <div className="ch-provider-links" aria-label="Other sign-in options">
           {providers.map((provider) => (
             <p key={provider.id}>
               <a href={providerLoginPath(provider.id, "/")}>Continue with {provider.display_name}</a>
