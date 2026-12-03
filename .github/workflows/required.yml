@@ -11,7 +11,7 @@ jobs:
   required:
     name: required
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -35,5 +35,16 @@ jobs:
           name: web-coverage
           path: web/coverage/lcov.info
           retention-days: 14
+      # Browser failures are diagnosed from the report and traces, uploaded only when a step failed.
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            web/playwright-report
+            web/test-results
+          retention-days: 14
+          if-no-files-found: ignore
       # Feature PRs must add actual reproducible product tests to verify-local.sh.
       # Telnyx calls and paid AI are never used in CI.

@@ -191,6 +191,25 @@ th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
   place-items: start center;
   padding: var(--space-6) var(--space-4);
 }
+
+/* Screens shown before sign-in (setup, sign-in, gate error): one padded column, centred. */
+.ch-gate {
+  min-height: 100vh;
+  display: grid;
+  place-items: start center;
+  padding: var(--space-6) var(--space-4);
+}
+.ch-gate > * { width: min(100%, 26rem); min-width: 0; }
+/* The sign-in provider links are touch targets: a 24px minimum box and space from the form's button. */
+.ch-gate [aria-label="Other sign-in options"] { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
+.ch-gate [aria-label="Other sign-in options"] a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-min);
+  color: var(--accent);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
 .ch-consent-card {
   width: min(100%, 36rem);
   background: var(--surface);

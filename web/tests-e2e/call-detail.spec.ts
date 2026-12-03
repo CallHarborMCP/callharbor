@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
@@ -14,9 +14,6 @@ const ROOT_USERNAME = "root";
 // from web/, the same assumption playwright.config.ts makes for serve-e2e.sh.
 const REPO_ROOT = resolve(process.cwd(), "..");
 const SEED_TIMEOUT_MS = 180_000;
-// Screenshots are committed review evidence in the design folder, as the
-// existing screenshots.spec.ts writes them. Resolved from the repository root.
-const DOCS_SCREENSHOTS_DIR = resolve(REPO_ROOT, "docs/design/screenshots");
 // The administrator of the call-detail data directory. The directory is fresh
 // for each run, so a fixed password is safe, as in calls.spec.ts.
 const ROOT_PASSWORD = "correct horse battery root";
@@ -161,17 +158,6 @@ async function openCallFromList(page: Page, phone: boolean, callId: string) {
   await expect(page).toHaveURL(new RegExp(`/calls/${callId}$`));
 }
 
-/**
- * Waits until no detail section is still loading. Each section shows its own
- * loading text with role status; they must all be gone before a capture or an
- * assertion relies on the page.
- */
-async function waitForDetailSettled(page: Page) {
-  const loading = page.getByRole("status").filter({ hasText: /^Loading / });
-  await expect(loading).toHaveCount(0);
-  await expect(page.getByText("Loading…", { exact: true })).toHaveCount(0);
-}
-
 function region(page: Page, name: string): Locator {
   return page.getByRole("region", { name, exact: true });
 }
@@ -226,12 +212,6 @@ async function expectNoSeriousA11y(page: Page) {
     .analyze();
   const serious = results.violations.filter((v) => v.impact === "critical" || v.impact === "serious");
   expect(serious, JSON.stringify(serious, null, 2)).toEqual([]);
-}
-
-async function setTheme(page: Page, theme: "light" | "dark") {
-  await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("button", { name: theme === "light" ? "Light" : "Dark", exact: true }).click();
-  await page.getByRole("button", { name: "Dashboard", exact: true }).click();
 }
 
 function viewportSuite(label: keyof typeof viewports) {
@@ -435,62 +415,6 @@ function viewportSuite(label: keyof typeof viewports) {
       await expectNoSeriousA11y(page);
     });
 
-  });
-}
-
-// Review evidence, not regression baselines. Gated behind CALLHARBOR_CAPTURE_DETAIL_SCREENSHOTS
-// so a normal run never writes into the repository. Each image is a production-build
-// full-page capture of synthetic seeded data, written to docs/design/screenshots/
-// next to the existing design screenshots.
-const captureEnabled = Boolean(process.env.CALLHARBOR_CAPTURE_DETAIL_SCREENSHOTS);
-
-interface Capture {
-  readonly file: string;
-  readonly viewport: keyof typeof viewports;
-  readonly theme: "light" | "dark";
-  readonly call: "recorded" | "partial_recording" | "no_recording";
-}
-
-const captures: readonly Capture[] = [
-  { file: "call-detail-recorded-desktop-light.png", viewport: "desktop", theme: "light", call: "recorded" },
-  { file: "call-detail-recorded-desktop-dark.png", viewport: "desktop", theme: "dark", call: "recorded" },
-  { file: "call-detail-recorded-phone-light.png", viewport: "phone", theme: "light", call: "recorded" },
-  { file: "call-detail-recorded-phone-dark.png", viewport: "phone", theme: "dark", call: "recorded" },
-  { file: "call-detail-partial-desktop-light.png", viewport: "desktop", theme: "light", call: "partial_recording" },
-  { file: "call-detail-no-recording-phone-dark.png", viewport: "phone", theme: "dark", call: "no_recording" },
-];
-
-// One describe per viewport, because test.use must sit at describe level.
-for (const viewport of ["desktop", "phone"] as const) {
-  test.describe(`call detail screenshots, ${viewport}`, () => {
-    test.skip(!captureEnabled, "set CALLHARBOR_CAPTURE_DETAIL_SCREENSHOTS to capture");
-    test.use(viewports[viewport]);
-
-    for (const capture of captures.filter((c) => c.viewport === viewport)) {
-      test(`captures ${capture.file}`, async ({ page }) => {
-        const { detail, aName, password } = fx();
-        mkdirSync(DOCS_SCREENSHOTS_DIR, { recursive: true });
-        await signIn(page, aName, password);
-        await setTheme(page, capture.theme);
-        await openCallFromList(page, viewport === "phone", detail[capture.call]);
-        await waitForDetailSettled(page);
-        // Audio is awaited only where the call has one. The no-recording call has no player.
-        if (capture.call !== "no_recording") await waitForMetadata(audioElement(page));
-        // The phone navigation is fixed to the bottom of the viewport. In a full-page
-        // capture it would be drawn over the middle of the page, so it is hidden for
-        // this capture only. The app itself is unchanged.
-        // The app's CSP forbids inline style tags, so the element's own style is set instead.
-        await page.evaluate(() => {
-          document.querySelectorAll<HTMLElement>(".ch-sidebar").forEach((el) => {
-            el.style.setProperty("display", "none", "important");
-          });
-        });
-        // Phone captures are taken at 1x. At the 2.6x device scale used for interaction,
-        // a full-page phone capture is about 1.6 MB each; at 1x it stays small and
-        // still shows every section at a legible size.
-        await page.screenshot({ path: join(DOCS_SCREENSHOTS_DIR, capture.file), fullPage: true, type: "png", scale: "css" });
-      });
-    }
   });
 }
 

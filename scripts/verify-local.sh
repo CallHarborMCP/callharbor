@@ -9,6 +9,15 @@ if (( $# > 1 )) || [[ "$MODE" != --quick && "$MODE" != --full ]]; then
   exit 2
 fi
 
+# Quick mode runs without Docker. It sets CALLHARBOR_E2E_SKIP_BROWSER_SERVER, which
+# web/playwright.config.ts reads to leave out the pinned browser container and the
+# visual projects. Full mode and CI unset it, so every project runs.
+if [[ "$MODE" == --quick ]]; then
+  export CALLHARBOR_E2E_SKIP_BROWSER_SERVER=1
+else
+  unset CALLHARBOR_E2E_SKIP_BROWSER_SERVER
+fi
+
 bash -n scripts/verify-release-artifacts.sh
 sha256sum -c .agents/LOCKED_SHA256SUMS
 
@@ -37,7 +46,7 @@ if [[ -f go.mod ]]; then
 fi
 
 if [[ -f web/package.json ]]; then
-  (cd web && npm ci && npm audit && npx playwright install --with-deps chromium && npm run lint && { [[ "$(node ./node_modules/typescript7/bin/tsc --version)" == "Version 7."* ]] || { echo 'TypeScript guard failed: web typecheck/build must run TypeScript 7 (node_modules/typescript7), not the TS6 API package' >&2; exit 1; }; } && npm run typecheck && npm run test:coverage && npm run build && npx playwright test tests-e2e/appearance.spec.ts tests-e2e/oidc.spec.ts tests-e2e/calls.spec.ts tests-e2e/call-detail.spec.ts tests-e2e/profile-bootstrap.spec.ts tests-e2e/profiles.spec.ts tests-e2e/settings.spec.ts tests-e2e/admin.spec.ts)
+  (cd web && npm ci && npm audit && npx playwright install --with-deps chromium && npm run lint && { [[ "$(node ./node_modules/typescript7/bin/tsc --version)" == "Version 7."* ]] || { echo 'TypeScript guard failed: web typecheck/build must run TypeScript 7 (node_modules/typescript7), not the TS6 API package' >&2; exit 1; }; } && npm run typecheck && npm run test:coverage && npm run build && npx playwright test tests-e2e/appearance.spec.ts tests-e2e/oidc.spec.ts tests-e2e/calls.spec.ts tests-e2e/call-detail.spec.ts tests-e2e/profile-bootstrap.spec.ts tests-e2e/profiles.spec.ts tests-e2e/settings.spec.ts tests-e2e/admin.spec.ts tests-e2e/functional-gaps.spec.ts)
   web_total="$(node -e 'const s=require("./web/coverage/coverage-summary.json").total.statements.pct; process.stdout.write(String(s))')"
   printf 'React statement coverage: %s%% (minimum 80%%)\n' "$web_total"
 fi

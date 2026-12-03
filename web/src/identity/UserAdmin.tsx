@@ -277,16 +277,18 @@ function UserRow({
           onCancel={onCancelRevoke}
         />
       ) : null}
-      <form onSubmit={handleReset} noValidate>
-        <label htmlFor={`reset-${user.id}`}>New password for {user.username}</label>
-        <input
-          id={`reset-${user.id}`}
-          type="password"
-          autoComplete="new-password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          aria-describedby={passwordError ? `reset-${user.id}-error` : undefined}
-        />
+      <form className="ch-form" onSubmit={handleReset} noValidate>
+        <div className="ch-field">
+          <label htmlFor={`reset-${user.id}`}>New password for {user.username}</label>
+          <input
+            id={`reset-${user.id}`}
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            aria-describedby={passwordError ? `reset-${user.id}-error` : undefined}
+          />
+        </div>
         <button type="submit" disabled={disabled}>Reset password</button>
         {passwordError ? <p id={`reset-${user.id}-error`} role="alert">{passwordError}</p> : null}
       </form>
@@ -368,12 +370,12 @@ function CreateUserForm({ disabled, onCreate }: CreateUserFormProps) {
   return (
     <section aria-labelledby="create-user-heading">
       <h2 id="create-user-heading">Create user</h2>
-      <form onSubmit={handleSubmit} noValidate>
-        <div>
+      <form className="ch-form" onSubmit={handleSubmit} noValidate>
+        <div className="ch-field">
           <label htmlFor="new-username">Username</label>
           <input id="new-username" autoComplete="off" value={username} onChange={(event) => setUsername(event.target.value)} />
         </div>
-        <div>
+        <div className="ch-field">
           <label htmlFor="new-password">Initial password</label>
           <input
             id="new-password"
@@ -383,7 +385,7 @@ function CreateUserForm({ disabled, onCreate }: CreateUserFormProps) {
             onChange={(event) => setPassword(event.target.value)}
           />
         </div>
-        <div>
+        <div className="ch-field">
           <label htmlFor="new-role">Role</label>
           <select id="new-role" value={role} onChange={(event) => setRole(event.target.value as Role)}>
             <option value="user">User</option>

@@ -1,0 +1,338 @@
+import { randomBytes } from "node:crypto";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { expectNoHorizontalScroll, expectNoSeriousA11y } from "./visual-helpers";
+import { ROOT_USERNAME, VISUAL_USER, readManifest, visualPassword } from "./visual-fixture";
+import { applyAppearance, openCalls, signInAsVisualUser, LIGHT } from "./visual-session";
+
+// Functional checks on the visual server that the screenshots cannot show:
+// cross-device appearance, English-only output under a Czech locale and time zone,
+// keyboard-only use with visible focus, and touch navigation with target sizes.
+//
+// They run in the functional-gaps project on local Chromium, not the pinned browser
+// container, so quick verification runs them too. Each test uses its own browser
+// context, so nothing it sets leaks to another test.
+
+const WIDTH_PHONE = { width: 390, height: 844 };
+const WIDTH_DESKTOP = { width: 1440, height: 900 };
+
+/** The minimum touch target size, in CSS pixels, from WCAG 2.5.5 (AAA) and the design system. */
+const MIN_TARGET = 44;
+
+/** Tab presses allowed before a keyboard target must be reached. The test fails instead of looping. */
+const MAX_TAB_PRESSES = 80;
+
+/** The appearance a user has before saving any preference, from DefaultAppearance on the server. */
+const DEFAULT_APPEARANCE = { theme: "system", preset: "console", accent: "blue", density: "comfortable" };
+
+/** Accessible names that would offer a language or locale choice. */
+const NON_ENGLISH_NAME = /language|locale|jazyk|čeština/i;
+
+/** Control roles checked for a language or locale choice. The "Language" fact is a dt/dd, not a control. */
+const CONTROL_ROLES = ["combobox", "listbox", "radio", "button", "link", "menuitem", "option"] as const;
+
+const CZECH_MONTHS = /\b(ledna|února|března|dubna|května|června|července|srpna|září|října|listopadu|prosince)\b/;
+const CZECH_DAYS = /\b(pondělí|úterý|středa|čtvrtek|pátek|sobota|neděle)\b/;
+
+const ADMIN_AREAS = ["Users", "Policies", "Audit log", "Diagnostics"] as const;
+
+/**
+ * Controls checked for size on a phone: navigation, buttons, and form fields. There are
+ * no exclusions. Inline text links inside running prose are not in this list, because
+ * WCAG 2.5.8 exempts targets in a sentence; none of the checked screens need an exception.
+ */
+const TOUCH_TARGETS =
+  "nav[aria-label='Sections'] button:visible, main button:visible, main a:visible, main input:visible, main select:visible, main textarea:visible";
+
+async function readAppearanceAsUser(page: Page) {
+  const response = await page.request.get("/api/preferences/appearance");
+  expect(response.status(), "read appearance").toBe(200);
+  return (await response.json()) as { theme: string; preset: string; accent: string; density: string };
+}
+
+/** Signs in through the real form as any user, and waits for the shell to show who is signed in. */
+async function signIn(page: Page, username: string, password: string, role: "user" | "administrator") {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Sign in to CallHarbor" })).toBeVisible();
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByText(`Signed in as ${username} (${role})`)).toBeVisible();
+}
+
+/**
+ * Creates a second, ordinary user through the admin API, with a per-run name and a
+ * password derived from the run's master key. The administrator signs in on the
+ * request context only, so no browser context is affected.
+ */
+async function createPeerUser(request: APIRequestContext) {
+  const username = `peer-${randomBytes(5).toString("hex")}`;
+  // Random per run, held in memory only: it is never written to disk or to a command line.
+  const password = `peer-${randomBytes(24).toString("base64url")}`;
+  const session = await request.post("/api/session", {
+    data: { username: ROOT_USERNAME, password: visualPassword("root") },
+  });
+  expect(session.status(), "administrator sign-in for the peer user").toBe(200);
+  const { csrf_token } = (await session.json()) as { csrf_token: string };
+  const created = await request.post("/api/users", {
+    headers: { "X-CSRF-Token": csrf_token },
+    data: { username, password, role: "user" },
+  });
+  expect(created.status(), `create ${username}`).toBe(201);
+  return { username, password };
+}
+
+/** The sidebar or bottom navigation button with this name. */
+function navButton(page: Page, name: string): Locator {
+  return page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name, exact: true });
+}
+
+/**
+ * Presses Tab until the target is the focused element. It never calls focus() on the
+ * target. The loop is capped, so a target that cannot be reached fails the test.
+ */
+async function tabTo(page: Page, target: Locator, label: string) {
+  for (let presses = 0; presses < MAX_TAB_PRESSES; presses += 1) {
+    if ((await target.count()) > 0 && (await target.evaluate((el) => el === document.activeElement))) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error(`${label} was not reached with Tab in ${MAX_TAB_PRESSES} presses`);
+}
+
+/** Opens one administration area from the Administration navigation. */
+async function openAdminArea(page: Page, label: string) {
+  await navButton(page, "Administration").click();
+  await page.getByRole("navigation", { name: "Administration sections" }).getByRole("link", { name: label, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: label })).toBeVisible();
+}
+
+/**
+ * Fails if the page is not English: html lang must be en, no control may name a
+ * language or locale choice, and the body must not show Czech month or day names.
+ */
+async function expectEnglishOnly(page: Page) {
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  for (const role of CONTROL_ROLES) {
+    const matches = await page.getByRole(role, { name: NON_ENGLISH_NAME }).count();
+    expect(matches, `${role} controls naming a language or locale`).toBe(0);
+  }
+  const text = await page.locator("body").innerText();
+  expect(text, "no Czech month names").not.toMatch(CZECH_MONTHS);
+  expect(text, "no Czech day names").not.toMatch(CZECH_DAYS);
+}
+
+/**
+ * Fails for any visible control under the touch target size. The list is returned in
+ * full, so one failure names every undersized control at once.
+ */
+async function expectTouchTargets(page: Page, screen: string) {
+  const targets = page.locator(TOUCH_TARGETS);
+  const count = await targets.count();
+  expect(count, `touch targets on ${screen}`).toBeGreaterThan(0);
+
+  const undersized: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const target = targets.nth(i);
+    const box = await target.boundingBox();
+    if (!box) continue;
+    if (box.width < MIN_TARGET || box.height < MIN_TARGET) {
+      const label = (await target.innerText().catch(() => "")).trim() || (await target.getAttribute("aria-label")) || `#${i}`;
+      undersized.push(`${label} ${Math.round(box.width)}x${Math.round(box.height)}`);
+    }
+  }
+  expect(undersized, `controls smaller than 44x44 on ${screen}`).toEqual([]);
+}
+
+test.describe("cross-device appearance on the real server", () => {
+  test("a theme saved on a desktop reaches the same user's phone, and another user keeps the defaults", async ({ browser, request }) => {
+    const peer = await createPeerUser(request);
+    // The phone is a touch device with its own empty storage, so it cannot inherit the desktop's state.
+    const desktop = await browser.newContext({ viewport: WIDTH_DESKTOP, timezoneId: "UTC", locale: "en-US" });
+    const phone = await browser.newContext({ viewport: WIDTH_PHONE, isMobile: true, hasTouch: true, timezoneId: "UTC", locale: "en-US" });
+    // The second user's browser resolves "system" to light, so the expected data-theme is light.
+    const other = await browser.newContext({ viewport: WIDTH_DESKTOP, timezoneId: "UTC", locale: "en-US" });
+    try {
+      const desktopPage = await desktop.newPage();
+      const phonePage = await phone.newPage();
+      const otherPage = await other.newPage();
+      await otherPage.emulateMedia({ colorScheme: "light" });
+
+      await signInAsVisualUser(desktopPage);
+      await signInAsVisualUser(phonePage);
+      await signIn(otherPage, peer.username, peer.password, "user");
+
+      // Save dark, harbor, teal and compact on the desktop, through the real UI.
+      await applyAppearance(desktopPage, { theme: "dark", preset: "harbor", accent: "teal", density: "compact" });
+
+      // The phone reloads and takes the saved appearance from the server, not from its own storage.
+      await phonePage.reload();
+      await expect(phonePage.locator("html")).toHaveAttribute("data-theme", "dark");
+      await expect(phonePage.locator("html")).toHaveAttribute("data-preset", "harbor");
+      await expect(phonePage.locator("html")).toHaveAttribute("data-accent", "teal");
+      await expect(phonePage.locator("html")).toHaveAttribute("data-density", "compact");
+
+      // A different user is unaffected: the appearance belongs to the user, so the defaults remain.
+      await otherPage.reload();
+      expect(await readAppearanceAsUser(otherPage), "peer appearance on the server").toEqual(DEFAULT_APPEARANCE);
+      await expect(otherPage.locator("html")).toHaveAttribute("data-theme", "light");
+      await expect(otherPage.locator("html")).toHaveAttribute("data-preset", "console");
+      await expect(otherPage.locator("html")).toHaveAttribute("data-accent", "blue");
+      await expect(otherPage.locator("html")).toHaveAttribute("data-density", "comfortable");
+
+      // The server holds the value, so the stored copy is checked through the API as well.
+      expect(await readAppearanceAsUser(desktopPage)).toEqual({ theme: "dark", preset: "harbor", accent: "teal", density: "compact" });
+
+      // Restore the default for later specs that share the visual user.
+      await applyAppearance(desktopPage, LIGHT);
+    } finally {
+      await desktop.close();
+      await phone.close();
+      await other.close();
+    }
+  });
+
+  test("the saved appearance is sent to the server with the CSRF token", async ({ browser }) => {
+    const context = await browser.newContext({ viewport: WIDTH_DESKTOP, timezoneId: "UTC", locale: "en-US" });
+    try {
+      const page = await context.newPage();
+      await signInAsVisualUser(page);
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      const put = page.waitForRequest((r) => r.url().endsWith("/api/preferences/appearance") && r.method() === "PUT");
+      await page.getByRole("button", { name: "Dark", exact: true }).click();
+      const request = await put;
+      expect(request.headers()["x-csrf-token"], "CSRF header on appearance save").toBeTruthy();
+      await applyAppearance(page, LIGHT);
+      await context.clearCookies();
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+test.describe("English only under cs-CZ and Europe/Prague", () => {
+  test.use({ locale: "cs-CZ", timezoneId: "Europe/Prague", viewport: WIDTH_DESKTOP });
+
+  test("user screens are English with no language or locale control", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Sign in to CallHarbor" })).toBeVisible();
+    await expectEnglishOnly(page);
+
+    await signInAsVisualUser(page);
+    await expectEnglishOnly(page);
+
+    await navButton(page, "Dashboard").click();
+    await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
+    await expectEnglishOnly(page);
+
+    await openCalls(page);
+    await expectEnglishOnly(page);
+
+    const recorded = readManifest().owners[0].showcase?.recorded;
+    if (!recorded) throw new Error("showcase manifest names no recorded call");
+    await page.goto(`/calls/${recorded}`);
+    await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
+    await expectEnglishOnly(page);
+
+    await navButton(page, "AI profiles").click();
+    await expect(page.getByRole("heading", { level: 1, name: "AI profiles" })).toBeVisible();
+    await expectEnglishOnly(page);
+
+    await navButton(page, "Settings").click();
+    await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
+    await expectEnglishOnly(page);
+  });
+
+  test("administration areas are English with no language or locale control", async ({ page }) => {
+    await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+    await expectEnglishOnly(page);
+    for (const area of ADMIN_AREAS) {
+      await openAdminArea(page, area);
+      await expectEnglishOnly(page);
+    }
+  });
+});
+
+test.describe("keyboard-only journey with visible focus", () => {
+  test.use({ viewport: WIDTH_DESKTOP, timezoneId: "UTC", locale: "en-US" });
+
+  test("sign in, open a call and return, using Tab and Enter only, with a visible focus ring", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Sign in to CallHarbor" })).toBeVisible();
+
+    // Every control is reached with Tab. Nothing below calls focus() on a target.
+    await tabTo(page, page.getByLabel("Username"), "username field");
+    await assertFocusVisible(page);
+    await page.keyboard.type(VISUAL_USER);
+    await tabTo(page, page.getByLabel("Password", { exact: true }), "password field");
+    await page.keyboard.type(visualPassword("user"));
+    await tabTo(page, page.getByRole("button", { name: "Sign in", exact: true }), "sign-in button");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(`Signed in as ${VISUAL_USER} (user)`)).toBeVisible();
+
+    const callsHeading = page.getByRole("heading", { level: 1, name: "Calls" });
+    await tabTo(page, navButton(page, "Calls"), "Calls navigation button");
+    await assertFocusVisible(page);
+    await page.keyboard.press("Enter");
+    await expect(callsHeading).toBeVisible();
+    // The shell moves focus to the new view's h1, so a screen reader announces the new context.
+    await expect(callsHeading).toBeFocused();
+
+    const firstRow = page.locator("a.ch-row-link").first();
+    await tabTo(page, firstRow, "first call link");
+    await assertFocusVisible(page);
+    await page.keyboard.press("Enter");
+    const detailHeading = page.getByRole("heading", { level: 1 });
+    await expect(detailHeading).toBeVisible();
+    await expect(detailHeading).toBeFocused();
+    await expectNoSeriousA11y(page);
+    await expectNoHorizontalScroll(page);
+
+    await tabTo(page, page.getByRole("link", { name: "Back to calls", exact: true }), "Back to calls link");
+    await assertFocusVisible(page);
+    await page.keyboard.press("Enter");
+    await expect(callsHeading).toBeFocused();
+
+    await tabTo(page, page.getByLabel("Search by recipient or number"), "calls search field");
+    await assertFocusVisible(page);
+    await expectNoSeriousA11y(page);
+    await expectNoHorizontalScroll(page);
+  });
+});
+
+test.describe("touch navigation and target sizes on a phone", () => {
+  test.use({ viewport: WIDTH_PHONE, isMobile: true, hasTouch: true, timezoneId: "UTC", locale: "en-US" });
+
+  test("tap moves through Calls, a call, back and Settings, and controls meet 44 by 44", async ({ page }) => {
+    await signInAsVisualUser(page);
+
+    await navButton(page, "Calls").tap();
+    await expect(page.getByRole("heading", { level: 1, name: "Calls" })).toBeVisible();
+    await expectTouchTargets(page, "calls");
+
+    await page.locator(".ch-card-link").first().tap();
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.getByRole("link", { name: "Back to calls", exact: true }).tap();
+    await expect(page.getByRole("heading", { level: 1, name: "Calls" })).toBeVisible();
+
+    await navButton(page, "Settings").tap();
+    await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
+    await expectTouchTargets(page, "settings");
+  });
+});
+
+/** Asserts the focused element has a visible outline or box-shadow, which is the design system's focus ring. */
+async function assertFocusVisible(page: Page) {
+  const style = await page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el) return null;
+    const cs = getComputedStyle(el);
+    return {
+      outlineStyle: cs.outlineStyle,
+      outlineWidth: cs.outlineWidth,
+      boxShadow: cs.boxShadow,
+    };
+  });
+  expect(style, "a focused element exists").not.toBeNull();
+  const outlined = style!.outlineStyle !== "none" && parseFloat(style!.outlineWidth) > 0;
+  const shadowed = style!.boxShadow !== "none" && style!.boxShadow !== "";
+  expect(outlined || shadowed, `focus indicator visible (${JSON.stringify(style)})`).toBeTruthy();
+}

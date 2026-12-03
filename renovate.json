@@ -12,5 +12,12 @@
     "enabled": true,
     "minimumReleaseAge": "0 days"
   },
-  "automerge": false
+  "automerge": false,
+  "packageRules": [
+    {
+      "description": "Playwright client and browser image move together: the container must match @playwright/test (web/tests-e2e/browser.Dockerfile).",
+      "matchPackageNames": ["@playwright/test", "mcr.microsoft.com/playwright"],
+      "groupName": "playwright"
+    }
+  ]
 }

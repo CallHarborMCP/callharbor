@@ -45,11 +45,11 @@ export function FirstAdminWizard({ onCreated }: FirstAdminWizardProps) {
   }
 
   return (
-    <section aria-labelledby="first-admin-heading">
+    <section aria-labelledby="first-admin-heading" className="ch-form">
       <h1 id="first-admin-heading">Create the first administrator</h1>
       <p>This account manages users and has full administrative access to CallHarbor.</p>
-      <form onSubmit={handleSubmit} noValidate>
-        <div>
+      <form className="ch-form" onSubmit={handleSubmit} noValidate>
+        <div className="ch-field">
           <label htmlFor="admin-username">Username</label>
           <input
             id="admin-username"
@@ -62,7 +62,7 @@ export function FirstAdminWizard({ onCreated }: FirstAdminWizardProps) {
           />
           {errors.username ? <p id="admin-username-error" role="alert">{errors.username}</p> : null}
         </div>
-        <div>
+        <div className="ch-field">
           <label htmlFor="admin-password">Password</label>
           <input
             id="admin-password"
@@ -76,7 +76,7 @@ export function FirstAdminWizard({ onCreated }: FirstAdminWizardProps) {
           />
           {errors.password ? <p id="admin-password-error" role="alert">{errors.password}</p> : null}
         </div>
-        <div>
+        <div className="ch-field">
           <label htmlFor="admin-confirm">Confirm password</label>
           <input
             id="admin-confirm"

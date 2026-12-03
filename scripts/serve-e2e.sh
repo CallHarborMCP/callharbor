@@ -3,7 +3,10 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 
-if [[ ! -f web/static/index.html ]]; then
+# Rebuild when the embedded assets are missing or older than the web sources. The check used to be
+# only "index.html exists", so a bundle built before a source change was served until someone
+# deleted web/static by hand.
+if [[ ! -f web/static/index.html ]] || [[ -n "$(find web/src web/index.html web/package.json -newer web/static/index.html -print -quit 2>/dev/null)" ]]; then
   bash scripts/build-web.sh
 fi
 
@@ -63,6 +66,25 @@ if [[ -n "${CALLHARBOR_E2E_OIDC_CONFIG_FILE:-}" ]]; then
     exit 2
   fi
   extra_env+=("CALLHARBOR_OIDC_CONFIG_FILE=$CALLHARBOR_E2E_OIDC_CONFIG_FILE")
+fi
+
+# The visual server holds synthetic data seeded at a fixed past clock. Its retention
+# windows are set to the maximum (3650 days), so the sweep never expires that data
+# against the real clock. Only the variables named here are passed, and the
+# config package reads each one. A server that does not set E2E_RETENTION_DAYS keeps
+# the product defaults.
+if [[ -n "${E2E_RETENTION_DAYS:-}" ]]; then
+  if ! [[ "$E2E_RETENTION_DAYS" =~ ^[0-9]+$ ]] || (( E2E_RETENTION_DAYS < 1 || E2E_RETENTION_DAYS > 3650 )); then
+    echo "E2E_RETENTION_DAYS must be a whole number from 1 to 3650" >&2
+    exit 2
+  fi
+  extra_env+=(
+    "CALLHARBOR_RECORDING_RETENTION_DEFAULT_DAYS=$E2E_RETENTION_DAYS"
+    "CALLHARBOR_RECORDING_RETENTION_MAX_DAYS=$E2E_RETENTION_DAYS"
+    "CALLHARBOR_TRANSCRIPT_RETENTION_DEFAULT_DAYS=$E2E_RETENTION_DAYS"
+    "CALLHARBOR_TRANSCRIPT_RETENTION_MAX_DAYS=$E2E_RETENTION_DAYS"
+    "CALLHARBOR_AUDIT_RETENTION_DAYS=$E2E_RETENTION_DAYS"
+  )
 fi
 
 CGO_ENABLED=0 go build -o "$bin_dir/callharbor" ./cmd/callharbor

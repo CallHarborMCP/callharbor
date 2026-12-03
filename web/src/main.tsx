@@ -77,14 +77,14 @@ interface ScreenProps {
 function Screen({ gate, session, onCreated, onSignedIn, onSignedOut }: ScreenProps) {
   if (gate === "setup") {
     return (
-      <main>
+      <main className="ch-gate">
         <FirstAdminWizard onCreated={onCreated} />
       </main>
     );
   }
   if (gate === "login") {
     return (
-      <main>
+      <main className="ch-gate">
         <LoginForm onSignedIn={onSignedIn} />
       </main>
     );
@@ -105,7 +105,7 @@ function Screen({ gate, session, onCreated, onSignedIn, onSignedOut }: ScreenPro
   }
   if (gate === "error") {
     return (
-      <main>
+      <main className="ch-gate">
         <p role="alert">CallHarbor could not be reached. Reload the page to try again.</p>
       </main>
     );
