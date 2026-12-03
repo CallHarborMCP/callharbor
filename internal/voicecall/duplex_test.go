@@ -716,9 +716,16 @@ type dxLive struct {
 	// caller's end edge.
 	late     [][]byte
 	lateGate chan struct{}
+	// lateSentinel, when set, is sent right after the late audio, as a
+	// documented output transcript delta with event_id dxLateSentinelID. A
+	// test waits for it to know that every late chunk has been processed.
+	lateSentinel bool
 	// closed, when non-nil, receives one value when the connection handler ends.
 	closed chan struct{}
 }
+
+// dxLateSentinelID is the event_id of the sentinel sent after the late audio.
+const dxLateSentinelID = "evt_late_sentinel"
 
 // dxProviderTurnFrames is the silent frames after which the fake provider ends
 // a caller turn. It is a scripted provider value, not derived from the local
@@ -773,6 +780,9 @@ func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			for _, ch := range p.late {
 				send(delta(ch))
+			}
+			if p.lateSentinel {
+				send(map[string]any{"type": "session.output_transcript.delta", "event_id": dxLateSentinelID, "delta": "late", "start_ms": 0, "end_ms": 0})
 			}
 		}()
 	}
@@ -1017,6 +1027,11 @@ func TestDuplexLivePathBargeIn(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the client never processed the stale-audio sentinel")
 	}
+	// The stale tail ends with a quiet gap of at least StaleReplyGap before the
+	// caller's silence. Only then is the reply that follows the end edge a
+	// genuine reply rather than stale audio. The gap is advanced on the shared
+	// clock, so the test stays deterministic.
+	dxAdvance(clk, pl, telnyx.StaleReplyGap)
 	for i := 0; i < dxHangoverFrames; i++ {
 		if err := s.Send(ctx, dxInbound(t, dxSilence(), seqNext())); err != nil {
 			t.Fatal(err)

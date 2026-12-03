@@ -110,6 +110,24 @@ func (h *turnHarness) agent(chunk []byte) {
 	}
 }
 
+// anon queues one unidentified reply chunk.
+func (h *turnHarness) anon(chunk []byte) {
+	h.t.Helper()
+	if err := h.sink.AgentAudio(context.Background(), audio.SourceRef{}, chunk); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// endEdge returns the most recent End edge recorded and whether one exists.
+func (h *turnHarness) endEdge() (telnyx.SpeechEvent, bool) {
+	for i := len(h.edges) - 1; i >= 0; i-- {
+		if !h.edges[i].Started {
+			return h.edges[i], true
+		}
+	}
+	return telnyx.SpeechEvent{}, false
+}
+
 // startEdge returns the most recent Start edge recorded.
 func (h *turnHarness) startEdge() telnyx.SpeechEvent {
 	h.t.Helper()
@@ -366,11 +384,132 @@ func TestEarlyReplyBeforeEndEdgeIsClipped(t *testing.T) {
 	if n := h.countSent("media") - before; n != 0 {
 		t.Fatalf("early reply reached Telnyx while the gate was closed: %d frames", n)
 	}
-	// The end edge arrives. Audio sent after it plays.
+	// The end edge arrives. Audio sent after it plays once the anonymous stream
+	// has been quiet for StaleReplyGap. The hangover's silence provides that gap
+	// here; a continuation that crosses the end edge is drained instead (see
+	// TestStaleTailAcrossEndEdgeIsDroppedUntilQuietGap).
 	h.hang()
 	before = h.countSent("media")
 	h.agent(turnTone())
 	if n := h.countSent("media") - before; n == 0 {
 		t.Fatal("reply after the end edge was still gated")
+	}
+}
+
+// Stale cut-reply tail: the provider's anonymous reply keeps arriving across
+// the caller's end edge, with gaps shorter than StaleReplyGap. Every chunk in
+// that continuous stream is dropped, and the first chunk after a quiet gap of
+// StaleReplyGap plays.
+func TestStaleTailAcrossEndEdgeIsDroppedUntilQuietGap(t *testing.T) {
+	h := newTurnHarness(t)
+	h.agent(turnTone())
+	h.speak()
+	start := h.startEdge()
+	if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+		t.Fatalf("barge-in refused: ok=%v err=%v", ok, err)
+	}
+	// The caller stops, and the stale tail keeps arriving at the 20 ms frame
+	// cadence while the end edge is delivered.
+	before := h.countSent("media")
+	for i := 0; i < 25; i++ {
+		h.frame(turnSilence())
+		h.anon(turnTone())
+	}
+	if _, ok := h.endEdge(); !ok {
+		t.Fatal("the caller's end edge was never delivered")
+	}
+	if n := h.countSent("media") - before; n != 0 {
+		t.Fatalf("stale tail reached Telnyx across the end edge: %d frames", n)
+	}
+	// A quiet gap of StaleReplyGap, then the next reply plays.
+	h.now = h.now.Add(telnyx.StaleReplyGap)
+	h.anon(turnTone())
+	if n := h.countSent("media") - before; n != 1 {
+		t.Fatalf("reply after the quiet gap sent %d frames, want 1", n)
+	}
+}
+
+// A cut reply that never goes quiet cannot mute the agent: the anonymous stream
+// runs every 20 ms across the caller's end edge, so no gap ever reaches
+// StaleReplyGap. Its chunks are dropped until StaleDrainMax after the reopen,
+// and the chunk at the bound is released.
+func TestContinuousAnonStreamReleasedAtDrainBound(t *testing.T) {
+	h := newTurnHarness(t)
+	h.agent(turnTone())
+	h.speak()
+	start := h.startEdge()
+	if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+		t.Fatalf("barge-in refused: ok=%v err=%v", ok, err)
+	}
+	// Run the caller's silence with the stale stream continuous through it.
+	before := h.countSent("media")
+	for i := 0; i < 25; i++ {
+		h.frame(turnSilence())
+		h.anon(turnTone())
+	}
+	end, ok := h.endEdge()
+	if !ok {
+		t.Fatal("the caller's end edge was never delivered")
+	}
+	// The stream never went quiet, so every chunk before the bound is dropped.
+	for h.now.Sub(end.At)+20*time.Millisecond < telnyx.StaleDrainMax {
+		h.anon(turnTone())
+		h.now = h.now.Add(20 * time.Millisecond)
+	}
+	if n := h.countSent("media") - before; n != 0 {
+		t.Fatalf("continuous tail reached Telnyx inside the drain bound: %d frames", n)
+	}
+	// At the bound, measured from the end edge that reopened the gate, the
+	// drain ends and the chunk plays even though the stream never paused.
+	h.now = end.At.Add(telnyx.StaleDrainMax)
+	h.anon(turnTone())
+	if n := h.countSent("media") - before; n != 1 {
+		t.Fatalf("chunk at the drain bound sent %d frames, want 1", n)
+	}
+}
+
+// Identified items play during the drain and do not reset its gap: an item
+// chunk between anonymous chunks leaves the anonymous stream's quiet gap
+// unchanged, so the drain still ends on the anonymous silence.
+func TestIdentifiedItemsDoNotResetDrainGap(t *testing.T) {
+	h := newTurnHarness(t)
+	h.agent(turnTone())
+	h.speak()
+	start := h.startEdge()
+	if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+		t.Fatalf("barge-in refused: ok=%v err=%v", ok, err)
+	}
+	h.hang()
+	// Identified audio for a new item is not gated by the anonymous drain.
+	before := h.countSent("media")
+	if err := h.sink.AgentAudio(context.Background(), audio.SourceRef{ItemID: "fresh", ContentIndex: 0}, turnTone()); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.countSent("media") - before; n != 1 {
+		t.Fatalf("identified item during the drain sent %d frames, want 1", n)
+	}
+	// The anonymous stream was last seen at the cut, so a quiet gap of
+	// StaleReplyGap that includes the identified chunk still releases it.
+	h.now = h.now.Add(telnyx.StaleReplyGap)
+	before = h.countSent("media")
+	h.anon(turnTone())
+	if n := h.countSent("media") - before; n != 1 {
+		t.Fatalf("anonymous audio after a quiet gap with identified traffic sent %d frames, want 1", n)
+	}
+}
+
+// Without a cut there is no drain: a continuous anonymous stream is never gated,
+// including across a caller end edge.
+func TestContinuousAnonStreamWithoutCutIsNeverGated(t *testing.T) {
+	h := newTurnHarness(t)
+	h.speak()
+	h.hang()
+	before := h.countSent("media")
+	for i := 0; i < 50; i++ {
+		h.anon(turnTone())
+		h.now = h.now.Add(20 * time.Millisecond)
+	}
+	if n := h.countSent("media") - before; n != 50 {
+		t.Fatalf("uncut continuous audio sent %d frames, want all 50", n)
 	}
 }

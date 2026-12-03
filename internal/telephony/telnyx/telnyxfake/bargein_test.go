@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -140,6 +141,25 @@ func decodeOut(t *testing.T, raw []byte) (string, []byte) {
 	return m.Event, b
 }
 
+// stepClock is the sink's wall clock for these tests. The test advances it;
+// the sink reads it from the read loop, so it is guarded.
+type stepClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *stepClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *stepClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
 // runBargeInStreaming drives a signed stream through a real BridgeSink while
 // the provider fake keeps streaming agent audio during and after the cut.
 //
@@ -157,6 +177,9 @@ func runBargeInStreaming(t *testing.T, leg audio.Format, localTurns bool, expect
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The sink's clock is injected so the stale-drain window is exact: the test
+	// decides when a quiet gap of StaleReplyGap has elapsed.
+	clk := &stepClock{t: time.Now()}
 	type cutHandle struct {
 		sink       *telnyx.BridgeSink
 		bridge     *voicebridge.Bridge
@@ -181,6 +204,7 @@ func runBargeInStreaming(t *testing.T, leg audio.Format, localTurns bool, expect
 		if err != nil {
 			return nil, err
 		}
+		s.SetClock(clk.Now)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		p, err := connect(ctx, leg)
@@ -317,6 +341,11 @@ func runBargeInStreaming(t *testing.T, leg audio.Format, localTurns bool, expect
 		}
 		return
 	}
+
+	// The cut reply's stale audio ended with a quiet gap of StaleReplyGap. The
+	// sink's clock is advanced past it, so the post-turn reply is not mistaken
+	// for the stale tail. The sink never sees a time that moved backwards.
+	clk.Advance(telnyx.StaleReplyGap)
 
 	// Live: finish the caller's turn. Onset completes on this loud frame, then a
 	// full hangover of silence ends the speech on the detector's end edge, which

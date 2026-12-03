@@ -155,6 +155,15 @@ type BridgeSink struct {
 	// turn-length bound. Caller audio alone never reopens it, and no
 	// unidentified chunk can bypass a closed gate.
 	anonClosed bool
+	// anonDrain is set by a cut and cleared by the first anonymous chunk that
+	// passes. While it is set, anonymous audio that keeps arriving with gaps
+	// shorter than StaleReplyGap, within StaleDrainMax of the reopen, is
+	// treated as the cut reply's tail and dropped. anonLast is the arrival time
+	// of the last anonymous chunk, sent or dropped; anonEnd is when anonClosed
+	// was last reopened.
+	anonDrain bool
+	anonLast  time.Time
+	anonEnd   time.Time
 	// turn counts caller turns; inTurn is true from a Start edge to its End.
 	// InterruptTurn cuts only while the caller is still in the turn it names.
 	// turnStart is when the open turn began; a turn that stays open past
@@ -202,6 +211,21 @@ var ErrPlayoutBackpressure = errors.New("telnyx: playout marks awaiting echo exc
 // anonymous gate. It is a live-unverified constant: a genuine turn longer than
 // this is also force-ended, so a long monologue reopens the gate early.
 const MaxCallerTurn = 15 * time.Second
+
+// StaleReplyGap is the quiet gap that ends the stale-audio drain after a cut.
+// Live audio carries no item ID, so audio the provider generated for the cut
+// reply can keep arriving after the caller's end edge. After a cut, anonymous
+// audio resumes only once the provider's anonymous stream has been quiet this
+// long. It is below audio.VADHangover, so a stream that stopped before the
+// caller went silent is never affected, and about three times a 100 ms delta
+// cadence. It is a live-unverified constant: a provider that pauses longer
+// mid-reply will have its continuation dropped.
+const StaleReplyGap = 300 * time.Millisecond
+
+// StaleDrainMax bounds the stale-audio drain after the anonymous gate reopens.
+// A stream that never goes quiet cannot mute the agent past this bound. It is
+// a live-unverified constant.
+const StaleDrainMax = 2 * time.Second
 
 // SpeechEvent is one caller speech edge with its wall-clock time.
 type SpeechEvent struct {
@@ -276,7 +300,7 @@ func (s *BridgeSink) Media(f Frame) error {
 			// the caller frame that ended the turn returns. A reply that the
 			// provider sends after the caller stops is then never gated by a
 			// closed turn that the speech pump has not reached yet.
-			s.anonClosed = false
+			s.reopenAnonLocked(now)
 			stamped = append(stamped, SpeechEvent{Started: false, At: now, Turn: s.turn})
 		}
 	}
@@ -305,12 +329,39 @@ func (s *BridgeSink) expireTurnLocked(now time.Time) (SpeechEvent, bool) {
 		return SpeechEvent{}, false
 	}
 	s.inTurn = false
-	s.anonClosed = false
+	s.reopenAnonLocked(now)
 	// The detector is reset with the turn. Otherwise it stays in its speaking
 	// state, which blocks new Start edges, and the silence accounting counts
 	// from this forced end while the caller is still making noise.
 	s.bridge.ResetCallerSpeech()
 	return SpeechEvent{Started: false, At: now, Turn: s.turn}, true
+}
+
+// reopenAnonLocked reopens the anonymous gate and records when it opened, which
+// starts the stale-drain window. The caller holds mu.
+func (s *BridgeSink) reopenAnonLocked(now time.Time) {
+	s.anonClosed = false
+	s.anonEnd = now
+}
+
+// anonGatedLocked reports whether an anonymous chunk arriving at now is
+// suppressed. A closed gate always suppresses. After a cut, the first reopen
+// is followed by a drain: while the anonymous stream keeps arriving with gaps
+// shorter than StaleReplyGap, and within StaleDrainMax of the reopen, the
+// stream is the cut reply's tail and is dropped. The first chunk that passes
+// after a quiet gap, or after the bound, ends the drain. The caller holds mu.
+func (s *BridgeSink) anonGatedLocked(now time.Time) bool {
+	if s.anonClosed {
+		return true
+	}
+	if !s.anonDrain {
+		return false
+	}
+	if now.Sub(s.anonLast) < StaleReplyGap && now.Sub(s.anonEnd) < StaleDrainMax {
+		return true
+	}
+	s.anonDrain = false
+	return false
 }
 
 // Mark records a playout echo from Telnyx.
@@ -346,10 +397,13 @@ func (s *BridgeSink) Close() error { return nil }
 // wmu is held from the cut check through the media and mark writes, so a
 // concurrent Interrupt cannot put clear between them or before them.
 //
-// Gating: an item ID that was cut suppresses that item. Audio without an item
-// ID is suppressed while the anonymous turn is closed. A cut closes the gate,
-// and the caller's speech end edge (or the turn-length bound) reopens it, both
-// inside Media. Because the check is by the presence of an item ID alone, no
+// Gating: an item ID that was cut suppresses that item, and identified items
+// never touch the anonymous state. Audio without an item ID is suppressed while
+// the anonymous turn is closed. A cut closes the gate, and the caller's speech
+// end edge (or the turn-length bound) reopens it, both inside Media. After that
+// reopen, unidentified audio that keeps arriving without a quiet gap of
+// StaleReplyGap is treated as the cut reply's tail and dropped, for at most
+// StaleDrainMax. Because the check is by the presence of an item ID alone, no
 // unidentified chunk can bypass a closed gate.
 //
 // A full pending-mark ledger returns ErrPlayoutBackpressure before anything is
@@ -358,15 +412,18 @@ func (s *BridgeSink) AgentAudio(ctx context.Context, src audio.SourceRef, provid
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	s.mu.Lock()
-	gated := s.anonClosed
+	now := s.now()
+	var gated bool
 	if src.ItemID != "" {
 		gated = s.cut[src.ItemID]
+	} else {
+		gated = s.anonGatedLocked(now)
+		s.anonLast = now
 	}
 	if gated {
 		s.mu.Unlock()
 		return nil
 	}
-	now := s.now()
 	// Overdue marks are only counted here; the expiry error is not a stream
 	// failure, and the unconfirmed audio is already accounted for in the ledger.
 	_ = s.bridge.Expire(now)
@@ -407,7 +464,8 @@ func (s *BridgeSink) AgentAudio(ctx context.Context, src audio.SourceRef, provid
 }
 
 // Interrupt cuts agent audio unconditionally: queued audio is dropped, the
-// anonymous gate closes, and Telnyx is sent a clear. The cut and clear are
+// anonymous gate closes and enters its stale drain (see StaleReplyGap), and
+// Telnyx is sent a clear. The cut and clear are
 // ordered after any agent media already being written. It returns what was cut
 // so the engine can truncate the provider's record of the item to the audio the
 // caller actually heard.
@@ -451,6 +509,7 @@ func (s *BridgeSink) cutLocked() Cut {
 		}
 	}
 	s.anonClosed = true
+	s.anonDrain = true
 	cut.Audible = s.bridge.Interrupt(s.now())
 	// Read after the clear: Clear adds the in-flight played portion to the
 	// item's estimate, which is the value truncate must report.
@@ -492,11 +551,13 @@ func (s *BridgeSink) Playout(src audio.SourceRef) (audio.ItemPlayout, bool) {
 }
 
 // ReopenTurn opens the anonymous turn after the caller has finished speaking,
-// so the model's next reply, which carries no item ID, can play. Identified
-// items cut earlier stay suppressed. Media already calls this on every speech
-// end edge; it is exported for transports that learn of the end elsewhere.
+// so the model's next reply, which carries no item ID, can play. Unidentified
+// audio still arriving as the cut reply's tail is drained (see StaleReplyGap).
+// Identified items cut earlier stay suppressed. Media already calls this on
+// every speech end edge; it is exported for transports that learn of the end
+// elsewhere.
 func (s *BridgeSink) ReopenTurn() {
 	s.mu.Lock()
-	s.anonClosed = false
+	s.reopenAnonLocked(s.now())
 	s.mu.Unlock()
 }
