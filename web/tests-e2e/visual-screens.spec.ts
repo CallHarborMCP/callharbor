@@ -65,6 +65,8 @@ for (const width of WIDTH_NAMES) {
 }
 
 test.describe("presets, states and detail at 1440px", () => {
+  // The call detail captures fill the recording by playback (about 8.5 seconds), so they need more than the default.
+  test.setTimeout(90_000);
   test("dashboard with the harbor preset, teal accent and compact density, dark", async ({ page }) => {
     const size = await openAt(page, "1440", { theme: "dark", preset: "harbor", accent: "teal", density: "compact" });
     await openDashboardAllTime(page);

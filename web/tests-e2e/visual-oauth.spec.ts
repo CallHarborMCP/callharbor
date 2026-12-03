@@ -138,15 +138,29 @@ test.beforeEach(async ({ page }) => {
 // The consent and connected-apps screens at 390, 768 and 1440 have baselines. 320 and 360 have no
 // baseline: at those widths the consent card is one column with the same controls as at 390. They
 // get the layout checks without a screenshot, in the test below the loop.
-for (const width of [390, 768, 1440] as const) {
-  test.describe(`consent screen at ${width}px`, () => {
+test.describe("OAuth consent and connected apps", () => {
+  // Two clients are registered once for this group, not once per width. Their names are the ones the
+  // baselines show: "Harbor Assistant" on the consent screen, "Notes Sync" in the connected-apps list.
+  // A consent test only opens an authorization request and never allows it, and the consent screen has
+  // no path that skips it for an existing grant, so one client serves every width. The connected-apps
+  // tests need a grant: each one revokes the user's grants first (clearGrants), then allows the client,
+  // so its list shows only that grant. The ids are held in this describe's variables and set in
+  // beforeAll, so a restarted worker registers again rather than reusing stale state.
+  let consentClientID = "";
+  let notesClientID = "";
+
+  test.beforeAll(async ({ playwright }) => {
+    consentClientID = await registerClient(playwright, "Harbor Assistant");
+    notesClientID = await registerClient(playwright, "Notes Sync");
+  });
+
+  for (const width of [390, 768, 1440] as const) {
     test(`consent screen at ${width}px`, async ({ page, playwright }) => {
       const size = widths[width];
       await page.setViewportSize(size);
       const user = await createUser(playwright);
-      const clientID = await registerClient(playwright, "Harbor Assistant");
       await signInAs(page, user);
-      await page.goto(authorizeURL(clientID));
+      await page.goto(authorizeURL(consentClientID));
       await expect(page.getByRole("heading", { level: 1, name: CONSENT_HEADING })).toBeVisible();
       // The client id is generated per run, so it is masked. The user name is fixed, so the footer
       // is not masked: its layout and its "Not you? Sign out" button are part of the baseline.
@@ -154,40 +168,63 @@ for (const width of [390, 768, 1440] as const) {
         mask: [page.locator(".ch-identity-value")],
       });
     });
-  });
 
-  test(`connected apps lists an approved client at ${width}px`, async ({ page, playwright }) => {
-    const size = widths[width];
-    await page.setViewportSize(size);
-    const user = await createUser(playwright);
-    const clientID = await registerClient(playwright, "Notes Sync");
-    await signInAs(page, user);
-    // Earlier widths and repeats leave grants on this user. Revoke them, so this capture lists only
-    // the grant it makes below.
-    await clearGrants(page, user);
-    // The grant is created through the product's own consent screen: the user allows the client.
-    await page.goto(authorizeURL(clientID));
-    await expect(page.getByRole("heading", { level: 1, name: CONSENT_HEADING })).toBeVisible();
-    // Wait for the decision request to finish before leaving the page, so the grant is stored.
-    const decided = page.waitForResponse((r) => r.url().includes("/api/oauth/requests/") && r.url().endsWith("/decision"));
-    await page.getByRole("button", { name: "Allow", exact: true }).click();
-    expect((await decided).status(), "consent decision accepted").toBe(200);
-    await page.goto(`${ORIGIN}/`);
-    await expect(page.getByText(`Signed in as ${user.username} (user)`)).toBeVisible();
-    await page.getByRole("button", { name: "Connected apps", exact: true }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Connected apps" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Revoke access" }).first()).toBeVisible();
-    await expect(page.locator(".ch-grant-list").getByText("Notes Sync", { exact: true })).toBeVisible();
-    // The client id is generated per run and the grant dates come from the run's clock, so both are
-    // masked. The user name is fixed, so the signed-in header is not masked. The scope codes
-    // (mcp:read, mcp:call) are fixed and stay visible.
-    await captureChecked(page, size, `connected-apps-${width}`, {
-      mask: [page.locator(".ch-grant-main > .ch-break > code"), page.locator(".ch-grant-dates")],
+    test(`connected apps lists an approved client at ${width}px`, async ({ page, playwright }) => {
+      const size = widths[width];
+      await page.setViewportSize(size);
+      const user = await createUser(playwright);
+      await signInAs(page, user);
+      // Earlier widths and repeats leave grants on this user. Revoke them, so this capture lists only
+      // the grant it makes below.
+      await clearGrants(page, user);
+      // The grant is created through the product's own consent screen: the user allows the client.
+      await page.goto(authorizeURL(notesClientID));
+      await expect(page.getByRole("heading", { level: 1, name: CONSENT_HEADING })).toBeVisible();
+      // Wait for the decision request to finish before leaving the page, so the grant is stored.
+      const decided = page.waitForResponse((r) => r.url().includes("/api/oauth/requests/") && r.url().endsWith("/decision"));
+      await page.getByRole("button", { name: "Allow", exact: true }).click();
+      expect((await decided).status(), "consent decision accepted").toBe(200);
+      await page.goto(`${ORIGIN}/`);
+      await expect(page.getByText(`Signed in as ${user.username} (user)`)).toBeVisible();
+      await page.getByRole("button", { name: "Connected apps", exact: true }).click();
+      await expect(page.getByRole("heading", { level: 1, name: "Connected apps" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Revoke access" }).first()).toBeVisible();
+      await expect(page.locator(".ch-grant-list").getByText("Notes Sync", { exact: true })).toBeVisible();
+      // The client id is generated per run and the grant dates come from the run's clock, so both are
+      // masked. The user name is fixed, so the signed-in header is not masked. The scope codes
+      // (mcp:read, mcp:call) are fixed and stay visible.
+      await captureChecked(page, size, `connected-apps-${width}`, {
+        mask: [page.locator(".ch-grant-main > .ch-break > code"), page.locator(".ch-grant-dates")],
+      });
     });
-  });
+  }
 
-  // The sign-in form on the main server shows the OIDC provider link. It is captured signed out,
-  // in a fresh context, so no session from another test can change the screen.
+  // The consent screen at the two narrowest phone widths. No screenshot: the 390 baseline already
+  // covers the layout, and this checks what a baseline cannot fail on by itself: the viewport, no
+  // horizontal scroll, the Allow control in view, and the axe rules.
+  for (const width of [320, 360] as const) {
+    test(`consent screen at ${width}px has no horizontal scroll and no serious accessibility violations`, async ({ page, playwright }) => {
+      const size = widths[width];
+      await page.setViewportSize(size);
+      const user = await createUser(playwright);
+      await signInAs(page, user);
+      await page.goto(authorizeURL(consentClientID));
+      await expect(page.getByRole("heading", { level: 1, name: CONSENT_HEADING })).toBeVisible();
+      await expectViewport(page, size.width, size.height);
+      await expectNoHorizontalScroll(page);
+      // The Allow control is below the first screen on a phone, so the check scrolls it into view and
+      // then asserts it is in the viewport. That proves it can be reached at this width.
+      const allow = page.getByRole("button", { name: "Allow", exact: true });
+      await allow.scrollIntoViewIfNeeded();
+      await expect(allow).toBeInViewport();
+      await expectNoSeriousA11y(page);
+    });
+  }
+});
+
+// The sign-in form on the main server shows the OIDC provider link. It is captured signed out,
+// in a fresh context, so no session from another test can change the screen.
+for (const width of [390, 768, 1440] as const) {
   test(`sign-in with the Sim OIDC link at ${width}px`, async ({ page, playwright }) => {
     const size = widths[width];
     await page.setViewportSize(size);
@@ -208,28 +245,5 @@ for (const width of [390, 768, 1440] as const) {
     expect(linkBox!.height, "provider link height").toBeGreaterThanOrEqual(24);
     expect(linkBox!.y - (button!.y + button!.height), "space between the button and the provider link").toBeGreaterThanOrEqual(8);
     await captureChecked(page, size, `oidc-sign-in-${width}`);
-  });
-}
-
-// The consent screen at the two narrowest phone widths. No screenshot: the 390 baseline already
-// covers the layout, and this checks what a baseline cannot fail on by itself: the viewport, no
-// horizontal scroll, the Allow control in view, and the axe rules.
-for (const width of [320, 360] as const) {
-  test(`consent screen at ${width}px has no horizontal scroll and no serious accessibility violations`, async ({ page, playwright }) => {
-    const size = widths[width];
-    await page.setViewportSize(size);
-    const user = await createUser(playwright);
-    const clientID = await registerClient(playwright, "Harbor Assistant");
-    await signInAs(page, user);
-    await page.goto(authorizeURL(clientID));
-    await expect(page.getByRole("heading", { level: 1, name: CONSENT_HEADING })).toBeVisible();
-    await expectViewport(page, size.width, size.height);
-    await expectNoHorizontalScroll(page);
-    // The Allow control is below the first screen on a phone, so the check scrolls it into view and
-    // then asserts it is in the viewport. That proves it can be reached at this width.
-    const allow = page.getByRole("button", { name: "Allow", exact: true });
-    await allow.scrollIntoViewIfNeeded();
-    await expect(allow).toBeInViewport();
-    await expectNoSeriousA11y(page);
   });
 }

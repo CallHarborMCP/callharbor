@@ -45,6 +45,8 @@ function recordedCallPath(): string {
 
 for (const zoom of [200, 400] as const) {
   test.describe(`zoom ${zoom}% captures`, () => {
+    // The call detail capture fills the recording by playback, so it needs more than the default timeout.
+    test.setTimeout(90_000);
     test.use({ viewport: ZOOMS[zoom].viewport, deviceScaleFactor: ZOOMS[zoom].deviceScaleFactor });
 
     test(`dashboard at ${zoom}% zoom`, async ({ page }) => {

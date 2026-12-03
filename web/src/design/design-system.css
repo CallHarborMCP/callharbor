@@ -824,11 +824,10 @@ textarea {
 .ch-nav li.ch-nav-admin { border-top: 1px solid var(--line); padding-top: var(--space-1); }
 @media (max-width: 768px) {
   .ch-nav li.ch-nav-admin { border-top: none; padding-top: 0; }
-  /* The label is one word. Phone cells are about 100px at 320px, so below 340px the font steps
-     down to keep "Administration" on one line. hyphens: auto lets the browser hyphenate the word
-     at a cell edge if it still does not fit. The button sizing is the bottom bar's rule at line 179. */
-  .ch-nav li.ch-nav-admin button { hyphens: auto; }
 }
+/* The label is one word. Phone cells are about 100px at 320px, so below 340px the font steps down
+   to keep "Administration" on one line. admin.spec.ts asserts that it stays on one line at every width.
+   The button sizing comes from the phone bottom-bar `.ch-nav button` rule. */
 @media (max-width: 340px) {
   .ch-nav li.ch-nav-admin button { font-size: 0.75rem; }
 }

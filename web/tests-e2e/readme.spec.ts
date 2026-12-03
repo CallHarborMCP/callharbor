@@ -55,6 +55,9 @@ async function openScreen(page: Page, screen: Screen): Promise<string | undefine
   return recorded;
 }
 
+// Images of the call detail fill the recording by playback before the capture, so they need more than the default timeout.
+test.setTimeout(90_000);
+
 for (const image of images) {
   test(`README image ${image.file}`, async ({ page }) => {
     const size = widths[image.width];

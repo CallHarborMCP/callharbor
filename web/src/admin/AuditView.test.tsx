@@ -117,7 +117,7 @@ describe("AuditView", () => {
 
   // Random ids are base64url, so they can contain "-". The dash is a line-break point, so the id must
   // render whole, in one code element, with the break class that keeps its height length-driven.
-  it("renders a resource id that contains a dash as one code element", async () => {
+  it("gives a resource id that contains a dash the ch-resource-id class in one code element", async () => {
     stubRoutes({
       "/api/users": jsonResponse(200, users),
       "/api/v1/audit-events": jsonResponse(200, {

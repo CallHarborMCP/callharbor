@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { captureChecked, waitForRecordingSettled, widths, type WidthName } from "./visual-helpers";
+import { captureChecked, openSettingsSettled, waitForRecordingSettled, waitForStableHeight, widths, type WidthName } from "./visual-helpers";
 import { readManifest } from "./visual-fixture";
 import { LIGHT, applyAppearance, openCalls, setRecording, signInAsVisualUser, type Appearance } from "./visual-session";
 
@@ -51,17 +51,26 @@ test.describe("recording consent", () => {
   for (const width of WIDTH_NAMES) {
     test(`recording consent dialog open at ${width}px`, async ({ page }) => {
       const size = await openAt(page, width, LIGHT);
-      await setRecording(page, false);
       try {
-        await page.getByRole("button", { name: "Settings", exact: true }).click();
-        await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
+        // Settings is opened only once every section has loaded (the same wait the other Settings captures
+        // use), with recording off, which is the state this test needs.
+        await openSettingsSettled(page, "off");
         const recordingSwitch = page.getByRole("switch", { name: "Record my calls" });
-        await expect(recordingSwitch).not.toBeChecked();
+        // Centre the switch explicitly, once the page has stopped changing height. Playwright's click would
+        // otherwise choose the scroll itself: at phone widths the fixed bottom navigation covers a switch that
+        // is inside the viewport, so the click recentres the page (measured: 0 to 493px at 768, 0 to 629 at 1024
+        // when the switch was off screen). Centring first makes the scroll position a known value before the click.
+        await waitForStableHeight(page);
+        await recordingSwitch.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+        await waitForStableHeight(page);
+        const scrollBeforeClick = await page.evaluate(() => window.scrollY);
 
         await recordingSwitch.click();
         // The consent step is an alertdialog: it interrupts the user, so it asserts rather than offers.
         const dialog = page.getByRole("alertdialog", { name: "Turn on call recording?" });
         await expect(dialog).toBeVisible();
+        // The dialog opening must not move the page. A different offset here is the flake this guards against.
+        expect(await page.evaluate(() => window.scrollY), "scroll position behind the consent dialog").toBe(scrollBeforeClick);
 
         // The consent step is a fixed modal with a viewport-sized scrim. A full-page capture would
         // show the scrim over only the first screen and leave the rest of the page undimmed, which
@@ -81,6 +90,8 @@ test.describe("recording consent", () => {
 });
 
 test.describe("error and not-found states", () => {
+  // The call detail capture fills the recording by playback, so it needs more than the default timeout.
+  test.setTimeout(90_000);
   test("a call section error shows its message and a Retry button at 1440px", async ({ page }) => {
     const size = await openAt(page, 1440, LIGHT);
     const showcase = readManifest().owners[0].showcase;

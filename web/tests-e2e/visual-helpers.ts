@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
-import { ensureRecordingOn } from "./visual-session";
+import { ensureRecordingOn, setRecording } from "./visual-session";
 
 // Shared checks for the visual regression projects. Every screenshot in those
 // projects goes through captureChecked, so the viewport, overflow and accessibility
@@ -34,20 +34,51 @@ export const maxDiffPixels = 20;
  * capture taken during that fetch catches a different layout, so it waits for the loaded switch, the
  * final busy state and the animations to end.
  */
-export async function openSettingsSettled(page: Page) {
-  // Set the precondition first, through the API, so the page loads the seeded state.
-  await ensureRecordingOn(page);
+export async function openSettingsSettled(page: Page, recording: "on" | "off" = "on") {
+  // Set the precondition first, through the API, so the page loads the requested state.
+  if (recording === "on") await ensureRecordingOn(page);
+  else await setRecording(page, false);
   await page.reload();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
   await expect(page.getByRole("switch", { name: "Record my calls" })).toBeVisible();
   await expect(page.locator("[aria-busy='true']")).toHaveCount(0);
   await expect(page.getByText("Loading recording setting...")).toHaveCount(0);
-  // The seeded state is recording on. Asserting it here means a capture can never show a state a
-  // spec before it left behind.
-  await expect(page.getByRole("switch", { name: "Record my calls" })).toBeChecked();
-  await expect(page.getByText("Recording on", { exact: true })).toBeVisible();
+  // The requested state is asserted here, so a capture can never show a state a spec before it left behind.
+  const on = recording === "on";
+  if (on) await expect(page.getByRole("switch", { name: "Record my calls" })).toBeChecked();
+  else await expect(page.getByRole("switch", { name: "Record my calls" })).not.toBeChecked();
+  await expect(page.getByText(on ? "Recording on" : "Recording off", { exact: true })).toBeVisible();
   await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+}
+
+/**
+ * Waits until the page height is the same across three consecutive animation frames. Late layout
+ * changes move everything below them, so a capture or a click made before this can see a different
+ * scroll position. The poll times out after 10 seconds.
+ */
+export async function waitForStableHeight(page: Page) {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            new Promise<boolean>((resolve) => {
+              let last = document.documentElement.scrollHeight;
+              let stable = 0;
+              const tick = () => {
+                const now = document.documentElement.scrollHeight;
+                stable = now === last ? stable + 1 : 0;
+                last = now;
+                if (stable >= 3) resolve(true);
+                else requestAnimationFrame(tick);
+              };
+              requestAnimationFrame(tick);
+            }),
+        ),
+      { timeout: 10_000 },
+    )
+    .toBe(true);
 }
 
 /**
@@ -116,14 +147,14 @@ export async function checkRecordingPlayer(page: Page, callId: string | undefine
   // Fill the buffer by playing the file through at 16x, muted, then rewind to 0:00. Chromium stops
   // buffering ahead of a paused element, so a paused load never buffers the whole file (measured: it
   // stopped at 100 of 134 seconds). Playback fills it: the 134 second recording takes about 8.5 seconds.
-  // The element's src is the product's own, and the reset restores its volume and rate.
+  // The element's src is the product's own, and the reset restores its muted state and rate.
   await player.evaluate(async (el: HTMLAudioElement) => {
     el.muted = true;
     el.playbackRate = 16;
     await el.play();
     if (!el.ended) {
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("playback did not reach the end")), 40_000);
+        const timer = setTimeout(() => reject(new Error("playback did not reach the end")), 15_000);
         el.addEventListener("ended", () => { clearTimeout(timer); resolve(); }, { once: true });
       });
     }
@@ -208,30 +239,9 @@ export async function captureChecked(
   // A web font that finishes loading after the first paint reflows the text, so the capture waits
   // for the document's font set to settle.
   await page.evaluate(() => document.fonts.ready);
-  // A backstop for layout that still changes after the named waits: the capture waits until the
-  // page height is the same across three consecutive animation frames. The named waits in each spec
+  // A backstop for layout that still changes after the named waits. The named waits in each spec
   // remain the primary guard, so this only catches a change they do not name.
-  await expect
-    .poll(
-      () =>
-        page.evaluate(
-          () =>
-            new Promise<boolean>((resolve) => {
-              let last = document.documentElement.scrollHeight;
-              let stable = 0;
-              const tick = () => {
-                const now = document.documentElement.scrollHeight;
-                stable = now === last ? stable + 1 : 0;
-                last = now;
-                if (stable >= 3) resolve(true);
-                else requestAnimationFrame(tick);
-              };
-              requestAnimationFrame(tick);
-            }),
-        ),
-      { timeout: 10_000 },
-    )
-    .toBe(true);
+  await waitForStableHeight(page);
   // On phones the primary navigation is a fixed bar at the bottom of the viewport. In a tall
   // full-page capture that bar would sit at the first screen's position and cover the content, so
   // setPhoneNavPosition makes it static for the capture. It does this only when the page is taller
