@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { captureChecked, expectNoHorizontalScroll, expectViewport } from "./visual-helpers";
+import { captureChecked, expectNoHorizontalScroll, expectViewport, waitForRecordingSettled } from "./visual-helpers";
 import { ROOT_USERNAME, VISUAL_USER, readManifest, visualPassword } from "./visual-fixture";
-import { LIGHT, applyAppearance, openCalls, openDashboardAllTime, signInAsVisualUser } from "./visual-session";
+import { LIGHT, applyAppearance, openCalls, openDashboardAllTime, signIn, signInAsVisualUser } from "./visual-session";
 
 // Browser zoom, simulated as a smaller CSS viewport at a higher device scale factor.
 // A 200% zoom on a 1280 by 800 display is a 640 by 400 CSS viewport at device scale 2, and a
@@ -28,7 +28,7 @@ async function expectSectionsReachable(page: Page) {
 
 async function signInAtZoom(page: Page, zoom: ZoomName) {
   await signInAsVisualUser(page);
-  await applyAppearance(page, LIGHT);
+  await applyAppearance(page, LIGHT, `Signed in as ${VISUAL_USER} (user)`);
   await expectViewport(page, ZOOMS[zoom].viewport.width, ZOOMS[zoom].viewport.height);
 }
 
@@ -59,6 +59,7 @@ for (const zoom of [200, 400] as const) {
       await signInAtZoom(page, zoom);
       await page.goto(recordedCallPath());
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await waitForRecordingSettled(page);
       await captureChecked(page, ZOOMS[zoom].viewport, `zoom-${zoom}-call-detail`, { callId: recordedCallId() });
     });
   });
@@ -97,12 +98,7 @@ for (const zoom of [200, 400] as const) {
     });
 
     test(`admin users reflow at ${zoom}% zoom`, async ({ page }) => {
-      await page.goto("/");
-      await expect(page.getByRole("heading", { level: 1, name: "Sign in to CallHarbor" })).toBeVisible();
-      await page.getByLabel("Username").fill(ROOT_USERNAME);
-      await page.getByLabel("Password", { exact: true }).fill(visualPassword("root"));
-      await page.getByRole("button", { name: "Sign in", exact: true }).click();
-      await expect(page.getByText(`Signed in as ${ROOT_USERNAME} (administrator)`)).toBeVisible();
+      await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
       await expectViewport(page, ZOOMS[zoom].viewport.width, ZOOMS[zoom].viewport.height);
       await page.getByRole("navigation", { name: "Sections", exact: true }).getByRole("button", { name: "Administration", exact: true }).click();
       await page.getByRole("navigation", { name: "Administration sections" }).getByRole("link", { name: "Users", exact: true }).click();

@@ -16,22 +16,31 @@ export interface Appearance {
 export const LIGHT: Appearance = { theme: "light", preset: "console", accent: "blue", density: "comfortable" };
 export const DARK: Appearance = { ...LIGHT, theme: "dark" };
 
+/**
+ * Signs in through the real sign-in form, as any user, and waits for the shell to show who is signed
+ * in. origin is the server's address, and the default is the page's own server.
+ */
+export async function signIn(page: Page, username: string, password: string, role: "user" | "administrator", origin = "") {
+  await page.goto(`${origin}/`);
+  await expect(page.getByRole("heading", { name: "Sign in to CallHarbor" })).toBeVisible();
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByText(`Signed in as ${username} (${role})`)).toBeVisible();
+}
+
 /** Signs the visual user in through the real sign-in form. */
 export async function signInAsVisualUser(page: Page) {
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Sign in to CallHarbor" })).toBeVisible();
-  await page.getByLabel("Username").fill(VISUAL_USER);
-  await page.getByLabel("Password").fill(visualPassword("user"));
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByText(`Signed in as ${VISUAL_USER} (user)`)).toBeVisible();
+  await signIn(page, VISUAL_USER, visualPassword("user"), "user");
 }
 
 /**
  * Stores the appearance for the signed-in user through PUT /api/preferences/appearance,
- * with the CSRF token from the session, then reloads so the app applies it. The
- * request shares the page's cookies, so it is the same user the page is.
+ * with the CSRF token from the session, then reloads so the app applies it and waits for
+ * signedInText, the page's "Signed in as" line. The request shares the page's cookies, so it
+ * is the same user the page is.
  */
-export async function applyAppearance(page: Page, appearance: Appearance) {
+export async function applyAppearance(page: Page, appearance: Appearance, signedInText: string) {
   const session = await page.request.get("/api/session");
   expect(session.status(), "read session").toBe(200);
   const { csrf_token } = (await session.json()) as { csrf_token: string };
@@ -41,7 +50,7 @@ export async function applyAppearance(page: Page, appearance: Appearance) {
   });
   expect(saved.status(), "save appearance").toBe(200);
   await page.reload();
-  await expect(page.getByText(`Signed in as ${VISUAL_USER} (user)`)).toBeVisible();
+  await expect(page.getByText(signedInText)).toBeVisible();
 }
 
 /**
@@ -90,4 +99,22 @@ export async function openCalls(page: Page) {
   await page.getByRole("button", { name: "Calls", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Calls" })).toBeVisible();
   await expect(page.locator(".ch-row-link, .ch-card-link").first()).toBeAttached();
+}
+
+/** Opens one administration area from the Administration navigation. */
+export async function openAdminArea(page: Page, label: string) {
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Administration", exact: true }).click();
+  await page.getByRole("navigation", { name: "Administration sections" }).getByRole("link", { name: label, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: label })).toBeVisible();
+}
+
+/**
+ * Sets the viewport, signs the visual user in, and applies the appearance on the real server. Returns
+ * the viewport size it was given, which captureChecked takes.
+ */
+export async function openAt(page: Page, size: { width: number; height: number }, appearance: Appearance) {
+  await page.setViewportSize(size);
+  await signInAsVisualUser(page);
+  await applyAppearance(page, appearance, `Signed in as ${VISUAL_USER} (user)`);
+  return size;
 }

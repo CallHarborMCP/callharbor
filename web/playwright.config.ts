@@ -233,7 +233,6 @@ export default defineConfig({
         /visual[^/]*\.spec\.ts/,
         /readme\.spec\.ts/,
         /prototypes\.spec\.ts/,
-        /visual-oauth\.spec\.ts/,
         /functional-gaps\.spec\.ts/,
       ],
       dependencies: ["identity"],

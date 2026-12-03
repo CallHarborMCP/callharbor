@@ -7,7 +7,16 @@ import {
   waitForRecordingSettled,
 } from "./visual-helpers";
 import { ROOT_USERNAME, VISUAL_USER, readManifest, visualPassword } from "./visual-fixture";
-import { applyAppearance, ensureRecordingOn, openCalls, signInAsVisualUser, LIGHT } from "./visual-session";
+import {
+  LIGHT,
+  applyAppearance,
+  ensureRecordingOn,
+  openAdminArea,
+  openCalls,
+  setRecording,
+  signIn,
+  signInAsVisualUser,
+} from "./visual-session";
 
 // Functional checks on the visual server that the screenshots cannot show:
 // cross-device appearance, English-only output under a Czech locale and time zone,
@@ -56,16 +65,6 @@ async function readAppearanceAsUser(page: Page) {
   return (await response.json()) as { theme: string; preset: string; accent: string; density: string };
 }
 
-/** Signs in through the real form as any user, and waits for the shell to show who is signed in. */
-async function signIn(page: Page, username: string, password: string, role: "user" | "administrator") {
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Sign in to CallHarbor" })).toBeVisible();
-  await page.getByLabel("Username").fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByText(`Signed in as ${username} (${role})`)).toBeVisible();
-}
-
 /**
  * Creates a second, ordinary user through the admin API, with a per-run name and a
  * password derived from the run's master key. The administrator signs in on the
@@ -103,13 +102,6 @@ async function tabTo(page: Page, target: Locator, label: string) {
     await page.keyboard.press("Tab");
   }
   throw new Error(`${label} was not reached with Tab in ${MAX_TAB_PRESSES} presses`);
-}
-
-/** Opens one administration area from the Administration navigation. */
-async function openAdminArea(page: Page, label: string) {
-  await navButton(page, "Administration").click();
-  await page.getByRole("navigation", { name: "Administration sections" }).getByRole("link", { name: label, exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: label })).toBeVisible();
 }
 
 /**
@@ -169,8 +161,8 @@ test.describe("cross-device appearance on the real server", () => {
       await signInAsVisualUser(phonePage);
       await signIn(otherPage, peer.username, peer.password, "user");
 
-      // Save dark, harbor, teal and compact on the desktop, through the real UI.
-      await applyAppearance(desktopPage, { theme: "dark", preset: "harbor", accent: "teal", density: "compact" });
+      // Save dark, harbor, teal and compact on the desktop, through the real preferences API.
+      await applyAppearance(desktopPage, { theme: "dark", preset: "harbor", accent: "teal", density: "compact" }, `Signed in as ${VISUAL_USER} (user)`);
 
       // The phone reloads and takes the saved appearance from the server, not from its own storage.
       await phonePage.reload();
@@ -191,7 +183,7 @@ test.describe("cross-device appearance on the real server", () => {
       expect(await readAppearanceAsUser(desktopPage)).toEqual({ theme: "dark", preset: "harbor", accent: "teal", density: "compact" });
 
       // Restore the default for later specs that share the visual user.
-      await applyAppearance(desktopPage, LIGHT);
+      await applyAppearance(desktopPage, LIGHT, `Signed in as ${VISUAL_USER} (user)`);
     } finally {
       await desktop.close();
       await phone.close();
@@ -209,8 +201,7 @@ test.describe("cross-device appearance on the real server", () => {
       await page.getByRole("button", { name: "Dark", exact: true }).click();
       const request = await put;
       expect(request.headers()["x-csrf-token"], "CSRF header on appearance save").toBeTruthy();
-      await applyAppearance(page, LIGHT);
-      await context.clearCookies();
+      await applyAppearance(page, LIGHT, `Signed in as ${VISUAL_USER} (user)`);
     } finally {
       await context.close();
     }
@@ -343,9 +334,14 @@ test.describe("focus is not obscured by the phone bottom bar", () => {
 
       test("Tab to the recording switch in Settings is not under the bottom bar", async ({ page }) => {
         await signInAsVisualUser(page);
-        await openSettingsSettled(page, "off");
-        await tabTo(page, page.getByRole("switch", { name: "Record my calls" }), "recording switch");
-        await expectNotUnderBottomBar(page, "recording switch");
+        try {
+          await openSettingsSettled(page, "off");
+          await tabTo(page, page.getByRole("switch", { name: "Record my calls" }), "recording switch");
+          await expectNotUnderBottomBar(page, "recording switch");
+        } finally {
+          // The seeder leaves recording on, and openSettingsSettled turns it off. Restore it for later specs.
+          await setRecording(page, true);
+        }
       });
 
       test("Tab to a transcript timestamp on a recorded call is not under the bottom bar", async ({ page }) => {
@@ -372,6 +368,7 @@ test.describe("focus is not obscured by the phone bottom bar", () => {
           await signInAsVisualUser(page);
         } else {
           await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+          await expect(navButton(page, "Administration")).toBeVisible();
         }
         await expect(page.locator(".ch-sidebar")).toBeVisible();
         const measured = await page.evaluate(() => ({

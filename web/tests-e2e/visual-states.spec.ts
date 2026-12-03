@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { captureChecked, openSettingsSettled, waitForRecordingSettled, waitForStableHeight, widths, type WidthName } from "./visual-helpers";
 import { readManifest } from "./visual-fixture";
-import { LIGHT, applyAppearance, openCalls, setRecording, signInAsVisualUser, type Appearance } from "./visual-session";
+import { LIGHT, openAt, openCalls, setRecording } from "./visual-session";
 
 // Visual states of the signed-in product that the screen matrix does not cover: AI
 // profiles, the recording consent step, the error and not-found states, and the
@@ -9,14 +9,6 @@ import { LIGHT, applyAppearance, openCalls, setRecording, signInAsVisualUser, ty
 // first, through captureChecked.
 
 const WIDTH_NAMES = Object.keys(widths) as WidthName[];
-
-async function openAt(page: Page, width: WidthName, appearance: Appearance) {
-  const size = widths[width];
-  await page.setViewportSize(size);
-  await signInAsVisualUser(page);
-  await applyAppearance(page, appearance);
-  return size;
-}
 
 async function openProfiles(page: Page) {
   await page.getByRole("button", { name: "AI profiles", exact: true }).click();
@@ -30,7 +22,7 @@ test.describe("AI profiles", () => {
   // so the list is captured unmasked: every value on the page is the same on every run.
   for (const width of WIDTH_NAMES) {
     test(`AI profiles at ${width}px`, async ({ page }) => {
-      const size = await openAt(page, width, LIGHT);
+      const size = await openAt(page, widths[width], LIGHT);
       await openProfiles(page);
       await expect(page.getByRole("list", { name: "AI profiles" })).toBeVisible();
       // The Telnyx section loads on its own request and shows "Loading Telnyx profiles..." until it
@@ -50,7 +42,7 @@ test.describe("recording consent", () => {
   // (recording on), so a failing test cannot leak "off" into later specs such as the README.
   for (const width of WIDTH_NAMES) {
     test(`recording consent dialog open at ${width}px`, async ({ page }) => {
-      const size = await openAt(page, width, LIGHT);
+      const size = await openAt(page, widths[width], LIGHT);
       try {
         // Settings is opened only once every section has loaded (the same wait the other Settings captures
         // use), with recording off, which is the state this test needs.
@@ -93,7 +85,7 @@ test.describe("error and not-found states", () => {
   // The call detail capture fills the recording by playback, so it needs more than the default timeout.
   test.setTimeout(90_000);
   test("a call section error shows its message and a Retry button at 1440px", async ({ page }) => {
-    const size = await openAt(page, 1440, LIGHT);
+    const size = await openAt(page, widths[1440], LIGHT);
     const showcase = readManifest().owners[0].showcase;
     if (!showcase) throw new Error("showcase manifest names no recorded call");
 
@@ -113,7 +105,7 @@ test.describe("error and not-found states", () => {
   });
 
   test("an unknown call shows the call-not-found message at 390px", async ({ page }) => {
-    const size = await openAt(page, 390, LIGHT);
+    const size = await openAt(page, widths[390], LIGHT);
     await page.goto("/calls/call_doesnotexist");
     await expect(page.getByText("Call not found.", { exact: true })).toBeVisible();
     await captureChecked(page, size, "call-not-found-390");
@@ -142,7 +134,7 @@ test.describe("sign-in form on the visual server", () => {
 
 test.describe("empty and compact screens", () => {
   test("calls list in compact density at 1440px", async ({ page }) => {
-    const size = await openAt(page, 1440, { ...LIGHT, density: "compact" });
+    const size = await openAt(page, widths[1440], { ...LIGHT, density: "compact" });
     await openCalls(page);
     await captureChecked(page, size, "calls-compact-1440");
   });

@@ -25,10 +25,4 @@ export default defineConfig({
       },
     },
   },
-  // vite preview serves the built output, with the same base path as the build.
-  preview: {
-    port: 4179,
-    strictPort: true,
-    host: "127.0.0.1",
-  },
 });

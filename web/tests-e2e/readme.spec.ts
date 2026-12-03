@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { captureChecked, openSettingsSettled, waitForRecordingSettled, widths } from "./visual-helpers";
-import { readManifest } from "./visual-fixture";
+import { VISUAL_USER, readManifest } from "./visual-fixture";
 import { DARK, LIGHT, applyAppearance, ensureRecordingOn, openCalls, openDashboardAllTime, signInAsVisualUser, type Appearance } from "./visual-session";
 
 // README screenshots. Each image is a real capture of the production build on the
@@ -63,7 +63,7 @@ for (const image of images) {
     const size = widths[image.width];
     await page.setViewportSize(size);
     await signInAsVisualUser(page);
-    await applyAppearance(page, image.appearance);
+    await applyAppearance(page, image.appearance, `Signed in as ${VISUAL_USER} (user)`);
     const callId = await openScreen(page, image.screen);
 
     // The shared capture path runs the viewport, overflow and axe checks, makes the phone

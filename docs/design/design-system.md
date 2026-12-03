@@ -28,7 +28,7 @@ Preferences follow the account across devices. A theme, preset, accent or densit
 - Phone and tablet (768px and below): fixed bottom navigation bar. Its six items sit in a 3 × 2 grid so every label stays whole and every target is at least 44px tall.
 - No horizontal scrolling of the page; tested at 320, 360, 390, 768, 1024 and 1440px.
 - Tables and card lists: the calls list renders one or the other, chosen by a media query at 768px (`useMediaQuery`), not by CSS hiding. Only the chosen layout is in the DOM.
-- Signed-out screens (setup, sign-in and the gate error) use `.ch-gate`. It centres one column of at most 26rem, inset from the viewport edges. Each child is at most the column width and can shrink. Without it, the forms ran to the viewport edges at 1440px. The "Continue with Sim" link sits in `.ch-gate [aria-label="Other sign-in options"]`, with a 24px minimum target height and an 8px gap below the Sign in button, which is the WCAG 2.2 target-size minimum. `visual-oauth.spec.ts` asserts both.
+- Signed-out screens (setup, sign-in and the gate error) use `.ch-gate`. It centres one column of at most 26rem, inset from the viewport edges. Each child is at most the column width and can shrink. Without it, the forms ran to the viewport edges at 1440px. The "Continue with Sim" link sits in `.ch-gate .ch-provider-links a`, with a 44px minimum target height (`--control-min`, above the 24px WCAG 2.2 target-size minimum) and an 8px gap below the Sign in button. `visual-oauth.spec.ts` asserts both.
 - Forms (setup, sign-in, admin user creation and password reset) use `ch-form` and `ch-field`. Labels sit above their inputs at 390px. `visual-wizard.spec.ts` and `visual-admin.spec.ts` assert this.
 
 ## Navigation

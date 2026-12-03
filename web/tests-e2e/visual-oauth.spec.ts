@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page, type Playwright } from "@playwright/test";
 import { captureChecked, expectNoHorizontalScroll, expectNoSeriousA11y, expectViewport, widths } from "./visual-helpers";
 import { OAUTH_USER, visualPassword } from "./visual-fixture";
+import { signIn } from "./visual-session";
 
 // Visual regression of the main server (4173), which is the only server with OAuth, MCP and
 // OIDC sign-in in the visual matrix. The visual server has no public URL, so OAuth and MCP
@@ -120,15 +121,6 @@ function authorizeURL(clientID: string): string {
   return `${ORIGIN}/oauth/authorize?${params.toString()}`;
 }
 
-async function signInAs(page: Page, user: { username: string; password: string }) {
-  await page.goto(`${ORIGIN}/`);
-  await expect(page.getByRole("heading", { name: "Sign in to CallHarbor" })).toBeVisible();
-  await page.getByLabel("Username").fill(user.username);
-  await page.getByLabel("Password").fill(user.password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByText(`Signed in as ${user.username} (user)`)).toBeVisible();
-}
-
 test.beforeEach(async ({ page }) => {
   await page.context().route(`${CALLBACK_ORIGIN}/**`, async (route) => {
     await route.fulfill({ status: 200, contentType: "text/plain", body: "callback received" });
@@ -159,7 +151,7 @@ test.describe("OAuth consent and connected apps", () => {
       const size = widths[width];
       await page.setViewportSize(size);
       const user = await createUser(playwright);
-      await signInAs(page, user);
+      await signIn(page, user.username, user.password, "user", ORIGIN);
       await page.goto(authorizeURL(consentClientID));
       await expect(page.getByRole("heading", { level: 1, name: CONSENT_HEADING })).toBeVisible();
       // The client id is generated per run, so it is masked. The user name is fixed, so the footer
@@ -173,7 +165,7 @@ test.describe("OAuth consent and connected apps", () => {
       const size = widths[width];
       await page.setViewportSize(size);
       const user = await createUser(playwright);
-      await signInAs(page, user);
+      await signIn(page, user.username, user.password, "user", ORIGIN);
       // Earlier widths and repeats leave grants on this user. Revoke them, so this capture lists only
       // the grant it makes below.
       await clearGrants(page, user);
@@ -210,7 +202,7 @@ test.describe("OAuth consent and connected apps", () => {
       const size = widths[width];
       await page.setViewportSize(size);
       const user = await createUser(playwright);
-      await signInAs(page, user);
+      await signIn(page, user.username, user.password, "user", ORIGIN);
       await page.goto(authorizeURL(consentClientID));
       await expect(page.getByRole("heading", { level: 1, name: CONSENT_HEADING })).toBeVisible();
       await expectViewport(page, size.width, size.height);
@@ -239,13 +231,13 @@ for (const width of [390, 768, 1440] as const) {
     const link = page.getByRole("link", { name: "Continue with Sim" });
     await expect(link).toBeVisible();
     // Regression: the provider link was a bare inline link about 17px high, under the 24px WCAG 2.2
-    // target minimum, and it sat against the Sign in button. It must be a 24px-minimum box with
-    // space above it, clear of the button.
+    // target minimum, and it sat against the Sign in button. It must be a 44px-minimum box (--control-min)
+    // with space above it, clear of the button.
     const linkBox = await link.boundingBox();
     const button = await page.getByRole("button", { name: "Sign in", exact: true }).boundingBox();
     expect(linkBox, "provider link is rendered").toBeTruthy();
     expect(button, "sign-in button is rendered").toBeTruthy();
-    expect(linkBox!.height, "provider link height").toBeGreaterThanOrEqual(24);
+    expect(linkBox!.height, "provider link height").toBeGreaterThanOrEqual(44);
     expect(linkBox!.y - (button!.y + button!.height), "space between the button and the provider link").toBeGreaterThanOrEqual(8);
     await captureChecked(page, size, `oidc-sign-in-${width}`);
   });

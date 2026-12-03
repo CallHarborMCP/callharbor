@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { captureChecked, widths, type WidthName } from "./visual-helpers";
 import { EMPTY_USER, ROOT_USERNAME, VISUAL_USER, visualPassword } from "./visual-fixture";
-import { DARK, LIGHT, openDashboardAllTime, type Appearance } from "./visual-session";
+import { DARK, LIGHT, applyAppearance, openAdminArea, openDashboardAllTime, signIn } from "./visual-session";
 
 const WIDTH_NAMES = Object.keys(widths) as WidthName[];
 
@@ -9,7 +9,7 @@ const WIDTH_NAMES = Object.keys(widths) as WidthName[];
 // list and the audit log, and the empty state for a user who has no calls.
 //
 // Masks: the audit Resource id <code> holds the target's random user id, so only that <code> is
-// masked, in both the 1440 table and the 390 card. The users
+// masked, at every width (the table at 1024 and 1440, the cards at 320 to 768). The users
 // table's session and connected-app counts change with each run's sign-ins, so they are masked.
 // The empty-state user has a fixed name, so its header is not masked.
 //
@@ -17,34 +17,8 @@ const WIDTH_NAMES = Object.keys(widths) as WidthName[];
 // The audit capture uses a window at the fixed seed clock, so it never depends on the live clock.
 
 const ADMIN_TIMEOUT_MS = 60_000;
-
-async function signInAsRoot(page: Page) {
-  await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1, name: "Sign in to CallHarbor" })).toBeVisible();
-  await page.getByLabel("Username").fill(ROOT_USERNAME);
-  await page.getByLabel("Password", { exact: true }).fill(visualPassword("root"));
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByText(`Signed in as ${ROOT_USERNAME} (administrator)`)).toBeVisible();
-}
-
-async function openAdminArea(page: Page, label: string) {
-  await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Administration", exact: true }).click();
-  await page.getByRole("navigation", { name: "Administration sections" }).getByRole("link", { name: label, exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: label })).toBeVisible();
-}
-
-/** Applies an appearance for the signed-in administrator through the real preferences API. */
-async function applyRootAppearance(page: Page, appearance: Appearance) {
-  const session = await page.request.get("/api/session");
-  const { csrf_token } = (await session.json()) as { csrf_token: string };
-  const saved = await page.request.put("/api/preferences/appearance", {
-    headers: { "X-CSRF-Token": csrf_token },
-    data: appearance,
-  });
-  expect(saved.status(), "save administrator appearance").toBe(200);
-  await page.reload();
-  await expect(page.getByText(`Signed in as ${ROOT_USERNAME} (administrator)`)).toBeVisible();
-}
+const ROOT_SIGNED_IN = `Signed in as ${ROOT_USERNAME} (administrator)`;
+const EMPTY_SIGNED_IN = `Signed in as ${EMPTY_USER} (user)`;
 
 test.describe("administration screens on the visual server", () => {
   test.setTimeout(ADMIN_TIMEOUT_MS);
@@ -53,8 +27,8 @@ test.describe("administration screens on the visual server", () => {
   for (const width of WIDTH_NAMES) {
     test(`admin users at ${width}px, light`, async ({ page }) => {
       await page.setViewportSize(widths[width]);
-      await signInAsRoot(page);
-      await applyRootAppearance(page, LIGHT);
+      await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+      await applyAppearance(page, LIGHT, ROOT_SIGNED_IN);
       await openAdminArea(page, "Users");
       await captureChecked(page, widths[width], `admin-users-light-${width}`, { mask: sessionCounts(page) });
     });
@@ -63,8 +37,8 @@ test.describe("administration screens on the visual server", () => {
   // Dark users at 1440 stays as the desktop dark reference; the other widths are light only.
   test("admin users in dark at 1440px", async ({ page }) => {
     await page.setViewportSize(widths[1440]);
-    await signInAsRoot(page);
-    await applyRootAppearance(page, DARK);
+    await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+    await applyAppearance(page, DARK, ROOT_SIGNED_IN);
     await openAdminArea(page, "Users");
     await captureChecked(page, widths[1440], "admin-users-dark-1440", { mask: sessionCounts(page) });
   });
@@ -73,8 +47,8 @@ test.describe("administration screens on the visual server", () => {
   // the inputs, because the forms had no form classes. Each label must sit above its input.
   test("admin user forms put labels above their inputs at 390px", async ({ page }) => {
     await page.setViewportSize(widths[390]);
-    await signInAsRoot(page);
-    await applyRootAppearance(page, LIGHT);
+    await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+    await applyAppearance(page, LIGHT, ROOT_SIGNED_IN);
     await openAdminArea(page, "Users");
     for (const name of ["Username", "Initial password", "Role"]) {
       const label = await page.getByText(name, { exact: true }).first().boundingBox();
@@ -91,8 +65,8 @@ test.describe("administration screens on the visual server", () => {
   for (const width of [900, 1024, 1440] as const) {
     test(`audit cells hold their content without overflow at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
-      await signInAsRoot(page);
-      await applyRootAppearance(page, LIGHT);
+      await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+      await applyAppearance(page, LIGHT, ROOT_SIGNED_IN);
       await openAdminArea(page, "Audit log");
       await expect(page.getByRole("table")).toBeVisible();
       const overflowing = await page.getByRole("table").locator("tbody td").evaluateAll((cells) =>
@@ -110,8 +84,8 @@ test.describe("administration screens on the visual server", () => {
   for (const width of WIDTH_NAMES) {
     test(`audit resource type stays outside the id box at ${width}px`, async ({ page }) => {
       await page.setViewportSize(widths[width]);
-      await signInAsRoot(page);
-      await applyRootAppearance(page, LIGHT);
+      await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+      await applyAppearance(page, LIGHT, ROOT_SIGNED_IN);
       await openAdminArea(page, "Audit log");
       await filterToSeededEvent(page);
       const boxes = await page.evaluate(() => {
@@ -152,8 +126,8 @@ test.describe("administration screens on the visual server", () => {
   for (const width of WIDTH_NAMES) {
     test(`admin audit log at ${width}px, light`, async ({ page }) => {
       await page.setViewportSize(widths[width]);
-      await signInAsRoot(page);
-      await applyRootAppearance(page, LIGHT);
+      await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+      await applyAppearance(page, LIGHT, ROOT_SIGNED_IN);
       await openAdminArea(page, "Audit log");
       await filterToSeededEvent(page);
       await captureChecked(page, widths[width], `admin-audit-light-${width}`, {
@@ -166,8 +140,8 @@ test.describe("administration screens on the visual server", () => {
   // alone. Its column layout is not compared pixel by pixel here.
   test("audit events show the seeded row's cell texts at 1440px", async ({ page }) => {
     await page.setViewportSize(widths[1440]);
-    await signInAsRoot(page);
-    await applyRootAppearance(page, LIGHT);
+    await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+    await applyAppearance(page, LIGHT, ROOT_SIGNED_IN);
     await openAdminArea(page, "Audit log");
     await filterToSeededEvent(page);
     const row = page.getByRole("table").getByRole("row").nth(1);
@@ -215,12 +189,13 @@ function sessionCounts(page: Page) {
 
 test.describe("empty state for a user with no calls", () => {
   // EMPTY_USER is created once by visual-setup.spec.ts, so the empty dashboard and calls list are
-  // a real, fresh account. The specs here only sign in as it.
+  // a real, fresh account. The specs here only sign in as it. Its appearance is set to the default
+  // light, so the image does not depend on a prior run.
   for (const width of [390, 1440] as const) {
     test(`dashboard with no calls at ${width}px`, async ({ page }) => {
       await page.setViewportSize(widths[width]);
-      await signInAs(page, EMPTY_USER, visualPassword(EMPTY_USER));
-      await applyEmptyAppearance(page);
+      await signIn(page, EMPTY_USER, visualPassword(EMPTY_USER), "user");
+      await applyAppearance(page, LIGHT, EMPTY_SIGNED_IN);
       // The dashboard defaults to "Last 7 days", which is computed from the live clock. Baselines use
       // All time only, so the window is switched before the capture.
       await page.getByRole("button", { name: "Dashboard", exact: true }).click();
@@ -231,8 +206,8 @@ test.describe("empty state for a user with no calls", () => {
 
     test(`calls list with no calls at ${width}px`, async ({ page }) => {
       await page.setViewportSize(widths[width]);
-      await signInAs(page, EMPTY_USER, visualPassword(EMPTY_USER));
-      await applyEmptyAppearance(page);
+      await signIn(page, EMPTY_USER, visualPassword(EMPTY_USER), "user");
+      await applyAppearance(page, LIGHT, EMPTY_SIGNED_IN);
       await page.getByRole("button", { name: "Calls", exact: true }).click();
       await expect(page.getByRole("heading", { level: 1, name: "Calls" })).toBeVisible();
       await expect(page.getByText("No calls yet.", { exact: true })).toBeVisible();
@@ -241,23 +216,4 @@ test.describe("empty state for a user with no calls", () => {
   }
 });
 
-async function signInAs(page: Page, username: string, password: string) {
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Sign in to CallHarbor" })).toBeVisible();
-  await page.getByLabel("Username").fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByText(`Signed in as ${username} (user)`)).toBeVisible();
-}
 
-/** The empty user's appearance is set to the default light, so the image does not depend on a prior run. */
-async function applyEmptyAppearance(page: Page) {
-  const session = await page.request.get("/api/session");
-  const { csrf_token } = (await session.json()) as { csrf_token: string };
-  const saved = await page.request.put("/api/preferences/appearance", {
-    headers: { "X-CSRF-Token": csrf_token },
-    data: LIGHT,
-  });
-  expect(saved.status(), "save empty-user appearance").toBe(200);
-  await page.reload();
-}

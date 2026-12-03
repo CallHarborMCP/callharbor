@@ -99,7 +99,9 @@ func Run(args []string, getenv func(string) string, stdout, stderr io.Writer, no
 		ring *secrets.Keyring
 		err  error
 	)
-	if needsRecordingKey(*scenario) {
+	// Only the named scenarios write encrypted recordings, so each needs the master key. The empty
+	// scenario does not. The known-scenario check above has already rejected every other name.
+	if *scenario != "" {
 		ring, err = masterKeyring(getenv)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "e2eseed: %v\n", err)
@@ -129,12 +131,6 @@ type Scenario struct {
 
 // knownScenario reports whether name is a scenario Seed accepts.
 func knownScenario(name string) bool {
-	return name == ScenarioDetail || name == ScenarioShowcase
-}
-
-// needsRecordingKey reports whether a scenario writes encrypted recordings, so it
-// needs the master key. Every scenario that includes the detail fixtures does.
-func needsRecordingKey(name string) bool {
 	return name == ScenarioDetail || name == ScenarioShowcase
 }
 
