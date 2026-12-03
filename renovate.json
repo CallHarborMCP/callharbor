@@ -18,6 +18,11 @@
       "description": "Playwright client and browser image move together: the container must match @playwright/test (web/tests-e2e/browser.Dockerfile).",
       "matchPackageNames": ["@playwright/test", "mcr.microsoft.com/playwright"],
       "groupName": "playwright"
+    },
+    {
+      "description": "Node runtime pins move together: .mise.toml, web/package.json engines and the Dockerfile node image must match.",
+      "matchPackageNames": ["node"],
+      "groupName": "node"
     }
   ]
 }
