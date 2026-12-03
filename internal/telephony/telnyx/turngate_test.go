@@ -65,7 +65,8 @@ func TestAnonymousAudioStaysGatedAcrossInterleavings(t *testing.T) {
 		{"anon after cut is dropped", []string{"anon", "cut", "anon"}, false},
 		{"repeated cut keeps gate closed", []string{"cut", "anon", "cut", "anon"}, false},
 		{"item audio does not reopen anon", []string{"cut", "item", "anon"}, false},
-		{"reopen opens anon", []string{"cut", "reopen", "anon"}, true},
+		{"immediate reopen after cut drops the tail", []string{"cut", "reopen", "anon"}, false},
+		{"reopen opens anon once the stale window passes", []string{"cut", "reopen", "tick", "anon"}, true},
 		{"anon before any cut plays", []string{"anon"}, true},
 		{"reopen then cut closes again", []string{"reopen", "cut", "anon"}, false},
 		{"anon inside the drain after reopen is dropped", []string{"anon", "cut", "reopen", "anon"}, false},
@@ -120,13 +121,15 @@ func countAfter(events []string, i int) int {
 	return n
 }
 
-// Empty-ID audio after a cut is dropped; after ReopenTurn it is sent again once
-// no unidentified chunk is still in the stale drain. Here no unidentified chunk
-// preceded the reopen, so the drain holds nothing. An identified item cut
-// earlier stays suppressed. Continuous drain behaviour is in turn_test.go.
+// Empty-ID audio after a cut is dropped. After ReopenTurn it is sent again once
+// the cut's quiet-gap window has passed: the cut starts the window, so an
+// unidentified chunk within StaleReplyGap of the cut is still the cut reply's
+// tail. An identified item cut earlier stays suppressed. Continuous drain
+// behaviour is in turn_test.go.
 func TestCutItemStaysSuppressedAfterReopen(t *testing.T) {
 	ctx := context.Background()
-	s, events := newGateSink(t, nil)
+	clock := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	s, events := newGateSink(t, func() time.Time { return clock })
 	chunk := gateChunk()
 	if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "cut-me"}, chunk); err != nil {
 		t.Fatal(err)
@@ -142,6 +145,7 @@ func TestCutItemStaysSuppressedAfterReopen(t *testing.T) {
 	if len(*events) != before {
 		t.Fatal("cut item resumed after ReopenTurn")
 	}
+	clock = clock.Add(telnyx.StaleReplyGap)
 	if err := s.AgentAudio(ctx, audio.SourceRef{}, chunk); err != nil {
 		t.Fatal(err)
 	}

@@ -562,7 +562,8 @@ func TestShortCallerTurnsDoNotExtendStaleDrain(t *testing.T) {
 // silent during the caller's turn, and then resumes after the end edge is
 // indistinguishable from a new reply. It plays. A future item-ID-free fix would
 // have to flip this test consciously. See docs/protocol/FEASIBILITY.md, Release
-// blockers item 3 and the Limitations entry "Live stale audio".
+// blockers item 3 and the Limitations entry "Live stale audio". The same holds
+// when the new reply starts before the end edge: TestQuietGapWhileGateClosedEndsDrainForNewReply.
 func TestStaleTailAfterQuietGapPlaysPinned(t *testing.T) {
 	h := newTurnHarness(t)
 	h.agent(turnTone())
@@ -587,6 +588,72 @@ func TestStaleTailAfterQuietGapPlaysPinned(t *testing.T) {
 	h.anon(turnTone())
 	if n := h.countSent("media") - before; n != 1 {
 		t.Fatalf("resumed cut-reply audio after a quiet gap sent %d frames, want 1 (pinned residual limitation)", n)
+	}
+}
+
+// A cut reply that pauses for StaleReplyGap while the caller talks, and whose new
+// reply starts before the end edge and streams across it, must play after the
+// reopen. The quiet gap ends the drain even while the gate is still closed, so
+// the drain does not hold a genuine reply. Chunks sent while the gate is closed
+// are dropped (early-reply clipping); the chunks after the reopen play. Pinned
+// as the same residual as TestStaleTailAfterQuietGapPlaysPinned.
+func TestQuietGapWhileGateClosedEndsDrainForNewReply(t *testing.T) {
+	h := newTurnHarness(t)
+	h.agent(turnTone())
+	h.speak()
+	start := h.startEdge()
+	if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+		t.Fatalf("barge-in refused: ok=%v err=%v", ok, err)
+	}
+	// One stale chunk, then the cut reply stops.
+	h.anon(turnTone())
+	// The caller talks for 500 ms with no provider audio: a quiet gap well past
+	// StaleReplyGap, with the gate closed.
+	for i := 0; i < 25; i++ {
+		h.frame(turnTone())
+	}
+	// The new reply starts in the caller's hangover and streams across the end edge.
+	for i := 0; i < 25 && h.countEdges(false) == 0; i++ {
+		h.frame(turnSilence())
+		h.anon(turnTone())
+	}
+	if _, ok := h.endEdge(); !ok {
+		t.Fatal("the caller's end edge was never delivered")
+	}
+	before := h.countSent("media")
+	for i := 0; i < 5; i++ {
+		h.anon(turnTone())
+	}
+	if n := h.countSent("media") - before; n != 5 {
+		t.Fatalf("new reply after the quiet gap sent %d frames after the end edge, want 5: the drain held a genuine reply", n)
+	}
+}
+
+// The anonymous stream's last chunk before the cut is more than StaleReplyGap
+// old. The cut must start the quiet-gap clock itself. Otherwise the first
+// stale chunk would look like it followed a quiet gap, clear the drain while the
+// gate is still closed, and the continuous tail would play after the reopen.
+func TestStaleAnonLastBeforeCutDoesNotClearDrain(t *testing.T) {
+	h := newTurnHarness(t)
+	h.agent(turnTone())
+	h.now = h.now.Add(time.Second)
+	h.speak()
+	start := h.startEdge()
+	if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+		t.Fatalf("barge-in refused: ok=%v err=%v", ok, err)
+	}
+	// The stale tail is continuous through the caller's turn and across the end edge.
+	before := h.countSent("media")
+	for i := 0; i < 25; i++ {
+		h.frame(turnSilence())
+		h.anon(turnTone())
+	}
+	if _, ok := h.endEdge(); !ok {
+		t.Fatal("the caller's end edge was never delivered")
+	}
+	h.anon(turnTone())
+	if n := h.countSent("media") - before; n != 0 {
+		t.Fatalf("continuous stale tail played after the end edge: %d frames, want 0", n)
 	}
 }
 
@@ -636,5 +703,11 @@ func TestForcedTurnEndStartsStaleDrain(t *testing.T) {
 	}
 	if n := h.countSent("media") - before; n != 0 {
 		t.Fatalf("continuous stale stream reached Telnyx after the forced end: %d frames", n)
+	}
+	// At the bound, measured from the forced end, the drain releases the chunk.
+	h.now = end.At.Add(telnyx.StaleDrainMax)
+	h.anon(turnTone())
+	if n := h.countSent("media") - before; n != 1 {
+		t.Fatalf("chunk at the drain bound after the forced end sent %d frames, want 1", n)
 	}
 }

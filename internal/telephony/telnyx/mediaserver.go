@@ -155,12 +155,14 @@ type BridgeSink struct {
 	// turn-length bound. Caller audio alone never reopens it, and no
 	// unidentified chunk can bypass a closed gate.
 	anonClosed bool
-	// anonDrain is set by a cut and cleared by the first anonymous chunk that
-	// passes. While it is set, anonymous audio that keeps arriving with gaps
-	// shorter than StaleReplyGap, within StaleDrainMax of the reopen, is
-	// treated as the cut reply's tail and dropped. anonLast is the arrival time
-	// of the last anonymous chunk, sent or dropped. anonEnd is when the gate
-	// last went from closed to open; reopening an open gate does not move it.
+	// anonDrain is set by a cut. It is cleared when a quiet gap of
+	// StaleReplyGap has passed since the last unidentified chunk (checked on
+	// every such chunk, closed gate included), or StaleDrainMax after the
+	// reopen. While it is set, anonymous audio that keeps arriving with gaps
+	// shorter than StaleReplyGap is treated as the cut reply's tail and dropped.
+	// anonLast is the arrival time of the last anonymous chunk, sent or dropped;
+	// a cut sets it to the cut time. anonEnd is when the gate last went from
+	// closed to open; reopening an open gate does not move it.
 	anonDrain bool
 	anonLast  time.Time
 	anonEnd   time.Time
@@ -215,13 +217,13 @@ const MaxCallerTurn = 15 * time.Second
 // StaleReplyGap is the quiet gap that ends the stale-audio drain. Live audio
 // carries no item ID, so the tail of a cut reply that keeps streaming can
 // arrive after the caller's end edge. After a cut, unidentified audio is
-// dropped while its gaps stay shorter than this, and the first chunk after a
-// quiet gap of at least this length plays. The drain therefore covers a cut
-// reply that streams through the caller's turn. A cut reply whose stream
-// pauses for this long, including while the caller speaks, is indistinguishable
-// from a new reply and plays. The value is below audio.VADHangover. It is about
-// three times a 100 ms delta cadence, but that cadence is an assumption: GPT-Live
-// delta timing is undocumented. It is a live-unverified constant.
+// dropped while its gaps stay shorter than this, whether the gate is still
+// closed or has reopened. A quiet gap of at least this length ends the drain,
+// so a cut reply that pauses this long and resumes plays, before or after the
+// end edge. Without an item ID it cannot be told from a new reply. The value is
+// below audio.VADHangover. It is about three times a 100 ms delta cadence, but
+// that cadence is an assumption: GPT-Live delta timing is undocumented. It is a
+// live-unverified constant.
 const StaleReplyGap = 300 * time.Millisecond
 
 // StaleDrainMax bounds the stale-audio drain. It is measured from the first
@@ -353,20 +355,22 @@ func (s *BridgeSink) reopenAnonLocked(now time.Time) {
 }
 
 // anonGatedLocked reports whether an anonymous chunk arriving at now is
-// suppressed. A closed gate always suppresses. After a cut, the first reopen
-// starts a drain bounded at StaleDrainMax from that reopen. While the anonymous
-// stream keeps arriving with gaps shorter than StaleReplyGap, within the bound,
-// the stream is the cut reply's tail and is dropped. The first chunk that
-// passes after a quiet gap, or after the bound, ends the drain. The caller
-// holds mu.
+// suppressed. A quiet gap of StaleReplyGap since the previous unidentified chunk
+// ends a pending drain first, even while the gate is closed, so a cut reply that
+// pauses that long is not held once it resumes. A closed gate then always
+// suppresses. While the drain is set, a chunk is dropped until StaleDrainMax
+// after the reopen. The caller holds mu.
 func (s *BridgeSink) anonGatedLocked(now time.Time) bool {
+	if s.anonDrain && now.Sub(s.anonLast) >= StaleReplyGap {
+		s.anonDrain = false
+	}
 	if s.anonClosed {
 		return true
 	}
 	if !s.anonDrain {
 		return false
 	}
-	if now.Sub(s.anonLast) < StaleReplyGap && now.Sub(s.anonEnd) < StaleDrainMax {
+	if now.Sub(s.anonEnd) < StaleDrainMax {
 		return true
 	}
 	s.anonDrain = false
@@ -519,6 +523,9 @@ func (s *BridgeSink) cutLocked() Cut {
 	}
 	s.anonClosed = true
 	s.anonDrain = true
+	// The cut starts the quiet-gap clock. A stale anonLast from before the cut
+	// would clear the drain on the first tail chunk.
+	s.anonLast = s.now()
 	cut.Audible = s.bridge.Interrupt(s.now())
 	// Read after the clear: Clear adds the in-flight played portion to the
 	// item's estimate, which is the value truncate must report.
