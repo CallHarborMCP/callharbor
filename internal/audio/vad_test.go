@@ -36,7 +36,7 @@ func feed(t *testing.T, v *VAD, s []int16, chunk int) []SpeechTransition {
 		if n > len(s) {
 			n = len(s)
 		}
-		all = append(all, v.Process(s[:n])...)
+		all = append(all, v.Process(s[:n], 0)...)
 		s = s[n:]
 	}
 	return all
