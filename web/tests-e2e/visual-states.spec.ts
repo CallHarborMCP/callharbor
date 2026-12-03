@@ -56,10 +56,10 @@ test.describe("recording consent", () => {
         // use), with recording off, which is the state this test needs.
         await openSettingsSettled(page, "off");
         const recordingSwitch = page.getByRole("switch", { name: "Record my calls" });
-        // Centre the switch explicitly, once the page has stopped changing height. Playwright's click would
-        // otherwise choose the scroll itself: at phone widths the fixed bottom navigation covers a switch that
-        // is inside the viewport, so the click recentres the page (measured: 0 to 493px at 768, 0 to 629 at 1024
-        // when the switch was off screen). Centring first makes the scroll position a known value before the click.
+        // Centre the switch explicitly, once the page has stopped changing height. Playwright's click scrolls
+        // the switch to a position of its own choosing, and that position depends on the width (measured: the
+        // click moved the page from 0 to 493px at 768 and from 0 to 629px at 1024 when the switch was off screen).
+        // Without this line 60 of 66 repeats fail the scrollY check. Centring first makes the position known.
         await waitForStableHeight(page);
         await recordingSwitch.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
         await waitForStableHeight(page);

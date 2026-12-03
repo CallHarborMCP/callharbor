@@ -11,7 +11,7 @@ The browser suite in `web/tests-e2e` runs Playwright against the production bina
 | `identity` | `identity.spec.ts` | local Chromium | First-run setup and role checks. Runs first. |
 | `chromium` | most functional specs | local Chromium | Calls, call detail, appearance, OAuth and OIDC on the main server. |
 | `profile-bootstrap`, `profile` | profile and settings specs | local Chromium | AI profiles, settings and admin on the profile server. |
-| `functional-gaps` | `functional-gaps.spec.ts` | local Chromium | Cross-device appearance, English-only output under cs-CZ, keyboard-only journey, touch targets, recording-off coverage. |
+| `functional-gaps` | `functional-gaps.spec.ts` | local Chromium | Cross-device appearance, English-only output under cs-CZ, keyboard-only journey, touch targets, recording-off coverage, and focus not obscured by the phone bottom bar (WCAG 2.4.11) at 390 and 768. |
 | `visual-wizard` | `visual-wizard.spec.ts` | pinned container | First-run setup wizard screens on a fresh server, then creates the administrator through the real form. |
 | `visual-setup` | `visual-setup.spec.ts` | local Chromium | Creates the visual user and the empty-state user once, and seeds the showcase history. |
 | `visual` | `visual-screens.spec.ts`, `visual-states.spec.ts`, `visual-admin.spec.ts`, `visual-zoom.spec.ts` | pinned container | Signed-in screens at six widths, both themes, presets, AI profiles, consent and error states, administration screens, empty-state users, and 200% and 400% zoom with reflow checks. |

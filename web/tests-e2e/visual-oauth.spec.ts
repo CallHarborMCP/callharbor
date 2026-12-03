@@ -184,6 +184,9 @@ test.describe("OAuth consent and connected apps", () => {
       const decided = page.waitForResponse((r) => r.url().includes("/api/oauth/requests/") && r.url().endsWith("/decision"));
       await page.getByRole("button", { name: "Allow", exact: true }).click();
       expect((await decided).status(), "consent decision accepted").toBe(200);
+      // The decision redirects the browser to the client callback. Wait for that redirect to finish, so the
+      // next navigation is not aborted by it (the same wait as the deny test in oauth.spec.ts).
+      await page.waitForURL(`${CALLBACK_ORIGIN}/**`);
       await page.goto(`${ORIGIN}/`);
       await expect(page.getByText(`Signed in as ${user.username} (user)`)).toBeVisible();
       await page.getByRole("button", { name: "Connected apps", exact: true }).click();

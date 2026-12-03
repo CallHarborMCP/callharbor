@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { expectNoHorizontalScroll, expectNoSeriousA11y } from "./visual-helpers";
 import { ROOT_USERNAME, VISUAL_USER, readManifest, visualPassword } from "./visual-fixture";
-import { applyAppearance, openCalls, signInAsVisualUser, LIGHT } from "./visual-session";
+import { applyAppearance, ensureRecordingOn, openCalls, signInAsVisualUser, LIGHT } from "./visual-session";
+import { openSettingsSettled, waitForRecordingSettled } from "./visual-helpers";
 
 // Functional checks on the visual server that the screenshots cannot show:
 // cross-device appearance, English-only output under a Czech locale and time zone,
@@ -326,6 +327,59 @@ test.describe("touch navigation and target sizes on a phone", () => {
     await expectTouchTargets(page, "settings");
   });
 });
+
+// WCAG 2.4.11 (Focus Not Obscured, minimum, AA). At phone widths the primary navigation is a fixed bar
+// at the bottom of the viewport. The browser scrolls a focused control into view, but only to the
+// viewport's edge, so a control can end up under the bar. These tests press Tab to a control in the
+// middle of a page and assert that its box does not overlap the bar.
+test.describe("focus is not obscured by the phone bottom bar", () => {
+  for (const width of [390, 768] as const) {
+    test.describe(`at ${width}px`, () => {
+      test.use({ viewport: { width, height: width === 390 ? WIDTH_PHONE.height : 1024 }, timezoneId: "UTC", locale: "en-US" });
+
+      test("Tab to the recording switch in Settings is not under the bottom bar", async ({ page }) => {
+        await signInAsVisualUser(page);
+        await openSettingsSettled(page, "off");
+        await tabTo(page, page.getByRole("switch", { name: "Record my calls" }), "recording switch");
+        await expectNotUnderBottomBar(page, "recording switch");
+      });
+
+      test("Tab to a transcript timestamp on a recorded call is not under the bottom bar", async ({ page }) => {
+        const recorded = readManifest().owners[0].showcase?.recorded;
+        if (!recorded) throw new Error("showcase manifest names no recorded call");
+        await signInAsVisualUser(page);
+        await ensureRecordingOn(page);
+        await page.goto(`/calls/${recorded}`);
+        await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
+        await waitForRecordingSettled(page);
+        await tabTo(page, page.locator("button.ch-seek").first(), "first transcript timestamp");
+        await expectNotUnderBottomBar(page, "transcript timestamp");
+      });
+    });
+  }
+});
+
+/**
+ * Fails when the focused element's box overlaps the phone bottom bar (`.ch-sidebar`). Both boxes are
+ * viewport coordinates, so the check is on what the user can see at the moment of focus.
+ */
+async function expectNotUnderBottomBar(page: Page, label: string) {
+  const boxes = await page.evaluate(() => {
+    const focused = document.activeElement as HTMLElement | null;
+    const bar = document.querySelector<HTMLElement>(".ch-sidebar");
+    if (!focused || !bar) return null;
+    const f = focused.getBoundingClientRect();
+    const b = bar.getBoundingClientRect();
+    return {
+      focused: { top: Math.round(f.top), bottom: Math.round(f.bottom), left: Math.round(f.left), right: Math.round(f.right) },
+      bar: { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right) },
+    };
+  });
+  expect(boxes, `${label}: a focused element and the bottom bar exist`).not.toBeNull();
+  const { focused, bar } = boxes!;
+  const overlaps = focused.top < bar.bottom && focused.bottom > bar.top && focused.left < bar.right && focused.right > bar.left;
+  expect(overlaps, `${label} is under the bottom bar: focused ${JSON.stringify(focused)}, bar ${JSON.stringify(bar)}`).toBe(false);
+}
 
 /** Asserts the focused element has a visible outline or box-shadow, which is the design system's focus ring. */
 async function assertFocusVisible(page: Page) {
