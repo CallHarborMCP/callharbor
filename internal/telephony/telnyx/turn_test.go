@@ -605,3 +605,36 @@ func TestContinuousAnonStreamWithoutCutIsNeverGated(t *testing.T) {
 		t.Fatalf("uncut continuous audio sent %d frames, want all 50", n)
 	}
 }
+
+// A forced end after a cut starts the stale drain the same way a speech end edge
+// does. The cut reply's anonymous stream keeps arriving through the stuck turn and
+// past the forced end, so it is dropped until StaleDrainMax after the forced end.
+func TestForcedTurnEndStartsStaleDrain(t *testing.T) {
+	h := newTurnHarness(t)
+	h.agent(turnTone())
+	h.speak()
+	start := h.startEdge()
+	if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+		t.Fatalf("barge-in on the open turn was refused: ok=%v err=%v", ok, err)
+	}
+	// The turn is stuck open. The stale stream continues through it, one chunk per
+	// 20 ms frame, so no gap reaches StaleReplyGap.
+	for h.now.Sub(start.At) < telnyx.MaxCallerTurn {
+		h.frame(turnTone())
+		h.anon(turnTone())
+	}
+	h.frame(turnTone())
+	h.anon(turnTone())
+	end, ok := h.endEdge()
+	if !ok {
+		t.Fatal("the stuck turn was not force-ended")
+	}
+	before := h.countSent("media")
+	for h.now.Sub(end.At)+20*time.Millisecond < telnyx.StaleDrainMax {
+		h.frame(turnTone())
+		h.anon(turnTone())
+	}
+	if n := h.countSent("media") - before; n != 0 {
+		t.Fatalf("continuous stale stream reached Telnyx after the forced end: %d frames", n)
+	}
+}

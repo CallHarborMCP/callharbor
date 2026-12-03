@@ -219,8 +219,9 @@ const MaxCallerTurn = 15 * time.Second
 // quiet gap of at least this length plays. The drain therefore covers a cut
 // reply that streams through the caller's turn. A cut reply whose stream
 // pauses for this long, including while the caller speaks, is indistinguishable
-// from a new reply and plays. The value is below audio.VADHangover and about
-// three times a 100 ms delta cadence. It is a live-unverified constant.
+// from a new reply and plays. The value is below audio.VADHangover. It is about
+// three times a 100 ms delta cadence, but that cadence is an assumption: GPT-Live
+// delta timing is undocumented. It is a live-unverified constant.
 const StaleReplyGap = 300 * time.Millisecond
 
 // StaleDrainMax bounds the stale-audio drain. It is measured from the first
