@@ -177,7 +177,8 @@ th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
   .ch-nav ul { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
   .ch-nav li { display: flex; min-width: 0; }
   .ch-nav button { text-align: center; white-space: normal; line-height: 1.15; padding-block: 0.3rem; min-width: 0; font-size: 0.85rem; }
-  .ch-main { padding: var(--space-4) var(--space-4) 7rem; }
+  /* Clears the fixed bottom bar. Equals 7rem at --phone-nav-height 6.5rem, so full-page captures are unchanged. */
+  .ch-main { padding: var(--space-4) var(--space-4) calc(var(--phone-nav-height) + var(--space-2)); }
   /* A control focused with Tab is scrolled only to the viewport's bottom edge, which is under the fixed bar.
      Scroll padding keeps it clear of the bar (WCAG 2.4.11). */
   html { scroll-padding-bottom: calc(var(--phone-nav-height) + var(--space-3)); }

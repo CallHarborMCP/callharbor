@@ -12,9 +12,11 @@
   --radius-md: 8px;
   --radius-lg: 12px;
   --control-min: 44px;
-  /* Height of the phone bottom bar: two rows of --control-min plus its padding and border. Measured at
-     97px at 320, 360, 390 and 768 for both the user and the administrator navigation (the longest label,
-     "Administration", stays one line at every width). Sized with room to spare, so it covers the bar. */
+  /* Height of the phone bottom bar: two rows of --control-min plus its padding and border. This value must
+     match the bar's two-row layout in .ch-sidebar (design-system.css). functional-gaps.spec.ts enforces it:
+     the bar must not be taller than html scroll-padding-bottom. Measured at 97px at 320, 360, 390 and 768
+     for both the user and the administrator navigation (the longest label, "Administration", stays one line
+     at every width). Sized with room to spare, so it covers the bar. */
   --phone-nav-height: 6.5rem;
   --row-pad-y: 0.7rem;
   --row-pad-x: 0.9rem;

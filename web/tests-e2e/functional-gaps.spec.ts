@@ -1,9 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { expectNoHorizontalScroll, expectNoSeriousA11y } from "./visual-helpers";
+import {
+  expectNoHorizontalScroll,
+  expectNoSeriousA11y,
+  openSettingsSettled,
+  waitForRecordingSettled,
+} from "./visual-helpers";
 import { ROOT_USERNAME, VISUAL_USER, readManifest, visualPassword } from "./visual-fixture";
 import { applyAppearance, ensureRecordingOn, openCalls, signInAsVisualUser, LIGHT } from "./visual-session";
-import { openSettingsSettled, waitForRecordingSettled } from "./visual-helpers";
 
 // Functional checks on the visual server that the screenshots cannot show:
 // cross-device appearance, English-only output under a Czech locale and time zone,
@@ -356,6 +360,30 @@ test.describe("focus is not obscured by the phone bottom bar", () => {
         await expectNotUnderBottomBar(page, "transcript timestamp");
       });
     });
+  }
+
+  // The scroll padding must be at least as tall as the bar, or a focused control can still sit under it.
+  // Covers both navigations: the administrator has the extra "Administration" item.
+  for (const width of [320, 390, 768] as const) {
+    for (const role of ["user", "administrator"] as const) {
+      test(`scroll padding clears the bottom bar at ${width}px as ${role}`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 844 });
+        if (role === "user") {
+          await signInAsVisualUser(page);
+        } else {
+          await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+        }
+        await expect(page.locator(".ch-sidebar")).toBeVisible();
+        const measured = await page.evaluate(() => ({
+          barHeight: document.querySelector<HTMLElement>(".ch-sidebar")!.getBoundingClientRect().height,
+          scrollPaddingBottom: parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom),
+        }));
+        expect(
+          measured.barHeight,
+          `bottom bar height ${measured.barHeight}px must not exceed html scroll-padding-bottom ${measured.scrollPaddingBottom}px`,
+        ).toBeLessThanOrEqual(measured.scrollPaddingBottom);
+      });
+    }
   }
 });
 
