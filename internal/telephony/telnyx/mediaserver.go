@@ -447,10 +447,7 @@ func (s *BridgeSink) AgentAudio(ctx context.Context, src audio.SourceRef, provid
 	s.last, s.hasLast = src, true
 	// The chunk starts when the leg's queue drains or now, whichever is later.
 	// Read before the send under the same lock, it is the play start Send uses.
-	playStart := s.bridge.PlayoutEnd()
-	if playStart.Before(now) {
-		playStart = now
-	}
+	playStart := s.bridge.PlayStart(now)
 	payload, mark, err := s.bridge.AgentAudio(src, provider, now)
 	s.mu.Unlock()
 	if err != nil {

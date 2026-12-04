@@ -154,6 +154,52 @@ func TestBargeInDoesNotCountUnechoedAudio(t *testing.T) {
 	}
 }
 
+// TestInterruptTruncatesEchoReference checks the echo ledger across a cut. The
+// agent queues chunks into the future (50 chunks of 20 ms, 1 s of audio), so
+// at t0 only the first chunk is audible. Interrupt at 330 ms must:
+//   - drop every chunk that had not started (the queued future audio), so it
+//     never counts as an echo reference;
+//   - keep the chunk that was playing, truncated to end at the cut, so it
+//     expires at cut+EchoTail, not at its queued end.
+func TestInterruptTruncatesEchoReference(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	b := newT(t, g711, g711)
+	src := audio.SourceRef{ItemID: "agent-1"}
+	// Loud chunks, so the echo reference is easy to tell apart from silence.
+	loud := tone(660, 20*time.Millisecond)
+	for i := 0; i < 50; i++ {
+		if _, _, err := b.AgentAudio(src, loud, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cut := t0.Add(330 * time.Millisecond)
+	b.Interrupt(cut)
+
+	// Structural checks first, on the ledger as the cut left it (no echoReference
+	// call yet, which prunes). Chunks are 20 ms, so the 17 chunks covering
+	// 0-340 ms had started by the cut and the rest were never played. Only the
+	// first 17 may remain, and none may run past the cut.
+	if len(b.echo) != 17 {
+		t.Fatalf("after cut: %d entries, want the 17 chunks that started by the cut", len(b.echo))
+	}
+	for _, c := range b.echo {
+		if c.start.After(cut) {
+			t.Fatalf("never-started chunk kept: start %v after cut %v", c.start, cut)
+		}
+		if c.end.After(cut) {
+			t.Fatalf("chunk runs past the cut: end %v, cut %v", c.end, cut)
+		}
+	}
+	// Behaviour: the chunk playing at the cut still echoes, and the echo window
+	// ends at cut+EchoTail, not at the queued end (up to 1 s later).
+	if ref := b.echoReference(cut); ref <= 0 {
+		t.Fatalf("playing chunk at the cut not counted: ref %v", ref)
+	}
+	if ref := b.echoReference(cut.Add(EchoTail + time.Millisecond)); ref != 0 {
+		t.Fatalf("echo still counted %v after cut+EchoTail: %v", EchoTail, ref)
+	}
+}
+
 func tone(hz float64, d time.Duration) []byte {
 	n := int(d / (time.Second / 8000))
 	out := make([]byte, n)

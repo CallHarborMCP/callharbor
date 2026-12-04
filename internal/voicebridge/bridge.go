@@ -122,7 +122,10 @@ func (b *Bridge) TakeSpeech() []audio.SpeechTransition {
 // before now, so a chunk counts when it has started (start <= now) and its
 // playout ended no more than EchoTail ago. Chunks queued for later playout
 // cannot echo yet, so they are not counted. Chunks whose echo window has passed
-// are dropped, which keeps the list bounded by the audio of the last EchoTail.
+// are dropped. The list holds the chunks still in their echo window: the audio
+// played in the last EchoTail, plus audio queued for later playout. The queued
+// part is bounded by the pending-marks cap (MaxPendingMarks in telnyx), since
+// each queued chunk has a pending mark.
 func (b *Bridge) echoReference(now time.Time) float64 {
 	b.pruneEcho(now)
 	var ref float64
@@ -181,10 +184,7 @@ func (b *Bridge) AgentAudio(src audio.SourceRef, providerBytes []byte, now time.
 	if len(out) == 0 {
 		return nil, "", errors.New("voicebridge: agent chunk too short to transmit")
 	}
-	start := b.ledger.QueueEnd()
-	if start.Before(now) {
-		start = now
-	}
+	start := b.PlayStart(now)
 	mark, err = b.ledger.Send(src, len(out), now)
 	if err != nil {
 		return nil, "", err
@@ -192,6 +192,17 @@ func (b *Bridge) AgentAudio(src audio.SourceRef, providerBytes []byte, now time.
 	b.pruneEcho(now)
 	b.echo = append(b.echo, echoChunk{start: start, end: b.ledger.QueueEnd(), rms: audio.RMS(s)})
 	return out, mark, nil
+}
+
+// PlayStart is when a chunk sent at now starts playing: when the leg's queue
+// drains, or now if the queue is already empty. It is the same rule the
+// playout ledger applies on Send, computed once here so callers that record
+// playout (the echo reference and the media tap) agree with the ledger.
+func (b *Bridge) PlayStart(now time.Time) time.Time {
+	if end := b.ledger.QueueEnd(); end.After(now) {
+		return end
+	}
+	return now
 }
 
 // Echo classifies a mark echoed by the telephony leg.
