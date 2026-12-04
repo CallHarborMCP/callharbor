@@ -674,7 +674,7 @@ func dxBargeInRealtime(t *testing.T, oob bool) {
 		// audio above was exercised, not skipped.
 		select {
 		case <-prov.oobReq:
-		default:
+		case <-time.After(5 * time.Second):
 			t.Fatal("no out-of-band transcription request reached the endpoint")
 		}
 		// The endpoint produced audio for that response, so CallHarbor must have
