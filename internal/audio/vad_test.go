@@ -130,6 +130,93 @@ func TestVADChunkSizeIndependent(t *testing.T) {
 	}
 }
 
+// toneRMS returns d of a sine whose RMS is rms, at vadRate.
+func toneRMS(d time.Duration, rms float64) []int16 {
+	return tone(d, rms*math.Sqrt2)
+}
+
+// TestVADNoiseFloorLearnsAndRaisesGate checks that the floor is learned from
+// quiet line noise, and that it then raises the gate so that a tone that was
+// speech before the floor was learned is no longer speech. A tone at 700 RMS
+// is above VADThreshold (520) but below 3x a 300 RMS floor (900).
+func TestVADNoiseFloorLearnsAndRaisesGate(t *testing.T) {
+	const noiseRMS, toneRMSLevel = 300.0, 700.0
+	noise := toneRMS(time.Second, noiseRMS)
+	loud := toneRMS(time.Second, toneRMSLevel)
+
+	fresh, err := NewVAD(vadRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := feed(t, fresh, loud, 160); len(got) == 0 || got[0] != SpeechStart {
+		t.Fatalf("tone at %v RMS with no floor: %v, want start", toneRMSLevel, got)
+	}
+
+	v, err := NewVAD(vadRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed(t, v, noise, 160)
+	if !v.floorSet {
+		t.Fatal("floor not learned from quiet line noise")
+	}
+	if g := v.gate(0); g < noiseRMS*NoiseMargin*0.9 {
+		t.Fatalf("gate %v after learning %v RMS noise, want about %v", g, noiseRMS, noiseRMS*NoiseMargin)
+	}
+	if got := feed(t, v, loud, 160); len(got) != 0 {
+		t.Fatalf("tone under the raised gate produced %v", got)
+	}
+}
+
+// TestVADResetKeepsNoiseFloor checks that Reset clears the utterance state but
+// keeps the learned floor, so a loud tone after a forced turn end is still
+// gated by the line's own level.
+func TestVADResetKeepsNoiseFloor(t *testing.T) {
+	v, err := NewVAD(vadRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed(t, v, toneRMS(time.Second, 300), 160)
+	before := v.floor
+	v.Reset()
+	if !v.floorSet || v.floor != before {
+		t.Fatalf("Reset changed the floor: set=%v floor=%v, want %v", v.floorSet, v.floor, before)
+	}
+	if got := feed(t, v, toneRMS(time.Second, 700), 160); len(got) != 0 {
+		t.Fatalf("after Reset, tone under the learned gate produced %v", got)
+	}
+}
+
+// TestVADEchoGateSuppressesEchoBelowSuppression checks the fixed echo bound.
+// With an echo reference of 10000 RMS and EchoSuppression of 20 dB, the gate is
+// 1000. A caller at 800 RMS is under the gate and not speech. A caller at 1500
+// RMS is over it. With no reference, the same 800 RMS caller is speech, because
+// it is above VADThreshold.
+func TestVADEchoGateSuppressesEchoBelowSuppression(t *testing.T) {
+	const ref = 10000.0
+	wantGate := ref * math.Pow(10, -EchoSuppression/20)
+	v, err := NewVAD(vadRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := v.gate(ref); math.Abs(g-wantGate) > 1e-9 {
+		t.Fatalf("gate(%v) = %v, want %v", ref, g, wantGate)
+	}
+
+	quiet, _ := NewVAD(vadRate)
+	if got := quiet.Process(toneRMS(time.Second, 800), ref); len(got) != 0 {
+		t.Fatalf("800 RMS caller under echo gate %.0f produced %v", wantGate, got)
+	}
+	over, _ := NewVAD(vadRate)
+	if got := over.Process(toneRMS(time.Second, 1500), ref); len(got) == 0 || got[0] != SpeechStart {
+		t.Fatalf("1500 RMS caller over echo gate %.0f produced %v, want start", wantGate, got)
+	}
+	none, _ := NewVAD(vadRate)
+	if got := none.Process(toneRMS(time.Second, 800), 0); len(got) == 0 || got[0] != SpeechStart {
+		t.Fatalf("800 RMS caller with no echo reference produced %v, want start", got)
+	}
+}
+
 func TestVADRejectsUnsupportedRate(t *testing.T) {
 	if _, err := NewVAD(44100); err == nil {
 		t.Fatal("unsupported rate accepted")
