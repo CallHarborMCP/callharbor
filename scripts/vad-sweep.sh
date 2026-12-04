@@ -12,7 +12,7 @@
 # lines to <output-dir>/LABEL.txt. Read the exit line for each probe.
 #
 # Usage: scripts/vad-sweep.sh <output-dir>
-set -u
+set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:?usage: scripts/vad-sweep.sh <output-dir>}"
@@ -20,11 +20,13 @@ mkdir -p "$OUT"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+# The copy step must succeed: any failure here aborts the script.
 (cd "$REPO" && git ls-files -z | xargs -0 -I{} cp --parents {} "$WORK")
 VAD="$WORK/internal/audio/vad.go"
 cp "$VAD" "$WORK/vad.go.orig"
 
 # run LABEL SED-EXPRESSION: apply one constant change, run TestVAD, restore.
+# The probe's own exit status is recorded and does not abort the script.
 run() {
   cp "$WORK/vad.go.orig" "$VAD"
   sed -i "$2" "$VAD"
@@ -32,8 +34,9 @@ run() {
     echo "$1 error=sed-changed-nothing"
     return
   fi
-  (cd "$WORK" && mise exec -- go test -count=1 -run TestVAD -v ./internal/voicebridge/) > "$OUT/$1.txt" 2>&1
-  echo "$1 exit=$?"
+  local status=0
+  (cd "$WORK" && mise exec -- go test -count=1 -run TestVAD -v ./internal/voicebridge/) > "$OUT/$1.txt" 2>&1 || status=$?
+  echo "$1 exit=$status"
   cp "$WORK/vad.go.orig" "$VAD"
 }
 
@@ -43,7 +46,11 @@ run thr_700 "s/^\tVADThreshold = .*/\tVADThreshold = 700.0/"
 # VADHangover probes (committed value 400 ms).
 run hang_300 "s/^\tVADHangover = .*/\tVADHangover = 300 * time.Millisecond/"
 run hang_250 "s/^\tVADHangover = .*/\tVADHangover = 250 * time.Millisecond/"
-# NoiseMargin probe (committed value 3.0).
+# NoiseMargin probes (committed value 3.0). nm_0 turns the floor gate off, so
+# the gate is VADThreshold alone, as on main.
+run nm_0 "s/^\tNoiseMargin = .*/\tNoiseMargin = 0.0/"
 run nm_2.0 "s/^\tNoiseMargin = .*/\tNoiseMargin = 2.0/"
+run nm_2.5 "s/^\tNoiseMargin = .*/\tNoiseMargin = 2.5/"
+run nm_4.0 "s/^\tNoiseMargin = .*/\tNoiseMargin = 4.0/"
 # The committed baseline is not a probe. Run it with:
 #   mise exec -- go test -count=1 -run TestVAD -v ./internal/voicebridge/
