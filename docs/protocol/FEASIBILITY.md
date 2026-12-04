@@ -184,7 +184,7 @@ Live has no speech-start event, so its metric starts at the first barge-in frame
 
 These numbers come from the detector run on recorded LibriSpeech speech, generated noise and hum, and a simulated echo path. They are **not** from a live line, a real speaker or a real Telnyx leg. The scenario, barge-in and echo-only tables are copied from one run of the committed tests at the committed constants: `VADThreshold` 520, `VADHangover` 400 ms, `NoiseMargin` 3.0. The detector has no echo gate. The probe tables are copied from `scripts/vad-sweep.sh` runs, and each run changes one constant.
 
-Command: `mise exec -- go test -count=1 -run TestVAD -v ./internal/voicebridge/`. It runs the nine `TestVADEvidence*` tests. The harness lives in `internal/voicebridge` because the echo scenarios drive agent audio through the bridge. Each scenario logs one `VAD_EVIDENCE` line. The tests assert only the bounds listed under "Assertions" below. The two noise-floor unit tests are in `internal/audio/vad_test.go`.
+Command: `mise exec -- go test -count=1 -run TestVAD -v ./internal/voicebridge/`. It runs the nine `TestVADEvidence*` tests. The harness lives in `internal/voicebridge` because the echo scenarios drive agent audio through the bridge. Each scenario logs one `VAD_EVIDENCE` line. The tests assert only the bounds listed under "Assertions" below. The three noise-floor unit tests are in `internal/audio/vad_test.go`.
 
 Fixture set: 5 caller speakers (IDs 8297, 2086, 2035, 84 and 1988, one utterance each), 1 different-speaker agent clip (2277), 8 s white and pink noise (seeded), and 8 s 60 Hz hum. Total 398,560 bytes. Provenance, licence, levels and regeneration are in `internal/audio/testdata/vad/README.md`. Speaker sex is unverified, so speakers are described only by their estimated median F0.
 
@@ -382,7 +382,7 @@ These are the assertions in `internal/voicebridge/vad_scenarios_test.go` and `va
 8. **`TestVADEvidenceSteadyLine`:** the 30 s steady line gives at most one Start. With `ResetCallerSpeech` every 750 frames, starts equal resets + 1, so the detector re-arms once per reset.
 9. **`TestVADEvidencePauses`:** logged only.
 
-Noise-floor unit tests in `internal/audio/vad_test.go`: `TestVADNoiseFloorLearnsAndRaisesGate` (a tone above `VADThreshold` is speech before the floor is learned and not speech after) and `TestVADResetKeepsNoiseFloor` (`Reset` keeps the learned floor).
+Noise-floor unit tests in `internal/audio/vad_test.go`: `TestVADNoiseFloorLearnsAndRaisesGate` (a tone above `VADThreshold` is speech before the floor is learned and not speech after), `TestVADResetKeepsNoiseFloor` (`Reset` keeps the learned floor) and `TestVADHangoverDoesNotTrackFloor` (quiet frames inside an open utterance do not move the floor).
 
 ### Limitations
 
