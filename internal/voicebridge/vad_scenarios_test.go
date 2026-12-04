@@ -64,12 +64,15 @@ func TestVADEvidenceSpeechOverNoise(t *testing.T) {
 			all.log(t, fmt.Sprintf("speech_over_%s_snr_%gdB", nz[:len(nz)-5], snr))
 			// At SNR 10 dB and above every utterance is found with no false
 			// onset. The bounds are only what the fixtures show. At 10 dB,
-			// fragmentation and late onset come from the noise-floor gate
+			// extra fragmentation and late onset come from the noise-floor gate
 			// (floor × NoiseMargin, about 9.5 dB above the noise, near the
-			// speech p90), not from the plain energy gate. Onset latency and
-			// splits are logged, not asserted. The trade is recorded in
-			// FEASIBILITY.md §7. At 0 dB the noise is as loud as speech and no
-			// energy gate can separate them, so no bound is asserted there.
+			// speech p90 at 10 dB SNR). The plain energy gate alone still
+			// splits white-noise speech into 8 edges there. Onset latency and
+			// splits are logged, not asserted, because an equal latency bound
+			// would fail NoiseMargin 3.0 and pass NoiseMargin 0. The trade is
+			// recorded in FEASIBILITY.md. At 0 dB the noise is as loud as
+			// speech and no energy gate can separate them, so no bound is
+			// asserted there.
 			if snr >= 10 {
 				if all.detected != all.utts {
 					t.Errorf("%s at SNR %g dB: %d of %d detected", nz, snr, all.detected, all.utts)
@@ -322,10 +325,7 @@ func TestVADEvidenceSteadyLine(t *testing.T) {
 	// same line re-arms the detector on each reset. Logged, and asserted as
 	// one re-arm per reset.
 	const resetEvery = 750
-	b, err := New(audio.Format{Encoding: audio.PCMU, SampleRate: evalRate}, audio.Format{Encoding: audio.PCMU, SampleRate: evalRate}, time.Millisecond, time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := newEvalBridge(t)
 	resets := 0
 	reStarts := 0
 	for k, p := range legFrames(line) {

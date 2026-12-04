@@ -195,6 +195,18 @@ func legFrames(s []int16) [][]byte {
 	return out
 }
 
+// newEvalBridge returns a bridge on the evaluation's PCMU leg and provider
+// formats, with the tolerance and grace the harness uses everywhere.
+func newEvalBridge(t *testing.T) *Bridge {
+	t.Helper()
+	f := audio.Format{Encoding: audio.PCMU, SampleRate: evalRate}
+	b, err := New(f, f, time.Millisecond, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 // runLeg feeds caller frames through a bridge that carries agent audio. The
 // agent chunks are recorded at their play time, as a provider streaming
 // ahead of real time would send them, and each caller frame is judged at its
@@ -202,10 +214,7 @@ func legFrames(s []int16) [][]byte {
 func runLeg(t *testing.T, caller, agent []int16) (starts, ends []int) {
 	t.Helper()
 	t0 := time.Unix(0, 0)
-	b, err := New(audio.Format{Encoding: audio.PCMU, SampleRate: evalRate}, audio.Format{Encoding: audio.PCMU, SampleRate: evalRate}, time.Millisecond, time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := newEvalBridge(t)
 	chunks := legFrames(agent)
 	next := 0
 	for k, p := range legFrames(caller) {
