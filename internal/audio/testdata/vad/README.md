@@ -72,8 +72,10 @@ the levels above, and the test code sets the level:
 - **Noise and hum:** scaled to a whole-signal RMS. For speech-over-noise, the noise
   level is the speech level minus the SNR (20, 10 or 0 dB). For noise-only, it is
   −30, −40 or −50 dBFS.
-- **Echo:** the agent clip at −24 dBFS, attenuated by the return loss (6, 12 or
-  20 dB), delayed 100 ms after its play start, then μ-law round-tripped.
+- **Echo:** the agent clip at −24 dBFS (or −18, −30 or −12 dBFS in the level
+  sweeps), attenuated by the return loss (6 to 30 dB, depending on the scenario),
+  starting 300 ms into the signal (agent start 200 ms, plus 100 ms echo path), then
+  μ-law round-tripped.
 - **Clicks:** ±20000 alternating samples, 5 ms or 10 ms bursts, every 300 ms.
 
 ## Regeneration
@@ -84,20 +86,20 @@ the row API, then convert:
 
 ```sh
 # 1. Look up a row. Replace OFFSET with the row index from the table.
-curl -s "https://datasets-server.huggingface.co/rows?dataset=openslr/librispeech_asr&config=clean&split=validation&offset=OFFSET&length=1"
+mise exec -- curl -s "https://datasets-server.huggingface.co/rows?dataset=openslr/librispeech_asr&config=clean&split=validation&offset=OFFSET&length=1"
 # The response has the FLAC URL in rows[0].row.audio[0].src, and the utterance in rows[0].row.id.
 # Download that URL to /tmp/opencode/vad/ID.flac (the URLs are signed and expire).
 
 # 2. Convert each caller and agent clip: 8 kHz mono μ-law, no other processing.
-ffmpeg -v error -y -i /tmp/opencode/vad/8297_8297-275156-0001.flac -ac 1 -ar 8000 -f mulaw \
+mise exec -- ffmpeg -v error -y -i /tmp/opencode/vad/8297_8297-275156-0001.flac -ac 1 -ar 8000 -f mulaw \
   internal/audio/testdata/vad/caller-8297-275156-0001.ulaw
 # Same pattern for the other five: input <speaker>_<utterance>.flac, output named per the table.
 
 # 3. Generate the noise and hum fixtures.
 cd internal/audio/testdata/vad
-ffmpeg -v error -y -f lavfi -i "anoisesrc=color=white:seed=110:duration=8:sample_rate=8000:amplitude=0.25" -ac 1 -f mulaw noise-white-seed110.ulaw
-ffmpeg -v error -y -f lavfi -i "anoisesrc=color=pink:seed=111:duration=8:sample_rate=8000:amplitude=0.25" -ac 1 -f mulaw noise-pink-seed111.ulaw
-ffmpeg -v error -y -f lavfi -i "aevalsrc=0.5*sin(2*PI*60*t)+0.125*sin(2*PI*120*t)+0.0625*sin(2*PI*180*t):s=8000:d=8" -ac 1 -f mulaw hum-60hz.ulaw
+mise exec -- ffmpeg -v error -y -f lavfi -i "anoisesrc=color=white:seed=110:duration=8:sample_rate=8000:amplitude=0.25" -ac 1 -f mulaw noise-white-seed110.ulaw
+mise exec -- ffmpeg -v error -y -f lavfi -i "anoisesrc=color=pink:seed=111:duration=8:sample_rate=8000:amplitude=0.25" -ac 1 -f mulaw noise-pink-seed111.ulaw
+mise exec -- ffmpeg -v error -y -f lavfi -i "aevalsrc=0.5*sin(2*PI*60*t)+0.125*sin(2*PI*120*t)+0.0625*sin(2*PI*180*t):s=8000:d=8" -ac 1 -f mulaw hum-60hz.ulaw
 ```
 
 The caller and agent conversions were regenerated from their FLAC sources and matched
@@ -108,7 +110,7 @@ the committed bytes exactly (`cmp`), so the commands above reproduce the fixture
 The harness is in `internal/voicebridge` because the echo scenarios need the bridge:
 
 ```sh
-go test -count=1 -run 'TestVADEvidence' -v ./internal/voicebridge/
+mise exec -- go test -count=1 -run TestVAD -v ./internal/voicebridge/
 ```
 
 Each scenario logs one `VAD_EVIDENCE` line. Speech labels come from each clean

@@ -157,7 +157,7 @@ Source: `internal/realtime/voice.go`, tested in `TestCapabilityMatrix`.
 | R12 | Live `session.output_audio.delta` example has `start_ms`/`end_ms`, but the schema says they are omitted on the primary WS | O-LIVE | Timing is ignored on audio. |
 | R13 | Live `error.code` is a required string in the schema, but the guide mentions `null` codes | O-LIVE live-conversations | Both accepted (test). |
 | R14 | Live `usage.seconds` is an integer in the reference, a float in O-PY | O-LIVE, O-PY `session_usage.py` | Parsed as float (test). |
-| R15 | Live pre-start error, close codes, max session length, whether output stops immediately on barge-in | O-LIVE (absent) | Fail closed on any non-`session.started` first event. GPT-Live sends no speech-start, truncate or cancel event in the pinned fixtures, so `input_audio_buffer.speech_started` is rejected fail-closed (`livews` negative test). Realtime barge-in sends `conversation.item.truncate` for the cut item (never `response.cancel`); Live sends neither truncate nor cancel, because it has no item identity to truncate. Caller speech is detected locally (`internal/audio/vad.go`, energy VAD with an adaptive noise floor and an echo gate, fixture-verified and live-unverified; see §7 "VAD measurements"). The transport stamps each local speech-start edge with its caller turn number and whether agent audio was audible at that instant, under the same lock that gates agent audio. The engine requests a cut only for an audible start, and the transport performs it only if that caller turn is still open (no end edge since), so a start that is delayed past its own end cannot cut a reply that began after the caller stopped. A performed cut sends Telnyx `clear` and closes the anonymous turn gate; the transport reopens that gate synchronously on the local speech-end edge, so a reply after the end edge is not gated by the cut itself; a stale tail is covered by the drain in Limitations, "Live stale audio". GPT-Live audio carries no item ID, so all agent audio without an ID is suppressed between the cut and the caller's speech end. Identified items stay gated per item. Signed-stream test `TestSignedStreamBargeInSuppressesStreamingLiveAudio` asserts no `media` after `clear` while the fake keeps streaming, and that audio resumes only after the detector's end edge; it fails with the gate disabled. The provider transcript is never a reopen trigger. Whether GPT-Live stops output promptly on a local cut is live-unverified. Live cut-reply audio carries no item ID, so a stale-audio drain applies after a cut. The drain and its live-unverified assumptions are described in Limitations, "Live stale audio"; see also Release blockers item 3. |
+| R15 | Live pre-start error, close codes, max session length, whether output stops immediately on barge-in | O-LIVE (absent) | Fail closed on any non-`session.started` first event. GPT-Live sends no speech-start, truncate or cancel event in the pinned fixtures, so `input_audio_buffer.speech_started` is rejected fail-closed (`livews` negative test). Realtime barge-in sends `conversation.item.truncate` for the cut item (never `response.cancel`); Live sends neither truncate nor cancel, because it has no item identity to truncate. Caller speech is detected locally (`internal/audio/vad.go`, energy VAD with an adaptive noise floor and a fixed echo bound, `EchoSuppression` 20 dB; fixture-verified and live-unverified; see §7 "VAD measurements"). Echo returning less than `EchoSuppression` dB below the agent is not gated and can self-interrupt `live_ws`; this relies on handset/network echo control. The transport stamps each local speech-start edge with its caller turn number and whether agent audio was audible at that instant, under the same lock that gates agent audio. The engine requests a cut only for an audible start, and the transport performs it only if that caller turn is still open (no end edge since), so a start that is delayed past its own end cannot cut a reply that began after the caller stopped. A performed cut sends Telnyx `clear` and closes the anonymous turn gate; the transport reopens that gate synchronously on the local speech-end edge, so a reply after the end edge is not gated by the cut itself; a stale tail is covered by the drain in Limitations, "Live stale audio". GPT-Live audio carries no item ID, so all agent audio without an ID is suppressed between the cut and the caller's speech end. Identified items stay gated per item. Signed-stream test `TestSignedStreamBargeInSuppressesStreamingLiveAudio` asserts no `media` after `clear` while the fake keeps streaming, and that audio resumes only after the detector's end edge; it fails with the gate disabled. The provider transcript is never a reopen trigger. Whether GPT-Live stops output promptly on a local cut is live-unverified. Live cut-reply audio carries no item ID, so a stale-audio drain applies after a cut. The drain and its live-unverified assumptions are described in Limitations, "Live stale audio"; see also Release blockers item 3. |
 | R16 | Whether GPT-Live transcription carries any extra charge | O-LIVE pricing (silent) | Must be confirmed by the owner from billing before claiming "no extra cost". |
 | R17 | Arbitrary model aliases or gateways (e.g. `gpt-live-1-codex`) | PRODUCT_SCOPE | Supported only if the handshake echoes the same model and format. Otherwise fail closed (`model alias rewritten` test). |
 | R18 | Real-endpoint acceptance of out-of-band `response.create` for caller transcription (`conversation:"none"`, text-only, `item_reference`), and the extra quota it consumes (#113) | O-RT `response.create` reference, §4.1 | **UNVERIFIED.** Implemented and tested only against CallHarbor's independent emulators (`internal/realtime/realtimews/oob_test.go`, `internal/voicecall/duplex_test.go`, `internal/app/call_transcript_test.go`). Needs an owner-run billable live check before the endpoint claim is accepted. Failure is explicit: rejected, ignored, timed out, or unattributable requests flag the caller turn and make the transcript `two_party_incomplete`. Attribution heuristic: an `error` with no `error.event_id` is attributed only to the sole pending request with no response id and `error.param` empty or starting with `response`. Any other such error is an ordinary call error, which the owner should check against the live endpoint. Residual leak: a gateway that strips both the metadata echo and the `conversation_id` field makes an out-of-band response indistinguishable from an ordinary one; its audio and agent text would then reach the call. This is not detected. Limitations: the timeout runs only when a server message is read, so a silent socket stays pending until the next message or close; caller text is model-derived and approximate, with local receive timing. The live check must also confirm that errors for a CallHarbor `response.cancel` echo `error.event_id`. If one does not, and no other out-of-band request is pending, it is handled as an ordinary call error. Closing #113 does not close R18; the owner decides after the live check. Since #64, out-of-band requests carry `tools:[]` and `tool_choice:"none"`, so the session's `report_task_outcome` tool is not offered on them. The live check must confirm that the endpoint accepts those two fields on an out-of-band `response.create`. |
@@ -182,56 +182,176 @@ Live has no speech-start event, so its metric starts at the first barge-in frame
 
 ### VAD measurements (fixtures only)
 
-These numbers come from the detector run on recorded LibriSpeech speech, generated noise and hum, and a simulated echo path. They are **not** from a live line, a real speaker or a real Telnyx leg.
+These numbers come from the detector run on recorded LibriSpeech speech, generated noise and hum, and a simulated echo path. They are **not** from a live line, a real speaker or a real Telnyx leg. The scenario and per-caller tables are copied from one run of the command in this section, at the committed constants (`EchoSuppression` 20 dB, `VADHangover` 400 ms, `EchoTail` 600 ms, `NoiseMargin` 3.0, `VADThreshold` 520). The sweep, threshold and hangover tables are copied from `scripts/vad-sweep.sh` output.
 
-Command: `go test -count=1 -run 'TestVADEvidence' -v ./internal/voicebridge/`. The harness lives in `internal/voicebridge` because the echo scenarios need the bridge's agent-audio ledger. Each scenario logs one `VAD_EVIDENCE` line, and the scenario tests assert the bounds listed below.
+Command: `mise exec -- go test -count=1 -run TestVAD -v ./internal/voicebridge/`. It runs the `TestVADEvidence*` scenarios. The harness lives in `internal/voicebridge` because the echo scenarios need the bridge's agent-audio ledger. Each scenario logs one `VAD_EVIDENCE` line, and the scenario tests assert the bounds listed below. The sweep, threshold, hangover and `EchoTail` tables are reproduced by `scripts/vad-sweep.sh <output-dir>`, described under "Sweep: `EchoSuppression`".
 
-Fixture set: 5 caller speakers (IDs 8297, 2086, 2035, 84, 1988, each one utterance), 1 different-speaker agent clip (2277), 8 s white and pink noise (seeded), and 8 s 60 Hz hum. Total 398,560 bytes. Provenance, licence, levels and regeneration are in `internal/audio/testdata/vad/README.md`. Speaker sex is unverified, so speakers are described only by estimated median F0.
+Fixture set: 5 caller speakers (IDs 8297, 2086, 2035, 84 and 1988, one utterance each), 1 different-speaker agent clip (2277), 8 s white and pink noise (seeded), and 8 s 60 Hz hum. Total 398,560 bytes. Provenance, licence, levels and regeneration are in `internal/audio/testdata/vad/README.md`. Speaker sex is unverified, so speakers are described only by their estimated median F0.
 
-Labels come from each clean clip's own energy envelope, never from the detector. Onset is measured from the labelled start, and the end latency from the labelled end. `splits` counts extra Start or End edges inside one labelled utterance. `false_onsets` counts Start edges outside every labelled region.
+Labels come from each clean clip's own energy envelope, never from the detector. Onset is measured from the labelled start, and the end latency from the labelled end. `splits` counts extra Start or End edges inside one labelled utterance. `false_onsets` counts Start edges outside every labelled region. Barge-in onsets are measured from `firstAudible`, the first caller frame at or above `VADThreshold`. That is the first frame the detector can hear, so it is the reference for barge-in delay.
 
-| Scenario | Utt. | Detected | Missed | False onsets | Splits | Onset p50 / max (ms) | End p50 / max (ms) |
+#### Scenario results (committed constants)
+
+| Scenario (`scenario=`) | Utt. | Detected | Missed | False onsets | Splits | Onset p50 / max (ms) | End p50 / max (ms) |
 |---|---|---|---|---|---|---|---|
-| Clean speech −24 dBFS | 5 | 5 | 0 | 0 | 4 | 40 / 360 | 240 / 360 |
-| Clean speech −30 dBFS | 5 | 5 | 0 | 0 | 8 | 60 / 700 | 240 / 300 |
-| Clean speech −36 dBFS | 5 | 5 | 0 | 0 | 20 | 120 / 1500 | 0 / 0 (see note) |
-| White noise 20 dB SNR | 5 | 5 | 0 | 0 | 8 | 60 / 700 | 240 / 300 |
-| White noise 10 dB SNR | 5 | 5 | 0 | 0 | 18 | 100 / 3240 | 0 / 0 (see note) |
-| White noise 0 dB SNR | 5 | 0 | 5 | 5 | 0 | – | – |
-| Pink noise 20 dB SNR | 5 | 5 | 0 | 0 | 8 | 40 / 700 | 240 / 300 |
-| Pink noise 10 dB SNR | 5 | 5 | 0 | 0 | 9 | 60 / 1480 | 260 / 300 |
-| Pink noise 0 dB SNR | 5 | 0 | 5 | 5 | 0 | – | – |
-| Noise only, white/pink/hum, −50 and −40 dBFS | 0 | 0 | 0 | 0 | 0 | – | – |
-| Noise only, white/pink/hum, −30 dBFS | 0 | 0 | 0 | 1 each | 0 | – | – |
-| Clicks 5 ms and 10 ms, every 300 ms | 0 | 0 | 0 | 0 | 0 | – | – |
-| Echo only, ERL 6 dB | 0 | 0 | 0 | 0 | 0 | – | – |
-| Echo only, ERL 12 dB | 0 | 0 | 0 | 0 | 0 | – | – |
-| Echo only, ERL 20 dB | 0 | 0 | 0 | 0 | 0 | – | – |
-| Barge-in over echo, ERL 6 dB | 1 | 1 | 0 | 0 | 2 | 60 / 60 | 300 / 300 |
-| Barge-in over echo, ERL 12 dB | 1 | 1 | 0 | 0 | 2 | 60 / 60 | 300 / 300 |
-| Barge-in over echo, ERL 20 dB | 1 | 1 | 0 | 0 | 0 | 2480 / 2480 | 300 / 300 |
+| `clean_speech_-24dBFS` | 5 | 5 | 0 | 0 | 4 | 40 / 360 | 240 / 360 |
+| `clean_speech_-30dBFS` | 5 | 5 | 0 | 0 | 8 | 60 / 700 | 240 / 300 |
+| `clean_speech_-36dBFS` | 5 | 5 | 0 | 0 | 20 | 120 / 1500 | 0 / 0 |
+| `speech_over_noise-white-seed110_snr_20dB` | 5 | 5 | 0 | 0 | 8 | 60 / 700 | 240 / 300 |
+| `speech_over_noise-white-seed110_snr_10dB` | 5 | 5 | 0 | 0 | 18 | 100 / 3240 | 0 / 0 |
+| `speech_over_noise-white-seed110_snr_0dB` | 5 | 0 | 5 | 5 | 0 | - / - | - / - |
+| `speech_over_noise-pink-seed111_snr_20dB` | 5 | 5 | 0 | 0 | 8 | 40 / 700 | 240 / 300 |
+| `speech_over_noise-pink-seed111_snr_10dB` | 5 | 5 | 0 | 0 | 9 | 60 / 1480 | 260 / 300 |
+| `speech_over_noise-pink-seed111_snr_0dB` | 5 | 0 | 5 | 5 | 0 | - / - | - / - |
+| `noise_only_noise-white-seed110_-30dBFS` | 0 | 0 | 0 | 1 | 0 | - / - | - / - |
+| `noise_only_noise-white-seed110_-40dBFS` | 0 | 0 | 0 | 0 | 0 | - / - | - / - |
+| `noise_only_noise-white-seed110_-50dBFS` | 0 | 0 | 0 | 0 | 0 | - / - | - / - |
+| `noise_only_noise-pink-seed111_-30dBFS` | 0 | 0 | 0 | 1 | 0 | - / - | - / - |
+| `noise_only_noise-pink-seed111_-40dBFS` | 0 | 0 | 0 | 0 | 0 | - / - | - / - |
+| `noise_only_noise-pink-seed111_-50dBFS` | 0 | 0 | 0 | 0 | 0 | - / - | - / - |
+| `noise_only_hum-60hz_-30dBFS` | 0 | 0 | 0 | 1 | 0 | - / - | - / - |
+| `noise_only_hum-60hz_-40dBFS` | 0 | 0 | 0 | 0 | 0 | - / - | - / - |
+| `noise_only_hum-60hz_-50dBFS` | 0 | 0 | 0 | 0 | 0 | - / - | - / - |
+| `clicks_5ms_every_300ms` | 0 | 0 | 0 | 0 | 0 | - / - | - / - |
+| `clicks_10ms_every_300ms` | 0 | 0 | 0 | 0 | 0 | - / - | - / - |
+| `barge_no_echo` | 5 | 5 | 0 | 0 | 8 | 60 / 700 | 240 / 300 |
+| `barge_over_echo_erl_6dB` | 5 | 2 | 3 | 5 | 0 | 3480 / 3480 | 300 / 300 |
+| `barge_over_echo_erl_9dB` | 5 | 2 | 3 | 5 | 2 | 2460 / 2460 | 300 / 300 |
+| `barge_over_echo_erl_12dB` | 5 | 3 | 2 | 5 | 2 | 2460 / 2540 | 240 / 300 |
+| `barge_over_echo_erl_15dB` | 5 | 5 | 0 | 0 | 8 | 40 / 380 | 240 / 300 |
+| `barge_over_echo_erl_20dB` | 5 | 5 | 0 | 0 | 8 | 60 / 380 | 240 / 300 |
+| `barge_over_echo_erl_30dB` | 5 | 5 | 0 | 0 | 8 | 60 / 700 | 240 / 300 |
 
-Pause distribution (gaps between labelled speech within a clip, 20 ms frames, 5 callers at −30 dBFS, n=40): p50 3, p90 7, p99 24, max 24 frames (60, 140, 480 and 480 ms).
+Speech levels are set by the 90th-percentile 20 ms frame RMS. Noise is set by whole-signal RMS, and SNR is relative to the speech level. Echo is the agent clip at −24 dBFS, scaled by the return loss, delayed 300 ms (agent start 200 ms, plus 100 ms of echo path), and μ-law round-tripped.
 
-Notes on the table:
+#### Barge-in per caller
 
-- **End latency is recorded only for an End edge at or after the labelled end.** An End edge that falls inside the labelled region counts as a split, not an end. `–` means no such End edge was recorded for any utterance in that scenario, so those rows give no end latency. The 0 ms at −36 dBFS is a measured End at the labelled boundary, but it sits beside 20 splits, so treat it as unreliable. Do not cite these as an end-latency bound.
-- **Splits are not asserted** except where stated below. A split is one extra Start/End pair inside a single utterance and is a cause of extra `caller_silence` and turn churn, not a false onset.
-- **Hangover sweep** (`VADHangover`, with other values fixed): 400 ms gives the fewest splits on clean speech at all levels. 300 ms adds 1 to 5 splits per scenario, and 250 ms adds more. 400 ms is kept. The pause p99 is 24 frames (480 ms), so 400 ms is shorter than the longest pause in this set; the pause tail, not the hangover, is the limit on split-free turns.
-- **Echo tail sweep** (`EchoTail` at 300, 400, 600 and 900 ms): the fixture results are identical at every value. The fixtures cannot choose `EchoTail`. 600 ms is kept as a **live-unverified** safety margin for real echo tails, which are not measured here.
-- **Echo gate ablation** (gate disabled): echo only at ERL 6 dB gives 2 false onsets, and at 12 dB gives 1. Barge-in at ERL 6 dB is missed, and at ERL 12 dB the onset moves to 2460 ms. With the gate, all of these are 0 false onsets and onset 60 ms.
-- **Barge-in onset at ERL 20 dB is 2480 ms.** The −30 dBFS caller is below the echo reference plus margin at that ERL, so it is suppressed until the caller is louder than the echo. This is a physical energy limit of the gate, not a tuning failure, and it is not asserted away.
-- **Noise floor**: at −30 dBFS, a stationary line (white noise, pink noise or hum) is about 1060 RMS, above the 520 absolute threshold, so it is speech-level from its first frame, before the floor has learned it. This gives 1 false onset each. The −40 and −50 dBFS cases give none, and the tests assert them.
-- **Steady lines above the absolute threshold are not absorbed.** The floor learns only from frames below the gate, so a steady 1000-RMS line (60 Hz, about −30 dBFS) with no quiet lead-in never trains the floor. A probe (not a committed test) ran 1500 frames of this line: one Start, zero End, and the floor stayed unset. Resetting every 750 frames, as `telnyx.MaxCallerTurn` does, gave two Starts. So the turn is force-ended at 15 s, and the detector re-arms on the next 60 ms of that line. This is the cost of not letting speech train its own floor. The fixtures' −30 dBFS stationary noise (about 1060 RMS) is the same case, and its single false onset is the first-frame onset above.
+Onset in ms. For over-echo, the value is measured from `firstAudible`, and `miss` means no Start edge at all.
 
-Assertions in `vad_scenarios_test.go`: every clean speech level detects every utterance; every speech-over-noise case at 20 and 10 dB SNR detects every utterance with no false onsets; noise at −40 and −50 dBFS gives no onsets; clicks give none; echo-only at ERL ≥ 6 dB gives no onsets; barge-in at ERL ≤ 12 dB has onset ≤ 200 ms. Onset latency, end latency and splits are logged, not asserted, except where listed above. Pauses are logged only.
+| Speaker | Clean, no agent (ms) | Barge-in, no echo (ms) | ERL 6 | ERL 9 | ERL 12 | ERL 15 | ERL 20 | ERL 30 |
+|---|---|---|---|---|---|---|---|---|
+| 8297 | 40 | 40 | 2440 | 2440 | 2440 | 40 | 40 | 40 |
+| 2086 | 40 | 40 | 3460 | 2100 | 2100 | 20 | 40 | 40 |
+| 2035 | 40 | 40 | miss | miss | miss | 40 | 40 | 40 |
+| 84 | 40 | 40 | miss | miss | miss | 20 | 40 | 40 |
+| 1988 | 360 | 360 | miss | miss | 2200 | 40 | 40 | 360 |
+
+Asserted: barge-in with no echo must be within `evalNoEchoDelta` (100 ms) of the same caller's clean onset. Caller 1988 is slowest on its own (clean onset 360 ms). Over-echo barge-in at ERL ≥ 15 dB must be detected within 500 ms of `firstAudible`. ERL 6, 9 and 12 dB are logged, not asserted.
+
+#### Echo only (no caller speech): false onsets
+
+Counts of false Start edges from agent audio alone, at each agent level and ERL. The −24 dBFS row is the one the echo tolerance claim rests on. Asserted: ERL ≥ 15 dB at −24 dBFS gives no false onset (this covers `VADThreshold` and onset, not the bound). Also asserted: a louder −12 dBFS agent at ERL ≥ 20 dB gives no false onset with the bound enabled. The gate-off run gives 1 and 2 at ERL 20 and 25 dB, so this covers the bound.
+
+| Agent level | ERL 6 | ERL 9 | ERL 12 | ERL 15 | ERL 20 | ERL 30 |
+|---|---|---|---|---|---|---|
+| -24 dBFS | 2 | 1 | 1 | 0 | 0 | 0 |
+| -18 dBFS | — | 1 | 2 | 1 | 0 | — |
+| -30 dBFS | — | 0 | 0 | 0 | 0 | — |
+
+`—` means that level and ERL were not measured.
+
+#### Noise floor and steady line
+
+- Noise only (white, pink, hum), −30 dBFS: 1 false onset each. −40 and −50 dBFS: 0. These are the only noise-only levels asserted, at −40 and −50 dBFS.
+- A steady 1000-RMS 60 Hz line for 30 s (`TestVADEvidenceSteadyLine`): 1 Start, 0 End. A line above `VADThreshold` is never quiet by the gate, so the floor never learns it. The detector starts once and does not end (the cost of not letting speech train its own floor).
+- The same line with a reset every 750 frames (`TestVADEvidenceSteadyLine`, which calls `Bridge.ResetCallerSpeech` as `mediaserver.go` does on a forced turn end): 2 Starts for 1 reset. The detector re-arms on the same line after each forced reset, and the test asserts one re-arm per reset.
+
+#### Pauses
+
+Gaps between labelled speech within a clip at −30 dBFS (`TestVADEvidencePauses`), 20 ms frames, n=40: p50 3, p90 7, p99 24, max 24 frames.
+
+#### Sweep: `EchoSuppression`
+
+Reproduce every sweep and probe in this section with `scripts/vad-sweep.sh <output-dir>`. It copies the tree to a scratch directory, changes one constant per run (`EchoSuppression`, `VADThreshold`, `VADHangover` in `internal/audio/vad.go`; `EchoTail` in `internal/voicebridge/bridge.go`), runs `mise exec -- go test -count=1 -run TestVAD -v ./internal/voicebridge/`, and keeps each output. The working tree is not modified. A run that fails a committed assertion exits 1 and still writes its `VAD_EVIDENCE` lines: `EchoSuppression` 6, 9, 12 and 15 fail, and `VADThreshold` 300 and 700 fail.
+
+Each row is one full run of the scenarios with only `EchoSuppression` changed, from `scripts/vad-sweep.sh`. "Differs from 200 dB" compares each value with the gate-off run (`EchoSuppression` = 200) on the quiet scenarios, the over-echo scenarios and the barge-in onsets. The max no-echo delta is the largest `barge_onset_ms − clean_onset_ms` across the five callers. The loud column is the −12 dBFS agent added to `TestVADEvidenceEchoOnlyNoFalseOnset`.
+
+| `EchoSuppression` (dB) | Max no-echo barge-in delta (ms) | Echo-only −24 dBFS false onsets, ERL 6/9/12/15/20/30 | Over-echo detected of 5, ERL 6/9/12 | Loud echo −12 dBFS false onsets, ERL 20/25/30 | Differs from 200 dB |
+|---|---|---|---|---|---|
+| 6 | 2400 | 0/0/0/0/0/0 | 5/5/5 | 0/0/0 | echo-only, over-echo, barge-in onsets |
+| 9 | 780 | 3/0/0/0/0/0 | 2/5/5 | 0/0/0 | echo-only, over-echo, barge-in onsets |
+| 12 | 260 | 2/3/0/0/0/0 | 2/2/5 | 0/0/0 | echo-only, over-echo, barge-in onsets |
+| 15 | 240 | 2/1/1/0/0/0 | 2/2/3 | 0/0/0 | echo-only, barge-in onsets |
+| 16 | 80 | 2/1/1/0/0/0 | 2/2/3 | 0/0/0 | echo-only, barge-in onsets |
+| 17 | 0 | 2/1/1/0/0/0 | 2/2/3 | 0/0/0 | echo-only |
+| 18 | 0 | 2/1/1/0/0/0 | 2/2/3 | 0/0/0 | echo-only |
+| 20 | 0 | 2/1/1/0/0/0 | 2/2/3 | 0/0/0 | echo-only |
+| 24 | 0 | 2/1/1/0/0/0 | 2/2/3 | 1/0/0 | echo-only |
+| 200 (gate off) | 0 | 2/1/1/0/0/0 | 2/2/3 | 1/2/0 | none |
+
+**Choice: 20 dB.** The primary criterion is no-echo barge-in delay within `evalNoEchoDelta` (100 ms) of the clean onset. 16 dB and above meet it; 15 dB and below do not (240 ms for caller 1988, worse at lower values). 20 dB has the largest margin to the bound (0 ms). Among the values that pass, 16 and 17 and 18 dB differ from the gate-off run on echo-only or barge-in onsets, while 20 and 24 dB do not differ on the quiet metrics. 24 dB fails the loud-agent assertion (1 false onset at ERL 20 dB), so 20 dB is the only value that passes every assertion that tests the bound. The bound is 100 ms, chosen between the 80 ms of 16 dB and the 240 ms of 15 dB.
+
+Scenario exit status from the sweep: `EchoSuppression` 6, 9, 12 and 15 fail `TestVADEvidenceBargeInNoEcho` and `TestVADEvidenceBargeInOverEcho`. `EchoSuppression` 24 and 200 fail `TestVADEvidenceEchoOnlyNoFalseOnset` (the loud-agent assertion). 16, 17, 18 and 20 pass every committed assertion.
+
+The bound's effect is mainly on loud echo. At −24 and −30 dBFS the agent's loudest 20 ms frame is about 3600 RMS (−19.2 dBFS for the scaled p90 frame), so `reference × 10^(−20/20)` is about 360 RMS. That is below `VADThreshold` (520), so the bound never decides a quiet-agent frame. At −12 dBFS the reference is large enough for the bound to exceed `VADThreshold`: with the bound at 20 dB the loud echo gives 0 false onsets at ERL 20, 25 and 30 dB, and with the bound off (200 dB) it gives 1, 2 and 0. So the bound is the mechanism that removes loud echo onsets on these fixtures. The fixtures do not show that the bound helps at −18 dBFS: 20 dB gives the same −18 dBFS results as 200 dB (1/2/1/0 at ERL 9/12/15/20).
+
+#### `VADThreshold` controls the echo tolerance
+
+The threshold probe below varies only `VADThreshold`, at `EchoSuppression` 20 dB. It shows the echo tolerance at −24 dBFS is set by `VADThreshold`, not by the bound.
+
+| `VADThreshold` | Echo-only −24 dBFS false onsets, ERL 6/9/12/15 | Echo-only −18 dBFS false onsets, ERL 9/12/15 | Over-echo detected (false onsets), ERL 6/9/12/15 | Noise-only false onsets, white −30 / hum −40 dBFS | No-echo barge-in onsets, callers 8297/2086/2035/84/1988 (ms) |
+|---|---|---|---|---|---|
+| 300 | 1/1/2/1 | 1/1/1 | 1 (5)/2 (5)/2 (5)/2 (5) | 1 / 1 | 40/40/40/40/40 |
+| 520 (kept) | 2/1/1/0 | 1/2/1 | 2 (5)/2 (5)/3 (5)/5 (0) | 1 / 0 | 40/40/40/40/360 |
+| 700 | 1/1/0/0 | 1/1/1 | 2 (5)/3 (5)/5 (0)/5 (0) | 1 / 0 | 40/220/40/40/620 |
+
+At `VADThreshold` 300, echo at −24 dBFS gives 1 to 2 false onsets at each ERL from 6 to 15 dB, and no-echo barge-in onsets are 40 ms for every caller. At 700, no-echo barge-in onsets are 40, 220, 40, 40 and 620 ms (callers 8297, 2086, 2035, 84, 1988), and the −24 dBFS echo-only false onsets are 1, 1, 0, 0 at ERL 6, 9, 12, 15 (see the table above). 520 is kept: 300 admits echo at ERL 15 dB, and 700 delays barge-in for two callers.
+
+#### Hangover sweep: `VADHangover`
+
+Each row is one run with only `VADHangover` changed, at `EchoSuppression` 20 dB.
+
+| `VADHangover` (ms) | Scenario | Splits | End p50 / max (ms) | False onsets |
+|---|---|---|---|---|
+| 400 (kept) | `clean_speech_-24dBFS` | 4 | 240 / 360 | 0 |
+| 400 (kept) | `clean_speech_-30dBFS` | 8 | 240 / 300 | 0 |
+| 400 (kept) | `clean_speech_-36dBFS` | 20 | 0 / 0 | 0 |
+| 400 (kept) | `speech_over_noise-pink-seed111_snr_20dB` | 8 | 240 / 300 | 0 |
+| 400 (kept) | `barge_no_echo` | 8 | 240 / 300 | 0 |
+| 300 | `clean_speech_-24dBFS` | 9 | 260 / 260 | 0 |
+| 300 | `clean_speech_-30dBFS` | 9 | 200 / 200 | 0 |
+| 300 | `clean_speech_-36dBFS` | 23 | - / - | 0 |
+| 300 | `speech_over_noise-pink-seed111_snr_20dB` | 11 | 200 / 200 | 0 |
+| 300 | `barge_no_echo` | 9 | 200 / 200 | 0 |
+| 250 | `clean_speech_-24dBFS` | 9 | 220 / 220 | 0 |
+| 250 | `clean_speech_-30dBFS` | 12 | 160 / 160 | 0 |
+| 250 | `clean_speech_-36dBFS` | 25 | - / - | 0 |
+| 250 | `speech_over_noise-pink-seed111_snr_20dB` | 14 | 160 / 160 | 0 |
+| 250 | `barge_no_echo` | 12 | 160 / 160 | 0 |
+
+300 ms and 250 ms add splits on every clean-speech row (300 ms: 9 to 23; 250 ms: 9 to 25). Neither adds false onsets. 400 ms is kept because it has the fewest splits. Pause p99 is 24 frames (480 ms), so split-free turns are limited by the pause tail, not the hangover.
+
+#### `EchoTail` sweep
+
+`EchoTail` at 300 and 900 ms, at `EchoSuppression` 20 dB. Every `VAD_EVIDENCE` line in the scenario run is identical to the 600 ms run (`cmp` of the scenario and per-caller lines). The fixtures cannot choose `EchoTail`. 600 ms is kept as a **live-unverified** margin for real echo tails, which are not measured here.
+
+#### `NoiseMargin` 2.0 (rejected)
+
+Measured at the committed constants with only `NoiseMargin` set to 2.0 (`TestVADEvidenceNoiseOnly`, `TestVADEvidenceSpeechOverNoise`, exit 1):
+
+- Pink noise at 10 dB SNR: 1 false onset (0 at 3.0).
+- Pink noise at −40 dBFS: 2 false onsets (0 at 3.0).
+- Pink noise at −30 dBFS: 1 false onset (1 at 3.0).
+
+`NoiseMargin` 3.0 is kept.
+
+#### Residuals (logged, not asserted)
+
+- **Echo at 6–12 dB ERL, −24 dBFS:** 2, 1 and 1 false onsets, and barge-in over echo is detected by 2 of 5 callers at ERL 6 and 2 of 5 at ERL 9, 3 of 5 at ERL 12 (the bound at 20 dB does not change these). **At −18 dBFS** the bound at 20 dB gives 1, 2 and 1 false onsets at ERL 9, 12 and 15 dB, the same as the gate-off run. The bound does not remove echo at this level.
+- **Quiet speech** at −36 dBFS splits into 20 edges across the five callers.
+- **0 dB SNR** speech is not detected (0 of 5 for white and pink noise).
+- **Speech at 10 dB SNR** is fragmented (up to 18 splits over five utterances, white noise) and one onset is late (3240 ms max, white noise).
+
+Echo returning less than `EchoSuppression` dB below the agent is not gated and can read as speech. The fixtures show this at −18 dBFS (ERL 9, 12 and 15 dB) and at −24 dBFS (ERL 6, 9 and 12 dB). It can self-interrupt `live_ws`. This residual relies on handset and network echo control. The fixtures do not measure a real line's echo.
+
+Assertions in `vad_scenarios_test.go`: every clean speech level detects every utterance with no false onset; speech over white and pink noise at 20 and 10 dB SNR detects every utterance with no false onset; noise at −40 and −50 dBFS gives no onset; clicks give none; no-echo barge-in is within 100 ms of clean onset; over-echo barge-in at ERL ≥ 15 dB is detected within 500 ms of `firstAudible`; echo-only at ERL ≥ 15 dB at −24 dBFS gives no onset; the steady line gives at most one Start. Onset latency, end latency, splits, pauses and residuals are logged, not asserted.
 
 ### Limitations
 
-- **Echo leakage above the assumed return loss.** The echo gate assumes an echo return loss of 12 dB with a 6 dB margin (`EchoReturnLoss`, `EchoMargin`). These are assumptions, not measured line values. Agent audio that returns louder than 6 dB below the reference is treated as caller speech and can still self-interrupt the agent. The gate is energy-based, not echo cancellation, and the fixtures use a simulated echo path. The `EchoTail` of 600 ms is live-unverified.
-- **Live echo is unverified.** `EchoReturnLoss`, `EchoMargin` and `EchoTail` are fixture-chosen constants. Real acoustic echo on a phone line, with its delay, filtering and nonlinear distortion, is not measured. On `live_ws`, which has no provider speech-start, agent audio that returns above the gate can still self-interrupt.
-- **Energy VAD false onsets at low SNR.** The local detector (`internal/audio/vad.go`) is RMS-energy based with an adaptive noise floor. At 0 dB SNR, both white and pink noise hide the speech (0 of 5 detected), and noise produces onsets. Below about 10 dB SNR, speech is detected but fragmented and onset can take seconds. Real line noise, which is not stationary, is not measured. Thresholds are fixture-chosen and live-unverified.
-- **Speech over steady line noise at −30 dBFS.** A stationary line at speech level can read as speech from its first frame (see the noise floor note above), and a steady line above the gate is not absorbed.
+- **Echo returning less than `EchoSuppression` dB below the agent is not gated and can self-interrupt `live_ws`; this relies on handset/network echo control.** `EchoSuppression` is 20 dB. Echo that returns less than 20 dB below the agent reads as caller speech, and on `live_ws` (no provider speech-start) it can interrupt the agent. The fixtures show it at −18 dBFS (ERL 9, 12 and 15 dB give 1, 2 and 1 false onsets) and at −24 dBFS (ERL 6, 9 and 12 dB give 2, 1 and 1). The bound at 20 dB does not change these results. Standards: 3GPP TS 26.131 §5.7.4 requires a handset TCLw of at least 46 dB at any volume setting, and recommends 55 dB at nominal volume (V19.0.0 §6.7.4 and §7.7.4 repeat this). ITU-T G.168 §6.4.2 uses a minimum ERL of 6 dB in its tests, and covers network echo cancellers, not acoustic echo. Neither standard measures this detector's echo path, and the 20 dB value is not derived from either.
+- **Live echo is unverified.** `EchoSuppression` (20 dB) and `EchoTail` (600 ms) are not measured on a real line, and the fixtures cannot choose `EchoTail`. On these fixtures the bound acts only on loud echo: at −12 dBFS it removes the onsets the gate-off run gives at ERL 20 and 25 dB. At −24 and −30 dBFS it never decides a frame, and `VADThreshold` sets the tolerance (FEASIBILITY.md §7, "VADThreshold controls the echo tolerance"). `EchoTail` is a live-unverified margin.
+- **Energy VAD false onsets at low SNR.** The local detector (`internal/audio/vad.go`) is RMS-energy based with an adaptive noise floor. At 0 dB SNR, both white and pink noise hide the speech (0 of 5 detected), and noise produces onsets. At 10 dB SNR, speech is detected but fragmented, and one onset is late (3240 ms, white noise). Stationary −30 dBFS white noise, pink noise and hum each give 1 false onset, because they are above `VADThreshold` from their first frame. Real line noise, which is not stationary, is not measured. Thresholds are fixture-chosen and live-unverified.
+- **Speech over steady line noise at −30 dBFS.** A stationary line at speech level reads as speech from its first frame, before the floor has learned it (see §7). A steady line above the gate is not absorbed; see Turn-length bound.
 - **Clean quiet speech is fragmented.** At −36 dBFS, clean speech splits into about 4 extra edges per utterance, and onset can take 1.5 s. Quiet callers are a known residual.
 - **Live stale audio (live-unverified).** GPT-Live audio carries no item ID. After a local cut the anonymous gate suppresses unidentified audio until caller speech ends. A stale-audio drain then drops unidentified audio while the cut reply's tail keeps arriving with gaps shorter than `telnyx.StaleReplyGap` (300 ms), for at most `telnyx.StaleDrainMax` (2 s) after the first reopen following the cut. A quiet gap of `StaleReplyGap` or more ends the drain, even while the gate is still closed. Residual limit: a cut reply that pauses for at least 300 ms and then resumes plays, before or after the end edge, because without an item ID it cannot be told from a new reply. This is pinned by `TestStaleTailAfterQuietGapPlaysPinned` and `TestQuietGapWhileGateClosedEndsDrainForNewReply` in `internal/telephony/telnyx/turn_test.go`. A genuine reply that begins within 300 ms of stale audio is treated as its continuation, see Early-reply clipping. Emulator tests: `TestDuplexLiveStaleCutReplyAfterEndIsDropped` (continuous tail dropped, later reply plays byte-exact), `TestShortCallerTurnsDoNotExtendStaleDrain`, `TestContinuousAnonStreamReleasedAtDrainBound`, and `TestForcedTurnEndStartsStaleDrain`. The drain rests on two live-unverified assumptions: (a) the provider sends no audio deltas, such as silence padding, while it is not producing speech; (b) a cut reply's in-flight tail arrives without a gap of `StaleReplyGap` or more. Optional live validation is tracked in #106.
 - **Real Telnyx clear latency is unmeasured.** The figures above are emulator-only.
@@ -239,7 +359,7 @@ Assertions in `vad_scenarios_test.go`: every clean speech level detects every ut
 - **DTMF is not forwarded to the model and never logged.** Digits are dropped at the boundary.
 - **Realtime local VAD is used only for silence accounting.** On `realtime_ws`, provider speech-start drives barge-in. The local detector only feeds the silence watchdog.
 - **Early-reply clipping (live-unverified risk).** The caller's turn ends only after the local 400 ms hangover. If the provider replies before that end edge, the reply's start arrives while the anonymous gate is still closed and is dropped. New in #108: after a cut, a genuine reply that begins within `StaleReplyGap` of stale audio and streams across the end edge is treated as its continuation and dropped, for up to `StaleDrainMax` after the reopen. If the provider delivers faster than real time, the whole burst in that window is dropped. #110 did not change this. The hangover is still `VADHangover` (400 ms), and the fixture evidence supports keeping it: shorter hangovers add splits (see VAD measurements), and the caller's End edge still arrives at least 400 ms after the last speech-level frame. So a reply that begins before that End edge is still gated, and this risk is open. The behaviour is pinned by `TestEarlyReplyBeforeEndEdgeIsClipped` in `internal/telephony/telnyx/turn_test.go`, which fixes the order of reply and end edge. Whether real `live_ws` providers reply this early is unverified. This affects `live_ws` only. Realtime gates by item ID and is not affected.
-- **Turn-length bound.** A caller turn the local detector never ends (stuck line noise, a media pause) is force-ended after `telnyx.MaxCallerTurn` (15 s). The gate then reopens. A pause in speech is then not a turn, so silence accounting resumes. A steady line that is still above the gate is not a pause: the detector re-arms on its next 60 ms and holds the call active again (see VAD measurements, "Steady lines"). The bound therefore frees the turn gate but does not end `caller_silence` for a persistent line above the gate. A genuine turn longer than 15 s is also force-ended early, so the agent may reply into it.
+- **Turn-length bound.** A caller turn the local detector never ends (stuck line noise, a media pause) is force-ended after `telnyx.MaxCallerTurn` (15 s). The gate then reopens and the detector is reset. A steady line above the gate can re-arm the detector on its next frame, which holds the call active again (see §7, "Noise floor and steady line", where one reset gives 2 Starts; `TestVADEvidenceSteadyLine` asserts one re-arm per reset). The bound therefore frees the turn gate but does not end `caller_silence` for a persistent line above the gate. A genuine turn longer than 15 s is also force-ended early, so the agent may reply into it.
 - **Live overlap.** A Live reply that starts while the caller is mid-utterance is not cut, because its start edge was stamped not audible. The engine cuts only on the onset of a caller turn while agent audio is already playing.
 
 ### Release blockers (#73)
@@ -250,7 +370,7 @@ These block a release claim. They are recorded here so the release decision does
 2. **Live context gap.** Tracked in #107. Live has no truncate, so after a barge-in the model keeps the text it generated but the caller did not hear. The model's context therefore includes unheard text.
 3. **Live stale cut-reply audio.** Resolved in #108 (emulator-verified; live-unverified) with a disclosed protocol limitation: see Limitations, "Live stale audio". A cut reply that keeps streaming through the caller's turn and across the end edge is dropped. A cut reply whose stream pauses for at least `StaleReplyGap` and then resumes, before or after the end edge, cannot be told from a new reply without an item ID, and plays.
 4. **Voicemail is not handled beyond the silence timeout.** Tracked in #109. The agent may speak to an answering machine. `PRODUCT_SCOPE` requires voicemail handling. Telnyx answering machine detection (AMD) is a paid per-call add-on: "Standard answering machine detection $0.002 per call; Premium $0.0065 per call" (https://telnyx.com/pricing/voice-api, checked 2026-11-26). AMD is prohibited even as opt-in. #109 must use the configured voice model's audio understanding; #114 removed the dial-request AMD option: the dial request no longer carries AMD or any other add-on key (`TestDialBodyKeysAreExactlyAllowlisted`, `TestDialParamsHasNoAddonFields`, `TestMachineDetectionWebhookIsUnknownAfterTelephonyOnly`; app flow `TestCallFlowEndToEnd`).
-5. **Early-reply clipping and VAD/echo risks.** Addressed in #110 (fixture-verified; live-unverified). The detector now has an adaptive noise floor, and it gates agent echo on the bridge's agent-audio ledger (`EchoReturnLoss`, `EchoMargin`, `EchoTail`). These constants are fixture-chosen and not measured on a real line. Residuals, recorded in Limitations: early replies are still clipped, because the 400 ms hangover is unchanged; echo that returns louder than the assumed 6 dB below the reference still reads as speech and can self-interrupt the agent on `live_ws`; a barge-in at 20 dB ERL is delayed to about 2.5 s by the echo gate; quiet callers (−36 dBFS) and speech at 0 dB SNR are not detected reliably; and a steady line above the gate is not absorbed (see the 15 s bound). Owner-run live validation is still required before this item is closed.
+5. **Early-reply clipping and VAD/echo risks.** Addressed in #110 (fixture-verified; live-unverified). The detector uses an adaptive noise floor and a fixed echo bound (`EchoSuppression`, 20 dB). On the fixtures the bound removes loud (−12 dBFS) echo onsets; at −24 and −30 dBFS the echo tolerance comes from `VADThreshold` (§7). Residuals, recorded in Limitations: early replies are still clipped, because the 400 ms hangover is unchanged; echo returning less than `EchoSuppression` dB below the agent is not gated and can self-interrupt the agent on `live_ws`, and relies on handset and network echo control; quiet callers (−36 dBFS) split into many edges and 0 dB SNR speech is not detected; and a steady line above the gate is not absorbed (see the 15 s bound). Owner-run live validation is still required before this item is closed.
 
 ### #113: implemented in #120; live check tracked as R18
 
