@@ -80,18 +80,20 @@ the levels above, and the test code sets the level:
 
 ## Regeneration
 
-Run from the repository root. `/tmp/opencode/vad` is a scratch directory. The
-FLAC sources come from the datasets-server URLs for each row. Obtain them with
-the row API, then convert:
+Run from the repository root. `$SCRATCH` is a scratch directory for the FLAC
+sources. Define it once before the steps below. The FLAC sources come from the
+datasets-server URLs for each row. Obtain them with the row API, then convert:
 
 ```sh
+SCRATCH=$(mktemp -d)
+
 # 1. Look up a row. Replace OFFSET with the row index from the table.
 mise exec -- curl -s "https://datasets-server.huggingface.co/rows?dataset=openslr/librispeech_asr&config=clean&split=validation&offset=OFFSET&length=1"
 # The response has the FLAC URL in rows[0].row.audio[0].src, and the utterance in rows[0].row.id.
-# Download that URL to /tmp/opencode/vad/ID.flac (the URLs are signed and expire).
+# Download that URL to $SCRATCH/ID.flac (the URLs are signed and expire).
 
 # 2. Convert each caller and agent clip: 8 kHz mono μ-law, no other processing.
-mise exec -- ffmpeg -v error -y -i /tmp/opencode/vad/8297_8297-275156-0001.flac -ac 1 -ar 8000 -f mulaw \
+mise exec -- ffmpeg -v error -y -i "$SCRATCH/8297_8297-275156-0001.flac" -ac 1 -ar 8000 -f mulaw \
   internal/audio/testdata/vad/caller-8297-275156-0001.ulaw
 # Same pattern for the other five: input <speaker>_<utterance>.flac, output named per the table.
 
@@ -103,7 +105,7 @@ mise exec -- ffmpeg -v error -y -f lavfi -i "aevalsrc=0.5*sin(2*PI*60*t)+0.125*s
 ```
 
 The caller, agent and noise conversions above were re-run from the FLAC sources in
-`/tmp/opencode/vad`. Each output matched the committed bytes exactly (`cmp`).
+`$SCRATCH`. Each output matched the committed bytes exactly (`cmp`).
 
 ## Measurement
 
