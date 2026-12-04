@@ -130,6 +130,88 @@ func TestVADChunkSizeIndependent(t *testing.T) {
 	}
 }
 
+// toneRMS returns d of a sine whose RMS is rms, at vadRate.
+func toneRMS(d time.Duration, rms float64) []int16 {
+	return tone(d, rms*math.Sqrt2)
+}
+
+// TestVADNoiseFloorLearnsAndRaisesGate checks that the floor is learned from
+// quiet line noise, and that it then raises the gate so that a tone that was
+// speech before the floor was learned is no longer speech. A tone at 700 RMS
+// is above VADThreshold (520) but below 3x a 300 RMS floor (900).
+func TestVADNoiseFloorLearnsAndRaisesGate(t *testing.T) {
+	const noiseRMS, toneRMSLevel = 300.0, 700.0
+	noise := toneRMS(time.Second, noiseRMS)
+	loud := toneRMS(time.Second, toneRMSLevel)
+
+	fresh, err := NewVAD(vadRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := feed(t, fresh, loud, 160); len(got) == 0 || got[0] != SpeechStart {
+		t.Fatalf("tone at %v RMS with no floor: %v, want start", toneRMSLevel, got)
+	}
+
+	v, err := NewVAD(vadRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed(t, v, noise, 160)
+	if !v.floorSet {
+		t.Fatal("floor not learned from quiet line noise")
+	}
+	if g := v.gate(); g < noiseRMS*NoiseMargin*0.9 {
+		t.Fatalf("gate %v after learning %v RMS noise, want about %v", g, noiseRMS, noiseRMS*NoiseMargin)
+	}
+	if got := feed(t, v, loud, 160); len(got) != 0 {
+		t.Fatalf("tone under the raised gate produced %v", got)
+	}
+}
+
+// TestVADResetKeepsNoiseFloor checks that Reset clears the utterance state but
+// keeps the learned floor, so a loud tone after a forced turn end is still
+// gated by the line's own level.
+func TestVADResetKeepsNoiseFloor(t *testing.T) {
+	v, err := NewVAD(vadRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed(t, v, toneRMS(time.Second, 300), 160)
+	before := v.floor
+	v.Reset()
+	if !v.floorSet || v.floor != before {
+		t.Fatalf("Reset changed the floor: set=%v floor=%v, want %v", v.floorSet, v.floor, before)
+	}
+	if got := feed(t, v, toneRMS(time.Second, 700), 160); len(got) != 0 {
+		t.Fatalf("after Reset, tone under the learned gate produced %v", got)
+	}
+}
+
+// TestVADHangoverDoesNotTrackFloor checks that quiet frames inside an open
+// utterance do not move the floor. The utterance is a loud tone, and the
+// quiet frames that follow are inside its hangover. Without the !v.speaking
+// condition in judge, those quiet frames would raise or lower the floor.
+func TestVADHangoverDoesNotTrackFloor(t *testing.T) {
+	v, err := NewVAD(vadRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed(t, v, toneRMS(time.Second, 300), 160)
+	feed(t, v, toneRMS(time.Second, 3000), 160)
+	if !v.Speaking() {
+		t.Fatal("loud tone did not open an utterance")
+	}
+	before := v.floor
+	// 200 ms of quiet is below the 400 ms hangover, so the utterance stays open.
+	feed(t, v, toneRMS(200*time.Millisecond, 100), 160)
+	if !v.Speaking() {
+		t.Fatal("utterance ended inside the hangover")
+	}
+	if v.floor != before {
+		t.Fatalf("floor moved from %v to %v on quiet frames inside an open utterance", before, v.floor)
+	}
+}
+
 func TestVADRejectsUnsupportedRate(t *testing.T) {
 	if _, err := NewVAD(44100); err == nil {
 		t.Fatal("unsupported rate accepted")
