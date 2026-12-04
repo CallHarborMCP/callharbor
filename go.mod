@@ -11,7 +11,7 @@ require (
 	github.com/zitadel/schema v1.3.2
 	golang.org/x/crypto v0.59.0
 	golang.org/x/oauth2 v0.38.0
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
