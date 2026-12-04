@@ -187,6 +187,31 @@ func TestVADResetKeepsNoiseFloor(t *testing.T) {
 	}
 }
 
+// TestVADHangoverDoesNotTrackFloor checks that quiet frames inside an open
+// utterance do not move the floor. The utterance is a loud tone, and the
+// quiet frames that follow are inside its hangover. Without the !v.speaking
+// condition in judge, those quiet frames would raise or lower the floor.
+func TestVADHangoverDoesNotTrackFloor(t *testing.T) {
+	v, err := NewVAD(vadRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed(t, v, toneRMS(time.Second, 300), 160)
+	feed(t, v, toneRMS(time.Second, 3000), 160)
+	if !v.Speaking() {
+		t.Fatal("loud tone did not open an utterance")
+	}
+	before := v.floor
+	// 200 ms of quiet is below the 400 ms hangover, so the utterance stays open.
+	feed(t, v, toneRMS(200*time.Millisecond, 100), 160)
+	if !v.Speaking() {
+		t.Fatal("utterance ended inside the hangover")
+	}
+	if v.floor != before {
+		t.Fatalf("floor moved from %v to %v on quiet frames inside an open utterance", before, v.floor)
+	}
+}
+
 func TestVADRejectsUnsupportedRate(t *testing.T) {
 	if _, err := NewVAD(44100); err == nil {
 		t.Fatal("unsupported rate accepted")
