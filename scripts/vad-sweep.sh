@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Reproduces the VAD constant sweeps in docs/protocol/FEASIBILITY.md §7.
 #
-# Each run copies the tree to a scratch directory, changes one constant there,
-# runs the TestVAD scenarios and keeps the output. The working tree is never
-# modified. Runs that fail a committed assertion exit non-zero and still write
-# their VAD_EVIDENCE lines.
+# Each run copies the tracked files of the working tree into a scratch
+# directory (under TMPDIR), changes one constant there, and runs the TestVAD
+# scenarios. The repository is never modified. Untracked files are not copied.
+# A run whose sed does not change its constant is an error, so a probe cannot
+# silently repeat the committed value.
+#
+# The script exits 0 once every probe has run. A probe that fails a committed
+# assertion is printed as "LABEL exit=1" and still writes its VAD_EVIDENCE
+# lines to <output-dir>/LABEL.txt. Read the exit line for each probe.
 #
 # Usage: scripts/vad-sweep.sh <output-dir>
 set -u
@@ -15,32 +20,30 @@ mkdir -p "$OUT"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-(cd "$REPO" && tar --exclude=.git --exclude=node_modules -cf - .) | (cd "$WORK" && tar -xf -)
+(cd "$REPO" && git ls-files -z | xargs -0 -I{} cp --parents {} "$WORK")
 VAD="$WORK/internal/audio/vad.go"
-BRIDGE="$WORK/internal/voicebridge/bridge.go"
 cp "$VAD" "$WORK/vad.go.orig"
-cp "$BRIDGE" "$WORK/bridge.go.orig"
 
-run() { # label file orig sed-expression
-  cp "$WORK/$3" "$2"
-  sed -i "$4" "$2"
+# run LABEL SED-EXPRESSION: apply one constant change, run TestVAD, restore.
+run() {
+  cp "$WORK/vad.go.orig" "$VAD"
+  sed -i "$2" "$VAD"
+  if cmp -s "$WORK/vad.go.orig" "$VAD"; then
+    echo "$1 error=sed-changed-nothing"
+    return
+  fi
   (cd "$WORK" && mise exec -- go test -count=1 -run TestVAD -v ./internal/voicebridge/) > "$OUT/$1.txt" 2>&1
   echo "$1 exit=$?"
-  cp "$WORK/$3" "$2"
+  cp "$WORK/vad.go.orig" "$VAD"
 }
 
-# EchoSuppression sweep (dB).
-for es in 6.0 9.0 12.0 15.0 16.0 17.0 18.0 20.0 24.0 200.0; do
-  run "es_$es" "$VAD" vad.go.orig "s/^\tEchoSuppression = .*/\tEchoSuppression = $es/"
-done
 # VADThreshold probes (absolute RMS, committed value 520).
-run thr_300 "$VAD" vad.go.orig "s/^\tVADThreshold = .*/\tVADThreshold = 300.0/"
-run thr_700 "$VAD" vad.go.orig "s/^\tVADThreshold = .*/\tVADThreshold = 700.0/"
+run thr_300 "s/^\tVADThreshold = .*/\tVADThreshold = 300.0/"
+run thr_700 "s/^\tVADThreshold = .*/\tVADThreshold = 700.0/"
 # VADHangover probes (committed value 400 ms).
-run hang_300 "$VAD" vad.go.orig "s/^\tVADHangover = .*/\tVADHangover = 300 * time.Millisecond/"
-run hang_250 "$VAD" vad.go.orig "s/^\tVADHangover = .*/\tVADHangover = 250 * time.Millisecond/"
+run hang_300 "s/^\tVADHangover = .*/\tVADHangover = 300 * time.Millisecond/"
+run hang_250 "s/^\tVADHangover = .*/\tVADHangover = 250 * time.Millisecond/"
 # NoiseMargin probe (committed value 3.0).
-run nm_2.0 "$VAD" vad.go.orig "s/^\tNoiseMargin = .*/\tNoiseMargin = 2.0/"
-# EchoTail probes (committed value 600 ms).
-run tail_300 "$BRIDGE" bridge.go.orig "s/^const EchoTail = .*/const EchoTail = 300 * time.Millisecond/"
-run tail_900 "$BRIDGE" bridge.go.orig "s/^const EchoTail = .*/const EchoTail = 900 * time.Millisecond/"
+run nm_2.0 "s/^\tNoiseMargin = .*/\tNoiseMargin = 2.0/"
+# The committed baseline is not a probe. Run it with:
+#   mise exec -- go test -count=1 -run TestVAD -v ./internal/voicebridge/
