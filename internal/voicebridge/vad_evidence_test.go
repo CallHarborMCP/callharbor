@@ -19,7 +19,7 @@ import (
 //
 // Reproduce the evidence with:
 //
-//	go test -count=1 -run 'TestVADEvidence' -v ./internal/voicebridge/
+//	mise exec -- go test -count=1 -run TestVAD -v ./internal/voicebridge/
 //
 // Speech labels come from each clean caller clip's own energy envelope
 // (labelSpeech), never from the detector. A frame is speech when its RMS is at
@@ -221,7 +221,7 @@ func runLeg(t *testing.T, caller, agent []int16) (starts, ends []int) {
 			}
 			next++
 		}
-		if _, err := b.CallerAudio(p, now); err != nil {
+		if _, err := b.CallerAudio(p); err != nil {
 			t.Fatal(err)
 		}
 		for _, e := range b.TakeSpeech() {

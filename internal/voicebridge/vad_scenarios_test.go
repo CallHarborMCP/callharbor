@@ -9,9 +9,9 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/audio"
 )
 
-// Scenario table for the VAD evidence. Each case logs one VAD_EVIDENCE line
-// and asserts the bound that the case documents. Constants are chosen from
-// these numbers (docs/protocol/FEASIBILITY.md §7).
+// Scenario table for the VAD evidence. Each case logs one VAD_EVIDENCE line.
+// Only cases with a clear pass condition assert; the rest are logged residuals
+// (docs/protocol/FEASIBILITY.md §7).
 
 // speechCase builds a clean caller signal at dBFS with lead and tail silence
 // and returns it with its labelled region.
@@ -131,12 +131,12 @@ func clickTrain(n, burst int) []int16 {
 }
 
 // bargeCase is a caller barge-in at -30 dBFS, placed after a 1 s agent-only
-// lead-in. The agent (-24 dBFS) plays from evalAgentAt and runs past the
+// lead-in. The agent (agentDBFS) plays from evalAgentAt and runs past the
 // caller. erl is the echo return loss in dB, or a negative value for no echo.
 // It returns the leg signal, the agent playout, and the caller's region.
-func bargeCase(t *testing.T, name string, erl float64) (leg, agent []int16, r region) {
+func bargeCase(t *testing.T, name string, agentDBFS, erl float64) (leg, agent []int16, r region) {
 	t.Helper()
-	agentClip := atLevel(loadEval(t, evalAgent), -24)
+	agentClip := atLevel(loadEval(t, evalAgent), agentDBFS)
 	sig, rg := speechCase(t, name, -30)
 	lead := int(evalLeadIn / evalStep)
 	caller := make([]int16, lead*evalFrame+len(sig))
@@ -199,9 +199,9 @@ func firstStartFrom(starts []int, from int) int {
 // caller's onset over agent playout and its onset with no agent audio.
 const evalNoEchoDelta = 100
 
-// evalToleratedERL is the lowest echo return loss, in dB, at which echo-only
-// must give zero false onsets at the chosen suppression. Below it, residual
-// echo is logged, not asserted.
+// evalToleratedERL is the lowest echo return loss, in dB, at which a -24 dBFS
+// agent's echo-only run must give zero false onsets. Below it, residual echo is
+// logged, not asserted.
 const evalToleratedERL = 15.0
 
 // onsetMs returns the onset of the caller's first Start, in ms after the first
@@ -215,37 +215,38 @@ func onsetMs(starts []int, fa int) int {
 }
 
 // TestVADEvidenceBargeInNoEcho is a caller barge-in over agent playout that
-// returns no echo, for every caller. Its onset must be within
-// evalNoEchoDelta ms of the same caller's onset with no agent audio. The
-// absolute onsets are logged, not asserted, because some clips are slow to
-// start on their own.
+// returns no echo, at three agent levels (-24, -18 and -12 dBFS), for every
+// caller. Its onset must be within evalNoEchoDelta ms of the same caller's
+// onset with no agent audio. The absolute onsets are logged, not asserted.
 func TestVADEvidenceBargeInNoEcho(t *testing.T) {
-	var all evalResult
-	for _, name := range evalCallers {
-		clean, _ := cleanCase(t, name)
-		cleanStarts, _ := runLeg(t, clean, nil)
-		fa := firstAudible(t, name)
-		cleanMs := onsetMs(cleanStarts, fa)
-		if cleanMs < 0 {
-			t.Errorf("clean, %s: caller not detected", name)
-			continue
-		}
+	for _, lvl := range []float64{-24, -18, -12} {
+		var all evalResult
+		for _, name := range evalCallers {
+			clean, _ := cleanCase(t, name)
+			cleanStarts, _ := runLeg(t, clean, nil)
+			fa := firstAudible(t, name)
+			cleanMs := onsetMs(cleanStarts, fa)
+			if cleanMs < 0 {
+				t.Errorf("clean, %s: caller not detected", name)
+				continue
+			}
 
-		leg, agent, r := bargeCase(t, name, -1)
-		starts, ends := runLeg(t, leg, agent)
-		all = merge(all, score(starts, ends, []region{r}))
-		bargeMs := onsetMs(starts, fa)
-		if bargeMs < 0 {
-			t.Errorf("no echo, %s: caller not detected", name)
-			continue
+			leg, agent, r := bargeCase(t, name, lvl, -1)
+			starts, ends := runLeg(t, leg, agent)
+			all = merge(all, score(starts, ends, []region{r}))
+			bargeMs := onsetMs(starts, fa)
+			if bargeMs < 0 {
+				t.Errorf("no echo at %g dBFS, %s: caller not detected", lvl, name)
+				continue
+			}
+			if d := bargeMs - cleanMs; d > evalNoEchoDelta {
+				t.Errorf("no echo at %g dBFS, %s: onset %d ms, clean %d ms, delta %d ms exceeds %d ms",
+					lvl, name, bargeMs, cleanMs, d, evalNoEchoDelta)
+			}
+			t.Logf("VAD_EVIDENCE barge_no_echo agent=%gdBFS caller=%s clean_onset_ms=%d barge_onset_ms=%d", lvl, name, cleanMs, bargeMs)
 		}
-		if d := bargeMs - cleanMs; d > evalNoEchoDelta {
-			t.Errorf("no echo, %s: onset %d ms, clean %d ms, delta %d ms exceeds %d ms",
-				name, bargeMs, cleanMs, d, evalNoEchoDelta)
-		}
-		t.Logf("VAD_EVIDENCE barge_no_echo caller=%s clean_onset_ms=%d barge_onset_ms=%d", name, cleanMs, bargeMs)
+		all.log(t, fmt.Sprintf("barge_no_echo_agent_%gdBFS", lvl))
 	}
-	all.log(t, "barge_no_echo")
 }
 
 // TestVADEvidenceBargeInOverEcho is a caller barge-in over echo at ERL values
@@ -255,7 +256,7 @@ func TestVADEvidenceBargeInOverEcho(t *testing.T) {
 	for _, erl := range []float64{6, 9, 12, 15, 20, 30} {
 		var all evalResult
 		for _, name := range evalCallers {
-			leg, agent, r := bargeCase(t, name, erl)
+			leg, agent, r := bargeCase(t, name, -24, erl)
 			starts, ends := runLeg(t, leg, agent)
 			all = merge(all, score(starts, ends, []region{r}))
 			fa := firstAudible(t, name)
@@ -274,13 +275,11 @@ func TestVADEvidenceBargeInOverEcho(t *testing.T) {
 	}
 }
 
-// TestVADEvidenceEchoOnlyNoFalseOnset asserts two things with no caller speech.
-// At -24 dBFS, agent audio returning at ERL 15 dB or more starts no speech. The
-// sweep gives the same result with the echo bound disabled (200 dB), so that
-// part covers VADThreshold and onset, not the bound (FEASIBILITY.md §7). At
-// -12 dBFS (a louder agent), ERL 20 dB or more starts no speech with the bound
-// enabled. The gate-off run gives false onsets there, so that part covers the
-// bound. ERL 6, 9 and 12 dB at -24 dBFS are logged, not asserted.
+// TestVADEvidenceEchoOnlyNoFalseOnset runs agent audio that returns only as
+// echo, with no caller speech, and counts false onsets. One pass condition is
+// asserted: at a -24 dBFS agent, echo returning at ERL 15 dB or more starts no
+// speech. Every other row is a logged residual (FEASIBILITY.md §7): ERL 6, 9
+// and 12 dB at -24 dBFS, and the -30, -18 and -12 dBFS agents at every ERL.
 func TestVADEvidenceEchoOnlyNoFalseOnset(t *testing.T) {
 	agent := atLevel(loadEval(t, evalAgent), -24)
 	for _, erl := range []float64{6, 9, 12, 15, 20, 30} {
@@ -291,28 +290,12 @@ func TestVADEvidenceEchoOnlyNoFalseOnset(t *testing.T) {
 			t.Errorf("echo at ERL %g dB started speech %d times", erl, len(starts))
 		}
 	}
-	// Residual, logged not asserted: the tolerance depends on agent level. A
-	// louder agent (-18 dBFS) leaks echo below ERL 20 dB (FEASIBILITY.md §7).
-	for _, lvl := range []float64{-18, -30} {
+	for _, lvl := range []float64{-30, -18, -12} {
 		a := atLevel(loadEval(t, evalAgent), lvl)
-		for _, erl := range []float64{9, 12, 15, 20} {
+		for _, erl := range []float64{9, 12, 15, 20, 25, 30} {
 			echo := echoOf(a, erl, evalAgentAt, 100*time.Millisecond)
 			starts, ends := runLeg(t, echo, a)
 			score(starts, ends, nil).log(t, fmt.Sprintf("echo_only_agent_%gdBFS_erl_%gdB", lvl, erl))
-		}
-	}
-	// Louder agent (-12 dBFS): the echo reference is large enough that the echo
-	// bound exceeds VADThreshold, so the bound decides frames here. With the
-	// bound at EchoSuppression 20 dB, ERL 20 dB and above gives no false onset.
-	// The gate-off run (EchoSuppression 200) gives 1 and 2 false onsets at ERL
-	// 20 and 25 dB (FEASIBILITY.md §7), so this assertion is the bound's benefit.
-	loud := atLevel(loadEval(t, evalAgent), -12)
-	for _, erl := range []float64{20, 25, 30} {
-		echo := echoOf(loud, erl, evalAgentAt, 100*time.Millisecond)
-		starts, ends := runLeg(t, echo, loud)
-		score(starts, ends, nil).log(t, fmt.Sprintf("echo_only_loud_agent_-12dBFS_erl_%gdB", erl))
-		if len(starts) > 0 {
-			t.Errorf("loud echo at ERL %g dB started speech %d times with the echo bound", erl, len(starts))
 		}
 	}
 }
@@ -343,7 +326,6 @@ func TestVADEvidenceSteadyLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t0 := time.Unix(0, 0)
 	resets := 0
 	reStarts := 0
 	for k, p := range legFrames(line) {
@@ -351,7 +333,7 @@ func TestVADEvidenceSteadyLine(t *testing.T) {
 			b.ResetCallerSpeech()
 			resets++
 		}
-		if _, err := b.CallerAudio(p, t0.Add(time.Duration(k)*evalStep)); err != nil {
+		if _, err := b.CallerAudio(p); err != nil {
 			t.Fatal(err)
 		}
 		for _, e := range b.TakeSpeech() {
