@@ -63,12 +63,13 @@ func TestVADEvidenceSpeechOverNoise(t *testing.T) {
 			}
 			all.log(t, fmt.Sprintf("speech_over_%s_snr_%gdB", nz[:len(nz)-5], snr))
 			// At SNR 10 dB and above every utterance is found with no false
-			// onset. The bounds are only what the fixtures show. At 10 dB the
-			// energy gate fragments some utterances into several starts, and
-			// it can start late, so onset latency is not asserted here.
-			// Fragmentation is recorded as a residual in FEASIBILITY.md §7.
-			// At 0 dB the noise is as loud as speech and no energy gate can
-			// separate them, so no bound is asserted there.
+			// onset. The bounds are only what the fixtures show. At 10 dB,
+			// fragmentation and late onset come from the noise-floor gate
+			// (floor × NoiseMargin, about 9.5 dB above the noise, near the
+			// speech p90), not from the plain energy gate. Onset latency and
+			// splits are logged, not asserted. The trade is recorded in
+			// FEASIBILITY.md §7. At 0 dB the noise is as loud as speech and no
+			// energy gate can separate them, so no bound is asserted there.
 			if snr >= 10 {
 				if all.detected != all.utts {
 					t.Errorf("%s at SNR %g dB: %d of %d detected", nz, snr, all.detected, all.utts)
@@ -130,31 +131,9 @@ func clickTrain(n, burst int) []int16 {
 	return out
 }
 
-// bargeCase is a caller barge-in at -30 dBFS, placed after a 1 s agent-only
-// lead-in. The agent (agentDBFS) plays from evalAgentAt and runs past the
-// caller. erl is the echo return loss in dB, or a negative value for no echo.
-// It returns the leg signal, the agent playout, and the caller's region.
-func bargeCase(t *testing.T, name string, agentDBFS, erl float64) (leg, agent []int16, r region) {
-	t.Helper()
-	agentClip := atLevel(loadEval(t, evalAgent), agentDBFS)
-	sig, rg := speechCase(t, name, -30)
-	lead := int(evalLeadIn / evalStep)
-	caller := make([]int16, lead*evalFrame+len(sig))
-	copy(caller[lead*evalFrame:], sig)
-	rg = region{rg.start + lead, rg.end + lead}
-	playout := make([]int16, len(caller))
-	copy(playout[int(evalAgentAt*evalRate/time.Second):], agentClip)
-	if erl < 0 {
-		return caller, playout, rg
-	}
-	echo := echoOf(agentClip, erl, evalAgentAt, 100*time.Millisecond)
-	mixed := placeClip(make([]int16, len(caller)), echo, 0)
-	return mixSamples(mixed, caller), playout, rg
-}
-
-// cleanCase is the same caller at -30 dBFS with no agent audio, so its onset
-// is the caller's own onset on this line. It is the reference for the
-// no-echo delta.
+// cleanCase is the caller at -30 dBFS after a 1 s silent lead-in, with no
+// agent audio. Its onset is the caller's own onset on this line, the reference
+// for the no-echo delta. It returns the leg and the caller's labelled region.
 func cleanCase(t *testing.T, name string) (leg []int16, r region) {
 	t.Helper()
 	sig, rg := speechCase(t, name, -30)
@@ -162,6 +141,24 @@ func cleanCase(t *testing.T, name string) (leg []int16, r region) {
 	caller := make([]int16, lead*evalFrame+len(sig))
 	copy(caller[lead*evalFrame:], sig)
 	return caller, region{rg.start + lead, rg.end + lead}
+}
+
+// bargeCase is cleanCase's caller with agent audio playing over it. The agent
+// (agentDBFS) plays from evalAgentAt and runs past the caller. erl is the echo
+// return loss in dB, or a negative value for no echo. The caller leg is the
+// same as cleanCase's, plus echo when erl is not negative. It returns the leg
+// signal, the agent playout, and the caller's region.
+func bargeCase(t *testing.T, name string, agentDBFS, erl float64) (leg, agent []int16, r region) {
+	t.Helper()
+	agentClip := atLevel(loadEval(t, evalAgent), agentDBFS)
+	caller, rg := cleanCase(t, name)
+	playout := make([]int16, len(caller))
+	copy(playout[int(evalAgentAt*evalRate/time.Second):], agentClip)
+	if erl < 0 {
+		return caller, playout, rg
+	}
+	echo := echoOf(agentClip, erl, evalAgentAt, 100*time.Millisecond)
+	return placeClip(caller, echo, 0), playout, rg
 }
 
 // firstAudible is the first frame of the placed caller leg whose RMS reaches
@@ -214,10 +211,13 @@ func onsetMs(starts []int, fa int) int {
 	return (on - fa) * 20
 }
 
-// TestVADEvidenceBargeInNoEcho is a caller barge-in over agent playout that
-// returns no echo, at three agent levels (-24, -18 and -12 dBFS), for every
-// caller. Its onset must be within evalNoEchoDelta ms of the same caller's
-// onset with no agent audio. The absolute onsets are logged, not asserted.
+// TestVADEvidenceBargeInNoEcho is a regression guard, not a measurement. The
+// caller leg here is identical to the clean leg, and agent playout is recorded
+// through the bridge, so the onset delta is 0 by construction while the bridge
+// does not gate caller speech on agent audio. A change that made it gate would
+// move the onset and fail this test. Each caller's barge-in onset must be
+// within evalNoEchoDelta ms of its clean onset at three agent levels (-24, -18
+// and -12 dBFS). The absolute onsets are logged, not asserted.
 func TestVADEvidenceBargeInNoEcho(t *testing.T) {
 	for _, lvl := range []float64{-24, -18, -12} {
 		var all evalResult
@@ -346,25 +346,6 @@ func TestVADEvidenceSteadyLine(t *testing.T) {
 	if reStarts != resets+1 {
 		t.Errorf("steady line with %d resets: %d starts, want %d (one re-arm per reset)", resets, reStarts, resets+1)
 	}
-}
-
-func mixSamples(a, b []int16) []int16 {
-	n := len(a)
-	if len(b) > n {
-		n = len(b)
-	}
-	out := make([]int16, n)
-	for i := range out {
-		var x, y float64
-		if i < len(a) {
-			x = float64(a[i])
-		}
-		if i < len(b) {
-			y = float64(b[i])
-		}
-		out[i] = clip16(x + y)
-	}
-	return out
 }
 
 // TestVADEvidencePauses measures the intra-utterance pauses of the clean caller
