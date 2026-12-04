@@ -37,8 +37,10 @@ const (
 	// floor by to count as speech. At 3.0 that is about 9.5 dB. NoiseMargin 0
 	// is the plain energy gate (VADThreshold only, as on main). At 3.0 the floor
 	// removes the measured noise false onsets (pink noise at 10 dB SNR: 1 to 0;
-	// pink noise at -40 dBFS: 2 to 0), and the cost is later onset and more
-	// fragmentation at 10 dB SNR, because the gate sits near the speech p90.
+	// pink noise at -40 dBFS: 2 to 0). The extra fragmentation and the late
+	// onset at 10 dB SNR come from this floor gate, which sits near the speech
+	// p90 at that SNR. The plain energy gate alone still splits white-noise
+	// speech into 8 edges there.
 	// 2.5 and 4.0 were measured and fail (FEASIBILITY.md §7).
 	NoiseMargin = 3.0
 )
