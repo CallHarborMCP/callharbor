@@ -1,7 +1,7 @@
 # VAD test fixtures
 
 These fixtures drive the caller-speech detector (`internal/audio/vad.go`) and the
-echo gate in `internal/voicebridge`. They are used only by tests. Nothing here is
+echo path in `internal/voicebridge`. They are used only by tests. Nothing here is
 a call recording, and no telephony or AI provider is involved.
 
 Total size: 398,560 bytes (about 390 KiB). All files are 8 kHz, mono, G.711 μ-law (`.ulaw`).
@@ -72,8 +72,8 @@ the levels above, and the test code sets the level:
 - **Noise and hum:** scaled to a whole-signal RMS. For speech-over-noise, the noise
   level is the speech level minus the SNR (20, 10 or 0 dB). For noise-only, it is
   −30, −40 or −50 dBFS.
-- **Echo:** the agent clip at −24 dBFS (or −18, −30 or −12 dBFS in the level
-  sweeps), attenuated by the return loss (6 to 30 dB, depending on the scenario),
+- **Echo:** the agent clip at −24 dBFS (and at −30, −18 or −12 dBFS in the echo-only
+  level rows), attenuated by the return loss (6 to 30 dB, depending on the scenario),
   starting 300 ms into the signal (agent start 200 ms, plus 100 ms echo path), then
   μ-law round-tripped.
 - **Clicks:** ±20000 alternating samples, 5 ms or 10 ms bursts, every 300 ms.
@@ -102,8 +102,8 @@ mise exec -- ffmpeg -v error -y -f lavfi -i "anoisesrc=color=pink:seed=111:durat
 mise exec -- ffmpeg -v error -y -f lavfi -i "aevalsrc=0.5*sin(2*PI*60*t)+0.125*sin(2*PI*120*t)+0.0625*sin(2*PI*180*t):s=8000:d=8" -ac 1 -f mulaw hum-60hz.ulaw
 ```
 
-The caller and agent conversions were regenerated from their FLAC sources and matched
-the committed bytes exactly (`cmp`), so the commands above reproduce the fixtures.
+The caller, agent and noise conversions above were re-run from the FLAC sources in
+`/tmp/opencode/vad`. Each output matched the committed bytes exactly (`cmp`).
 
 ## Measurement
 
@@ -115,7 +115,11 @@ mise exec -- go test -count=1 -run TestVAD -v ./internal/voicebridge/
 
 Each scenario logs one `VAD_EVIDENCE` line. Speech labels come from each clean
 clip's own energy envelope, never from the detector under test. The measured
-table is in `docs/protocol/FEASIBILITY.md` §7.
+tables are in `docs/protocol/FEASIBILITY.md` §7.
+
+The one-constant probes (`VADThreshold`, `VADHangover`, `NoiseMargin`) are run with
+`scripts/vad-sweep.sh <output-dir>`. The script copies the tracked files into a
+`mktemp -d` directory under `TMPDIR`, so the repository is not modified.
 
 An end latency of `-` means no end edge was recorded after that utterance. A
 `0` is a real 0 ms value.
