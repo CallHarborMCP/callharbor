@@ -34,9 +34,12 @@ const (
 	// frame is never speech (about -36 dBFS).
 	VADThreshold = 520.0
 	// NoiseMargin is the factor a frame's RMS must exceed the tracked noise
-	// floor by to count as speech. At 3.0 that is about 9.5 dB. 2.0 was
-	// measured and fails: pink noise at 10 dB SNR gives 1 false onset, and
-	// pink noise at -40 dBFS gives 2 (FEASIBILITY.md §7).
+	// floor by to count as speech. At 3.0 that is about 9.5 dB. NoiseMargin 0
+	// is the plain energy gate (VADThreshold only, as on main). At 3.0 the floor
+	// removes the measured noise false onsets (pink noise at 10 dB SNR: 1 to 0;
+	// pink noise at -40 dBFS: 2 to 0), and the cost is later onset and more
+	// fragmentation at 10 dB SNR, because the gate sits near the speech p90.
+	// 2.5 and 4.0 were measured and fail (FEASIBILITY.md §7).
 	NoiseMargin = 3.0
 )
 
