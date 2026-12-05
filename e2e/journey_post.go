@@ -246,6 +246,24 @@ func assertRecordingMeta(t *testing.T, body string) recordingMeta {
 	return m
 }
 
+// waitRecordingFinalized polls the owner's recording metadata until it is no
+// longer "recording", then returns the final body. The recording row is
+// finalized asynchronously after the call ends, so a read right after the call
+// is terminal can still see "recording". A non-200 response fails at once.
+func waitRecordingFinalized(t *testing.T, user *Session, callID string) string {
+	t.Helper()
+	var body string
+	pollUntil(t, "recording "+callID+" to finalize", callTimeout, func() bool {
+		var status int
+		status, body = user.Call(http.MethodGet, "/api/v1/calls/"+callID+"/recording", nil)
+		expectStatus(t, "recording metadata "+callID, status, http.StatusOK, body)
+		var m recordingMeta
+		mustJSON(t, body, &m)
+		return m.Status != "recording"
+	})
+	return body
+}
+
 // recordingAudio fetches the WAV from REST and returns the full file. Range
 // support is part of the contract under test. The first 44 bytes are a 206 with
 // the exact Content-Range, and a mid-file range is byte-equal to the same slice
