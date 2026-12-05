@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"context"
-	"net/http"
 	"os"
 	"testing"
 	"time"
@@ -163,9 +162,7 @@ func runJourney(t *testing.T, cfg Config, user *Session, protocol, telephonyID s
 	assertCallerDuplex(t, run.sentFrames, callerAppendFrames(t, run.connState(conn.Index)))
 
 	// Recording: metadata first, then the WAV bytes over REST.
-	status, body := user.Call(http.MethodGet, "/api/v1/calls/"+run.callID+"/recording", nil)
-	expectStatus(t, "recording metadata", status, http.StatusOK, body)
-	assertRecordingMeta(t, body)
+	assertRecordingMeta(t, waitRecordingFinalized(t, user, run.callID))
 	wav := recordingAudio(t, cfg, user, run.callID)
 	w := assertWAV(t, wav, 8000)
 	assertEnergyBothChannels(t, w)

@@ -152,9 +152,7 @@ func transcriptHas(turns []transcriptTurn, text string) bool {
 // assertRecordingFor checks the owner's recording metadata is complete.
 func assertRecordingFor(t *testing.T, cfg Config, user *Session, callID string) {
 	t.Helper()
-	status, body := user.Call(http.MethodGet, "/api/v1/calls/"+callID+"/recording", nil)
-	expectStatus(t, "recording metadata "+callID, status, http.StatusOK, body)
-	assertRecordingMeta(t, body)
+	assertRecordingMeta(t, waitRecordingFinalized(t, user, callID))
 	_ = recordingAudio(t, cfg, user, callID)
 }
 
