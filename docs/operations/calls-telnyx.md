@@ -80,9 +80,11 @@ Global defaults are set with `PUT /api/v1/admin/call-policy-defaults` and take
 effect on the next call. See [admin.md](admin.md#call-policy-precedence).
 
 The call worker runs only when `CALLHARBOR_PUBLIC_URL` is set **and** the master
-key is present. Without either, calls are disabled and the server still starts,
-so OAuth and MCP keep working. `POST /api/v1/calls` and `make_call` then return
-`503 unavailable` with reason `calls_unavailable`, and no call row is written.
+key is present. Without the public URL, OAuth and MCP are disabled too. With the
+URL but no key, a server with no stored secrets can still start and serve OAuth
+and MCP. When the call worker is disabled, `POST /api/v1/calls` returns `503`
+with reason `calls_unavailable`; `make_call`, if reachable, reports the same
+reason. No call row is written.
 At startup the log says `calls are disabled until CALLHARBOR_PUBLIC_URL is set`
 or `calls are disabled: they need the secrets master key`.
 
@@ -129,11 +131,11 @@ one webhook URL configured in Telnyx.
 
 ## Grants
 
-An owner can grant a user use of a telephony profile. The grantee places calls
-that the owner's key dials, and the owner's key is used for hangup at shutdown.
-Each user must have exactly one AI profile to place a call, because the server
-selects the AI profile from the caller's own profiles and no request field can
-choose it.
+An administrator who owns a telephony profile can grant a user use of it. The
+grant does not expose the owner's key, which is used for dialing and shutdown
+hangup. Voice profile selection is separate: the server resolves the caller's
+default or sole owned profile, or selects among administrator-granted profiles
+when the caller owns none. See [AI profile selection](ai-profiles.md#default-and-the-call-path).
 
 ## Shutdown
 
