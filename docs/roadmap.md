@@ -1,0 +1,22 @@
+# Qualification status and roadmap
+
+This page is a public index of current evidence and known limits, not a release plan. Work planning and scope live only in the [GitHub issue tracker](https://github.com/CallHarborMCP/callharbor/issues). Use the issues for current status; do not infer completion from a capability being described here.
+
+## Current evidence and boundaries
+
+- **Deployment:** the repository includes a source-build Docker Compose guide for one nonroot application image and one persistent data volume, plus an external TLS reverse proxy. There is no published container image/version tag in this checkout. See [Docker deployment](operations/docker.md).
+- **Automated call behavior:** production-container E2E tests exercise simulated Telnyx, Realtime and GPT-Live endpoints, both explicit voice protocols, MCP and recovery. They prove behavior against independent fakes, not live service compatibility or call quality. See [Compose E2E](development/compose-e2e.md).
+- **Telnyx:** no live Telnyx call has been made. Real callback/media behavior, timing, call status, hangup and billing remain unqualified. See [calls and Telnyx setup](operations/calls-telnyx.md#what-is-not-yet-verified) and [protocol evidence](protocol/FEASIBILITY.md).
+- **Voice providers:** provider sessions have been tested against independent emulators. Arbitrary gateways and model aliases require a successful protocol-specific handshake and supported capabilities; profile validation is not a paid/live call test. Real subscription endpoint support and charges are unverified. Operators may incur charges from their selected voice provider and Telnyx.
+- **Transcripts and recordings:** recordings are local and opt-in. Voice transcript fidelity has documented per-protocol provenance/limitations; audible-only agent words after interruption cannot always be reconstructed. See [retention](operations/retention.md), [recording encryption](security/recording-encryption.md), and [protocol evidence](protocol/FEASIBILITY.md#4-transcript-fidelity-findings-and-v1-decisions).
+- **ChatGPT/MCP:** built-in OAuth/MCP is exercised with local clients and test fixtures, but a real connection through the ChatGPT hosted user interface is not verified. See [OAuth/MCP verification status](operations/oauth-mcp.md#verification-status). OpenAI's [connector deployment guidance](https://developers.openai.com/plugins/deploy/connect-chatgpt) is external setup guidance, not evidence that CallHarbor has been verified in that UI.
+- **OIDC:** end-to-end coverage uses an independent simulator; no production identity provider has been verified. See [OIDC status](operations/oidc.md#status-and-test-scope).
+- **Security and recovery:** design and deployment controls are summarized in the [security overview](security/overview.md); the [restore guide](operations/backup-restore.md) describes keyed restore and recovery drills.
+
+## Tracked qualification work
+
+Check the authoritative GitHub issues for live-call qualification and readiness work, including [#78](https://github.com/CallHarborMCP/callharbor/issues/78) (live qualification) and [#90](https://github.com/CallHarborMCP/callharbor/issues/90) (readiness). This list is a set of links, not a substitute status board or release specification.
+
+## Non-goals / not implemented
+
+The current product does not provide an AI-provider WebRTC or SIP transport, an inbound receptionist, campaigns/bulk dialing, live human takeover, country-specific recording announcements, Telnyx AI/STT/TTS/AMD/cloud recording, or a separately billed mandatory planning/transcription service. Do not treat future interface possibilities or issue proposals as shipped functionality.

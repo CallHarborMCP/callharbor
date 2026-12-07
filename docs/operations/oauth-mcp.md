@@ -22,7 +22,7 @@ Set the public origin that clients and browsers use to reach CallHarbor:
 
 ### Behind a reverse proxy
 
-`CALLHARBOR_TRUSTED_PROXIES` is a comma-separated list of IP addresses and CIDR prefixes, for example `10.0.0.0/8, 192.0.2.7`. Whitespace is ignored. It is empty by default, which trusts no proxy. An invalid entry, an empty entry or a zoned address (such as `fe80::1%eth0`) stops the server at startup, and the message names the variable.
+`CALLHARBOR_TRUSTED_PROXIES` is a comma-separated list of IP addresses and CIDR prefixes, for example `192.0.2.7` for one proxy with a reserved documentation address. Whitespace is ignored. It is empty by default, which trusts no proxy. An invalid entry, an empty entry or a zoned address (such as `fe80::1%eth0`) stops the server at startup, and the message names the variable. Use the exact source address of a proxy you control; do not include client addresses or broad ranges that cover clients.
 
 - The server reads `X-Forwarded-For` only when the TCP peer is in the list. It walks the header from right to left, across all header values, and uses the first address that is not in the list as the client.
 - If the peer is not trusted, the header is ignored. If the header is missing, malformed or zoned, or every entry is a trusted proxy, the TCP peer is used.
@@ -42,6 +42,17 @@ Give the MCP client the server URL `<origin>/mcp`. A conforming client then:
 5. Exchanges the code for tokens and calls `/mcp` with `Authorization: Bearer <token>`.
 
 Each user can see and revoke connected clients under **Connected apps** in the web UI. Revocation takes effect on the next request.
+
+## Try a remote MCP connection from ChatGPT (not UI-verified)
+
+To try a remote MCP connection from ChatGPT, follow OpenAI's current [official ChatGPT connector deployment guide](https://developers.openai.com/plugins/deploy/connect-chatgpt) for account/workspace eligibility and the current developer-mode/app creation screens. This repository's tests do **not** verify the ChatGPT interface, account eligibility, workspace policy or a successful hosted connection. These steps provide CallHarbor-side values and safeguards, not a claim of interoperability:
+
+1. Ensure CallHarbor is deployed behind a publicly reachable HTTPS origin and `CALLHARBOR_PUBLIC_URL` is set to that exact origin. The reverse proxy must pass the MCP request and OAuth redirects; configure it as in [Docker deployment](docker.md) and [reverse proxy](#behind-a-reverse-proxy).
+2. In ChatGPT, use the vendor's documented developer-mode/remote MCP app setup flow, if available for the account or workspace. Enter the remote server URL as `https://<your-host>/mcp` (the origin plus `/mcp`), not the site root.
+3. Complete the OAuth browser redirect by signing in to CallHarbor as the user whose identity and permissions the connection should have. Review the CallHarbor consent screen before allowing access. For an initial smoke test, grant only read access (`mcp:read`) and use read-only tools where the client allows tool selection; do not enable call control until intentionally ready to place/stop calls. Current clients may request both scopes and may not expose per-tool selection.
+4. Confirm any expected client entry appears under **Connected apps** in CallHarbor. The user can revoke it there; revocation blocks subsequent token use.
+
+This setup guidance is based on the public client documentation and CallHarbor's local OAuth/MCP implementation, not a successful ChatGPT UI test. A publicly reachable HTTPS service and a compatible client implementation are required; support in a particular ChatGPT plan/workspace is controlled by OpenAI and is not guaranteed here.
 
 ## Endpoints
 

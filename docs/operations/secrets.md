@@ -44,7 +44,7 @@ The server will not run with credentials it cannot decrypt, and it never writes 
 The master key and the database must be backed up **together and kept consistent with each other**:
 
 - A database backup **without** the matching master key cannot be decrypted.
-- Keep the master key in a separate, access-controlled location from the database backup, so one leak does not expose both.
+- Keep separate, access-controlled off-host copies of the master key and backups; never store the only key copy alongside backups or on the same host.
 - Test a restore: start the server against the restored database and the restored key, then confirm a known secret resolves.
 
 The backup and restore commands, and the procedure for them, are in [backup-restore.md](backup-restore.md). A backup manifest records a key check, a one-way HKDF-SHA256 fingerprint of the master key. Restore compares the key you supply with that check and refuses a mismatched key before it writes any data. The check does not replace the key: the key is still required to decrypt secrets and recordings.

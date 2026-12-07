@@ -86,6 +86,14 @@ so OAuth and MCP keep working. `POST /api/v1/calls` and `make_call` then return
 At startup the log says `calls are disabled until CALLHARBOR_PUBLIC_URL is set`
 or `calls are disabled: they need the secrets master key`.
 
+## Configure Telnyx and a user profile
+
+Before configuring CallHarbor, have a Telnyx account with an outbound-enabled phone number (caller ID/DID), a Call Control application/connection for that number, an API key with the required Call Control access, and the account's webhook Ed25519 public verification key. Create the connection/application in the Telnyx portal, associate the outbound number, and keep Telnyx's optional AI, STT, TTS, AMD and cloud recording features disabled. CallHarbor supplies the per-call callback and media-stream URLs; the public origin must already be reachable over HTTPS/WSS through the reverse proxy.
+
+In CallHarbor, sign in as the user who will own the calls and open **AI profiles**. In the **Telnyx profiles** section, create a profile with its name, Telnyx API key, connection ID, webhook public key and caller number, save it, and run **Validate connection**. Also create/select an outbound voice profile in the AI profiles section and choose its protocol explicitly. Keep the API key private; CallHarbor does not show saved secrets again. The profile's `connection_id` and webhook key are required for calls. A user can use an administrator-shared profile only after an administrator explicitly grants it.
+
+The validation action contacts the configured Telnyx API to check the connection/application and sends no call/dial request. Use it only when you intend to contact the configured provider; automated tests use a simulator, not the live Telnyx API. Validation is not a test call. Keep the profile `verified` before attempting a call.
+
 ## Telnyx URLs
 
 The server derives these from `CALLHARBOR_PUBLIC_URL`. Configure nothing else in
