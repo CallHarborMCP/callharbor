@@ -1,6 +1,6 @@
 # AI profiles
 
-An AI profile tells CallHarbor which voice provider to use for a call: the protocol, the endpoint, the model, the voice, the instructions, optional non-secret headers, and a reference to the provider API key. Each user manages their own profiles. A call uses the caller's default profile, or the only profile they have.
+An AI profile tells CallHarbor which voice provider to use for a call: the protocol, the endpoint, the model, the voice, the instructions, optional non-secret headers, and a reference to the provider API key. Each user manages their own profiles. A call uses the caller's default profile, or the only profile they have. The supported configuration is one voice endpoint per profile, using capability included in an existing ChatGPT subscription; no separately billed AI API is supported (see [architecture](../architecture.md#boundaries-and-limitations)). The code checks protocol and capability, not the account behind the endpoint.
 
 ## Routes
 
@@ -110,9 +110,17 @@ A profile that a call references cannot be deleted. The delete returns `409 conf
 
 ## Validation
 
-`POST /api/v1/ai-profiles/{profile_id}/validate` checks that the profile can open a provider session. It resolves the profile the same way a call does, dials the endpoint with the same protocol and the same audio requirements (PCMU 8 kHz, two-party transcript), and closes the session at once. It sends no audio and no `response.create`, and it never falls back to another protocol.
+### Protocols and model IDs
 
-The response is `{profile_id, connectivity_status, connectivity_reason, checked_at}`. A failed check returns `200` with `connectivity_status: "failed"` and a reason code. The result is stored on the profile.
+Select the protocol explicitly in **AI profiles** and enter the upstream endpoint and model ID separately. For `realtime_ws`, use the provider's Realtime WebSocket endpoint (typically `/v1/realtime`); CallHarbor adds `?model=…` and negotiates the Realtime session. For `live_ws`, use the GPT-Live endpoint (typically `/v1/live/sessions`) without a query string; CallHarbor sends the configured model in the first `session.start` message instead.
+
+A gateway alias is just a model ID to CallHarbor; it does not select a protocol or prove compatibility. In GPT-Live mode, `session.started` must return the same model ID and compatible audio settings; a gateway that rewrites the alias in its reply is rejected. Test the actual endpoint/model/protocol combination rather than relying on a catalog name or text-only API response. See the [protocol comparison](../protocol/FEASIBILITY.md#3-voice-protocol-capability-matrices).
+
+### Run the probe
+
+`POST /api/v1/ai-profiles/{profile_id}/validate` is a non-dialing, no-audio handshake/capability probe: it checks whether the profile can open a provider session, resolves the profile the same way a call does, requests the same protocol and audio requirements (PCMU 8 kHz, two-party transcript), and closes the session at once. It sends no audio and no `response.create`, and it never falls back to another protocol. Validation updates the profile connectivity status and writes an audit event. A successful probe is not a test call and does not establish live call quality or hosted-provider qualification.
+
+The response is `{profile_id, connectivity_status, connectivity_reason, checked_at}`. A failed check returns `200` with `connectivity_status: "failed"` and a reason code. The result is stored on the profile. **Call admission currently does not require the AI profile to be marked `verified`**: a queued call can still reach dial processing and fail with `ai_dial_failed` if the AI handshake fails. Validate profiles before use, but do not treat the status as a gate that guarantees a call can proceed.
 
 | Reason | Meaning |
 | --- | --- |

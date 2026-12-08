@@ -22,7 +22,7 @@ Set the public origin that clients and browsers use to reach CallHarbor:
 
 ### Behind a reverse proxy
 
-`CALLHARBOR_TRUSTED_PROXIES` is a comma-separated list of IP addresses and CIDR prefixes, for example `10.0.0.0/8, 192.0.2.7`. Whitespace is ignored. It is empty by default, which trusts no proxy. An invalid entry, an empty entry or a zoned address (such as `fe80::1%eth0`) stops the server at startup, and the message names the variable.
+`CALLHARBOR_TRUSTED_PROXIES` is a comma-separated list of IP addresses and CIDR prefixes, for example `192.0.2.7` for one proxy with a reserved documentation address. Whitespace is ignored. It is empty by default, which trusts no proxy. An invalid entry, an empty entry or a zoned address (such as `fe80::1%eth0`) stops the server at startup, and the message names the variable. Use the exact source address of a proxy you control; do not include client addresses or broad ranges that cover clients.
 
 - The server reads `X-Forwarded-For` only when the TCP peer is in the list. It walks the header from right to left, across all header values, and uses the first address that is not in the list as the client.
 - If the peer is not trusted, the header is ignored. If the header is missing, malformed or zoned, or every entry is a trusted proxy, the TCP peer is used.
@@ -35,13 +35,24 @@ Set the public origin that clients and browsers use to reach CallHarbor:
 
 Give the MCP client the server URL `<origin>/mcp`. A conforming client then:
 
-1. Calls `/mcp` without a token and receives `401` with `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp", scope="mcp:read mcp:call"`.
+1. Sends an unauthenticated `POST /mcp`. A `GET` or other method gets `405` with no challenge, so discovery must use `POST`. It receives `401` with `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp", scope="mcp:read mcp:call"`.
 2. Reads the protected resource metadata, then the authorization server metadata.
 3. Identifies itself with a Client ID Metadata Document URL, or registers dynamically.
 4. Opens the authorization URL in the user's browser. The user signs in to CallHarbor with their own account, reviews the consent screen and chooses **Allow** or **Deny**.
 5. Exchanges the code for tokens and calls `/mcp` with `Authorization: Bearer <token>`.
 
 Each user can see and revoke connected clients under **Connected apps** in the web UI. Revocation takes effect on the next request.
+
+## Try a remote MCP connection from ChatGPT (not UI-verified)
+
+To try a remote MCP connection from ChatGPT, follow OpenAI's current [official ChatGPT connector deployment guide](https://developers.openai.com/plugins/deploy/connect-chatgpt) for account/workspace eligibility and the current developer-mode/app creation screens. This repository's tests do **not** verify the ChatGPT interface, account eligibility, workspace policy or a successful hosted connection. These steps provide CallHarbor-side values and safeguards, not a claim of interoperability:
+
+1. Ensure CallHarbor is deployed behind a publicly reachable HTTPS origin and `CALLHARBOR_PUBLIC_URL` is set to that exact origin. The reverse proxy must pass the MCP request and OAuth redirects; configure it as in [Docker deployment](docker.md) and [reverse proxy](#behind-a-reverse-proxy).
+2. In ChatGPT, use the vendor's documented developer-mode/remote MCP app setup flow, if available for the account or workspace. Enter the remote server URL as `https://<your-host>/mcp` (the origin plus `/mcp`), not the site root.
+3. Complete the OAuth browser redirect by signing in to CallHarbor as the user whose identity and permissions the connection should have. Review the CallHarbor consent screen before allowing access. For a read-only smoke test, have the client request only `mcp:read`. CallHarbor's consent screen approves or denies the complete request; it cannot remove individual scopes. If the client requests `mcp:call` and you do not intend to authorize call placement and hangup, deny the request.
+4. Confirm any expected client entry appears under **Connected apps** in CallHarbor. The user can revoke it there; revocation blocks subsequent token use.
+
+This setup guidance is based on the public client documentation and CallHarbor's local OAuth/MCP implementation, not a successful ChatGPT UI test. A publicly reachable HTTPS service and a compatible client implementation are required; support in a particular ChatGPT plan/workspace is controlled by OpenAI and is not guaranteed here.
 
 ## Endpoints
 
@@ -64,7 +75,7 @@ The request-header list is not `*`. The Fetch standard does not let a wildcard c
 ### MCP endpoint details
 
 - **Methods:** only `POST` reaches the MCP transport. `OPTIONS` is the CORS preflight. Every other method, including `GET` and `HEAD`, returns `405 Method Not Allowed` with `Allow: POST, OPTIONS` before authentication runs, so a 405 never carries a `WWW-Authenticate` challenge. The server keeps no sessions and opens no server-sent event stream, so there is no `GET` stream to open and no session to delete. Each refused method has an explicit route. The router does not fall through to the web UI for `/mcp`, so the answer is the same whether or not the UI is built.
-- **Scope:** a token must hold `mcp:read` to use `/mcp`. A token without it gets `403` with `error="insufficient_scope"` before the MCP transport runs. Tool-level scope checks apply per tool: `make_call` requires `mcp:call` in addition to `mcp:read`, and the read tools need only `mcp:read`.
+- **Scope:** a token must hold `mcp:read` to use `/mcp`. A token without it gets `403` with `error="insufficient_scope"` before the MCP transport runs. Tool-level scope checks apply per tool: `make_call` and `hangup_call` each require `mcp:call` in addition to `mcp:read`, and the read tools need only `mcp:read`.
 - **Body limit:** a request body over 1 MiB is refused with `413` and is never decoded or processed. The route applies the limit, and the transport enforces the same value.
 - **Tools:** the server registers `get_profiles`, `list_calls`, `get_call`, `get_transcript`, `get_recording`, `make_call` and `hangup_call`. `get_recording` requires `mcp:read` and is read-only. The contract, with input and output schemas, is `api/mcp/tools.json`.
 - **Errors:** a tool failure is returned as a result with `isError` set and no structured content. Its text is the same envelope the REST API uses, `{"error":{"code","message"}}`, with codes from the shared taxonomy (`not_found`, `invalid_input`, `insufficient_scope`, `unauthenticated`, `internal`). Internal causes are logged on the server and never returned to the client.

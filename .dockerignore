@@ -5,6 +5,8 @@
 docs
 data
 recordings
+backups
+**/backups
 *.db
 *.db-*
 *.sqlite*

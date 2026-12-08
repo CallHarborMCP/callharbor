@@ -69,9 +69,10 @@ test.describe.serial("OIDC sign-in alongside local sign-in", () => {
     await methods.getByRole("button", { name: "Continue to Sim" }).click();
 
     await approveAtProvider(user, "oidc-user-subject");
-    await expect(user).toHaveURL(/\/settings\?oidc_linked=1$/);
     const linkedMethods = user.getByRole("region", { name: "Sign-in methods" });
+    await expect(user).toHaveURL(/\/settings$/);
     await expect(linkedMethods.getByRole("status")).toHaveText("Sign-in method linked to your account.");
+    await expect(linkedMethods.getByText("An identity provider account is linked to your CallHarbor account.")).toBeVisible();
     await expect(linkedMethods.getByRole("button", { name: "Unlink identity provider" })).toBeVisible();
     await userContext.close();
   });

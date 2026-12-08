@@ -1,8 +1,8 @@
 # Backup, restore and upgrades
 
-This guide covers backing up a CallHarbor data directory, restoring it, upgrading the image and rolling back. It documents only behavior in the current code. The master key is not part of a backup. See [secrets.md](secrets.md).
+This guide covers backing up a CallHarbor data directory, restoring it, upgrading the image and rolling back. The master key is not part of a backup. Keep an access-controlled key copy off-host and separate from off-host backups; both are required for recovery. See [secrets.md](secrets.md).
 
-The Docker commands below were not exercised in CI. They use the same `backup` and `restore` subcommands that the Go tests cover.
+The examples use the root Compose topology from [docker.md](docker.md): service `callharbor`, data volume `callharbor-data`, a locally built revision-tagged image, a host key path readable by UID 65532, and a host backup directory mounted at `/backups`. Restrict both key and backup paths, preserve the key unchanged, and move/copy backups off-host. Commands use values in `.env` and require that install setup first.
 
 ## What a backup contains
 
@@ -12,7 +12,7 @@ A backup is a directory named `callharbor-backup-<UTC timestamp>`, for example `
 - The recording files for every recording row that is not `deleted`, including any `.damaged` copy.
 - `manifest.json`: the format name and version, the schema version, the app version, the creation time, and a SHA-256 and size for every file. It also has the secret and recording counts and, when a master key is configured, a key check value. A backup of data that holds secrets or recordings always has a key check, because `backup` refuses to run without the key.
 
-The backup does **not** contain the master key. Store the key separately from the backup. A backup that holds secrets or recordings cannot be restored without the key that encrypted them.
+The backup does **not** contain the master key. Store it in an access-controlled off-host location separate from the backup; never keep the only key copy on the same host. A backup that holds secrets or recordings cannot be restored without the key that encrypted them.
 
 The key check is an HKDF-SHA256 fingerprint of the key. It lets restore refuse a wrong key before it writes anything. It reveals nothing useful about the key.
 
@@ -26,31 +26,12 @@ The CLI has two subcommands, `backup` and `restore`. Each prints a one-line JSON
 
 ### Online, from the running container
 
-The container must have a backup volume mounted at `/backups`, which must be writable by UID 65532. A new named volume is owned by root, so give it to that user first. For example, with any image that has `chown`:
+The Compose service mounts the host directory named by `CALLHARBOR_BACKUP_PATH` at `/backups` for one-off backup commands. It must be outside the data volume and writable by UID 65532; the install guide creates it.
+
+Start the service with `docker compose up -d` as described in [docker.md](docker.md), then take a backup:
 
 ```sh
-docker volume create callharbor-backups
-docker run --rm -v callharbor-backups:/backups debian:bookworm-slim chown 65532:65532 /backups
-```
-
-Start the container with both volumes and the master key, the same way you configured it for the server (see [secrets.md](secrets.md)):
-
-```sh
-docker run -d \
-  --name callharbor \
-  --restart unless-stopped \
-  -p 127.0.0.1:8080:8080 \
-  -v callharbor-data:/data \
-  -v callharbor-backups:/backups \
-  -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
-  -e CALLHARBOR_MASTER_KEY_FILE=/run/secrets/master.key \
-  callharbor:local
-```
-
-Then take a backup:
-
-```sh
-docker exec callharbor /usr/local/bin/callharbor backup --out /backups
+docker compose exec callharbor /usr/local/bin/callharbor backup --out /backups
 ```
 
 The database snapshot is consistent while the server keeps taking writes. Recording files that are still in progress are copied, and startup recovery settles them on the next start. The key is required: without `CALLHARBOR_MASTER_KEY_FILE` (or `CALLHARBOR_MASTER_KEY`) in the container, the backup is refused when the data holds any secret or recording. For a backup with no writes in progress, use the offline form.
@@ -58,18 +39,12 @@ The database snapshot is consistent while the server keeps taking writes. Record
 ### Offline, with the server stopped
 
 ```sh
-docker stop callharbor
-docker run --rm \
-  --env-file /etc/callharbor/callharbor.env \
-  -v callharbor-data:/data \
-  -v callharbor-backups:/backups \
-  -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
-  -e CALLHARBOR_MASTER_KEY_FILE=/run/secrets/master.key \
-  callharbor:local backup --out /backups
-docker start callharbor
+docker compose stop callharbor
+docker compose run --rm --no-deps callharbor backup --out /backups
+docker compose start callharbor
 ```
 
-`backup` and `restore` read the same environment as the server, through the same configuration loader. Pass the server's env file, the same one you use to start the container, so that `CALLHARBOR_BACKUP_RETENTION_DAYS` and the other settings match. Without it, pruning uses the default of 30 days. To set the retention for one run, add `--retention-days N` (1 to 3650) to the `backup` command. The flag overrides `CALLHARBOR_BACKUP_RETENTION_DAYS` for that run only.
+`backup` and `restore` read the same environment as the server, through the same configuration loader. Compose uses the root `.env` only to fill `${...}` values in `compose.yaml`. It does not pass `.env` into the container. The application's environment comes from the service's `environment:` block and from the runtime env file named by `CALLHARBOR_OPTIONAL_ENV_FILE` (`env_file` in `compose.yaml`). `docker compose exec` runs inside the already-running container, so it uses that environment. `docker compose run` starts a new container from the same service definition, so it gets the same `env_file`. Put `CALLHARBOR_BACKUP_RETENTION_DAYS` and other application settings in the runtime env file. A value set only in `.env` does not reach the application, and pruning then uses the default of 30 days. To set the retention for one run, add `--retention-days N` (1 to 3650) to the `backup` command. The flag overrides `CALLHARBOR_BACKUP_RETENTION_DAYS` for that run only.
 
 The master key is required whenever the data holds a secret or a recording. Without it, `backup` refuses with an error that names `CALLHARBOR_MASTER_KEY_FILE`, and it publishes nothing and prunes nothing. A backup of data with no secrets and no recordings can be taken without a key. Its manifest then has no key check, and restore has no key to check.
 
@@ -96,7 +71,7 @@ Restore copies a backup into an empty data directory. Each file is checked again
 - Every secret decrypts with the key.
 - Every `complete` and `partial` recording authenticates, and the recording row count matches the manifest.
 
-Rows in `failed` or `recording` status are copied but not authenticated during restore. `failed` files are kept as evidence and never served. Startup recovery settles `recording` rows.
+Rows in `failed` or `recording` status are copied but not authenticated during restore. `failed` files are kept as evidence and never served. Startup recovery settles `recording` rows. If restore leaves an interrupted marker or a volume with recordings but no database, follow the leftover-state rules under "Target on failure" below; preserve any such volume that has no valid `.restore-in-progress` marker.
 
 Restore does not run migrations, does not run recovery and does not change any recording opt-in. The server does those on its first start after restore.
 
@@ -122,94 +97,86 @@ Clean errors leave the target as it was. A failed check, a failed copy or a fail
 
 - A `.restore-*` directory left by a killed restore is removed by the next restore and by every retention sweep, including the one at startup. The sweep removes only real directories, never a symlink, and reports how many it removed as `staging_dirs_removed` in the last sweep summary.
 - A commit interrupted between its two renames leaves a `.restore-in-progress` marker next to a recordings tree, and no database. Rerunning restore into that same directory recognizes the marker. It removes the partial recordings tree and the marker only after every backup file has been copied and verified, including recording authentication. A backup that fails any of those checks changes nothing, and the partial tree stays in place.
-- A recordings tree with no database and no marker is not something restore created. Restore refuses it, and you must empty the volume first.
+- Restore refuses a recordings tree with no database and no marker. Preserve that volume and restore into a separate empty volume.
 - While the `.restore-in-progress` marker exists, the server refuses to start and says so. It checks the marker before it opens the database. To finish, re-run `callharbor restore --from <backup>` into the same volume, then start the server. A marker next to a database is different: it is left by a restore that finished but could not remove its marker, or by a commit interrupted after the database moved. Check the database, then remove the marker by hand.
 
 ## Restoring
 
 Restore into a new, empty volume, then switch the container to it. Do not remove the existing data volume first: it stays intact until the new one is verified and running. Stop the server first:
 
-```sh
-docker stop callharbor
-docker volume create callharbor-restored
-docker run --rm \
-  -v callharbor-restored:/data \
-  -v callharbor-backups:/backups \
-  -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
-  -e CALLHARBOR_MASTER_KEY_FILE=/run/secrets/master.key \
-  callharbor:local restore --from /backups/callharbor-backup-<timestamp>
+```bash
+(
+  set -euo pipefail
+  # This is a downtime recovery path; retain the production volume untouched.
+  docker compose stop callharbor
+  PROJECT="ch-restore-$(date -u +%Y%m%dt%H%M%Sz)"
+  export CALLHARBOR_DATA_VOLUME="${PROJECT}-data"
+  VOLUMES=$(docker volume ls --format '{{.Name}}')
+  if grep -Fqx "$CALLHARBOR_DATA_VOLUME" <<< "$VOLUMES"; then
+    echo 'Restore volume already exists; choose a fresh project name.' >&2
+    exit 1
+  fi
+  docker volume create "$CALLHARBOR_DATA_VOLUME"
+  BACKUP_DIR="/backups/callharbor-backup-REPLACE_TIMESTAMP"
+  docker compose -p "$PROJECT" config --quiet
+  docker compose -p "$PROJECT" run --rm --no-deps callharbor restore --from "$BACKUP_DIR"
+  printf 'Restored volume: %s\n' "$CALLHARBOR_DATA_VOLUME"
+)
 ```
 
-Replace `<timestamp>` with the backup directory name. Use the same master key that encrypted the backup. A different key is refused before any data is written.
+Replace `REPLACE_TIMESTAMP` in `BACKUP_DIR` with the actual directory suffix, retaining the shell variable quoting. This refuses to proceed if the generated volume already exists; never substitute or select the original volume. Run the block from the directory that holds `compose.yaml` and `.env`. The block sets `CALLHARBOR_DATA_VOLUME` only for its own commands. It takes `CALLHARBOR_IMAGE` from `.env`, so set that to the image you intend to restore with before running it. Use the same master key that encrypted the backup. A different key is refused before any data is written. Keep the original data volume and key. Do not edit `.env` to change the data volume, and do not start the restored service, unless the restore command succeeds.
 
-Then start the container on the restored volume. Remove the old container first, and keep the old volume until the restore is confirmed. The command below passes your usual env file, so the retention settings match production. The first sweep runs before the listener opens. Without the env file it would use the default maximums, and it could delete data you configured to keep longer. The `-e CALLHARBOR_PUBLIC_URL=` flag sets the URL to an empty value, which means unset, and overrides any value in the file because Docker applies `-e` after `--env-file`. With the URL unset, the call worker and webhook ingress are not started for this first start. Add the URL back only after you have reviewed the restored calls:
+The restore leaves a `ch-restore-<UTC>_default` network behind. After the restored service is verified, clean it up with `docker compose -p <project> down`, where `<project>` is the printed volume name without its `-data` suffix. Do not add `-v`, because that would remove the restored volume. Never use the project name of the original volume.
 
-```sh
-docker rm callharbor
-docker run -d \
-  --name callharbor \
-  --restart unless-stopped \
-  --env-file /etc/callharbor/callharbor.env \
-  -e CALLHARBOR_PUBLIC_URL= \
-  -p 127.0.0.1:8080:8080 \
-  -v callharbor-restored:/data \
-  -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
-  -e CALLHARBOR_MASTER_KEY_FILE=/run/secrets/master.key \
-  callharbor:local
-```
+Close public ingress, and omit both `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE` from the runtime env file before starting. Preserve its retention settings. Record the original volume and image; after a successful restore, set `CALLHARBOR_DATA_VOLUME` in `.env` to the restored volume's name so future commands don't revert to the old volume when the shell exits. Then run `docker compose up -d`, check readiness and sign in locally using an existing standalone account. Confirm that expected calls and an authorized recording are present. Do not rely on this mode to cancel queued calls: the call operator is disabled. Prefer a drained snapshot before re-enabling real providers. For a non-disruptive drill, use a separate project as shown below.
 
-> **Warning: calls on restored data.** When `CALLHARBOR_PUBLIC_URL` is set, the server starts its call worker. At startup the worker does two things to the restored database:
->
-> - It dials calls that were **queued** in the snapshot.
-> - It sends hangups to Telnyx for calls that were **live** when the backup was taken, and marks them ended.
->
-> A backup taken from a running server can therefore cause calls to be placed, or ended, after a restore. Start restored data without `CALLHARBOR_PUBLIC_URL` first, review the calls, and only then set it. Without `CALLHARBOR_PUBLIC_URL` the worker and the webhook ingress are not started.
+> **Warning: restored data can trigger real provider actions.** When `CALLHARBOR_PUBLIC_URL` and the master key are set, the server starts the call operator. It can dial calls queued in the snapshot and send hangups for calls that were live when it was taken. Keep the URL unset during recovery and review the restored state locally. The no-URL mode disables call workers and webhook ingress, but the Telnyx profile service remains configured; do not test/validate a telephony profile against a real provider during a restore drill. Prefer a drained snapshot before re-enabling real providers.
 
 ## Restore drill
 
-Test a restore before you need one. The drill must use a separate volume, never the production volume, and it must run **without** `CALLHARBOR_PUBLIC_URL`. Without that setting the call worker and the webhook ingress are not started, so the drill cannot dial or hang up any call.
+A routine drill can run beside production without stopping or replacing its container. Use a fresh project/volume and loopback port, and a temporary runtime env copy that preserves retention and backup settings while omitting `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE`. It contains no provider credentials. No-URL mode disables workers/webhook ingress, but is not a general egress firewall; do not validate profiles or make provider requests. Never reuse a volume name: Compose/Docker may attach the existing volume.
 
-1. Create a new empty volume, `callharbor-drill`, and restore the newest backup into it, using the master key:
+1. Create a private `drill.compose.env` from the production `.env`. Set `CALLHARBOR_BACKUP_PATH` to an isolated copy of the backup directory and `CALLHARBOR_HOST_PORT` to a free port (the example uses `18080`). Point `CALLHARBOR_MASTER_KEY_PATH` at the original read-only key and `CALLHARBOR_OPTIONAL_ENV_FILE` at the private drill runtime env file described above.
+2. From the repository root, use a distinct project and volume. Replace `DRILL_ENV`, `BACKUP_DIR` and the port as needed. The backup path passed to the container starts with `/backups/`, not the host directory path.
 
-   ```sh
-   docker volume create callharbor-drill
-   docker run --rm \
-     -v callharbor-drill:/data \
-     -v callharbor-backups:/backups \
-     -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
-     -e CALLHARBOR_MASTER_KEY_FILE=/run/secrets/master.key \
-     callharbor:local restore --from /backups/callharbor-backup-<timestamp>
+   ```bash
+   (
+     set -euo pipefail
+     PROJECT="ch-drill-$(date -u +%Y%m%dt%H%M%Sz)"
+     DRILL_ENV=/absolute/path/to/drill.compose.env
+     BACKUP_DIR="/backups/callharbor-backup-REPLACE_TIMESTAMP"
+     export CALLHARBOR_DATA_VOLUME="${PROJECT}-data"
+     export CALLHARBOR_HOST_PORT=18080
+     VOLUMES=$(docker volume ls --format '{{.Name}}')
+     if grep -Fqx "$CALLHARBOR_DATA_VOLUME" <<< "$VOLUMES"; then
+       echo 'Drill volume already exists; choose a fresh project name.' >&2
+       exit 1
+     fi
+     docker compose -p "$PROJECT" --env-file "$DRILL_ENV" config --quiet
+     docker compose -p "$PROJECT" --env-file "$DRILL_ENV" run --rm --no-deps callharbor restore --from "$BACKUP_DIR"
+     docker compose -p "$PROJECT" --env-file "$DRILL_ENV" up -d
+     printf 'Drill project: %s; volume: %s\n' "$PROJECT" "$CALLHARBOR_DATA_VOLUME"
+   )
    ```
-
-2. Start a drill container from that volume on a different loopback port, for example `-p 127.0.0.1:18080:8080`, with the same master key. Pass the server's env file so the retention settings match production, and then set `CALLHARBOR_PUBLIC_URL` to empty, which keeps it unset. The first sweep then cannot delete data you configured to keep longer:
-
-   ```sh
-   docker run -d \
-     --name callharbor-drill \
-     --env-file /etc/callharbor/callharbor.env \
-     -e CALLHARBOR_PUBLIC_URL= \
-     -p 127.0.0.1:18080:8080 \
-     -v callharbor-drill:/data \
-     -v /etc/callharbor/master.key:/run/secrets/master.key:ro \
-     -e CALLHARBOR_MASTER_KEY_FILE=/run/secrets/master.key \
-     callharbor:local
-   ```
-3. Sign in as an administrator. Validate one telephony profile. Download the audio of one recording.
-4. Stop and remove the drill container, then remove `callharbor-drill`.
+3. Once it starts, run `curl -fsS http://127.0.0.1:18080/readyz` and sign in at `http://localhost:18080` with a restored standalone account. Confirm restored calls and download/play an expected recording (use synthetic data for routine tests). The restore command itself verifies secret decryption; do not contact providers to test credentials.
+4. Stop and remove only the drill project and its unique volume after review. Use the same `-p`, `--env-file`, port and volume settings for cleanup. Keep production volume/key/backups untouched.
 
 ## Upgrades
 
 1. Take a backup of the current version, as above.
-2. Start the new image on the same data volume. Migrations run at startup, before the listener opens.
-3. Check `GET /readyz` and sign in.
+2. Choose a new `CALLHARBOR_IMAGE` tag containing the full source revision and build it with `docker build -t "$NEW_TAG" .` as in [docker.md](docker.md#image-selection-and-published-releases). Never retag or prune the previous image; record its image ID with `docker image inspect "$OLD_TAG" --format '{{.Id}}'`.
+3. After taking the backup, update `CALLHARBOR_IMAGE` in `.env` to the new tag and run `docker compose up -d` on the same data volume. Compose does not build or pull. Migrations run at startup before the listener opens.
+4. Check `GET /readyz` and sign in. Tags can be moved by an operator; do not overwrite a tag retained for rollback, and verify its image ID before using it.
 
 ## Rollback
 
-Down-migrations do not run automatically. The previous binary refuses a database with a newer schema, and it refuses a backup with a newer schema on restore. To roll back:
+Down-migrations do not run automatically. The previous binary refuses a database with a newer schema, and it refuses a backup with a newer schema on restore. Rollback is a restore to a fresh volume, not in-place image downgrade:
 
-1. Stop the new container.
-2. Restore the backup taken before the upgrade into an empty volume.
-3. Run the previous image on that volume.
+1. Stop the new service and retain its volume unchanged. Verify the saved previous image tag still has its recorded image ID; never retag/prune it.
+2. In `.env`, set `CALLHARBOR_IMAGE` to the saved previous revision tag. Leave `CALLHARBOR_DATA_VOLUME` as it is for now. The restore block reads `CALLHARBOR_IMAGE` from `.env`, so the restore runs with the previous binary.
+3. Restore the pre-upgrade backup with the keyed restore block in [Restoring](#restoring), unchanged. It creates its own fresh `ch-restore-<UTC>-data` volume and prints its name. Do not create the volume by hand, and do not change `CALLHARBOR_DATA_VOLUME` yet.
+4. Only after step 3 succeeds, set `CALLHARBOR_DATA_VOLUME` in `.env` to the volume name the restore printed. Setting it earlier would make `docker compose up -d` attach an empty volume, which starts an uninitialized instance.
+5. Close public ingress. Remove `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE` from the runtime env file, keep its retention settings, then run `docker compose up -d`. Check readiness and sign in locally with an existing standalone account, as in [Restoring](#restoring), before enabling public ingress or providers. Keep the prior volumes and both images until recovery is confirmed.
 
 The AI profile grants schema (migration 0015) cannot be rolled back in place: its down migration refuses while any call uses an AI profile granted to a user other than the call's owner, so rolling back means restoring the backup taken before the upgrade.
 
