@@ -35,7 +35,7 @@ Set the public origin that clients and browsers use to reach CallHarbor:
 
 Give the MCP client the server URL `<origin>/mcp`. A conforming client then:
 
-1. Calls `/mcp` without a token and receives `401` with `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp", scope="mcp:read mcp:call"`.
+1. Sends an unauthenticated `POST /mcp`. A `GET` or other method gets `405` with no challenge, so discovery must use `POST`. It receives `401` with `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp", scope="mcp:read mcp:call"`.
 2. Reads the protected resource metadata, then the authorization server metadata.
 3. Identifies itself with a Client ID Metadata Document URL, or registers dynamically.
 4. Opens the authorization URL in the user's browser. The user signs in to CallHarbor with their own account, reviews the consent screen and chooses **Allow** or **Deny**.
@@ -75,7 +75,7 @@ The request-header list is not `*`. The Fetch standard does not let a wildcard c
 ### MCP endpoint details
 
 - **Methods:** only `POST` reaches the MCP transport. `OPTIONS` is the CORS preflight. Every other method, including `GET` and `HEAD`, returns `405 Method Not Allowed` with `Allow: POST, OPTIONS` before authentication runs, so a 405 never carries a `WWW-Authenticate` challenge. The server keeps no sessions and opens no server-sent event stream, so there is no `GET` stream to open and no session to delete. Each refused method has an explicit route. The router does not fall through to the web UI for `/mcp`, so the answer is the same whether or not the UI is built.
-- **Scope:** a token must hold `mcp:read` to use `/mcp`. A token without it gets `403` with `error="insufficient_scope"` before the MCP transport runs. Tool-level scope checks apply per tool: `make_call` requires `mcp:call` in addition to `mcp:read`, and the read tools need only `mcp:read`.
+- **Scope:** a token must hold `mcp:read` to use `/mcp`. A token without it gets `403` with `error="insufficient_scope"` before the MCP transport runs. Tool-level scope checks apply per tool: `make_call` and `hangup_call` each require `mcp:call` in addition to `mcp:read`, and the read tools need only `mcp:read`.
 - **Body limit:** a request body over 1 MiB is refused with `413` and is never decoded or processed. The route applies the limit, and the transport enforces the same value.
 - **Tools:** the server registers `get_profiles`, `list_calls`, `get_call`, `get_transcript`, `get_recording`, `make_call` and `hangup_call`. `get_recording` requires `mcp:read` and is read-only. The contract, with input and output schemas, is `api/mcp/tools.json`.
 - **Errors:** a tool failure is returned as a result with `isError` set and no structured content. Its text is the same envelope the REST API uses, `{"error":{"code","message"}}`, with codes from the shared taxonomy (`not_found`, `invalid_input`, `insufficient_scope`, `unauthenticated`, `internal`). Internal causes are logged on the server and never returned to the client.

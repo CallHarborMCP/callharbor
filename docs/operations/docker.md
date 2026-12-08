@@ -63,14 +63,22 @@ Use a trusted Linux host with local rootful Docker Engine 28 or newer, the Compo
 )
 ```
 
-Once the container is running, check both endpoints (allow time for first startup):
+The install command already creates the separate runtime settings file at the path in `$RUNTIME` (default `~/.config/callharbor/runtime.env`) and records that path in `.env` as `CALLHARBOR_OPTIONAL_ENV_FILE`. Add application settings to that existing file; do not create a second runtime file or replace the root `.env`.
+
+After startup, check both endpoints (allow time for first startup):
 
 ```sh
 curl -fsS http://127.0.0.1:8080/healthz
 curl -fsS http://127.0.0.1:8080/readyz
 ```
 
-The generated key file is mounted read-only by Compose and must be readable by the image's UID/GID 65532. Set `CALLHARBOR_MASTER_KEY_PATH` in `.env` to its absolute path. Keep `.env` mode-restricted; it contains configuration, not credentials. Never commit `.env` or the key. `CALLHARBOR_PUBLIC_URL` should remain absent from the container environment until the first-admin wizard is complete and public ingress is firewalled to the operator; then set the exact public HTTPS origin, with no path. It is not inferred from proxy headers. The root `.env` is used for Compose substitutions only; Compose passes the optional application settings file into the container. Create a separate `callharbor.runtime.env` with `KEY=value` lines for settings such as `CALLHARBOR_PUBLIC_URL`, `CALLHARBOR_TRUSTED_PROXIES`, or retention limits, then set `CALLHARBOR_OPTIONAL_ENV_FILE` in `.env` to that file's absolute path. Keep settings that should use defaults absent from the runtime file rather than assigning blank values. For OIDC, add `CALLHARBOR_OIDC_CONFIG_FILE=/run/config/oidc.json` to the runtime file and use a local Compose override to mount the protected host JSON file read-only at `/run/config/oidc.json`. The published/default Compose service does not mount arbitrary config files. The root Compose file binds only to `127.0.0.1`. **Before enabling public ingress**, complete the first-admin wizard through loopback or an SSH local port forward (for example `ssh -L 8080:127.0.0.1:8080 operator@host`, then open `http://localhost:8080`). The first visitor to an uninitialized instance can create the first administrator; firewall public access to the operator until setup is complete. Repeat this precaution whenever attaching a new, empty data volume.
+The generated key file is mounted read-only by Compose and must be readable by the image's UID/GID 65532. Set `CALLHARBOR_MASTER_KEY_PATH` in `.env` to its absolute path. Keep `.env` mode-restricted; it contains configuration, not credentials. Never commit `.env` or the key. `CALLHARBOR_PUBLIC_URL` should remain absent from the container environment until the first-admin wizard is complete and public ingress is firewalled to the operator; then set the exact public HTTPS origin, with no path. It is not inferred from proxy headers.
+
+The root `.env` is used for Compose substitutions only; Compose passes the optional application settings file into the container. Add settings such as `CALLHARBOR_PUBLIC_URL`, `CALLHARBOR_TRUSTED_PROXIES`, or retention limits to the runtime settings file created during install, then apply with `docker compose up -d`. Keep settings that should use defaults absent from the runtime file rather than assigning blank values.
+
+For OIDC, see [OIDC configuration](oidc.md). Add `CALLHARBOR_OIDC_CONFIG_FILE=/run/config/oidc.json` to the runtime file and use a local Compose override to mount the protected host JSON file read-only at `/run/config/oidc.json`. If following the OIDC example's separate secret-file option, mount that secret file read-only too. The published/default Compose service does not mount arbitrary config files.
+
+The root Compose file binds only to `127.0.0.1`. **Before enabling public ingress**, complete the first-admin wizard through loopback or an SSH local port forward (for example `ssh -L 8080:127.0.0.1:8080 operator@host`, then open `http://localhost:8080`). The first visitor to an uninitialized instance can create the first administrator; firewall public access to the operator until setup is complete. Repeat this precaution whenever attaching a new, empty data volume.
 
 ## Public HTTPS and WSS
 
@@ -119,7 +127,7 @@ Then run `docker compose up -d` (no `--build`, and do not overwrite the old tag)
 
 ## Subcommands
 
-The same binary has two subcommands for data management. Run them with `docker exec` against the running container, or with `docker run --rm` against the stopped container's volume:
+The same binary has two subcommands for data management. Use `docker compose exec callharbor` for an online backup, or stop the service and use `docker compose run --rm --no-deps callharbor` for offline backup or restore. See [backup and restore](backup-restore.md) for the required volume and recovery procedures.
 
 - `callharbor backup --out <dir>` writes a verified backup into `<dir>`. The directory must be outside `CALLHARBOR_DATA_DIR`.
 - `callharbor restore --from <dir>` restores a backup into an empty data directory.
@@ -161,7 +169,7 @@ When calls are enabled, shutdown can take longer than the drain. It also ends ev
 
 Here `B = max(T/3, 5 s)`. The worst case is `T + 5 s + 3B`. At the default `T = 15s`, `B = 5s`, so the sum is 35 s. At the maximum `T = 5m`, `B = 100s`, so the sum is 605 s.
 
-Docker's default stop timeout is 10 s, which is shorter than the sum. If Docker sends `SIGKILL` first, the hangups are never sent and live legs can stay up at Telnyx. Set the stop timeout to at least the sum, with a margin. At the default, use `docker stop --time 40 callharbor`, which covers the 35 s sum. In Compose, set `stop_grace_period: 40s` to the same value. Raise it if the host is slow to exit.
+Docker's default stop timeout is 10 s, which is shorter than the sum. If Docker sends `SIGKILL` first, the hangups are never sent and live legs can stay up at Telnyx. Set the stop timeout to at least the sum, with a margin. At the default, the root `compose.yaml` sets `stop_grace_period: 40s`, which covers the 35 s sum, so `docker compose stop callharbor` uses it. If you stop the container with raw `docker stop`, pass `--time 40`. Raise the value if the host is slow to exit.
 
 Data stays in the named volume. `docker rm` removes the container, not the volume. Removing the volume with `docker volume rm callharbor-data` deletes all stored data.
 

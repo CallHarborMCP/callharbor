@@ -98,8 +98,7 @@ The validation action contacts the configured Telnyx API to check the connection
 
 ## Telnyx URLs
 
-The server derives these from `CALLHARBOR_PUBLIC_URL`. Configure nothing else in
-Telnyx beyond the connection and its webhook URL. Telnyx call recording,
+The server derives these from `CALLHARBOR_PUBLIC_URL` and sends the call-control webhook URL with each dial. CallHarbor does not read a webhook URL set on the Telnyx connection. Configure nothing else in Telnyx beyond the connection. Telnyx call recording,
 transcription, answering-machine detection (AMD), AI assistants and other paid
 add-ons must stay disabled on the number and the Call Control application.
 CallHarbor never enables them and records locally only.
@@ -126,8 +125,10 @@ Otherwise the call is refused with `telephony_not_verified`,
 
 The webhook public key is stored encrypted with the master key, not derived from
 it, and it is resolved from the telephony profile owner's secrets, not the
-grantee's. Each dial sends its own webhook URL, so the server does not depend on
-one webhook URL configured in Telnyx.
+grantee's. Each dial sends its own per-call webhook URL (see
+[Telnyx URLs](#telnyx-urls)), so CallHarbor does not read a webhook URL configured
+in the Telnyx portal. Whether Telnyx applies that per-dial URL when a connection
+also has one is not verified against live Telnyx.
 
 ## Grants
 

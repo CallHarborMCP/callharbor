@@ -1,6 +1,6 @@
 # AI profiles
 
-An AI profile tells CallHarbor which voice provider to use for a call: the protocol, the endpoint, the model, the voice, the instructions, optional non-secret headers, and a reference to the provider API key. Each user manages their own profiles. A call uses the caller's default profile, or the only profile they have.
+An AI profile tells CallHarbor which voice provider to use for a call: the protocol, the endpoint, the model, the voice, the instructions, optional non-secret headers, and a reference to the provider API key. Each user manages their own profiles. A call uses the caller's default profile, or the only profile they have. The supported configuration is one voice endpoint per profile, using capability included in an existing ChatGPT subscription; no separately billed AI API is supported (see [architecture](../architecture.md#boundaries-and-limitations)). The code checks protocol and capability, not the account behind the endpoint.
 
 ## Routes
 

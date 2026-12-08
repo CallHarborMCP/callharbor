@@ -71,7 +71,7 @@ Restore copies a backup into an empty data directory. Each file is checked again
 - Every secret decrypts with the key.
 - Every `complete` and `partial` recording authenticates, and the recording row count matches the manifest.
 
-Rows in `failed` or `recording` status are copied but not authenticated during restore. `failed` files are kept as evidence and never served. Startup recovery settles `recording` rows. If restore leaves an interrupted marker or a volume with recordings but no database, do not empty or reuse that volume: retain it for inspection and retry into a distinct fresh volume after resolving the backup/source issue.
+Rows in `failed` or `recording` status are copied but not authenticated during restore. `failed` files are kept as evidence and never served. Startup recovery settles `recording` rows. If restore leaves an interrupted marker or a volume with recordings but no database, follow the leftover-state rules under "Target on failure" below; preserve any such volume that has no valid `.restore-in-progress` marker.
 
 Restore does not run migrations, does not run recovery and does not change any recording opt-in. The server does those on its first start after restore.
 
@@ -104,16 +104,26 @@ Clean errors leave the target as it was. A failed check, a failed copy or a fail
 
 Restore into a new, empty volume, then switch the container to it. Do not remove the existing data volume first: it stays intact until the new one is verified and running. Stop the server first:
 
-```sh
-# This is a downtime recovery path; retain the production volume untouched.
-docker compose stop callharbor
-export CALLHARBOR_DATA_VOLUME="callharbor-restored-$(date -u +%Y%m%dT%H%M%SZ)"
-docker volume create "$CALLHARBOR_DATA_VOLUME"
-BACKUP_DIR="/backups/callharbor-backup-REPLACE_TIMESTAMP"
-docker compose run --rm --no-deps callharbor restore --from "$BACKUP_DIR"
+```bash
+(
+  set -euo pipefail
+  # This is a downtime recovery path; retain the production volume untouched.
+  docker compose stop callharbor
+  PROJECT="ch-restore-$(date -u +%Y%m%dt%H%M%Sz)"
+  export CALLHARBOR_DATA_VOLUME="${PROJECT}-data"
+  VOLUMES=$(docker volume ls --format '{{.Name}}')
+  if grep -Fqx "$CALLHARBOR_DATA_VOLUME" <<< "$VOLUMES"; then
+    echo 'Restore volume already exists; choose a fresh project name.' >&2
+    exit 1
+  fi
+  docker volume create "$CALLHARBOR_DATA_VOLUME"
+  BACKUP_DIR="/backups/callharbor-backup-REPLACE_TIMESTAMP"
+  docker compose -p "$PROJECT" config --quiet
+  docker compose -p "$PROJECT" run --rm --no-deps callharbor restore --from "$BACKUP_DIR"
+)
 ```
 
-Replace `REPLACE_TIMESTAMP` in `BACKUP_DIR` with the actual directory suffix, retaining the shell variable quoting. Use the same master key that encrypted the backup. A different key is refused before any data is written. Keep the original data volume and key; never empty an existing recordings volume for restore.
+Replace `REPLACE_TIMESTAMP` in `BACKUP_DIR` with the actual directory suffix, retaining the shell variable quoting. This refuses to proceed if the generated volume already exists; never substitute or select the original volume. Use the same master key that encrypted the backup. A different key is refused before any data is written. Keep the original data volume and key. Do not edit `.env`, change the selected data volume or start the restored service unless the restore command succeeds.
 
 Close public ingress, and omit both `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE` from the runtime env file before starting. Preserve its retention settings. Record the original volume and image; after a successful restore, set `CALLHARBOR_DATA_VOLUME` in `.env` to the restored volume's name so future commands don't revert to the old volume when the shell exits. Then run `docker compose up -d`, check readiness and sign in locally using an existing standalone account. Confirm that expected calls and an authorized recording are present. Do not rely on this mode to cancel queued calls: the call operator is disabled. Prefer a drained snapshot before re-enabling real providers. For a non-disruptive drill, use a separate project as shown below.
 
