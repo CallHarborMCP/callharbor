@@ -44,7 +44,7 @@ docker compose run --rm --no-deps callharbor backup --out /backups
 docker compose start callharbor
 ```
 
-`backup` and `restore` read the same environment as the server, through the same configuration loader. Compose supplies the same `.env` substitutions for one-off commands, so `CALLHARBOR_BACKUP_RETENTION_DAYS` and other settings match. Without that setting, pruning uses the default of 30 days. To set the retention for one run, add `--retention-days N` (1 to 3650) to the `backup` command. The flag overrides `CALLHARBOR_BACKUP_RETENTION_DAYS` for that run only.
+`backup` and `restore` read the same environment as the server, through the same configuration loader. Compose uses the root `.env` only to fill `${...}` values in `compose.yaml`. It does not pass `.env` into the container. The application's environment comes from the service's `environment:` block and from the runtime env file named by `CALLHARBOR_OPTIONAL_ENV_FILE` (`env_file` in `compose.yaml`). `docker compose exec` runs inside the already-running container, so it uses that environment. `docker compose run` starts a new container from the same service definition, so it gets the same `env_file`. Put `CALLHARBOR_BACKUP_RETENTION_DAYS` and other application settings in the runtime env file. A value set only in `.env` does not reach the application, and pruning then uses the default of 30 days. To set the retention for one run, add `--retention-days N` (1 to 3650) to the `backup` command. The flag overrides `CALLHARBOR_BACKUP_RETENTION_DAYS` for that run only.
 
 The master key is required whenever the data holds a secret or a recording. Without it, `backup` refuses with an error that names `CALLHARBOR_MASTER_KEY_FILE`, and it publishes nothing and prunes nothing. A backup of data with no secrets and no recordings can be taken without a key. Its manifest then has no key check, and restore has no key to check.
 
@@ -120,10 +120,13 @@ Restore into a new, empty volume, then switch the container to it. Do not remove
   BACKUP_DIR="/backups/callharbor-backup-REPLACE_TIMESTAMP"
   docker compose -p "$PROJECT" config --quiet
   docker compose -p "$PROJECT" run --rm --no-deps callharbor restore --from "$BACKUP_DIR"
+  printf 'Restored volume: %s\n' "$CALLHARBOR_DATA_VOLUME"
 )
 ```
 
-Replace `REPLACE_TIMESTAMP` in `BACKUP_DIR` with the actual directory suffix, retaining the shell variable quoting. This refuses to proceed if the generated volume already exists; never substitute or select the original volume. Use the same master key that encrypted the backup. A different key is refused before any data is written. Keep the original data volume and key. Do not edit `.env`, change the selected data volume or start the restored service unless the restore command succeeds.
+Replace `REPLACE_TIMESTAMP` in `BACKUP_DIR` with the actual directory suffix, retaining the shell variable quoting. This refuses to proceed if the generated volume already exists; never substitute or select the original volume. Run the block from the directory that holds `compose.yaml` and `.env`. The block sets `CALLHARBOR_DATA_VOLUME` only for its own commands. It takes `CALLHARBOR_IMAGE` from `.env`, so set that to the image you intend to restore with before running it. Use the same master key that encrypted the backup. A different key is refused before any data is written. Keep the original data volume and key. Do not edit `.env` to change the data volume, and do not start the restored service, unless the restore command succeeds.
+
+The restore leaves a `ch-restore-<UTC>_default` network behind. After the restored service is verified, clean it up with `docker compose -p <project> down`, where `<project>` is the printed volume name without its `-data` suffix. Do not add `-v`, because that would remove the restored volume. Never use the project name of the original volume.
 
 Close public ingress, and omit both `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE` from the runtime env file before starting. Preserve its retention settings. Record the original volume and image; after a successful restore, set `CALLHARBOR_DATA_VOLUME` in `.env` to the restored volume's name so future commands don't revert to the old volume when the shell exits. Then run `docker compose up -d`, check readiness and sign in locally using an existing standalone account. Confirm that expected calls and an authorized recording are present. Do not rely on this mode to cancel queued calls: the call operator is disabled. Prefer a drained snapshot before re-enabling real providers. For a non-disruptive drill, use a separate project as shown below.
 
@@ -170,9 +173,10 @@ A routine drill can run beside production without stopping or replacing its cont
 Down-migrations do not run automatically. The previous binary refuses a database with a newer schema, and it refuses a backup with a newer schema on restore. Rollback is a restore to a fresh volume, not in-place image downgrade:
 
 1. Stop the new service and retain its volume unchanged. Verify the saved previous image tag still has its recorded image ID; never retag/prune it.
-2. Set `CALLHARBOR_IMAGE` to the saved previous revision tag and `CALLHARBOR_DATA_VOLUME` to a new empty volume name.
-3. Restore the pre-upgrade backup into that volume using the keyed restore command above, then start with `CALLHARBOR_PUBLIC_URL` absent from the runtime env file for review.
-4. Verify the restored service locally before enabling public ingress/providers. Keep the prior volumes and both images until recovery is confirmed.
+2. In `.env`, set `CALLHARBOR_IMAGE` to the saved previous revision tag. Leave `CALLHARBOR_DATA_VOLUME` as it is for now. The restore block reads `CALLHARBOR_IMAGE` from `.env`, so the restore runs with the previous binary.
+3. Restore the pre-upgrade backup with the keyed restore block in [Restoring](#restoring), unchanged. It creates its own fresh `ch-restore-<UTC>-data` volume and prints its name. Do not create the volume by hand, and do not change `CALLHARBOR_DATA_VOLUME` yet.
+4. Only after step 3 succeeds, set `CALLHARBOR_DATA_VOLUME` in `.env` to the volume name the restore printed. Setting it earlier would make `docker compose up -d` attach an empty volume, which starts an uninitialized instance.
+5. Close public ingress. Remove `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE` from the runtime env file, keep its retention settings, then run `docker compose up -d`. Check readiness and sign in locally with an existing standalone account, as in [Restoring](#restoring), before enabling public ingress or providers. Keep the prior volumes and both images until recovery is confirmed.
 
 The AI profile grants schema (migration 0015) cannot be rolled back in place: its down migration refuses while any call uses an AI profile granted to a user other than the call's owner, so rolling back means restoring the backup taken before the upgrade.
 
