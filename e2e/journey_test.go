@@ -164,9 +164,9 @@ func runJourney(t *testing.T, cfg Config, user *Session, protocol, telephonyID s
 	turns := run.waitTurns(mcp)
 	assertTwoPartyTurns(t, turns)
 	run.assertCutTurnPlayed(turns, "Your appointment is confirmed.")
-	// Live's counts are checked again at the end of the call, after the
+	// The cut signalling counts are checked again at the end of the call, after the
 	// continuation, so a late duplicate thinking.append or truncate is caught.
-	run.assertLiveCounts(conn.Index)
+	run.assertCutSignalCounts(conn.Index)
 	// The media window runs from the first caller frame to the hangup.
 	assertTimingWithinMedia(t, turns, time.Since(run.mediaStart).Milliseconds())
 

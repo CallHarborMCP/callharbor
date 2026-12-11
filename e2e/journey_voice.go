@@ -16,8 +16,9 @@ const agentChunkBytes = 160 // 20 ms of 8 kHz PCMU
 
 // agentPayload returns the i-th deterministic agent chunk. The first two bytes
 // encode i, base 127, so every index up to 127*127 has a distinct payload. The
-// bytes stay in 0x80..0xFE, which is loud mu-law and never the 0xFF silence
-// code. The rest is a repeating pattern. Chunks therefore never alias each
+// bytes stay in 0x80..0xFE, so they never use the 0xFF silence code; loudness
+// does not matter because agent audio never reaches the caller VAD. The rest is
+// a repeating pattern. Chunks therefore never alias each
 // other: a byte match of a whole chunk identifies its index.
 func agentPayload(i int) []byte {
 	if i < 0 || i >= 127*127 {
