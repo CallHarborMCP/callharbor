@@ -73,6 +73,9 @@ func NewAudioBridge(sink *telnyx.BridgeSink) (*AudioBridge, error) {
 	}
 	sink.ToProvider = b.enqueueCaller
 	sink.OnCallerSpeech = b.enqueueSpeech
+	// Held anonymous audio is numbered when it is released, after the caller's
+	// end edge has advanced the utterance, so it belongs to the new reply.
+	sink.HeldSource = func() audio.SourceRef { return audio.SourceRef{Utterance: b.Utterance()} }
 	return b, nil
 }
 

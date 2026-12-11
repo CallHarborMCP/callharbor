@@ -88,6 +88,11 @@ func (b *Bridge) CallerAudio(payload []byte) ([]byte, error) {
 	return audio.Encode(nil, b.provider, s)
 }
 
+// CallerSpeechLevel reports whether the most recent caller frame judged by the
+// detector was at speech level. It is set by CallerAudio and is independent of
+// the edges TakeSpeech returns.
+func (b *Bridge) CallerSpeechLevel() bool { return b.vad.FrameSpeech() }
+
 // TakeSpeech returns and clears the caller speech edges seen since the last
 // call, oldest first. The detector runs on caller audio only.
 func (b *Bridge) TakeSpeech() []audio.SpeechTransition {

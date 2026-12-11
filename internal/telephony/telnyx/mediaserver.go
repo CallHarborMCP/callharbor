@@ -166,6 +166,22 @@ type BridgeSink struct {
 	anonDrain bool
 	anonLast  time.Time
 	anonEnd   time.Time
+	// held is anonymous agent audio that arrived after a quiet gap while the
+	// gate was still closed. It is released in order when the gate reopens, and
+	// discarded on a cut, on caller speech resuming, or on overflow. heldBytes
+	// is the sum of held provider payload lengths.
+	held      [][]byte
+	heldBytes int
+	// heldDue is set when the gate reopens with held audio. Until the held audio
+	// has been released, every later anonymous chunk queues behind it rather than
+	// taking the gate directly, so the held reply stays in order even across the
+	// window between the reopen and the release.
+	heldDue bool
+	// HeldSource, when set, gives the playout source for held anonymous audio
+	// at release time. Anonymous audio is numbered by caller utterance, and a
+	// held reply belongs to the utterance that the caller's end edge opens, not
+	// to the cut turn it arrived under. Nil means the zero source.
+	HeldSource func() audio.SourceRef
 	// turn counts caller turns; inTurn is true from a Start edge to its End.
 	// InterruptTurn cuts only while the caller is still in the turn it names.
 	// turnStart is when the open turn began; a turn that stays open past
@@ -226,6 +242,16 @@ const MaxCallerTurn = 15 * time.Second
 // live-unverified constant.
 const StaleReplyGap = 300 * time.Millisecond
 
+// MaxHeldAgentBytes caps anonymous provider audio held while the gate is closed,
+// measured in provider payload bytes: 256 KiB is about 5.5 s of 24 kHz 16-bit
+// mono audio. Overflow discards the held audio and re-arms the stale drain, which is
+// the behaviour without holding.
+const MaxHeldAgentBytes = 256 << 10
+
+// heldFlushTimeout bounds one release of held audio. A write that outlasts it
+// fails the stream, as any other write does.
+const heldFlushTimeout = 5 * time.Second
+
 // StaleDrainMax bounds the stale-audio drain. It is measured from the first
 // reopen after a cut, so unidentified audio is never held past it, however
 // continuous the stream and however many short caller turns follow. Later
@@ -283,6 +309,7 @@ func (s *BridgeSink) Media(f Frame) error {
 	p, err := s.bridge.CallerAudio(f.Payload)
 	edges := s.bridge.TakeSpeech()
 	now := s.now()
+	level := err == nil && s.bridge.CallerSpeechLevel()
 	if err == nil && s.Tap != nil {
 		s.Tap.CallerPayload(f.Timestamp, f.Payload, now)
 	}
@@ -293,6 +320,14 @@ func (s *BridgeSink) Media(f Frame) error {
 	if ev, ok := s.expireTurnLocked(now); ok {
 		stamped = append(stamped, ev)
 	}
+	// Caller speech while the gate is still closed means the caller has not
+	// stopped, so a held reply is not the answer to a finished turn: discard it.
+	// A forced end above has already reopened the gate, so its held audio is
+	// released instead.
+	if level && s.anonClosed && len(s.held) > 0 {
+		s.dropHeldLocked(now)
+	}
+
 	for _, e := range edges {
 		switch e {
 		case audio.SpeechStart:
@@ -310,6 +345,13 @@ func (s *BridgeSink) Media(f Frame) error {
 			stamped = append(stamped, SpeechEvent{Started: false, At: now, Turn: s.turn})
 		}
 	}
+	// A reopen with held audio makes the release due. It is set under mu, in the
+	// same section as the reopen, so no chunk can take the open gate ahead of the
+	// held ones.
+	if len(s.held) > 0 && !s.anonClosed {
+		s.heldDue = true
+	}
+	due := s.heldDue
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -317,6 +359,14 @@ func (s *BridgeSink) Media(f Frame) error {
 	if s.OnCallerSpeech != nil {
 		for _, ev := range stamped {
 			s.OnCallerSpeech(ev)
+		}
+	}
+	// Held audio is released after OnCallerSpeech, so the utterance it is booked
+	// to has already advanced. Every heldDue set above is released here, so no
+	// pending release waits for a later edge.
+	if due {
+		if err := s.releaseHeld(); err != nil {
+			return err
 		}
 	}
 	if s.ToProvider != nil {
@@ -354,27 +404,59 @@ func (s *BridgeSink) reopenAnonLocked(now time.Time) {
 	s.anonClosed = false
 }
 
-// anonGatedLocked reports whether an anonymous chunk arriving at now is
-// suppressed. A quiet gap of StaleReplyGap since the previous unidentified chunk
-// ends a pending drain first, even while the gate is closed, so a cut reply that
-// pauses that long is not held once it resumes. A closed gate then always
-// suppresses. While the drain is set, a chunk is dropped until StaleDrainMax
-// after the reopen. The caller holds mu.
-func (s *BridgeSink) anonGatedLocked(now time.Time) bool {
+// anonClass is the disposition of one anonymous chunk.
+type anonClass int
+
+const (
+	anonSend anonClass = iota // play now
+	anonDrop                  // the cut reply's tail: suppress
+	anonHold                  // a new reply that began before the end edge: keep until the gate reopens
+)
+
+// anonClassLocked classifies an anonymous chunk arriving at now. A quiet gap of
+// StaleReplyGap since the previous unidentified chunk ends a pending drain first,
+// even while the gate is closed. A closed gate then holds a chunk when the drain
+// has ended, and drops it while the drain is still set. An open gate drops a
+// chunk until StaleDrainMax after the reopen. The caller holds mu.
+func (s *BridgeSink) anonClassLocked(now time.Time) anonClass {
 	if s.anonDrain && now.Sub(s.anonLast) >= StaleReplyGap {
 		s.anonDrain = false
 	}
 	if s.anonClosed {
-		return true
+		if s.anonDrain {
+			return anonDrop
+		}
+		return anonHold
 	}
 	if !s.anonDrain {
-		return false
+		return anonSend
 	}
 	if now.Sub(s.anonEnd) < StaleDrainMax {
-		return true
+		return anonDrop
 	}
 	s.anonDrain = false
-	return false
+	return anonSend
+}
+
+// holdLocked keeps one anonymous chunk until the gate reopens. A chunk that
+// would overflow MaxHeldAgentBytes discards the whole held reply and re-arms the
+// stale drain, which is the behaviour without holding. The caller holds mu.
+func (s *BridgeSink) holdLocked(now time.Time, provider []byte) {
+	if s.heldBytes+len(provider) > MaxHeldAgentBytes {
+		s.dropHeldLocked(now)
+		return
+	}
+	s.held = append(s.held, append([]byte(nil), provider...))
+	s.heldBytes += len(provider)
+}
+
+// dropHeldLocked discards held audio and re-arms the stale drain, so the rest of
+// the reply is treated as the cut tail again. The caller holds mu.
+func (s *BridgeSink) dropHeldLocked(now time.Time) {
+	s.held = nil
+	s.heldBytes = 0
+	s.anonDrain = true
+	s.anonLast = now
 }
 
 // Mark records a playout echo from Telnyx.
@@ -403,8 +485,14 @@ func (s *BridgeSink) Error(f Frame) error {
 	return nil
 }
 
-// Close releases the stream. The bridge owns no network resources.
-func (s *BridgeSink) Close() error { return nil }
+// Close releases the stream. The bridge owns no network resources. Held audio is
+// discarded, so nothing is released after the stream has ended.
+func (s *BridgeSink) Close() error {
+	s.mu.Lock()
+	s.held, s.heldBytes = nil, 0
+	s.mu.Unlock()
+	return nil
+}
 
 // AgentAudio sends one provider output chunk to Telnyx followed by its mark.
 // wmu is held from the cut check through the media and mark writes, so a
@@ -424,38 +512,66 @@ func (s *BridgeSink) Close() error { return nil }
 func (s *BridgeSink) AgentAudio(ctx context.Context, src audio.SourceRef, provider []byte) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	// Held audio is older than this chunk, so it is released first. It is only
+	// non-empty while the gate is open, so this is a no-op while the gate is closed.
+	if err := s.flushHeld(ctx, false); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	now := s.now()
-	var gated bool
 	if src.ItemID != "" {
-		gated = s.cut[src.ItemID]
+		if s.cut[src.ItemID] {
+			s.mu.Unlock()
+			return nil
+		}
 	} else {
-		gated = s.anonGatedLocked(now)
+		class := s.anonClassLocked(now)
 		s.anonLast = now
+		if s.heldDue && class == anonSend {
+			// A release is pending: this chunk follows the held ones, so it is
+			// queued behind them and sent by the release.
+			class = anonHold
+		}
+		if class != anonSend {
+			if class == anonHold {
+				s.holdLocked(now, provider)
+			}
+			s.mu.Unlock()
+			return nil
+		}
 	}
-	if gated {
-		s.mu.Unlock()
-		return nil
-	}
-	// Overdue marks are only counted here; the expiry error is not a stream
-	// failure, and the unconfirmed audio is already accounted for in the ledger.
-	_ = s.bridge.Expire(now)
-	if s.bridge.PendingLive() >= MaxPendingMarks {
-		s.mu.Unlock()
-		return ErrPlayoutBackpressure
-	}
-	s.last, s.hasLast = src, true
-	// The chunk starts when the leg's queue drains or now, whichever is later.
-	// Read before the send under the same lock, it is the play start Send uses.
-	playStart := s.bridge.PlayoutEnd()
-	if playStart.Before(now) {
-		playStart = now
-	}
-	payload, mark, err := s.bridge.AgentAudio(src, provider, now)
+	payload, mark, playStart, err := s.prepareLocked(src, provider, now)
 	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
+	return s.emit(ctx, payload, mark, playStart, now)
+}
+
+// prepareLocked accounts one provider chunk in the playout ledger and returns
+// what the wire needs. A full ledger returns ErrPlayoutBackpressure before
+// anything is recorded. The caller holds wmu and mu.
+func (s *BridgeSink) prepareLocked(src audio.SourceRef, provider []byte, now time.Time) (payload []byte, mark string, playStart time.Time, err error) {
+	// Overdue marks are only counted here; the expiry error is not a stream
+	// failure, and the unconfirmed audio is already accounted for in the ledger.
+	_ = s.bridge.Expire(now)
+	if s.bridge.PendingLive() >= MaxPendingMarks {
+		return nil, "", time.Time{}, ErrPlayoutBackpressure
+	}
+	s.last, s.hasLast = src, true
+	// The chunk starts when the leg's queue drains or now, whichever is later.
+	// Read before the send under the same lock, it is the play start Send uses.
+	playStart = s.bridge.PlayoutEnd()
+	if playStart.Before(now) {
+		playStart = now
+	}
+	payload, mark, err = s.bridge.AgentAudio(src, provider, now)
+	return payload, mark, playStart, err
+}
+
+// emit writes one prepared chunk: its media, then its mark. The caller holds
+// wmu, so a Cut cannot interleave with the chunk.
+func (s *BridgeSink) emit(ctx context.Context, payload []byte, mark string, playStart, now time.Time) error {
 	media, err := MediaMessage(payload)
 	if err != nil {
 		return err
@@ -474,6 +590,68 @@ func (s *BridgeSink) AgentAudio(ctx context.Context, src audio.SourceRef, provid
 		return err
 	}
 	return s.send(ctx, markMsg)
+}
+
+// releaseHeld sends held audio after a reopen. It takes wmu, then mu, the order
+// AgentAudio and Interrupt use, and it is called from Media with no lock held.
+// A failure ends the stream through Media's error return.
+func (s *BridgeSink) releaseHeld() error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), heldFlushTimeout)
+	defer cancel()
+	return s.flushHeld(ctx, true)
+}
+
+// flushHeld releases held anonymous audio in arrival order while the gate is
+// open. Each chunk is accounted under the source HeldSource gives at release, so
+// a reply that began before the caller's end edge is booked to the utterance
+// that edge opened. A chunk the ledger cannot take stays held and
+// ErrPlayoutBackpressure is returned. flushHeld is called with wmu held and mu
+// released. fromMedia is true only for the end-edge release from Media; the agent
+// path passes false and leaves a pending release to Media.
+func (s *BridgeSink) flushHeld(ctx context.Context, fromMedia bool) error {
+	for {
+		s.mu.Lock()
+		// A pending release belongs to the caller's end edge in Media. Until that
+		// edge has advanced the utterance, a chunk on the agent path must not send
+		// the held audio under the cut reply's number, so it leaves it held.
+		if s.anonClosed || len(s.held) == 0 || (s.heldDue && !fromMedia) {
+			if s.anonClosed || len(s.held) == 0 {
+				s.heldDue = false
+			}
+			s.mu.Unlock()
+			return nil
+		}
+		s.mu.Unlock()
+		// HeldSource reads another lock, so it is called without mu held.
+		src := audio.SourceRef{}
+		if s.HeldSource != nil {
+			src = s.HeldSource()
+		}
+		s.mu.Lock()
+		if s.anonClosed || len(s.held) == 0 || (s.heldDue && !fromMedia) {
+			if s.anonClosed || len(s.held) == 0 {
+				s.heldDue = false
+			}
+			s.mu.Unlock()
+			return nil
+		}
+		now := s.now()
+		provider := s.held[0]
+		payload, mark, playStart, err := s.prepareLocked(src, provider, now)
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		s.held[0] = nil
+		s.held = s.held[1:]
+		s.heldBytes -= len(provider)
+		s.mu.Unlock()
+		if err := s.emit(ctx, payload, mark, playStart, now); err != nil {
+			return err
+		}
+	}
 }
 
 // Interrupt cuts agent audio unconditionally: queued audio is dropped, the
@@ -523,6 +701,8 @@ func (s *BridgeSink) cutLocked() Cut {
 	}
 	s.anonClosed = true
 	s.anonDrain = true
+	// A cut discards held audio: it belongs to the reply that the cut answered.
+	s.held, s.heldBytes, s.heldDue = nil, 0, false
 	// The cut starts the quiet-gap clock. A stale anonLast from before the cut
 	// would clear the drain on the first tail chunk.
 	s.anonLast = s.now()

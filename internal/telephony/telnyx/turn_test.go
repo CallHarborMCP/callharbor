@@ -36,6 +36,7 @@ type turnHarness struct {
 	sink  *telnyx.BridgeSink
 	now   time.Time
 	sent  []string // event names sent to Telnyx, in order
+	media [][]byte // media payloads sent to Telnyx, in order
 	edges []telnyx.SpeechEvent
 	seq   int
 }
@@ -50,11 +51,21 @@ func newTurnHarness(t *testing.T) *turnHarness {
 	s, err := telnyx.NewBridgeSink(vb, func(_ context.Context, msg []byte) error {
 		var m struct {
 			Event string `json:"event"`
+			Media struct {
+				Payload string `json:"payload"`
+			} `json:"media"`
 		}
 		if err := json.Unmarshal(msg, &m); err != nil {
 			return err
 		}
 		h.sent = append(h.sent, m.Event)
+		if m.Event == "media" {
+			b, err := base64.StdEncoding.DecodeString(m.Media.Payload)
+			if err != nil {
+				return err
+			}
+			h.media = append(h.media, b)
+		}
 		return nil
 	})
 	if err != nil {
@@ -364,12 +375,13 @@ func TestAnonymousGateReopensOnlyOnEndEdge(t *testing.T) {
 	}
 }
 
-// Documented clipping on live_ws: a provider reply that is sent before the
-// caller's local end edge is dropped while the anonymous gate is closed. The
-// test fixes the order of the reply and the end edge, so it is deterministic.
-// This is the documented behaviour and a live-unverified risk, not a desired
-// one; FEASIBILITY.md records it as a release blocker.
-func TestEarlyReplyBeforeEndEdgeIsClipped(t *testing.T) {
+// Protocol residual that stays: a provider reply that starts within StaleReplyGap
+// of the cut, or of the cut tail, before the caller's end edge is dropped. Live
+// audio has no item ID, no audio timing and no output-done event on the primary
+// WebSocket, so this reply cannot be told from the cut tail. A reply that starts
+// after a quiet gap of StaleReplyGap is held instead (see
+// TestEarlyReplyAfterQuietGapIsHeldAndReleasedInOrder).
+func TestReplyWithinStaleReplyGapOfCutIsDropped(t *testing.T) {
 	h := newTurnHarness(t)
 	h.agent(turnTone())
 	h.speak()
@@ -393,6 +405,176 @@ func TestEarlyReplyBeforeEndEdgeIsClipped(t *testing.T) {
 	h.agent(turnTone())
 	if n := h.countSent("media") - before; n == 0 {
 		t.Fatal("reply after the end edge was still gated")
+	}
+}
+
+// An early reply after a quiet gap, before the caller's end edge, is held: it
+// reaches Telnyx with no media while the caller is still in turn, and at the end
+// edge all of it is released in order, before any later chunk. Each held chunk
+// is byte-exact.
+func TestEarlyReplyAfterQuietGapIsHeldAndReleasedInOrder(t *testing.T) {
+	h := newTurnHarness(t)
+	h.agent(turnTone())
+	h.speak()
+	start := h.startEdge()
+	if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+		t.Fatalf("barge-in refused: ok=%v err=%v", ok, err)
+	}
+	// One stale chunk, then a quiet gap of 500 ms while the caller talks.
+	h.anon(turnTone())
+	for i := 0; i < 25; i++ {
+		h.frame(turnTone())
+	}
+	// The new reply starts inside the caller's hangover, before the end edge. It
+	// is sent one chunk per 20 ms frame until the end edge fires, and every
+	// chunk is recorded in the order it was sent.
+	var want [][]byte
+	before := h.countSent("media")
+	for i := 0; i < 3; i++ {
+		c := ulawRamp(i)
+		want = append(want, c)
+		h.frame(turnSilence())
+		h.anon(c)
+	}
+	if n := h.countSent("media") - before; n != 0 {
+		t.Fatalf("early reply reached Telnyx before the end edge: %d frames, want 0 (held)", n)
+	}
+	for i := 3; i < 40 && h.countEdges(false) == 0; i++ {
+		c := ulawRamp(i)
+		h.frame(turnSilence())
+		// The frame that fires the end edge releases the held chunks before this
+		// chunk, so the wire order is the send order.
+		want = append(want, c)
+		h.anon(c)
+	}
+	if _, ok := h.endEdge(); !ok {
+		t.Fatal("the caller's end edge was never delivered")
+	}
+	// A chunk after the edge follows the released reply.
+	late := ulawRamp(99)
+	want = append(want, late)
+	h.anon(late)
+	if got := len(h.media); got < len(want) {
+		t.Fatalf("released %d frames, want at least %d", got, len(want))
+	}
+	sent := h.media[len(h.media)-len(want):]
+	for i := range want {
+		if !bytes.Equal(sent[i], want[i]) {
+			t.Fatalf("chunk %d: released out of order or altered", i)
+		}
+	}
+}
+
+// ulawRamp is a distinct 20 ms chunk per index, so ordering and content are both
+// checked by byte comparison.
+func ulawRamp(i int) []byte {
+	c := make([]byte, 160)
+	for j := range c {
+		c[j] = audio.LinearToUlaw(int16(((i+1)*(j+1)*17)%12000 - 6000))
+	}
+	return c
+}
+
+// Held early-reply audio is discarded when the caller resumes speech, or when it
+// would overflow MaxHeldAgentBytes. Each case is checked on its own terms:
+//   - resume: the held chunk is never released, even after the caller's end edge;
+//   - overflow: the held reply is discarded, so after the bound the drain is
+//     re-armed and the chunks after it are dropped until StaleDrainMax, then
+//     released by the bound. No held chunk reaches Telnyx at the end edge.
+func TestHeldReplyDiscardCases(t *testing.T) {
+	t.Run("caller resumes speech", func(t *testing.T) {
+		h := newTurnHarness(t)
+		h.agent(turnTone())
+		h.speak()
+		start := h.startEdge()
+		if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+			t.Fatalf("barge-in refused: ok=%v err=%v", ok, err)
+		}
+		h.anon(turnTone())
+		for i := 0; i < 25; i++ {
+			h.frame(turnTone())
+		}
+		h.frame(turnSilence())
+		h.anon(turnTone()) // held
+		// The caller resumes speaking: a speech-level frame with the gate closed.
+		before := h.countSent("media")
+		for i := 0; i < 5; i++ {
+			h.frame(turnTone())
+		}
+		h.hang()
+		if n := h.countSent("media") - before; n != 0 {
+			t.Fatalf("held reply released after the caller resumed: %d media frames, want 0", n)
+		}
+	})
+	t.Run("overflow", func(t *testing.T) {
+		h := newTurnHarness(t)
+		h.agent(turnTone())
+		h.speak()
+		start := h.startEdge()
+		if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+			t.Fatalf("barge-in refused: ok=%v err=%v", ok, err)
+		}
+		h.anon(turnTone())
+		for i := 0; i < 25; i++ {
+			h.frame(turnTone())
+		}
+		// The held reply is two large provider chunks sent in the caller's
+		// hangover, before the end edge. The first fits under the bound; the second
+		// takes the held total past MaxHeldAgentBytes, so the whole held reply is
+		// discarded and the drain is re-armed.
+		first := make([]byte, telnyx.MaxHeldAgentBytes*3/4)
+		second := make([]byte, telnyx.MaxHeldAgentBytes/2)
+		for i := range first {
+			first[i] = 0x2A
+		}
+		for i := range second {
+			second[i] = 0x2B
+		}
+		before := h.countSent("media")
+		h.frame(turnSilence())
+		h.anon(first)
+		if n := h.countSent("media") - before; n != 0 {
+			t.Fatalf("first held chunk reached Telnyx before the edge: %d frames", n)
+		}
+		h.anon(second)
+		h.hang()
+		if _, ok := h.endEdge(); !ok {
+			t.Fatal("the caller's end edge was never delivered")
+		}
+		// Nothing released at the edge: the overflowed reply was discarded.
+		if n := h.countSent("media") - before; n != 0 {
+			t.Fatalf("overflowed reply released at the end edge: %d media frames, want 0", n)
+		}
+	})
+}
+
+// A cut clears held audio. An early reply is held in the caller's turn, then the
+// turn is cut again with Interrupt before the end edge. The held chunks belong to
+// the reply that the cut answered, so they must never be sent, even after the
+// edge that follows.
+func TestCutDiscardsHeldAudio(t *testing.T) {
+	h := newTurnHarness(t)
+	h.agent(turnTone())
+	h.speak()
+	start := h.startEdge()
+	if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+		t.Fatalf("barge-in refused: ok=%v err=%v", ok, err)
+	}
+	h.anon(turnTone())
+	for i := 0; i < 25; i++ {
+		h.frame(turnTone())
+	}
+	h.frame(turnSilence())
+	h.anon(turnTone())
+	before := h.countSent("media")
+	// The second cut is an unconditional Interrupt, which is what the engine
+	// uses for a cut that is not tied to a turn.
+	if _, err := h.sink.Interrupt(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.hang()
+	if n := h.countSent("media") - before; n != 0 {
+		t.Fatalf("held audio released after a cut: %d media frames, want 0", n)
 	}
 }
 
@@ -592,11 +774,11 @@ func TestStaleTailAfterQuietGapPlaysPinned(t *testing.T) {
 }
 
 // A cut reply that pauses for StaleReplyGap while the caller talks, and whose new
-// reply starts before the end edge and streams across it, must play after the
-// reopen. The quiet gap ends the drain even while the gate is still closed, so
-// the drain does not hold a genuine reply. Chunks sent while the gate is closed
-// are dropped (early-reply clipping); the chunks after the reopen play. Pinned
-// as the same residual as TestStaleTailAfterQuietGapPlaysPinned.
+// reply starts before the end edge and streams across it, plays in full. The
+// quiet gap ends the drain even while the gate is still closed, so the early
+// chunks are held, not clipped, and are released at the end edge in order. The
+// chunks after the reopen play directly. Pinned as the same residual as
+// TestStaleTailAfterQuietGapPlaysPinned.
 func TestQuietGapWhileGateClosedEndsDrainForNewReply(t *testing.T) {
 	h := newTurnHarness(t)
 	h.agent(turnTone())
@@ -612,20 +794,25 @@ func TestQuietGapWhileGateClosedEndsDrainForNewReply(t *testing.T) {
 	for i := 0; i < 25; i++ {
 		h.frame(turnTone())
 	}
-	// The new reply starts in the caller's hangover and streams across the end edge.
+	// The new reply starts in the caller's hangover and streams across the end
+	// edge. Chunks before the edge are held, and the edge releases them.
+	before := h.countSent("media")
+	held := 0
 	for i := 0; i < 25 && h.countEdges(false) == 0; i++ {
 		h.frame(turnSilence())
 		h.anon(turnTone())
+		held++
 	}
 	if _, ok := h.endEdge(); !ok {
 		t.Fatal("the caller's end edge was never delivered")
 	}
-	before := h.countSent("media")
+	// Every chunk of the new reply reaches Telnyx: the held ones on the edge,
+	// then the five after it. None is dropped.
 	for i := 0; i < 5; i++ {
 		h.anon(turnTone())
 	}
-	if n := h.countSent("media") - before; n != 5 {
-		t.Fatalf("new reply after the quiet gap sent %d frames after the end edge, want 5: the drain held a genuine reply", n)
+	if n := h.countSent("media") - before; n != held+5 {
+		t.Fatalf("new reply sent %d frames, want %d (held %d released plus 5 after the edge): the drain held or clipped a genuine reply", n, held+5, held)
 	}
 }
 
