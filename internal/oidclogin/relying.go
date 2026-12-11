@@ -186,9 +186,10 @@ func (r *Registry) discovered(ctx context.Context, id string) (rp.RelyingParty, 
 }
 
 // issParameterRequired reads authorization_response_iss_parameter_supported
-// from the provider's discovery document. The zitadel discovery struct does
-// not expose this field, so only this one boolean is decoded here. A document
-// that cannot be read is an error, so the flow fails closed.
+// from the provider's discovery document. The relying party does not expose
+// the discovery document it fetched, so this one boolean is read separately,
+// with the same bounded client. A document that cannot be read is an error,
+// so the flow fails closed.
 func (r *Registry) issParameterRequired(ctx context.Context, p Provider) (bool, error) {
 	target := strings.TrimSuffix(p.Issuer, "/") + "/.well-known/openid-configuration"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
