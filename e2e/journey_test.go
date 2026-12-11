@@ -126,6 +126,11 @@ func runJourney(t *testing.T, cfg Config, user *Session, protocol, telephonyID s
 	// The prefix must be byte-identical on the Telnyx stream.
 	agent := run.agentSpeaks(conn, 0, 30)
 	run.awaitAgentBytes(agent[:10*agentChunkBytes])
+	// Chunks 10..29 are the queued tail the barge can cut; each is a 160-byte
+	// payload that must not reappear after clear.
+	for i := 10; i < 30; i++ {
+		run.cutChunks = append(run.cutChunks, agent[i*agentChunkBytes:(i+1)*agentChunkBytes])
+	}
 	run.agentTranscript(conn, "Your appointment is confirmed.")
 	run.agentTurnDone(conn, "Your appointment is confirmed.")
 
@@ -133,6 +138,9 @@ func runJourney(t *testing.T, cfg Config, user *Session, protocol, telephonyID s
 	// the Telnyx stream and, for realtime, at the sim.
 	run.bargeAfterPlayout(conn.Index)
 	run.barge(conn.Index)
+	// The provider replies again after the caller's end edge. That reply must
+	// play byte-exact after the cut (coherent continuation).
+	run.continuation(conn)
 
 	// The callee confirms the booking. Realtime answers the out-of-band
 	// transcription request as the provider would. Live sends its input
@@ -155,6 +163,7 @@ func runJourney(t *testing.T, cfg Config, user *Session, protocol, telephonyID s
 
 	turns := run.waitTurns(mcp)
 	assertTwoPartyTurns(t, turns)
+	run.assertCutTurnPlayed(turns, "Your appointment is confirmed.")
 	// The media window runs from the first caller frame to the hangup.
 	assertTimingWithinMedia(t, turns, time.Since(run.mediaStart).Milliseconds())
 

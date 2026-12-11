@@ -196,6 +196,33 @@ func (r *journeyRun) agentAudioDelta(conn VoiceConn, i int) []byte {
 	return payload
 }
 
+// continuationFirst is the payload index of the first continuation chunk, so
+// the continuation reply's bytes never equal the cut reply's (indexes 0..29).
+const continuationFirst = 100
+
+// continuationSpeaks pushes a new agent reply after the cut: n deltas that are
+// distinct from the cut reply and, on realtime, carry a new output item, so the
+// continuation is never mistaken for the cut item. It returns the bytes the
+// Telnyx stream must carry, in order.
+func (r *journeyRun) continuationSpeaks(conn VoiceConn, n int) []byte {
+	r.t.Helper()
+	var want []byte
+	for i := continuationFirst; i < continuationFirst+n; i++ {
+		payload := agentPayload(i)
+		enc := base64.StdEncoding.EncodeToString(payload)
+		if r.protocol == "live_ws" {
+			r.pushEvent(conn, map[string]any{"type": "session.output_audio.delta",
+				"event_id": fmt.Sprintf("ev_ct_%d", i), "delta": enc, "start_ms": i * 20, "end_ms": (i + 1) * 20})
+		} else {
+			r.pushEvent(conn, map[string]any{"type": "response.output_audio.delta",
+				"event_id": fmt.Sprintf("ev_ct_%d", i), "response_id": "resp_ct",
+				"item_id": "asst_2", "content_index": 0, "delta": enc})
+		}
+		want = append(want, payload...)
+	}
+	return want
+}
+
 // pacedCallerAudio sends n chunks of payload on the media stream, one per
 // 20 ms, so the app's VAD sees continuous caller audio in real time. The pace
 // is a fixed frame interval, not a wait for an event.

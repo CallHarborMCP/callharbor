@@ -2,17 +2,20 @@ package voicecall_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/CallHarborMCP/callharbor/internal/realtime"
 	"github.com/CallHarborMCP/callharbor/internal/realtime/livews"
 	"github.com/CallHarborMCP/callharbor/internal/realtime/realtimews"
+	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx/telnyxfake"
 )
 
 // TestDuplexProviderDropEndsRunAsDisconnect checks that a provider connection
@@ -102,4 +105,171 @@ func TestDuplexLiveProviderDropEndsRunAsDisconnect(t *testing.T) {
 	// The run has already returned; only the leg needs closing.
 	_ = s.Close()
 	stop()
+}
+
+// TestDuplexProviderDropMidBargeIn drops the provider socket immediately after
+// the caller's barge-in cut. The run must end as realtime.ErrDisconnected, and
+// no agent media may follow the clear on the Telnyx stream. Both protocols
+// drive the same production path; only the provider fake differs.
+func TestDuplexProviderDropMidBargeIn(t *testing.T) {
+	for _, protocol := range []string{"realtime_ws", "live_ws"} {
+		t.Run(protocol, func(t *testing.T) {
+			dxDropMidBargeIn(t, protocol)
+		})
+	}
+}
+
+func dxDropMidBargeIn(t *testing.T, protocol string) {
+	// dropSock receives the provider's accepted server-side socket, so the test
+	// can drop it without a close frame.
+	dropSock := make(chan *websocket.Conn, 1)
+	var endpoint string
+	// lp is the Live fake, kept so the test can read how much tail it wrote.
+	var lp *dxLive
+	if protocol == "realtime_ws" {
+		prov := &dxRealtime{
+			t:         t,
+			agent:     dxChunks(50, 1),
+			started:   make(chan time.Time, 1),
+			truncs:    make(chan dxTruncate, 4),
+			oobReq:    make(chan struct{}, 1),
+			oobCancel: make(chan struct{}, 1),
+			closed:    make(chan struct{}, 1),
+			stale:     dxChunks(3, 3),
+			dropped:   dropSock,
+		}
+		srv := httptest.NewServer(http.HandlerFunc(prov.ServeHTTP))
+		t.Cleanup(srv.Close)
+		endpoint = "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/realtime"
+	} else {
+		lp = &dxLive{
+			t:       t,
+			turns:   [][][]byte{dxChunks(20, 1)},
+			closeEv: make(chan struct{}, 1),
+			turnEnd: make(chan int, 8),
+			speech:  make(chan time.Time, 4),
+			stale:   dxChunks(3, 3),
+			tail:    dxChunks(4, 7),
+			dropped: dropSock,
+		}
+		srv := httptest.NewServer(http.HandlerFunc(lp.ServeHTTP))
+		t.Cleanup(srv.Close)
+		endpoint = "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/live/sessions"
+	}
+	clk := newDxClock()
+	h := newDxHandle()
+	var connect func(ctx context.Context) (realtime.Session, error)
+	var caps realtime.Capabilities
+	if protocol == "realtime_ws" {
+		caps = realtime.RealtimeCapabilities
+		connect = func(ctx context.Context) (realtime.Session, error) {
+			return realtimews.Connect(ctx, realtimews.Config{Endpoint: endpoint, APIKey: "sk-test", Model: "gpt-realtime-2.1", Voice: "marin", Instructions: "Test.", Format: dxLeg})
+		}
+	} else {
+		caps = realtime.LiveCapabilities
+		connect = func(ctx context.Context) (realtime.Session, error) {
+			return livews.Connect(ctx, livews.Config{Endpoint: endpoint, APIKey: "sk-test", Model: "gpt-live-1.1", Voice: "marin", Instructions: "Test.", Format: dxLeg})
+		}
+	}
+	s, errs, ctx, stop := dxStartWith(t, connect, caps, clk, 0, nil, h)
+
+	pl := telnyxfake.NewPlayout(8000, clk.Now())
+	seq := 0
+	// Live replies only after a caller turn ends: a loud run, then the hangover
+	// of silence. Realtime replies on session setup, so it needs no turn.
+	if protocol == "live_ws" {
+		for i := 0; i < 3; i++ {
+			seq++
+			if err := s.Send(ctx, dxInbound(t, dxTone(), seq)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := 0; i < dxHangoverFrames; i++ {
+			seq++
+			if err := s.Send(ctx, dxInbound(t, dxSilence(), seq)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Reply audio flows until the cut, so there is audio to cut.
+	for i := 0; i < 10; i++ {
+		raw := dxRecv(t, s, ctx)
+		if err := pl.Receive(raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dxAdvance(clk, pl, 100*time.Millisecond)
+	dxEcho(t, s, ctx, pl, &seq)
+
+	// The caller barges in. The cut clears the Telnyx stream.
+	for i := 0; i < 3; i++ {
+		seq++
+		if err := s.Send(ctx, dxInbound(t, dxTone(), seq)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dxReceiveUntilClear(t, s, ctx, pl)
+
+	// Live's cut reply keeps streaming through the caller's silence. Send
+	// silent frames until the fake has written each tail chunk, so the drop
+	// lands after post-clear provider audio that a gate would have to stop.
+	if lp != nil {
+		for i := 0; lp.tailCount() < 4; i++ {
+			if i > 200 {
+				t.Fatal("live provider wrote no tail after the clear")
+			}
+			seq++
+			if err := s.Send(ctx, dxInbound(t, dxSilence(), seq)); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	// The provider socket drops right after the cut, without a close frame.
+	select {
+	case c := <-dropSock:
+		_ = c.CloseNow()
+	case <-ctx.Done():
+		t.Fatal("provider socket never opened")
+	}
+
+	// The run must end as a disconnect. After the clear, no agent media or mark
+	// may reach the Telnyx stream: the drop must not replay the cut reply.
+	// Drain the Telnyx side from the clear onward. The drain is bounded: it
+	// stops at drainCtx's deadline, which is after the run has ended.
+	drainCtx, cancelDrain := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelDrain()
+	drained := make(chan int, 1)
+	go func() {
+		n := 0
+		for {
+			raw, err := s.Recv(drainCtx)
+			if err != nil {
+				drained <- n
+				return
+			}
+			var m struct {
+				Event string `json:"event"`
+			}
+			if json.Unmarshal(raw, &m) == nil && m.Event == "media" {
+				n++
+			}
+		}
+	}()
+
+	select {
+	case err := <-errs:
+		if !errors.Is(err, realtime.ErrDisconnected) {
+			t.Fatalf("run ended with %v, want realtime.ErrDisconnected", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("run did not end after the provider dropped mid-barge-in")
+	}
+	stop()
+	// Closing the Telnyx side ends the drain at once instead of at its timeout.
+	_ = s.Close()
+	if n := <-drained; n != 0 {
+		t.Fatalf("%d agent media frame(s) reached the Telnyx stream after the clear", n)
+	}
 }

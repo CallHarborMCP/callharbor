@@ -84,6 +84,9 @@ type dxRealtime struct {
 	truncs  chan dxTruncate
 	// closed, when non-nil, receives one value when the provider connection ends.
 	closed chan struct{}
+	// dropped, when non-nil, receives the accepted server-side socket once it is
+	// open, so a test can drop it without a close frame.
+	dropped chan *websocket.Conn
 	// oob enables the caller-transcription out-of-band path (#113): the caller's
 	// committed item is announced, and the endpoint answers the out-of-band
 	// response.create with a stray audio delta, text, and done.
@@ -108,6 +111,12 @@ func (p *dxRealtime) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = c.CloseNow() }()
+	if p.dropped != nil {
+		select {
+		case p.dropped <- c:
+		default:
+		}
+	}
 	ctx := r.Context()
 	send := func(v map[string]any) {
 		b, err := json.Marshal(v)
@@ -608,7 +617,12 @@ func dxBargeInRealtime(t *testing.T, oob bool) {
 	}
 	dxEcho(t, s, ctx, pl, &seq)
 
-	startedAt := <-prov.started
+	var startedAt time.Time
+	select {
+	case startedAt = <-prov.started:
+	case <-ctx.Done():
+		t.Fatal("provider never saw the caller's speech onset")
+	}
 	t.Logf("BARGEIN_LATENCY realtime frame->clear ms=%.2f", dxMS(clearAt.Sub(sentAt)))
 	t.Logf("BARGEIN_LATENCY realtime provider-speech_started->clear ms=%.2f", dxMS(clearAt.Sub(startedAt)))
 	if d := clearAt.Sub(sentAt); d > 500*time.Millisecond {
@@ -719,6 +733,18 @@ type dxLive struct {
 	tail [][]byte
 	// closed, when non-nil, receives one value when the connection handler ends.
 	closed chan struct{}
+	// dropped, when non-nil, receives the accepted server-side socket once it is
+	// open, so a test can drop it without a close frame.
+	dropped chan *websocket.Conn
+	// tailSent counts tail chunks written, so a test can wait for them.
+	tailSent int
+}
+
+// tailCount returns how many tail chunks the fake has written.
+func (p *dxLive) tailCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.tailSent
 }
 
 // dxTailSentinelID is the event_id of the sentinel after tail chunk i.
@@ -762,6 +788,12 @@ func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = c.CloseNow() }()
+	if p.dropped != nil {
+		select {
+		case p.dropped <- c:
+		default:
+		}
+	}
 	ctx := r.Context()
 	send := func(v map[string]any) {
 		b, err := json.Marshal(v)
@@ -794,6 +826,9 @@ func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(delta(p.tail[tailNext]))
 		send(map[string]any{"type": "session.output_transcript.delta", "event_id": dxTailSentinelID(tailNext), "delta": "tail", "start_ms": 0, "end_ms": 0})
 		tailNext++
+		p.mu.Lock()
+		p.tailSent++
+		p.mu.Unlock()
 	}
 	for {
 		_, raw, err := c.Read(ctx)
@@ -1028,7 +1063,11 @@ func TestDuplexLivePathBargeIn(t *testing.T) {
 	// goroutine can parse the onset after the client has already read clear, so
 	// a difference against it can be negative. Only the frame-based figure is
 	// reported.
-	<-prov.speech
+	select {
+	case <-prov.speech:
+	case <-ctx.Done():
+		t.Fatal("provider never saw the live barge-in onset")
+	}
 	t.Logf("BARGEIN_LATENCY live first-barge-in-frame->clear ms=%.2f", dxMS(clearAt.Sub(sentAt)))
 	if d := clearAt.Sub(sentAt); d > 500*time.Millisecond {
 		t.Fatalf("barge-in clear took %v, bound 500ms", d)
