@@ -6,7 +6,7 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build && test -f dist/index.html
 
-FROM golang:1.27.4-bookworm AS build
+FROM golang:1.27.5-bookworm AS build
 WORKDIR /src
 COPY . .
 COPY --from=web /src/web/dist/ ./web/static/
