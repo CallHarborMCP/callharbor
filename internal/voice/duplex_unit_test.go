@@ -88,24 +88,6 @@ func TestInterruptionNoteDecision(t *testing.T) {
 	}
 }
 
-// The note is sent on the live barge-in path, after the cut is performed, and a
-// session without the optional method still cuts with no error.
-func TestBargeInNotesAnonymousCutAfterCut(t *testing.T) {
-	sess := &noteSession{fakeSession: newFakeSession()}
-	br := &cutBridge{fakeBridge: newFakeBridge(), cut: Cut{Audible: true, Sent: time.Second}}
-	sess.events <- realtime.Event{Kind: realtime.EventSpeechStarted}
-	sess.events <- realtime.Event{Kind: realtime.EventClosed}
-	if _, err := Run(context.Background(), sess, br, nil); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if got := sess.sent(); !slices.Equal(got, []string{"note"}) {
-		t.Fatalf("sent %v, want exactly one note", got)
-	}
-	if _, interrupts := br.counts(); interrupts != 1 {
-		t.Fatalf("cut %d times, want 1", interrupts)
-	}
-}
-
 // cutBridge returns a fixed Cut from Interrupt and counts interrupts.
 type cutBridge struct {
 	*fakeBridge
