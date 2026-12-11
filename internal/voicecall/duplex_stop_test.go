@@ -199,7 +199,11 @@ func TestDuplexRealtimeStopMidBargeIn(t *testing.T) {
 	}
 	dxReceiveUntilClear(t, s, ctx, pl)
 	dxEcho(t, s, ctx, pl, &seq)
-	<-prov.started
+	select {
+	case <-prov.started:
+	case <-ctx.Done():
+		t.Fatal("provider never saw the caller's speech onset")
+	}
 
 	// The caller hangs up while the cut is in progress. Inbound audio keeps
 	// flowing up to the stop, as Telnyx streams it.

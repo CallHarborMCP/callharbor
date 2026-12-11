@@ -10,7 +10,7 @@
 
 CallHarbor is a self-hosted application for preparing and managing autonomous outbound calls. Its web app provides user and administrator workflows; its OAuth-protected MCP endpoint lets a user-authorized client read call information and request calls. Calls use Telnyx Call Control and media streaming, paired with one of two explicitly selected voice WebSocket protocols. Call timelines and transcripts are retained locally; local audio recording is optional and disabled by default.
 
-> **Status and limits:** This repository does not currently publish a release image or versioned release artifacts. Use the source-build Compose install below. Automated end-to-end coverage uses independent simulators, not live Telnyx or paid AI services. Real Telnyx and voice-provider compatibility, real-world call quality and hosted ChatGPT UI connection have not been verified. See [limitations and qualification tracking](docs/roadmap.md#current-evidence-and-boundaries).
+> **Status and limits:** This repository does not currently publish a release image or versioned release artifacts. Use the source-build Compose install below. Automated end-to-end coverage uses independent simulators, not live Telnyx or paid AI services. Real Telnyx and voice-provider compatibility, real-world call quality and hosted ChatGPT UI connection have not been verified. Live provider and telephony calls are optional external validation, not a release prerequisite. See [limitations and qualification tracking](docs/roadmap.md#current-evidence-and-boundaries).
 
 ## Install with Docker Compose
 

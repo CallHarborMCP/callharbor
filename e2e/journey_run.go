@@ -29,6 +29,10 @@ type journeyRun struct {
 	readCtx   context.Context    // lives for the run; cancelled by stopStreamReader
 	stopRead  context.CancelFunc // stops the media reader goroutine
 	frames    <-chan streamItem  // outbound frames from the single reader
+	// backlog holds items already taken off frames. Each frame has been fed to
+	// the playout emulator at its arrival stamp, and waits here until a step
+	// consumes it in arrival order.
+	backlog []streamItem
 	// mediaStart is when the first caller frame was sent. The timing bound on
 	// the transcript runs from here to the hangup.
 	mediaStart time.Time
@@ -36,10 +40,34 @@ type journeyRun struct {
 	// send order, each as it was sent (tagged by callerFrame). The
 	// caller-direction check looks for these frames in the provider appends.
 	sentFrames [][]byte
-	tel        *TelnyxControl
-	voice      *VoiceControl
-	signer     *Signer
-	hc         *http.Client
+	// playout is the independent Telnyx playout emulator (telnyxfake). It is fed
+	// every outbound frame, plays media at real-time rate, and its mark echoes are
+	// sent back on the stream, as Telnyx does. playoutAt is the wall time it was
+	// last advanced to.
+	playout   *telnyxfake.Playout
+	playoutAt time.Time
+	echoSeq   int
+	// cutChunks are the agent chunks queued but not yet played when the cut
+	// lands. Any of them after clear on the Telnyx stream is a leaked cut.
+	cutChunks [][]byte
+	// bargeOnsetAt is when the first loud caller frame of the barge-in was sent.
+	bargeOnsetAt time.Time
+	// bargeOnset names what bargeOnsetAt is: provider_speech_started (realtime)
+	// or caller_frame (live). It is logged with the latency.
+	bargeOnset string
+	// clearAt is when the reader goroutine received the clear frame. It is the
+	// stamp the barge latency is measured to, not the test's read time.
+	clearAt time.Time
+	// cutStartBytes is the agent media length on the Telnyx stream at clear.
+	cutStartBytes int
+	// playedAtClearMS is the independent emulator's played audio, in ms, at the
+	// instant of clear. It is taken once, at clear, because the emulator keeps
+	// playing the continuation afterwards.
+	playedAtClearMS float64
+	tel             *TelnyxControl
+	voice           *VoiceControl
+	signer          *Signer
+	hc              *http.Client
 }
 
 // newJourneyRun builds the run state. It must be called after the AI profile
@@ -88,8 +116,13 @@ func (r *journeyRun) dialAndAnswer() {
 		t.Fatalf("media stream: %v", err)
 	}
 	r.stream = stream
+	r.playout = telnyxfake.NewPlayout(8000, time.Now())
+	r.playoutAt = time.Now()
 	r.readCtx, r.stopRead = context.WithCancel(context.Background())
 	t.Cleanup(r.stopRead)
+	// The reader starts with the stream, not at the first read. Frames the app
+	// sends before the test next reads are then stamped when they arrive.
+	r.frames = startStreamReader(r.readCtx, stream)
 	if err := stream.Send(ctx, streamStart(controlID)); err != nil {
 		t.Fatalf("send start: %v", err)
 	}

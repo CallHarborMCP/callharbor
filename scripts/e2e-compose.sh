@@ -79,6 +79,13 @@ cleanup() {
   # must go before compose down, or the volume could not be removed.
   docker rm -f "$KILL_HELPER_NAME" >/dev/null 2>&1 || true
   compose down --volumes --remove-orphans >&2 || true
+  # E2E_REPORT_COPY, when set, keeps the phase reports after the run so the
+  # caller can read the test output (for example E2E_BARGEIN_LATENCY lines).
+  if [[ -n "${E2E_REPORT_COPY:-}" ]]; then
+    if ! { mkdir -p "$E2E_REPORT_COPY" && cp -r "$REPORT_DIR"/. "$E2E_REPORT_COPY"/; }; then
+      echo "warning: could not copy e2e reports to $E2E_REPORT_COPY" >&2
+    fi
+  fi
   rm -rf "$REPORT_DIR"
   exit "$rc"
 }

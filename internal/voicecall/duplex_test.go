@@ -84,6 +84,9 @@ type dxRealtime struct {
 	truncs  chan dxTruncate
 	// closed, when non-nil, receives one value when the provider connection ends.
 	closed chan struct{}
+	// dropped, when non-nil, receives the accepted server-side socket once it is
+	// open, so a test can drop it without a close frame.
+	dropped chan *websocket.Conn
 	// oob enables the caller-transcription out-of-band path (#113): the caller's
 	// committed item is announced, and the endpoint answers the out-of-band
 	// response.create with a stray audio delta, text, and done.
@@ -108,6 +111,12 @@ func (p *dxRealtime) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = c.CloseNow() }()
+	if p.dropped != nil {
+		select {
+		case p.dropped <- c:
+		default:
+		}
+	}
 	ctx := r.Context()
 	send := func(v map[string]any) {
 		b, err := json.Marshal(v)
@@ -608,7 +617,12 @@ func dxBargeInRealtime(t *testing.T, oob bool) {
 	}
 	dxEcho(t, s, ctx, pl, &seq)
 
-	startedAt := <-prov.started
+	var startedAt time.Time
+	select {
+	case startedAt = <-prov.started:
+	case <-ctx.Done():
+		t.Fatal("provider never saw the caller's speech onset")
+	}
 	t.Logf("BARGEIN_LATENCY realtime frame->clear ms=%.2f", dxMS(clearAt.Sub(sentAt)))
 	t.Logf("BARGEIN_LATENCY realtime provider-speech_started->clear ms=%.2f", dxMS(clearAt.Sub(startedAt)))
 	if d := clearAt.Sub(sentAt); d > 500*time.Millisecond {
@@ -719,6 +733,24 @@ type dxLive struct {
 	tail [][]byte
 	// closed, when non-nil, receives one value when the connection handler ends.
 	closed chan struct{}
+	// dropped, when non-nil, receives the accepted server-side socket once it is
+	// open, so a test can drop it without a close frame.
+	dropped chan *websocket.Conn
+	// tailSent counts tail chunks written, so a test can wait for them.
+	tailSent int
+	// early, when set, is a reply sent inside the barge-in turn (index 1) after a
+	// quiet gap, before that turn's end edge. It is written once, after
+	// earlyAfter silent frames of the turn, followed by evt_early_sentinel. It is
+	// the reply the duplex test holds and releases.
+	early      [][]byte
+	earlyAfter int
+}
+
+// tailCount returns how many tail chunks the fake has written.
+func (p *dxLive) tailCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.tailSent
 }
 
 // dxTailSentinelID is the event_id of the sentinel after tail chunk i.
@@ -762,6 +794,12 @@ func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = c.CloseNow() }()
+	if p.dropped != nil {
+		select {
+		case p.dropped <- c:
+		default:
+		}
+	}
 	ctx := r.Context()
 	send := func(v map[string]any) {
 		b, err := json.Marshal(v)
@@ -794,6 +832,9 @@ func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(delta(p.tail[tailNext]))
 		send(map[string]any{"type": "session.output_transcript.delta", "event_id": dxTailSentinelID(tailNext), "delta": "tail", "start_ms": 0, "end_ms": 0})
 		tailNext++
+		p.mu.Lock()
+		p.tailSent++
+		p.mu.Unlock()
 	}
 	for {
 		_, raw, err := c.Read(ctx)
@@ -851,6 +892,15 @@ func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			silent++
+			// The early reply: written inside the hangover of the caller's turn,
+			// before its end edge, once the quiet gap has passed.
+			if turn == 1 && len(p.early) > 0 && silent == p.earlyAfter {
+				for _, ch := range p.early {
+					send(delta(ch))
+				}
+				send(map[string]any{"type": "session.output_transcript.delta", "event_id": "evt_early_sentinel", "delta": "early", "start_ms": 0, "end_ms": 0})
+				p.early = nil
+			}
 			if silent < hangover {
 				continue
 			}
@@ -877,6 +927,163 @@ func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// TestDuplexLiveEarlyReplyHeldAndAttributedToNewUtterance drives live_ws through
+// the production path. The caller barges in on a playing reply, and the cut
+// tail is dropped. After a quiet gap of StaleReplyGap, the provider's new reply
+// starts inside the same caller turn, before its end edge. It must be held, not
+// clipped: nothing reaches Telnyx or the ledger before the end edge, then the
+// held reply follows in order, byte-exact, ahead of the reply that comes after.
+// The ledger books it to the new utterance, not to the cut one.
+func TestDuplexLiveEarlyReplyHeldAndAttributedToNewUtterance(t *testing.T) {
+	turn0 := dxChunks(20, 1)
+	early := dxChunks(6, 9)
+	after := dxChunks(2, 11)
+	const earlyAfter = 5
+	prov := &dxLive{
+		t:          t,
+		stale:      dxChunks(3, 5),
+		sentinel:   true,
+		turns:      [][][]byte{turn0, after},
+		early:      early,
+		earlyAfter: earlyAfter,
+		closeEv:    make(chan struct{}, 1),
+		turnEnd:    make(chan int, 8),
+		speech:     make(chan time.Time, 4),
+	}
+	srv := httptest.NewServer(http.HandlerFunc(prov.ServeHTTP))
+	t.Cleanup(srv.Close)
+	endpoint := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/live/sessions"
+
+	staleSeen := make(chan struct{})
+	earlySeen := make(chan struct{})
+	var staleOnce, earlyOnce sync.Once
+	observe := func(ev realtime.Event) {
+		switch ev.EventID {
+		case "evt_sentinel":
+			staleOnce.Do(func() { close(staleSeen) })
+		case "evt_early_sentinel":
+			earlyOnce.Do(func() { close(earlySeen) })
+		}
+	}
+
+	clk := newDxClock()
+	h := newDxHandle()
+	s, errs, ctx, stop := dxStartWith(t, func(ctx context.Context) (realtime.Session, error) {
+		return livews.Connect(ctx, livews.Config{Endpoint: endpoint, APIKey: "sk-test", Model: "gpt-live-1.1", Voice: "marin", Instructions: "Test.", Format: dxLeg})
+	}, realtime.LiveCapabilities, clk, 0, observe, h)
+
+	pl := telnyxfake.NewPlayout(8000, clk.Now())
+	seq := 0
+	seqNext := func() int { seq++; return seq }
+	// send writes one caller frame. Frames that are played against the emulator
+	// also advance the shared clock with them.
+	send := func(p []byte) {
+		t.Helper()
+		if err := s.Send(ctx, dxInbound(t, p, seqNext())); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Opening turn, then turn0 plays for 100 ms.
+	for i := 0; i < 3; i++ {
+		send(dxTone())
+	}
+	for i := 0; i < dxHangoverFrames; i++ {
+		send(dxSilence())
+	}
+	select {
+	case <-prov.turnEnd:
+	case <-ctx.Done():
+		t.Fatal("opening turn never ended at the provider")
+	}
+	dxReceiveReply(t, s, ctx, pl, turn0, "turn0")
+	dxAdvance(clk, pl, 100*time.Millisecond)
+	dxEcho(t, s, ctx, pl, &seq)
+
+	// Barge-in: three tones cut turn0. The cut reply's stale audio arrives at the
+	// onset and must be dropped; the sentinel proves the client has processed it.
+	for i := 0; i < 3; i++ {
+		send(dxTone())
+		dxAdvance(clk, pl, 20*time.Millisecond)
+	}
+	dxReceiveUntilClear(t, s, ctx, pl)
+	dxEcho(t, s, ctx, pl, &seq)
+	select {
+	case <-staleSeen:
+	case <-ctx.Done():
+		t.Fatal("the client never processed the stale-audio sentinel")
+	}
+	dxSync(t, s, ctx, h, &seq)
+	pre, ok := h.bridge.Item(audio.SourceRef{Utterance: 2})
+	if !ok {
+		t.Fatal("turn0 is not accounted to utterance 2")
+	}
+
+	// A quiet gap of StaleReplyGap ends the stale drain while the gate is still
+	// closed. The caller then speaks on in the hangover. The new reply starts at
+	// the earlyAfter-th silent frame, before the end edge.
+	dxAdvance(clk, pl, telnyx.StaleReplyGap)
+	for i := 0; i < earlyAfter; i++ {
+		send(dxSilence())
+		dxAdvance(clk, pl, 20*time.Millisecond)
+	}
+	select {
+	case <-earlySeen:
+	case <-ctx.Done():
+		t.Fatal("the client never processed the early reply")
+	}
+	dxSync(t, s, ctx, h, &seq)
+	// Before the end edge nothing was sent or accounted. A send would be booked to
+	// utterance 2 (the cut turn's), and the held reply is not yet in utterance 3.
+	mid, _ := h.bridge.Item(audio.SourceRef{Utterance: 2})
+	if mid.Sent != pre.Sent {
+		t.Fatalf("early reply reached the ledger before the end edge: utterance 2 sent %v, was %v", mid.Sent, pre.Sent)
+	}
+	if _, ok := h.bridge.Item(audio.SourceRef{Utterance: 3}); ok {
+		t.Fatal("held reply was accounted before the end edge")
+	}
+
+	// The rest of the caller's hangover: the end edge releases the held reply.
+	for i := earlyAfter; i < dxHangoverFrames; i++ {
+		send(dxSilence())
+		dxAdvance(clk, pl, 20*time.Millisecond)
+	}
+	select {
+	case <-prov.turnEnd:
+	case <-ctx.Done():
+		t.Fatal("barge-in turn never ended at the provider")
+	}
+	dxReceiveReply(t, s, ctx, pl, early, "early reply")
+	dxReceiveReply(t, s, ctx, pl, after, "after reply")
+	dxAdvance(clk, pl, time.Duration(len(early)+len(after))*20*time.Millisecond)
+	dxEcho(t, s, ctx, pl, &seq)
+	dxSync(t, s, ctx, h, &seq)
+
+	// Played: the 160 ms prefix of turn0, then the early reply, then the reply
+	// after it. No stale tail.
+	var want []byte
+	for _, c := range append(append([][]byte{}, turn0[:8]...), append(append([][]byte{}, early...), after...)...) {
+		want = append(want, dxExpect(t, c)...)
+	}
+	if got := pl.Played(); !bytes.Equal(got, want) {
+		t.Fatalf("played %d bytes, want turn0 prefix + early + after (%d bytes)", len(got), len(want))
+	}
+	// Attribution: the released reply is booked to utterance 3, which the caller's
+	// end edge opened. Utterance 2 gained nothing.
+	post, _ := h.bridge.Item(audio.SourceRef{Utterance: 2})
+	if post.Sent != pre.Sent {
+		t.Fatalf("utterance 2 (the cut turn) gained %v of sent audio, want none", post.Sent-pre.Sent)
+	}
+	nu, ok := h.bridge.Item(audio.SourceRef{Utterance: 3})
+	if want := dxDur(20 * (len(early) + len(after))); !ok || nu.Sent != want {
+		t.Fatalf("utterance 3 sent %v (present %v), want %v", nu.Sent, ok, want)
+	}
+	if n := h.bridge.Pending(); n != 0 {
+		t.Fatalf("%d playout mark(s) were never classified", n)
+	}
+	dxStopRun(t, s, errs, stop)
 }
 
 // dxHangoverFrames is the scripted caller's silence that ends its turn, in
@@ -1028,7 +1235,11 @@ func TestDuplexLivePathBargeIn(t *testing.T) {
 	// goroutine can parse the onset after the client has already read clear, so
 	// a difference against it can be negative. Only the frame-based figure is
 	// reported.
-	<-prov.speech
+	select {
+	case <-prov.speech:
+	case <-ctx.Done():
+		t.Fatal("provider never saw the live barge-in onset")
+	}
 	t.Logf("BARGEIN_LATENCY live first-barge-in-frame->clear ms=%.2f", dxMS(clearAt.Sub(sentAt)))
 	if d := clearAt.Sub(sentAt); d > 500*time.Millisecond {
 		t.Fatalf("barge-in clear took %v, bound 500ms", d)

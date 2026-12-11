@@ -1,7 +1,9 @@
 package telnyx_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -181,5 +183,116 @@ func TestBridgeSinkDropsCutItemAudioAfterInterrupt(t *testing.T) {
 	}
 	if len(sent) == before {
 		t.Fatal("next item was suppressed by an earlier cut")
+	}
+}
+
+// TestBridgeSinkHeldReleaseRacesAgentAudioAndInterrupt runs the held-audio path
+// concurrently: caller frames that fire the end edge (which releases held
+// audio), anonymous agent chunks that are held or sent, and interrupts that
+// discard held audio. The wire is checked for media/mark pairing and the sink
+// must not deadlock or panic under -race.
+func TestBridgeSinkHeldReleaseRacesAgentAudioAndInterrupt(t *testing.T) {
+	b, err := voicebridge.New(g711, g711, time.Millisecond, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sendMu sync.Mutex
+	var media, marks int
+	s, err := telnyx.NewBridgeSink(b, func(ctx context.Context, msg []byte) error {
+		var m struct {
+			Event string `json:"event"`
+		}
+		if err := json.Unmarshal(msg, &m); err != nil {
+			return err
+		}
+		sendMu.Lock()
+		defer sendMu.Unlock()
+		switch m.Event {
+		case "media":
+			media++
+		case "mark":
+			marks++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var now int64
+	var nowMu sync.Mutex
+	s.SetClock(func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		now += int64(5 * time.Millisecond)
+		return time.Unix(1_800_000_000, now)
+	})
+	s.HeldSource = func() audio.SourceRef { return audio.SourceRef{Utterance: 1} }
+
+	chunk := make([]byte, 160)
+	for i := range chunk {
+		chunk[i] = audio.LinearToUlaw(int16(i * 50))
+	}
+	tone := make([]byte, 160)
+	for i := range tone {
+		tone[i] = audio.LinearToUlaw(int16(6000))
+	}
+	silence := bytes.Repeat([]byte{0xFF}, 160)
+	frame := func(payload []byte, seq int) telnyx.Frame {
+		t.Helper()
+		m, _ := json.Marshal(map[string]any{
+			"event": "media", "sequence_number": fmt.Sprint(seq), "stream_id": "s1",
+			"media": map[string]any{"track": "inbound", "chunk": fmt.Sprint(seq), "timestamp": fmt.Sprint(seq * 20), "payload": base64.StdEncoding.EncodeToString(payload)},
+		})
+		f, err := telnyx.ParseFrame(m)
+		if err != nil {
+			t.Error(err)
+		}
+		return f
+	}
+
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { // caller: tones, then silences that fire the end edge, repeatedly
+		defer wg.Done()
+		seq := 0
+		for round := 0; round < 40; round++ {
+			for i := 0; i < 3; i++ {
+				seq++
+				_ = s.Media(frame(tone, seq))
+			}
+			for i := 0; i < 25; i++ {
+				seq++
+				_ = s.Media(frame(silence, seq))
+			}
+		}
+	}()
+	go func() { // provider: anonymous chunks and identified chunks
+		defer wg.Done()
+		for i := 0; i < 400; i++ {
+			if i%3 == 0 {
+				_ = s.AgentAudio(ctx, audio.SourceRef{ItemID: fmt.Sprintf("it-%d", i)}, chunk)
+			} else {
+				_ = s.AgentAudio(ctx, audio.SourceRef{}, chunk)
+			}
+		}
+	}()
+	go func() { // interrupts: cut and discard held audio
+		defer wg.Done()
+		for i := 0; i < 30; i++ {
+			if _, err := s.Interrupt(ctx); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	sendMu.Lock()
+	defer sendMu.Unlock()
+	if media == 0 {
+		t.Fatal("no media frames sent")
+	}
+	if media != marks {
+		t.Fatalf("media frames %d, mark frames %d: every media frame must be followed by its mark", media, marks)
 	}
 }

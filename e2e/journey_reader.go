@@ -14,6 +14,9 @@ import (
 type streamItem struct {
 	frame []byte
 	err   error
+	// at is when the reader goroutine received the frame, so timing taken from
+	// it is not inflated by how long the test was busy elsewhere.
+	at time.Time
 }
 
 // startStreamReader starts the one reader goroutine for a media stream. It
@@ -37,8 +40,11 @@ func startStreamReader(ctx context.Context, s streamReceiver) <-chan streamItem 
 				}
 				return
 			}
+			// Stamp the arrival here, before any queueing, so a timing taken from
+			// it is not inflated by how long the test goroutine was busy.
+			arrived := time.Now()
 			select {
-			case out <- streamItem{frame: b}:
+			case out <- streamItem{frame: b, at: arrived}:
 			case <-ctx.Done():
 				return
 			}
@@ -64,25 +70,32 @@ func isDeadlineErr(err error) bool {
 // timeout flag when the deadline passed first, and fails the test for any
 // broken-stream error with its real cause.
 func nextFrame(what string, items <-chan streamItem, deadline time.Time) (frame []byte, timedOut bool, fail error) {
+	it, timedOut, fail := nextItem(what, items, deadline)
+	return it.frame, timedOut, fail
+}
+
+// nextItem is nextFrame, but it returns the whole item, so a caller can read
+// the reader's arrival stamp (streamItem.at) for a frame.
+func nextItem(what string, items <-chan streamItem, deadline time.Time) (item streamItem, timedOut bool, fail error) {
 	wait := time.Until(deadline)
 	if wait <= 0 {
-		return nil, true, nil
+		return streamItem{}, true, nil
 	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case it, ok := <-items:
 		if !ok {
-			return nil, false, errors.New(what + ": media reader closed without an error")
+			return streamItem{}, false, errors.New(what + ": media reader closed without an error")
 		}
 		if it.err != nil {
 			if isDeadlineErr(it.err) {
-				return nil, true, nil
+				return streamItem{}, true, nil
 			}
-			return nil, false, it.err
+			return streamItem{}, false, it.err
 		}
-		return it.frame, false, nil
+		return it, false, nil
 	case <-timer.C:
-		return nil, true, nil
+		return streamItem{}, true, nil
 	}
 }

@@ -125,6 +125,9 @@ type transcriptTurn struct {
 	EndedMS        *int64   `json:"ended_ms"`
 	Text           string   `json:"text"`
 	Fidelity       string   `json:"fidelity"`
+	GeneratedMS    *int64   `json:"generated_ms"`
+	PlayedMS       *int64   `json:"played_ms"`
+	PlayedEstimate bool     `json:"played_is_estimate"`
 	TimingSource   string   `json:"timing_source"`
 	SourceIDs      []string `json:"source_ids"`
 	CorrelationID  *string  `json:"correlation_id"`

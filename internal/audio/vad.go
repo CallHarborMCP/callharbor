@@ -88,7 +88,16 @@ type VAD struct {
 	floorSet   bool
 	speaking   bool
 	framesSeen uint64
+	// frameSpeech is the speech-level result of the last judged frame, before
+	// onset and hangover. It lets the owner see speech that has not yet
+	// produced an edge.
+	frameSpeech bool
 }
+
+// FrameSpeech reports whether the last judged frame was at speech level. It is
+// independent of the onset window and the hangover, so it is true for a frame
+// that has not yet produced a Start edge and for a frame inside the hangover.
+func (v *VAD) FrameSpeech() bool { return v.frameSpeech }
 
 // NewVAD creates a detector for sample rate rate.
 func NewVAD(rate int) (*VAD, error) {
@@ -173,6 +182,7 @@ func (v *VAD) judge(rms float64) SpeechTransition {
 	if !v.speaking && rms < gate {
 		v.trackFloor(rms)
 	}
+	v.frameSpeech = rms >= gate
 	if rms >= gate {
 		v.speakingN++
 		v.silentN = 0
