@@ -81,6 +81,14 @@ type Truncater interface {
 	Truncate(ctx context.Context, itemID string, contentIndex int, audioEndMS int64) error
 }
 
+// InterruptionNoter is implemented by sessions whose protocol cannot truncate
+// unidentified output audio. After an audible cut of such audio, the model's
+// context still holds reply text the caller never heard, so the session is told
+// what was cut. The note is application-authored and carries no transcript text.
+type InterruptionNoter interface {
+	NoteInterruption(ctx context.Context) error
+}
+
 // TaskAcker is implemented by sessions whose protocol can acknowledge a
 // voice-session task report. The acknowledgement is a function output only: it
 // must never start a response, so the call's conversation is not changed.
@@ -451,10 +459,10 @@ func pumpSpeech(ctx context.Context, sb SpeechBridge, ti TurnInterrupter, sess r
 				return
 			}
 			if ok {
-				// The truncate is a session write: detach it from a stop so a
-				// cancelled write cannot close the socket before session.close.
+				// The truncate or note is a session write: detach it from a stop so
+				// a cancelled write cannot close the socket before session.close.
 				wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), uplinkWriteTimeout)
-				err := truncateCut(wctx, sess, cut)
+				err := settleCut(wctx, sess, cut)
 				cancel()
 				if err != nil && ctx.Err() == nil {
 					fail.set(err)
@@ -573,7 +581,7 @@ func bargeIn(ctx context.Context, sess realtime.Session, bridge AudioBridge) err
 	if err != nil {
 		return err
 	}
-	return truncateCut(ctx, sess, cut)
+	return settleCut(ctx, sess, cut)
 }
 
 // truncateCut reports the played position of a cut item to the provider.
@@ -593,4 +601,22 @@ func truncateCut(ctx context.Context, sess realtime.Session, cut Cut) error {
 		ms = 0
 	}
 	return tr.Truncate(ctx, cut.ItemID, cut.ContentIndex, ms)
+}
+
+// settleCut corrects the provider's context for a performed cut. An identified
+// item is truncated at its played position. An audible cut of unidentified audio
+// cannot be truncated, so the session is noted instead: the caller did not hear
+// the rest of that reply. Called only after the cut itself has been sent.
+func settleCut(ctx context.Context, sess realtime.Session, cut Cut) error {
+	if err := truncateCut(ctx, sess, cut); err != nil {
+		return err
+	}
+	if cut.ItemID != "" || !cut.Audible {
+		return nil
+	}
+	n, ok := sess.(InterruptionNoter)
+	if !ok {
+		return nil
+	}
+	return n.NoteInterruption(ctx)
 }

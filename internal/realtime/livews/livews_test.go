@@ -192,6 +192,9 @@ func (f *fakeLive) handler(t *testing.T) http.HandlerFunc {
 			case "session.commentary.append":
 				b, _ := json.Marshal(map[string]any{"type": "session.commentary.appended", "event_id": "evt_c", "client_event_id": m["event_id"], "start_ms": 1, "end_ms": 2})
 				_ = c.Write(ctx, websocket.MessageText, b)
+			case "session.thinking.append":
+				b, _ := json.Marshal(map[string]any{"type": "session.thinking.appended", "event_id": "evt_t", "client_event_id": m["event_id"], "start_ms": 1, "end_ms": 2})
+				_ = c.Write(ctx, websocket.MessageText, b)
 			case "session.close":
 				_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"session.closed","event_id":"evt_closed","reason":"close_requested","usage":{"seconds":12}}`))
 			}
@@ -388,5 +391,59 @@ func TestNotReadyGuards(t *testing.T) {
 	}
 	if err := s.DeclineDelegation(ctx, "d"); !errors.Is(err, realtime.ErrNotReady) {
 		t.Fatal(err)
+	}
+	if err := s.NoteInterruption(ctx); !errors.Is(err, realtime.ErrNotReady) {
+		t.Fatal(err)
+	}
+}
+
+// TestNoteInterruptionShape checks the session.thinking.append frame against the
+// documented schema: delegation_id is present and null, content is a constant
+// application note, event_id is unique per note, and the ack is ignored.
+func TestNoteInterruptionShape(t *testing.T) {
+	f := &fakeLive{}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s, err := Connect(ctx, cfg(startFake(t, f)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for i := 0; i < 2; i++ {
+		if err := s.NoteInterruption(ctx); err != nil {
+			t.Fatal(err)
+		}
+		ev, err := s.Next(ctx)
+		if err != nil || ev.Kind != realtime.EventIgnored {
+			t.Fatalf("ack %d: %+v %v, want ignored", i, ev, err)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var notes []map[string]any
+	for _, m := range f.got {
+		if m["type"] == "session.thinking.append" {
+			notes = append(notes, m)
+		}
+	}
+	if len(notes) != 2 {
+		t.Fatalf("got %d thinking appends, want 2", len(notes))
+	}
+	ids := map[string]bool{}
+	for _, m := range notes {
+		if len(m) != 4 {
+			t.Fatalf("unexpected keys in %v", m)
+		}
+		if d, ok := m["delegation_id"]; !ok || d != nil {
+			t.Fatalf("delegation_id = %v (present %v), want null", d, ok)
+		}
+		if c, _ := m["content"].(string); c == "" || !strings.Contains(c, "interrupted") {
+			t.Fatalf("content = %q", c)
+		}
+		id, _ := m["event_id"].(string)
+		if id == "" || ids[id] {
+			t.Fatalf("event_id %q is empty or repeated", id)
+		}
+		ids[id] = true
 	}
 }

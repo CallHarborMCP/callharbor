@@ -3,6 +3,7 @@ package voice
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -30,6 +31,79 @@ func (s *truncSession) truncated() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.truncates...)
+}
+
+// noteSession is a fakeSession that records truncates and interruption notes,
+// in call order, so a test can assert what was sent for one cut.
+type noteSession struct {
+	*fakeSession
+	mu    sync.Mutex
+	calls []string
+}
+
+func (s *noteSession) Truncate(_ context.Context, item string, _ int, _ int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "truncate:"+item)
+	return nil
+}
+
+func (s *noteSession) NoteInterruption(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "note")
+	return nil
+}
+
+func (s *noteSession) sent() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.calls...)
+}
+
+// Interruption note: an audible cut of unidentified (GPT-Live) audio sends one
+// note; an identified cut truncates and sends no note; a silent or nil cut
+// sends nothing.
+func TestInterruptionNoteDecision(t *testing.T) {
+	cases := []struct {
+		name string
+		cut  Cut
+		want []string
+	}{
+		{"audible anonymous cut notes once", Cut{Audible: true, Sent: time.Second}, []string{"note"}},
+		{"identified cut truncates, no note", Cut{ItemID: "i", Played: 300 * time.Millisecond, Sent: time.Second, Audible: true}, []string{"truncate:i"}},
+		{"silent anonymous cut sends nothing", Cut{Audible: false, Sent: time.Second}, nil},
+		{"nothing sent, nothing audible: nothing", Cut{}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := &noteSession{fakeSession: newFakeSession()}
+			if err := settleCut(context.Background(), sess, tc.cut); err != nil {
+				t.Fatal(err)
+			}
+			if got := sess.sent(); !slices.Equal(got, tc.want) {
+				t.Fatalf("sent %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The note is sent on the live barge-in path, after the cut is performed, and a
+// session without the optional method still cuts with no error.
+func TestBargeInNotesAnonymousCutAfterCut(t *testing.T) {
+	sess := &noteSession{fakeSession: newFakeSession()}
+	br := &cutBridge{fakeBridge: newFakeBridge(), cut: Cut{Audible: true, Sent: time.Second}}
+	sess.events <- realtime.Event{Kind: realtime.EventSpeechStarted}
+	sess.events <- realtime.Event{Kind: realtime.EventClosed}
+	if _, err := Run(context.Background(), sess, br, nil); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := sess.sent(); !slices.Equal(got, []string{"note"}) {
+		t.Fatalf("sent %v, want exactly one note", got)
+	}
+	if _, interrupts := br.counts(); interrupts != 1 {
+		t.Fatalf("cut %d times, want 1", interrupts)
+	}
 }
 
 // cutBridge returns a fixed Cut from Interrupt and counts interrupts.
