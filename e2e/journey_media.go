@@ -29,12 +29,9 @@ type streamSeen struct {
 func (r *journeyRun) readStreamUntil(what string, stop func(streamSeen) bool) {
 	t := r.t
 	t.Helper()
-	if r.frames == nil {
-		r.frames = startStreamReader(r.readCtx, r.stream)
-	}
 	deadline := time.Now().Add(callTimeout)
 	for !stop(r.seen) {
-		it, timedOut, fail := nextItem(what, r.frames, deadline)
+		it, timedOut, fail := r.nextStreamItem(what, deadline)
 		if fail != nil {
 			t.Fatalf("media stream failed while waiting for %s: %v", what, fail)
 		}
@@ -53,7 +50,6 @@ func (r *journeyRun) readStreamUntil(what string, stop func(streamSeen) bool) {
 		if err := json.Unmarshal(b, &f); err != nil {
 			t.Fatalf("decode outbound frame %q: %v", truncate(string(b)), err)
 		}
-		r.playoutFrame(it.at, b)
 		switch f.Event {
 		case "media":
 			raw, err := base64.StdEncoding.DecodeString(f.Media.Payload)
@@ -63,43 +59,104 @@ func (r *journeyRun) readStreamUntil(what string, stop func(streamSeen) bool) {
 			r.seen.media = append(r.seen.media, raw...)
 		case "clear":
 			r.seen.clear = true
-			r.clearAt = it.at
 		}
 	}
 }
 
-// playoutFrame feeds one outbound frame to the independent Telnyx playout
-// emulator and advances it to wall time. Telnyx echoes a mark when the media
-// before it finishes, and drops queued media and echoes queued marks on clear.
-// Those echoes go back on the stream as inbound mark frames, so the app's
-// played-frame accounting runs on the production path.
-func (r *journeyRun) playoutFrame(at time.Time, b []byte) {
+// feedPlayout gives one outbound frame to the independent Telnyx playout
+// emulator at its arrival stamp. Telnyx plays media as it arrives, so the
+// emulator advances to the arrival first and then queues the frame. Telnyx
+// echoes a mark when the media before it finishes, and drops queued media and
+// echoes queued marks on clear. The echoes go back on the stream as inbound
+// mark frames, so the app's played-frame accounting runs on the production
+// path.
+//
+// Every frame must reach here exactly once, at the moment it is taken from the
+// reader, and in arrival order. nextStreamItem is the only caller.
+func (r *journeyRun) feedPlayout(it streamItem) {
 	t := r.t
 	t.Helper()
-	if r.playout == nil {
+	if isClearFrame(it.frame) {
+		r.clearAt = it.at
+	}
+	if r.playout == nil || it.at.IsZero() {
 		return
 	}
-	// Advance to the frame's arrival, not to the read: Telnyx plays media as it
-	// arrives, so the emulator must too. Reads can lag arrivals by seconds during
-	// the barge wait; feeding at read time would hide queued audio as unplayed.
-	if at.After(r.playoutAt) {
-		r.playout.Advance(at.Sub(r.playoutAt))
-		r.playoutAt = at
+	if it.at.After(r.playoutAt) {
+		r.playout.Advance(it.at.Sub(r.playoutAt))
+		r.playoutAt = it.at
 	}
-	if err := r.playout.Receive(b); err != nil {
+	if err := r.playout.Receive(it.frame); err != nil {
 		t.Fatalf("telnyx playout emulator rejected outbound frame: %v", err)
 	}
 	r.echoMarks()
 }
 
+// nextStreamItem returns the next outbound item in arrival order, from the
+// backlog first, then from the reader. It feeds the emulator and, for a clear,
+// records the clear's arrival stamp. Every consumer goes through here, so each
+// frame is fed exactly once.
+func (r *journeyRun) nextStreamItem(what string, deadline time.Time) (streamItem, bool, error) {
+	if len(r.backlog) > 0 {
+		// Already fed when it was drained, so it is only handed out here.
+		it := r.backlog[0]
+		r.backlog = r.backlog[1:]
+		if it.err != nil {
+			if isDeadlineErr(it.err) {
+				return streamItem{}, true, nil
+			}
+			return streamItem{}, false, it.err
+		}
+		return it, false, nil
+	}
+	it, timedOut, fail := nextItem(what, r.frames, deadline)
+	if timedOut || fail != nil {
+		return it, timedOut, fail
+	}
+	r.feedPlayout(it)
+	return it, false, nil
+}
+
+// isClearFrame reports whether a raw outbound frame is a Telnyx clear.
+func isClearFrame(b []byte) bool {
+	var f struct {
+		Event string `json:"event"`
+	}
+	return json.Unmarshal(b, &f) == nil && f.Event == "clear"
+}
+
 // advancePlayout moves the emulator forward by the wall time since it was last
-// advanced, so queued media plays at real-time rate whether or not frames are
-// being read. Marks reached in that time are echoed to the app.
+// advanced, so queued media plays at real-time rate while the caller waits.
+// Frames that have already arrived are drained first, in arrival order, and
+// fed at their own stamps. Without that, the clock would pass them and they
+// would queue at a later time than they were sent. Marks reached in that time
+// are echoed to the app.
 func (r *journeyRun) advancePlayout() {
 	t := r.t
 	t.Helper()
 	if r.playout == nil {
 		return
+	}
+	// Drain without blocking. Each drained item is fed in arrival order, so the
+	// emulator sees it at its own stamp. The backlog keeps it for the next read.
+	for drained := false; !drained; {
+		select {
+		case it, ok := <-r.frames:
+			if !ok {
+				drained = true
+				break
+			}
+			if it.err != nil {
+				// An error is not a frame. Keep it for the next read to report.
+				r.backlog = append(r.backlog, it)
+				drained = true
+				break
+			}
+			r.feedPlayout(it)
+			r.backlog = append(r.backlog, it)
+		default:
+			drained = true
+		}
 	}
 	now := time.Now()
 	if d := now.Sub(r.playoutAt); d > 0 {
@@ -115,7 +172,10 @@ func (r *journeyRun) echoMarks() {
 	t.Helper()
 	for _, e := range r.playout.TakeEchoes() {
 		r.echoSeq++
-		if err := r.stream.Send(context.Background(), telnyxfake.MarkFrame("s1", 1000+r.echoSeq, e.Name)); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), echoSendTimeout)
+		err := r.stream.Send(ctx, telnyxfake.MarkFrame("s1", 1000+r.echoSeq, e.Name))
+		cancel()
+		if err != nil {
 			t.Fatalf("echo mark %q to the app: %v", e.Name, err)
 		}
 	}
@@ -247,7 +307,9 @@ func (r *journeyRun) bargeAfterPlayout(index int) {
 	// the harness. Realtime's cut is driven by the provider's speech_started, so
 	// the app can clear before any caller frame is sent; the stamp must precede it.
 	r.bargeOnsetAt = time.Now()
+	r.bargeOnset = "caller_frame"
 	if r.protocol == "realtime_ws" {
+		r.bargeOnset = "provider_speech_started"
 		r.pushEvent(r.connState(index), map[string]any{"type": "input_audio_buffer.speech_started",
 			"event_id": "ev_barge", "audio_start_ms": 400, "item_id": "asst_1"})
 	}
@@ -267,6 +329,10 @@ const (
 // byte identity with the cut chunks, not on timing.
 const cutSettle = 500 * time.Millisecond
 
+// echoSendTimeout bounds one mark echo write to the app. A stuck write fails
+// the test instead of hanging it.
+const echoSendTimeout = 5 * time.Second
+
 // assertNoCutAudioAfterClear reads the stream for cutSettle after clear and
 // fails if any agent chunk from the cut reply appears. The cut chunks are the
 // queued tail of the reply, the part after the audio the caller heard.
@@ -276,7 +342,7 @@ func (r *journeyRun) assertNoCutAudioAfterClear() {
 	cutStart := len(r.seen.media)
 	deadline := time.Now().Add(cutSettle)
 	for time.Now().Before(deadline) {
-		it, timedOut, fail := nextItem("settle after clear", r.frames, deadline)
+		it, timedOut, fail := r.nextStreamItem("settle after clear", deadline)
 		if fail != nil {
 			t.Fatalf("media stream failed while settling after clear: %v", fail)
 		}
@@ -285,7 +351,6 @@ func (r *journeyRun) assertNoCutAudioAfterClear() {
 		}
 		b := it.frame
 		r.seen.frames++
-		r.playoutFrame(it.at, b)
 		var f struct {
 			Event string `json:"event"`
 			Media struct {
@@ -332,14 +397,18 @@ func (r *journeyRun) barge(index int) {
 	}
 	// Emulator played audio at the clear's arrival, captured now: the emulator
 	// plays the continuation later, so a later read would include it. The clear
-	// itself was already fed to the emulator by playoutFrame, which dropped the
+	// itself was already fed to the emulator by feedPlayout, which dropped the
 	// queued media, so Played() is the audio that reached the caller.
 	r.playedAtClearMS = float64(len(r.playout.Played())) / 8
-	// Honest production timing: caller onset frame sent to clear received, on the
-	// loopback emulator stack. Reported, with only a generous sanity bound.
+	// Barge-in latency from the barge onset to the clear's arrival, on the
+	// loopback emulator stack. The onset differs by protocol: realtime's cut is
+	// driven by the provider's speech_started push, so its onset is that push;
+	// live's cut is driven by the local detector, so its onset is the first loud
+	// caller frame. The label says which one, so the two are not compared as the
+	// same measure. Reported, with only a generous sanity bound.
 	if !r.bargeOnsetAt.IsZero() {
 		ms := r.clearAt.Sub(r.bargeOnsetAt).Milliseconds()
-		t.Logf("E2E_BARGEIN_LATENCY protocol=%s ms=%d", r.protocol, ms)
+		t.Logf("E2E_BARGEIN_LATENCY protocol=%s onset=%s ms=%d", r.protocol, r.bargeOnset, ms)
 		if ms > 2000 {
 			t.Fatalf("barge-in clear took %d ms, sanity bound 2000 ms", ms)
 		}
@@ -356,6 +425,10 @@ func (r *journeyRun) barge(index int) {
 			}
 			return len(ts) > 0
 		})
+		// Exactly one truncate for the cut item. A second one is a duplicate cut.
+		if n := len(messagesOf(r.connState(index), "conversation.item.truncate")); n != 1 {
+			t.Fatalf("got %d conversation.item.truncate for the cut, want exactly 1", n)
+		}
 		r.assertTruncateConsistent(trunc)
 	}
 	r.assertLiveNote(index)
@@ -392,6 +465,13 @@ func (r *journeyRun) continuation(conn VoiceConn) {
 	r.readStreamUntil("continuation audio on the Telnyx stream", func(s streamSeen) bool {
 		return bytes.Contains(s.media[r.cutStartBytes:], want)
 	})
+	// Cut audio must not reappear anywhere after clear, through the end of the
+	// continuation, not only in the cutSettle window.
+	for _, chunk := range r.cutChunks {
+		if bytes.Contains(r.seen.media[r.cutStartBytes:], chunk) {
+			t.Fatalf("cut agent audio reached the Telnyx stream after clear, before the continuation ended")
+		}
+	}
 }
 
 // assertTruncateConsistent checks the realtime truncate's audio_end_ms against
@@ -416,15 +496,37 @@ func (r *journeyRun) assertTruncateConsistent(trunc map[string]any) {
 	// Upper bound: the audio that was sent before clear (8 bytes per ms at
 	// 8 kHz PCMU). Lower bound: the emulator's played audio at clear, which the
 	// caller actually heard. Both are bytes observed on the stream, not timing.
-	sentMS := float64(r.cutStartBytes) / 8
+	sentMS := r.sentBeforeClearMS()
 	playedMS := r.playedAtClearMS
 	if end > sentMS+1 {
 		t.Fatalf("truncate audio_end_ms %.0f exceeds the %.0f ms sent before clear", end, sentMS)
 	}
-	if end+1 < playedMS {
-		t.Fatalf("truncate audio_end_ms %.0f is below the %.0f ms the caller heard", end, playedMS)
-	}
+	assertPlayedAgrees(t, "truncate audio_end_ms", end, playedMS)
 	t.Logf("E2E_TRUNCATE protocol=%s audio_end_ms=%.0f played_ms=%.0f sent_before_clear_ms=%.0f", r.protocol, end, playedMS, sentMS)
+}
+
+// playedTolMS is how far the product's played estimate may differ from the
+// emulator's byte count, in either direction. The emulator plays whole bytes
+// at 8 kHz. The product works in per-chunk elapsed time, so its estimate for the
+// chunk in flight at clear can differ by up to one 20 ms chunk at the edge.
+// Two chunks (40 ms) absorbs that edge plus the chunk-boundary rounding. A
+// larger gap is a real disagreement about what the caller heard.
+const playedTolMS = 40
+
+// sentBeforeClearMS is the agent audio on the Telnyx stream before clear, in ms
+// at 8 kHz PCMU: 8 bytes per ms. The one place this arithmetic lives.
+func (r *journeyRun) sentBeforeClearMS() float64 {
+	return float64(r.cutStartBytes) / 8
+}
+
+// assertPlayedAgrees fails unless the product's played value and the emulator's
+// played value at clear agree within playedTolMS, in both directions.
+func assertPlayedAgrees(t *testing.T, what string, product, emulator float64) {
+	t.Helper()
+	if d := product - emulator; d > playedTolMS || d < -playedTolMS {
+		t.Fatalf("%s %.0f ms disagrees with the emulator's %.0f ms played at clear by %.0f ms; tolerance %d ms",
+			what, product, emulator, d, playedTolMS)
+	}
 }
 
 // assertCutTurnPlayed checks the cut agent turn's played accounting against the
@@ -436,9 +538,6 @@ func (r *journeyRun) assertTruncateConsistent(trunc map[string]any) {
 func (r *journeyRun) assertCutTurnPlayed(turns []transcriptTurn, text string) {
 	t := r.t
 	t.Helper()
-	// playedTolMS absorbs the ledger's jitter tolerance and the emulator's
-	// per-chunk rounding, a few 20 ms frames at most.
-	const playedTolMS = 40
 	var cut *transcriptTurn
 	for i := range turns {
 		if turns[i].Speaker == "assistant" && turns[i].Text == text {
@@ -456,10 +555,8 @@ func (r *journeyRun) assertCutTurnPlayed(turns []transcriptTurn, text string) {
 		t.Fatalf("cut turn lacks played_ms or generated_ms: played=%v generated=%v", cut.PlayedMS, cut.GeneratedMS)
 	}
 	played, generated := float64(*cut.PlayedMS), float64(*cut.GeneratedMS)
-	sentMS := float64(r.cutStartBytes) / 8
-	if played+playedTolMS < r.playedAtClearMS {
-		t.Fatalf("cut turn played_ms %.0f is below the %.0f ms the emulator played at clear", played, r.playedAtClearMS)
-	}
+	sentMS := r.sentBeforeClearMS()
+	assertPlayedAgrees(t, "cut turn played_ms", played, r.playedAtClearMS)
 	if played > sentMS+playedTolMS {
 		t.Fatalf("cut turn played_ms %.0f exceeds the %.0f ms sent before clear", played, sentMS)
 	}
@@ -482,9 +579,21 @@ func (r *journeyRun) assertLiveNote(index int) {
 	pollUntil(t, "interruption note at the sim", callTimeout, func() bool {
 		return len(messagesOf(r.connState(index), "session.thinking.append")) > 0
 	})
+	r.assertLiveCounts(index)
+}
+
+// assertLiveCounts checks the Live counts: exactly one session.thinking.append,
+// and zero truncate or cancel. The check runs at the cut and again at the end
+// of the call, so a late duplicate sent after the continuation is caught.
+func (r *journeyRun) assertLiveCounts(index int) {
+	t := r.t
+	t.Helper()
+	if r.protocol != "live_ws" {
+		return
+	}
 	c := r.connState(index)
 	if n := len(messagesOf(c, "session.thinking.append")); n != 1 {
-		t.Fatalf("got %d session.thinking.append after the cut, want exactly 1", n)
+		t.Fatalf("got %d session.thinking.append, want exactly 1", n)
 	}
 	for _, typ := range []string{"conversation.item.truncate", "response.cancel"} {
 		if n := len(messagesOf(c, typ)); n != 0 {

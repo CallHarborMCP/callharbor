@@ -14,13 +14,21 @@ import (
 // can check the same bytes arrive on the Telnyx media stream.
 const agentChunkBytes = 160 // 20 ms of 8 kHz PCMU
 
-// agentPayload returns the i-th deterministic agent chunk.
+// agentPayload returns the i-th deterministic agent chunk. The first two bytes
+// encode i, base 127, so every index up to 127*127 has a distinct payload. The
+// bytes stay in 0x80..0xFE, which is loud mu-law and never the 0xFF silence
+// code. The rest is a repeating pattern. Chunks therefore never alias each
+// other: a byte match of a whole chunk identifies its index.
 func agentPayload(i int) []byte {
+	if i < 0 || i >= 127*127 {
+		panic(fmt.Sprintf("agentPayload index %d outside the unique range", i))
+	}
 	b := make([]byte, agentChunkBytes)
 	for j := range b {
-		// A repeating 0x80..0x9F pattern, distinct per chunk, never silence.
-		b[j] = byte(0x80 + ((i*7 + j) % 32))
+		b[j] = byte(0x80 + ((i*7 + j) % 127))
 	}
+	b[0] = byte(0x80 + i%127)
+	b[1] = byte(0x80 + (i/127)%127)
 	return b
 }
 

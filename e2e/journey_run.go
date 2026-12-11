@@ -29,6 +29,10 @@ type journeyRun struct {
 	readCtx   context.Context    // lives for the run; cancelled by stopStreamReader
 	stopRead  context.CancelFunc // stops the media reader goroutine
 	frames    <-chan streamItem  // outbound frames from the single reader
+	// backlog holds items already taken off frames. Each frame has been fed to
+	// the playout emulator at its arrival stamp, and waits here until a step
+	// consumes it in arrival order.
+	backlog []streamItem
 	// mediaStart is when the first caller frame was sent. The timing bound on
 	// the transcript runs from here to the hangup.
 	mediaStart time.Time
@@ -48,6 +52,9 @@ type journeyRun struct {
 	cutChunks [][]byte
 	// bargeOnsetAt is when the first loud caller frame of the barge-in was sent.
 	bargeOnsetAt time.Time
+	// bargeOnset names what bargeOnsetAt is: provider_speech_started (realtime)
+	// or caller_frame (live). It is logged with the latency.
+	bargeOnset string
 	// clearAt is when the reader goroutine received the clear frame. It is the
 	// stamp the barge latency is measured to, not the test's read time.
 	clearAt time.Time
@@ -113,6 +120,9 @@ func (r *journeyRun) dialAndAnswer() {
 	r.playoutAt = time.Now()
 	r.readCtx, r.stopRead = context.WithCancel(context.Background())
 	t.Cleanup(r.stopRead)
+	// The reader starts with the stream, not at the first read. Frames the app
+	// sends before the test next reads are then stamped when they arrive.
+	r.frames = startStreamReader(r.readCtx, stream)
 	if err := stream.Send(ctx, streamStart(controlID)); err != nil {
 		t.Fatalf("send start: %v", err)
 	}

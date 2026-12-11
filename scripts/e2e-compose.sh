@@ -82,7 +82,9 @@ cleanup() {
   # E2E_REPORT_COPY, when set, keeps the phase reports after the run so the
   # caller can read the test output (for example E2E_BARGEIN_LATENCY lines).
   if [[ -n "${E2E_REPORT_COPY:-}" ]]; then
-    mkdir -p "$E2E_REPORT_COPY" && cp -r "$REPORT_DIR"/. "$E2E_REPORT_COPY"/ || true
+    if ! { mkdir -p "$E2E_REPORT_COPY" && cp -r "$REPORT_DIR"/. "$E2E_REPORT_COPY"/; }; then
+      echo "warning: could not copy e2e reports to $E2E_REPORT_COPY" >&2
+    fi
   fi
   rm -rf "$REPORT_DIR"
   exit "$rc"

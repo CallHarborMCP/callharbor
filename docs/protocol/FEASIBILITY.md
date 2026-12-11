@@ -189,32 +189,41 @@ This is autonomous emulator qualification. It is not a live test, and it does no
 
 | Check | What is asserted |
 |---|---|
-| Independent playout | Each outbound frame is fed to a `telnyxfake.Playout` at its arrival time. The emulator plays at real-time rate and returns its mark echoes to the app as inbound `mark` frames. |
+| Independent playout | Each outbound frame is fed once, at its arrival stamp, to a `telnyxfake.Playout`, in arrival order. Frames that arrive while the test is waiting are fed when drained, not when read. The emulator plays at real-time rate and returns its mark echoes to the app as inbound `mark` frames. |
 | No cut audio after clear | For 500 ms after clear the test reads the media stream. It fails if any cut chunk reappears: the queued tail (payloads 10–29) or the late cut-item deltas sent after clear (payloads 30–32). |
-| Realtime truncate | The truncate names `asst_1`, content index 0. `audio_end_ms` is non-negative, no more than the audio sent before clear, and no less than the emulator's played-at-clear value (1 ms tolerance). |
-| Live control | Exactly one `session.thinking.append` follows the cut. No `conversation.item.truncate` and no `response.cancel` is sent. |
-| Continuation | After a caller quiet gap longer than `VADHangover`, and more than `StaleReplyGap` after clear, a new 10-chunk reply must reach the Telnyx stream byte-exact after the cut. |
-| Cut turn fidelity | The cut assistant turn is `interrupted_text_includes_unplayed`. Its `played_ms` is at least the emulator's played-at-clear value minus 40 ms, at most the bytes sent before clear plus 40 ms, and below `generated_ms`. |
-| Latency | `E2E_BARGEIN_LATENCY` is logged. The test fails only above a 2000 ms sanity bound. |
+| Realtime truncate | The truncate names `asst_1`, content index 0, and exactly one truncate is sent. `audio_end_ms` is non-negative, no more than the audio sent before clear, and within 40 ms of the emulator's played-at-clear value, in either direction. |
+| Live control | Exactly one `session.thinking.append` follows the cut, checked at the cut and again at the end of the call. No `conversation.item.truncate` and no `response.cancel` is sent. |
+| Continuation | After a caller quiet gap longer than `VADHangover`, and more than `StaleReplyGap` after clear, a new 10-chunk reply must reach the Telnyx stream byte-exact after the cut. Cut audio must not reappear anywhere after clear, through the end of the continuation. |
+| Cut turn fidelity | The cut assistant turn is `interrupted_text_includes_unplayed`. Its `played_ms` is within 40 ms of the emulator's played-at-clear value in either direction, at most the bytes sent before clear plus 40 ms, and below `generated_ms`. |
+| Latency | `E2E_BARGEIN_LATENCY` is logged with its onset (`onset=provider_speech_started` for realtime, `onset=caller_frame` for live). The test fails only above a 2000 ms sanity bound. |
 
-Measured values, from 3 passing runs of the command above (labels as logged):
+Played-audio tolerance: 40 ms (two 20 ms chunks), used in both directions. The emulator counts whole bytes at 8 kHz. The product's estimate is per-chunk elapsed time, so at the cut it can differ by up to one chunk at the edge. Two chunks absorbs that edge and rounding. A larger gap means the two sides disagree about what the caller heard, and the test fails.
 
-| Protocol | Metric | Result (3 runs) | Start of the interval |
+Measured values, from the final passing runs of the command above (labels as logged):
+
+| Protocol | Metric | Result (2 final runs) | Onset (what the interval starts at) |
 |---|---|---|---|
-| `realtime_ws` | `E2E_BARGEIN_LATENCY` | 4–5 ms | Harness pushes the provider's `input_audio_buffer.speech_started` event. It is not a caller-frame measure. |
-| `live_ws` | `E2E_BARGEIN_LATENCY` | 40–41 ms | First loud caller frame sent. Includes local VAD onset frames. |
+| `realtime_ws` | `E2E_BARGEIN_LATENCY` | 4–5 ms | `onset=provider_speech_started`: the harness pushes the provider's `input_audio_buffer.speech_started`. This is not a caller-frame measure. |
+| `live_ws` | `E2E_BARGEIN_LATENCY` | 40–41 ms | `onset=caller_frame`: the first loud caller frame sent. Includes local VAD onset frames. |
 
-Final run, one set of values:
+The two onsets differ, so the two latencies are not the same measure and should not be compared as one.
 
-- `realtime_ws`: truncate `audio_end_ms` 353; emulator played at clear 224 ms; bytes sent before clear 600 ms; transcript `played_ms` 353.
-- `live_ws`: emulator played at clear 261 ms; transcript `played_ms` 387.
-- Generated text for the cut reply: 600 ms.
+Played accounting, final runs (values from `E2E_TRUNCATE` and `E2E_PLAYED`):
 
-The transcript `played_ms` exceeds the emulator's byte count. The product's estimate includes the elapsed time of the chunk in flight. Both values stay below the bytes sent before clear, as the test requires.
+| Protocol | Run | Product played (truncate `audio_end_ms` = transcript `played_ms`) | Emulator played at clear | Difference | Bytes sent before clear | Generated |
+|---|---|---|---|---|---|---|
+| `realtime_ws` | 1 | 361 | 358 | +3 ms | 600 ms | 600 ms |
+| `realtime_ws` | 2 | 384 | 381 | +3 ms | 600 ms | 600 ms |
+| `live_ws` | 1 | 395 | 392 | +3 ms | 600 ms | 600 ms |
+| `live_ws` | 2 | 396 | 393 | +3 ms | 600 ms | 600 ms |
+
+The product and the independent emulator agree within 3 ms on this run. The tolerance is 40 ms, two-sided.
+
+An earlier version of this section reported a 130 ms gap (product 353 ms, emulator 224 ms). That gap was a harness defect, not a product overstatement. Frames the reader had already received were fed to the emulator late, at the emulator's current clock, so they started playing about 300 ms after they arrived. Their playout was pushed back, and the emulator dropped them at clear. The fix feeds each frame once, at its arrival stamp, and drains arrived frames before the clock moves. The product's accounting was not changed.
 
 Continuation: in the final run the continuation reply was pushed about 1.5 s after clear, after a caller quiet gap of about 811 ms.
 
-Mutation check (temporary, reverted): removing the cut gate in `AgentAudio` in `internal/telephony/telnyx/mediaserver.go` makes `TestDuplexProviderDropMidBargeIn` (both protocols) and `TestJourney` (both protocols, through `assertNoCutAudioAfterClear`) fail.
+Mutation check (temporary, reverted): removing the cut gate in `AgentAudio` in `internal/telephony/telnyx/mediaserver.go` makes `TestDuplexProviderDropMidBargeIn` fail on both protocols (saved output: `/tmp/opencode/mut-drop-gate.log`: realtime 3 frames after clear, live 2 frames after clear), and `TestJourney` fail on both protocols through `assertNoCutAudioAfterClear`.
 
 Coverage map. Existing tests cover the other barge-in risks. They are listed here so the evidence is not read as covering them.
 
