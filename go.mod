@@ -7,7 +7,7 @@ require (
 	github.com/google/jsonschema-go v0.4.3
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/zitadel/oidc/v3 v3.53.2
+	github.com/zitadel/oidc/v3 v3.54.0
 	github.com/zitadel/schema v1.3.2
 	golang.org/x/crypto v0.60.0
 	golang.org/x/oauth2 v0.38.0
