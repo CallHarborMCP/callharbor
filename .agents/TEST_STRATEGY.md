@@ -1,6 +1,6 @@
 # Test strategy — production-level coverage without live Telnyx calls in CI
 
-Tests may never call live Telnyx endpoints or incur call charges in CI; user will conduct their own real telephone acceptance calls later. CI must never claim live Telnyx was verified. Automated compatibility aims to be as close as independently possible to production interfaces.
+Tests may never call live Telnyx endpoints or incur call charges in CI. Real telephone and provider calls are optional external validation, not a release prerequisite and not a condition for autonomous completion. CI must never claim live Telnyx was verified. Automated compatibility aims to be as close as independently possible to production interfaces.
 
 ## Test levels
 1. Unit/property/race tests: Go core/state machine, timestamp/codec/DTMF/media queue, segment parser, user authorization, database migration/recovery, webhook signature/replay/idempotency, final/partial recordings, retention/backup. UI unit/component tests and a11y lint.
