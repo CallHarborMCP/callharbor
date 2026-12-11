@@ -583,17 +583,28 @@ func (r *journeyRun) assertLiveNote(index int) {
 }
 
 // assertCutSignalCounts checks the cut signalling. Live: exactly one session.thinking.append,
-// and zero truncate or cancel. For realtime_ws it checks exactly one truncate.
-// The check runs at the cut and again at the end of the call, so a late
-// duplicate sent after the continuation is caught.
+// and zero truncate or cancel. For realtime_ws it checks exactly one truncate of
+// the cut item asst_1; a later provider speech_started may legitimately cut
+// another item that is still playing. The check runs at the cut and again at
+// the end of the call, so a late duplicate sent after the continuation is
+// caught.
 func (r *journeyRun) assertCutSignalCounts(index int) {
 	t := r.t
 	t.Helper()
 	c := r.connState(index)
 	if r.protocol != "live_ws" {
-		if n := len(messagesOf(c, "conversation.item.truncate")); n != 1 {
-			t.Fatalf("got %d conversation.item.truncate by the end of the call, want exactly 1", n)
+		var items []any
+		n := 0
+		for _, m := range messagesOf(c, "conversation.item.truncate") {
+			items = append(items, m["item_id"])
+			if m["item_id"] == "asst_1" {
+				n++
+			}
 		}
+		if n != 1 {
+			t.Fatalf("got %d conversation.item.truncate for asst_1 (all truncated items %v), want exactly 1", n, items)
+		}
+		t.Logf("E2E_TRUNCATED_ITEMS protocol=%s items=%v", r.protocol, items)
 		return
 	}
 	if n := len(messagesOf(c, "session.thinking.append")); n != 1 {
