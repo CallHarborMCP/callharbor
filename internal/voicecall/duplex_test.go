@@ -707,7 +707,8 @@ type dxLive struct {
 	// sink before it plays the audio that precedes it. Waiting for it proves
 	// the stale audio has been processed.
 	sentinel bool
-	recvd    []string // client event types, in order
+	recvd    []string         // client event types, in order
+	notes    []map[string]any // session.thinking.append events, in order
 	closeEv  chan struct{}
 	turnEnd  chan int // one value per caller turn that ends, with the turn index
 	speech   chan time.Time
@@ -738,6 +739,13 @@ func (p *dxLive) events() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]string(nil), p.recvd...)
+}
+
+// thinkingAppends returns the session.thinking.append events received so far.
+func (p *dxLive) thinkingAppends() []map[string]any {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]map[string]any(nil), p.notes...)
 }
 
 func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -855,6 +863,12 @@ func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					send(delta(ch))
 				}
 			}
+		case "session.thinking.append":
+			// Documented ack: accepted into the session timeline, no speech.
+			p.mu.Lock()
+			p.notes = append(p.notes, m)
+			p.mu.Unlock()
+			send(map[string]any{"type": "session.thinking.appended", "event_id": "evt_thinking_ack", "client_event_id": m["event_id"], "start_ms": 0, "end_ms": 0})
 		case "session.close":
 			_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"session.closed","event_id":"evt_closed","reason":"close_requested","usage":{"seconds":1}}`))
 			select {
@@ -950,6 +964,11 @@ func TestDuplexLivePathBargeIn(t *testing.T) {
 	case <-prov.turnEnd:
 	case <-ctx.Done():
 		t.Fatal("opening turn never ended at the provider")
+	}
+	// The caller spoke while the agent was silent, so nothing was cut and no
+	// interruption note may have been sent. No cut can happen before phase 2.
+	if n := len(prov.thinkingAppends()); n != 0 {
+		t.Fatalf("%d interruption note(s) before any barge-in, want 0", n)
 	}
 	for i := 0; i < 2*len(turn0); i++ {
 		raw := dxRecv(t, s, ctx)
@@ -1167,12 +1186,36 @@ func TestDuplexLivePathBargeIn(t *testing.T) {
 		t.Fatalf("played %d bytes, want 4000 (500 ms at 8000 B/s, the ledger's confirmed duration)", n)
 	}
 
-	// No truncate or cancel was sent, and the session is closed on teardown.
+	// No truncate or cancel was sent. Exactly one interruption note was sent for
+	// the audible cut, with the documented shape: delegation_id null (general
+	// session context) and non-empty application text. The note is sent only
+	// after the cut returns, so after the clear by construction. The two sockets
+	// have no shared order to assert that at frame level.
 	for _, typ := range prov.events() {
 		switch typ {
 		case "conversation.item.truncate", "response.cancel":
 			t.Fatalf("client sent %s on live_ws, which has no such event", typ)
 		}
+	}
+	// The note is written by the speech goroutine, so it may still be in flight
+	// when the phases above finish. Wait for it, bounded by ctx, then require
+	// that no second note follows.
+	for len(prov.thinkingAppends()) < 1 {
+		select {
+		case <-ctx.Done():
+			t.Fatal("the interruption note never reached the provider")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	notes := prov.thinkingAppends()
+	if len(notes) != 1 {
+		t.Fatalf("got %d session.thinking.append, want exactly 1", len(notes))
+	}
+	if d, ok := notes[0]["delegation_id"]; !ok || d != nil {
+		t.Fatalf("delegation_id = %v (present %v), want null", d, ok)
+	}
+	if c, _ := notes[0]["content"].(string); c == "" {
+		t.Fatal("interruption note has no content")
 	}
 	dxStopRun(t, s, errs, stop)
 }

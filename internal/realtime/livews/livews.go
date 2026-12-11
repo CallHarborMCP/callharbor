@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -78,6 +79,8 @@ type Session struct {
 	format audio.Format
 	wmu    sync.Mutex
 	ready  bool
+	// notes numbers the interruption notes so each event_id is unique.
+	notes atomic.Uint64
 	// SessionID is the provider session id from session.started.
 	SessionID string
 }
@@ -216,6 +219,30 @@ func (s *Session) DeclineDelegation(ctx context.Context, delegationID string) er
 		"type":          "session.commentary.append",
 		"delegation_id": delegationID,
 		"content":       "That action is not available on this call. Continue the conversation without it.",
+	})
+	return s.write(ctx, msg)
+}
+
+// interruptionNote is the silent context sent after an audible cut. It is
+// application-authored and constant: it never carries caller or model text.
+const interruptionNote = "The caller interrupted you while you were speaking, so playback of your current reply was stopped. " +
+	"The caller did not hear the rest of that reply. Do not assume the unheard part was said or heard. " +
+	"Repeat it briefly only if it is still relevant."
+
+// NoteInterruption appends interruptionNote as silent session context
+// (session.thinking.append, delegation_id null). Live has no truncate, so
+// discarded reply text stays in the model's context; this note corrects what
+// the model may assume. The acknowledgement is ignored. A provider rejection
+// is an ordinary error event and ends the call.
+func (s *Session) NoteInterruption(ctx context.Context) error {
+	if !s.ready {
+		return realtime.ErrNotReady
+	}
+	msg, _ := json.Marshal(map[string]any{
+		"type":          "session.thinking.append",
+		"event_id":      fmt.Sprintf("ch_interrupt_%d", s.notes.Add(1)),
+		"delegation_id": nil,
+		"content":       interruptionNote,
 	})
 	return s.write(ctx, msg)
 }
