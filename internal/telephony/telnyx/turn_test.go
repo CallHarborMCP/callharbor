@@ -502,6 +502,9 @@ func TestHeldReplyDiscardCases(t *testing.T) {
 			h.frame(turnTone())
 		}
 		h.hang()
+		if _, ok := h.endEdge(); !ok {
+			t.Fatal("the caller's end edge was never delivered after the resume")
+		}
 		if n := h.countSent("media") - before; n != 0 {
 			t.Fatalf("held reply released after the caller resumed: %d media frames, want 0", n)
 		}
@@ -544,6 +547,45 @@ func TestHeldReplyDiscardCases(t *testing.T) {
 		// Nothing released at the edge: the overflowed reply was discarded.
 		if n := h.countSent("media") - before; n != 0 {
 			t.Fatalf("overflowed reply released at the end edge: %d media frames, want 0", n)
+		}
+		// The hangover after the overflow is longer than StaleReplyGap, so the
+		// quiet-gap rule has already ended the drain by the edge. The post-edge
+		// chunk is therefore a genuine reply and is sent. Nothing held is released.
+		h.anon(turnTone())
+		if n := h.countSent("media") - before; n != 1 {
+			t.Fatalf("chunk after the overflowed reply sent %d frames, want 1 (the quiet gap ended the drain)", n)
+		}
+	})
+	t.Run("overflow then continuous tail stays dropped", func(t *testing.T) {
+		// Same overflow, but the reply keeps streaming with gaps shorter than
+		// StaleReplyGap, so the drain is still set when the edge reopens the gate.
+		h := newTurnHarness(t)
+		h.agent(turnTone())
+		h.speak()
+		start := h.startEdge()
+		if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+			t.Fatalf("barge-in refused: ok=%v err=%v", ok, err)
+		}
+		h.anon(turnTone())
+		for i := 0; i < 25; i++ {
+			h.frame(turnTone())
+		}
+		big := make([]byte, telnyx.MaxHeldAgentBytes/2+1)
+		h.frame(turnSilence())
+		h.anon(big)
+		h.anon(big) // overflow: the held reply is discarded and the drain re-armed
+		before := h.countSent("media")
+		// Short gaps keep the drain set until the edge reopens the gate.
+		for i := 0; i < 40 && h.countEdges(false) == 0; i++ {
+			h.frame(turnSilence())
+			h.anon(turnTone())
+		}
+		if _, ok := h.endEdge(); !ok {
+			t.Fatal("the caller's end edge was never delivered")
+		}
+		h.anon(turnTone())
+		if n := h.countSent("media") - before; n != 0 {
+			t.Fatalf("tail after the overflow and edge sent %d frames, want 0 (drain still armed)", n)
 		}
 	})
 }
@@ -896,5 +938,123 @@ func TestForcedTurnEndStartsStaleDrain(t *testing.T) {
 	h.anon(turnTone())
 	if n := h.countSent("media") - before; n != 1 {
 		t.Fatalf("chunk at the drain bound after the forced end sent %d frames, want 1", n)
+	}
+}
+
+// Held audio is discarded by a speech-level caller frame even when that frame
+// is the one that force-ends a turn past MaxCallerTurn. Otherwise the forced end
+// would reopen the gate and release a reply the caller had not finished with.
+func TestForcedEndWithSpeechDiscardsHeldAudio(t *testing.T) {
+	h := newTurnHarness(t)
+	h.agent(turnTone())
+	h.speak()
+	start := h.startEdge()
+	if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+		t.Fatalf("barge-in refused: ok=%v err=%v", ok, err)
+	}
+	h.anon(turnTone())
+	// The turn stays open at speech level, one stale-stream chunk per frame, so
+	// the cut reply's tail is dropped rather than held.
+	for h.now.Sub(start.At) < telnyx.MaxCallerTurn-100*time.Millisecond {
+		h.frame(turnTone())
+	}
+	// Hold an early reply inside the still-closed gate. Only the gate state
+	// matters here, so no drain is in progress: a quiet gap has passed.
+	h.now = h.now.Add(telnyx.StaleReplyGap)
+	h.anon(turnTone())
+	before := h.countSent("media")
+	// The forcing frame is speech-level and crosses MaxCallerTurn in one step.
+	for h.now.Sub(start.At) < telnyx.MaxCallerTurn {
+		h.frame(turnTone())
+	}
+	h.frame(turnTone())
+	if _, ok := h.endEdge(); !ok {
+		t.Fatal("the stuck turn was not force-ended")
+	}
+	if n := h.countSent("media") - before; n != 0 {
+		t.Fatalf("held reply released by a speech-level forced end: %d media frames, want 0", n)
+	}
+}
+
+// A forced end on a non-speech frame releases held audio: the caller has gone
+// quiet, so the held reply is the answer the gate was waiting for.
+func TestForcedEndWithSilenceReleasesHeldAudio(t *testing.T) {
+	h := newTurnHarness(t)
+	h.agent(turnTone())
+	h.speak()
+	start := h.startEdge()
+	if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+		t.Fatalf("barge-in refused: ok=%v err=%v", ok, err)
+	}
+	h.anon(turnTone())
+	for h.now.Sub(start.At) < telnyx.MaxCallerTurn-100*time.Millisecond {
+		h.frame(turnTone())
+	}
+	h.now = h.now.Add(telnyx.StaleReplyGap)
+	h.anon(turnTone()) // held: the gate is closed and the drain has ended
+	before := h.countSent("media")
+	for h.now.Sub(start.At) < telnyx.MaxCallerTurn {
+		h.frame(turnSilence())
+	}
+	h.frame(turnSilence())
+	if _, ok := h.endEdge(); !ok {
+		t.Fatal("the stuck turn was not force-ended")
+	}
+	if n := h.countSent("media") - before; n != 1 {
+		t.Fatalf("held reply after a silent forced end sent %d media frames, want 1", n)
+	}
+}
+
+// heldDue queues every later anonymous chunk behind a pending release. The test
+// calls AgentAudio from OnCallerSpeech, which Media runs after heldDue is set and
+// before releaseHeld. Without the queueing, the late chunk would be sent first
+// and the held reply would follow it on the wire.
+func TestPendingReleaseQueuesLaterChunkBehindHeld(t *testing.T) {
+	h := newTurnHarness(t)
+	h.agent(turnTone())
+	h.speak()
+	start := h.startEdge()
+	if _, ok, err := h.sink.InterruptTurn(context.Background(), start.Turn); err != nil || !ok {
+		t.Fatalf("barge-in refused: ok=%v err=%v", ok, err)
+	}
+	h.anon(turnTone())
+	for i := 0; i < 25; i++ {
+		h.frame(turnTone())
+	}
+	h.frame(turnSilence())
+	h.now = h.now.Add(telnyx.StaleReplyGap)
+	early := ulawRamp(0)
+	late := ulawRamp(1)
+	h.anon(early) // held: the gate is closed
+	h.frame(turnSilence())
+	h.anon(ulawRamp(2)) // gate still closed: held as well
+	// The end edge fires inside the next Media call. The callback sends one more
+	// chunk after heldDue is set and before releaseHeld runs.
+	fired := false
+	h.sink.OnCallerSpeech = func(ev telnyx.SpeechEvent) {
+		h.edges = append(h.edges, ev)
+		if !ev.Started && !fired {
+			fired = true
+			if err := h.sink.AgentAudio(context.Background(), audio.SourceRef{}, late); err != nil {
+				h.t.Error(err)
+			}
+		}
+	}
+	before := len(h.media)
+	for i := 0; i < 40 && !fired; i++ {
+		h.frame(turnSilence())
+	}
+	if !fired {
+		t.Fatal("the end edge never fired")
+	}
+	got := h.media[before:]
+	want := [][]byte{early, ulawRamp(2), late}
+	if len(got) != len(want) {
+		t.Fatalf("released %d chunks, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if !bytes.Equal(got[i], want[i]) {
+			t.Fatalf("wire chunk %d is out of order: the later chunk overtook held audio", i)
+		}
 	}
 }

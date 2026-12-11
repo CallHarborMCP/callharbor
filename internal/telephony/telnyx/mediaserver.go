@@ -317,15 +317,15 @@ func (s *BridgeSink) Media(f Frame) error {
 	// audio is audible at this instant. Both are decided under s.mu, so a later
 	// InterruptTurn sees exactly the state this edge saw.
 	stamped := make([]SpeechEvent, 0, len(edges))
-	if ev, ok := s.expireTurnLocked(now); ok {
-		stamped = append(stamped, ev)
-	}
 	// Caller speech while the gate is still closed means the caller has not
 	// stopped, so a held reply is not the answer to a finished turn: discard it.
-	// A forced end above has already reopened the gate, so its held audio is
-	// released instead.
+	// This runs before the forced end, so a speech-level frame that also forces
+	// the turn end discards held audio rather than releasing it.
 	if level && s.anonClosed && len(s.held) > 0 {
 		s.dropHeldLocked(now)
+	}
+	if ev, ok := s.expireTurnLocked(now); ok {
+		stamped = append(stamped, ev)
 	}
 
 	for _, e := range edges {
@@ -489,7 +489,7 @@ func (s *BridgeSink) Error(f Frame) error {
 // discarded, so nothing is released after the stream has ended.
 func (s *BridgeSink) Close() error {
 	s.mu.Lock()
-	s.held, s.heldBytes = nil, 0
+	s.held, s.heldBytes, s.heldDue = nil, 0, false
 	s.mu.Unlock()
 	return nil
 }
@@ -613,13 +613,7 @@ func (s *BridgeSink) releaseHeld() error {
 func (s *BridgeSink) flushHeld(ctx context.Context, fromMedia bool) error {
 	for {
 		s.mu.Lock()
-		// A pending release belongs to the caller's end edge in Media. Until that
-		// edge has advanced the utterance, a chunk on the agent path must not send
-		// the held audio under the cut reply's number, so it leaves it held.
-		if s.anonClosed || len(s.held) == 0 || (s.heldDue && !fromMedia) {
-			if s.anonClosed || len(s.held) == 0 {
-				s.heldDue = false
-			}
+		if s.releasableLocked(fromMedia) {
 			s.mu.Unlock()
 			return nil
 		}
@@ -630,10 +624,7 @@ func (s *BridgeSink) flushHeld(ctx context.Context, fromMedia bool) error {
 			src = s.HeldSource()
 		}
 		s.mu.Lock()
-		if s.anonClosed || len(s.held) == 0 || (s.heldDue && !fromMedia) {
-			if s.anonClosed || len(s.held) == 0 {
-				s.heldDue = false
-			}
+		if s.releasableLocked(fromMedia) {
 			s.mu.Unlock()
 			return nil
 		}
@@ -652,6 +643,19 @@ func (s *BridgeSink) flushHeld(ctx context.Context, fromMedia bool) error {
 			return err
 		}
 	}
+}
+
+// releasableLocked reports whether flushHeld has nothing to send now. It clears
+// heldDue when no release can be pending: the gate is closed or nothing is held.
+// A pending release belongs to the caller's end edge in Media, so the agent path
+// (fromMedia false) leaves held audio to Media until that edge has advanced the
+// utterance. The caller holds mu.
+func (s *BridgeSink) releasableLocked(fromMedia bool) bool {
+	if s.anonClosed || len(s.held) == 0 {
+		s.heldDue = false
+		return true
+	}
+	return s.heldDue && !fromMedia
 }
 
 // Interrupt cuts agent audio unconditionally: queued audio is dropped, the
