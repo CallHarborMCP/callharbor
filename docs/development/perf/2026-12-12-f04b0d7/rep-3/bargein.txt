@@ -1,2 +1,0 @@
-E2E_BARGEIN_LATENCY protocol=realtime_ws onset=provider_speech_started ms=6
-E2E_BARGEIN_LATENCY protocol=live_ws onset=caller_frame ms=41

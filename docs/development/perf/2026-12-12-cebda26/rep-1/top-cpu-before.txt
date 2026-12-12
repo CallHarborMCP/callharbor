@@ -1,0 +1,11 @@
+%CPU     PID COMMAND
+37.5 1204197 node-MainThread
+ 6.6 1197933 node-MainThread
+ 6.1 1196374 node-MainThread
+ 1.8    1207 opencode
+ 1.2 1196264 node-MainThread
+ 0.3  229050 docker-proxy
+ 0.3 1196219 kworker/u16:6-ext4-rsv-conversion
+ 0.2 1195998 kworker/u16:2-kvfree_rcu_reclaim
+ 0.2     823 dockerd
+ 0.1 1196235 npm exec vitest

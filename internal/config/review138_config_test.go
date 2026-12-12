@@ -3,8 +3,9 @@ package config
 import "testing"
 
 // TestLoadAIPrivateNetworksRefusesTranslationPrefixes: an entry that contains a
-// whole NAT64, 6to4 or Teredo prefix is refused at startup. Such an entry would
-// let an embedded IPv4 destination, such as 169.254.169.254, be dialed.
+// whole NAT64, 6to4, Teredo, IPv4-compatible ::/96 or SIIT ::ffff:0:0:0/96
+// prefix is refused at startup. Such an entry would let an embedded IPv4
+// destination, such as 169.254.169.254, be dialed.
 func TestLoadAIPrivateNetworksRefusesTranslationPrefixes(t *testing.T) {
 	for _, raw := range []string{
 		"64:ff9b::/96",
@@ -16,6 +17,8 @@ func TestLoadAIPrivateNetworksRefusesTranslationPrefixes(t *testing.T) {
 		"2001::/32",
 		"2001::/31",
 		"2001::/16",
+		"::/96",
+		"::ffff:0:0:0/96",
 		"10.0.0.0/8, 2002::/16",
 	} {
 		if _, err := Load(env(map[string]string{EnvAIPrivateNetworks: raw})); err == nil {

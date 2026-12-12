@@ -288,6 +288,10 @@ run_rep() {
   echo "commit=$(git rev-parse HEAD)"
   echo "commit_short=$(git rev-parse --short HEAD)"
   echo "working_tree_changes=$(git status --porcelain | wc -l)"
+  echo "git_status_porcelain_begin"
+  git status --porcelain
+  echo "git_status_porcelain_end"
+  echo "git_diff_head_sha256=$(git diff HEAD | sha256sum | cut -d' ' -f1)"
   echo "kernel=$(uname -r)"
   echo "cpu_model=$(lscpu | sed -n 's/^Model name:[[:space:]]*//p')"
   echo "nproc=$(nproc)"

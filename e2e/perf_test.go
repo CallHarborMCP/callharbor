@@ -5,19 +5,23 @@ package e2e
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"os"
 	"sort"
 	"testing"
 	"time"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // perfIdleWindow is how long the idle window holds the stack with no call.
 const perfIdleWindow = 30 * time.Second
+
+// perfSettleWindow is a quiet pause with no test activity. It runs before the
+// idle window and again after all setup and hashing, before the first drive
+// window. It was intended to let hash memory drain before the drive windows.
+// In the measured run it did not: anon memory stayed at a 66–70 MiB plateau
+// through the whole pause and fell only at the first drive window's begin mark
+// (see performance.md, Resources per window).
+const perfSettleWindow = 10 * time.Second
 
 // perfConcurrent is the number of simultaneous calls in a concurrent window.
 // Each call has its own user, so the per-user concurrency limit (default 3)
@@ -39,34 +43,89 @@ const perfSpeechFrames = 25
 // numbers are logged as PERF_* and E2E_BARGEIN_LATENCY lines for
 // scripts/perf-compose.sh to collect.
 //
-// Windows, in order, for each mode: idle; one call driven through drive (stage
-// latencies); one journey call (barge-in latency, from the journey's own
-// measurement); and perfConcurrent simultaneous calls driven through drive.
+// Memory order. The server hashes passwords with Argon2id (internal/identity)
+// at setup, user creation and password login. Earlier runs showed the
+// anonymous-memory level stepping up after those logins, so the setup is kept
+// out of the measured windows: the idle window runs first, before any admin
+// setup, and every admin setup, user creation and login happens before the
+// first drive window. The memory that remains after setup is reported with the
+// results, not removed.
+//
+// Windows, in order: idle; then for each mode, one call driven through drive
+// (stage latencies), one journey call (barge-in latency, from the journey's own
+// measurement), and perfConcurrent simultaneous calls driven through drive.
 func TestPerf(t *testing.T) {
 	requirePhase(t, phasePerf)
 	cfg, err := LoadConfig(os.Getenv)
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
+
+	// The settle runs before the idle mark, so the idle window starts after the
+	// process has been quiet for a while, not in the middle of startup.
+	time.Sleep(perfSettleWindow)
+	t.Run("idle", func(t *testing.T) {
+		markWindow(t, "idle", "begin")
+		time.Sleep(perfIdleWindow)
+		markWindow(t, "idle", "end")
+	})
+
 	ensureAdmin(t, cfg)
 	admin := loginAdmin(t, cfg)
 	signer, err := LoadSigner(cfg.WebhookKeyFile)
 	if err != nil {
 		t.Fatalf("webhook signer: %v", err)
 	}
+	prepared := make(map[string]perfModeUsers, len(journeyModes))
+	for _, protocol := range journeyModes {
+		prepared[protocol] = perfPrepareMode(t, cfg, admin, protocol)
+	}
+	time.Sleep(perfSettleWindow)
 
-	t.Run("idle", func(t *testing.T) {
-		markWindow(t, "idle", "begin")
-		time.Sleep(perfIdleWindow)
-		markWindow(t, "idle", "end")
-	})
 	for _, protocol := range journeyModes {
 		t.Run(protocol, func(t *testing.T) {
-			perfWindowRun(t, cfg, admin, signer, "1_"+protocol, protocol, 1)
-			perfBargeCall(t, cfg, admin, signer, protocol)
-			perfWindowRun(t, cfg, admin, signer, fmt.Sprintf("%d_%s", perfConcurrent, protocol), protocol, perfConcurrent)
+			u := prepared[protocol]
+			perfWindowRun(t, cfg, signer, "1_"+protocol, protocol, u.one)
+			perfBargeCall(t, cfg, signer, protocol, u.barge)
+			perfWindowRun(t, cfg, signer, fmt.Sprintf("%d_%s", perfConcurrent, protocol), protocol, u.many)
 		})
 	}
+}
+
+// perfUser is one prepared window user: a logged-in session and the telephony
+// profile id its calls use.
+type perfUser struct {
+	sess  *Session
+	telID string
+}
+
+// perfModeUsers is the users one protocol needs: one for the single drive call,
+// one for the journey call, and perfConcurrent for the concurrent window.
+type perfModeUsers struct {
+	one, barge, many []perfUser
+}
+
+// perfPrepareMode creates and logs in every user one protocol's windows need.
+// It is the only place the perf path hashes passwords.
+func perfPrepareMode(t *testing.T, cfg Config, admin *Session, protocol string) perfModeUsers {
+	t.Helper()
+	return perfModeUsers{
+		one:   perfPrepareUsers(t, cfg, admin, "1_"+protocol, 1),
+		barge: perfPrepareUsers(t, cfg, admin, "barge_"+protocol, 1),
+		many:  perfPrepareUsers(t, cfg, admin, fmt.Sprintf("%d_%s", perfConcurrent, protocol), perfConcurrent),
+	}
+}
+
+// perfPrepareUsers creates n users for one window, each with recording opted in
+// and one telephony profile, and logs each in.
+func perfPrepareUsers(t *testing.T, cfg Config, admin *Session, window string, n int) []perfUser {
+	t.Helper()
+	users := make([]perfUser, n)
+	for i := range users {
+		sess, telID := telephonyUser(t, cfg, admin, fmt.Sprintf("perf-%s-%d", window, i))
+		users[i] = perfUser{sess: sess, telID: telID}
+	}
+	return users
 }
 
 // markWindow logs a PERF_MARK line with the UTC instant. The shell script joins
@@ -80,29 +139,30 @@ func markWindow(t *testing.T, window, edge string) {
 // barge-in and logs E2E_BARGEIN_LATENCY itself. The perf path passes bound 0,
 // so the journey's 2000 ms sanity bound is off here and nothing about latency
 // is asserted. The window marks bracket the whole journey call.
-func perfBargeCall(t *testing.T, cfg Config, admin *Session, signer *Signer, protocol string) {
+func perfBargeCall(t *testing.T, cfg Config, signer *Signer, protocol string, u []perfUser) {
 	t.Helper()
 	window := "barge_" + protocol
-	user, telID := telephonyUser(t, cfg, admin, "perf-"+window)
+	user, telID := u[0].sess, u[0].telID
 	markWindow(t, window, "begin")
 	_, callID := runJourneyBounded(t, cfg, user, protocol, telID, signer, 0)
 	markWindow(t, window, "end")
 	logRecordingBytes(t, window, protocol, 0, user, callID)
 }
 
-// perfWindowRun runs n calls of one protocol at once through drive, each from
-// its own user and objective, and logs per-call stage latencies. The marks
-// bracket the drive only, so the samples cover the media path.
-func perfWindowRun(t *testing.T, cfg Config, admin *Session, signer *Signer, window, protocol string, n int) {
+// perfWindowRun runs one call per prepared user of one protocol at once through
+// drive, and logs per-call stage latencies. Each call's AI profile and call
+// creation run before the begin mark, so the marks bracket the drive only, and
+// the samples cover the media path. No password is hashed in the window.
+func perfWindowRun(t *testing.T, cfg Config, signer *Signer, window, protocol string, u []perfUser) {
 	t.Helper()
+	n := len(u)
 	calls := make([]*concurrentCall, n)
-	sessions := make([]*mcp.ClientSession, n)
 	users := make([]*Session, n)
 	for i := 0; i < n; i++ {
-		user, telID := telephonyUser(t, cfg, admin, fmt.Sprintf("perf-%s-%d", window, i))
+		user, telID := u[i].sess, u[i].telID
 		users[i] = user
 		setDefaultAIProfile(t, user, setupAIProfile(t, user, cfg, protocol, simEndpoint(protocol)))
-		sessions[i] = errorsMCP(t, cfg, user)
+		sess := errorsMCP(t, cfg, user)
 		objective := fmt.Sprintf("perf-%s-%d", window, i)
 		calls[i] = &concurrentCall{
 			name:         fmt.Sprintf("%s-%d", window, i),
@@ -113,7 +173,7 @@ func perfWindowRun(t *testing.T, cfg Config, admin *Session, signer *Signer, win
 			tagCaller:    true,
 			callerFrames: perfCallerFrames,
 		}
-		calls[i].callID = makeCallTo(t, sessions[i], telID, calleeNumber, "perf-"+objective, objective, "Performance measurement for "+objective+".")
+		calls[i].callID = makeCallTo(t, sess, telID, calleeNumber, "perf-"+objective, objective, "Performance measurement for "+objective+".")
 	}
 
 	markWindow(t, window, "begin")
@@ -181,7 +241,7 @@ func logCallStages(t *testing.T, window, protocol string, idx int, c *concurrent
 		ms := time.Unix(0, conn.OpenedNS).Sub(c.startAt).Milliseconds()
 		t.Logf("PERF_STAGE window=%s protocol=%s call=%d stage=start_to_connect n=1 ms=%d", window, protocol, idx, ms)
 	}
-	logLatencies(t, window, protocol, idx, "caller_send_to_sim_receive", callerStageLatencies(conn, c.sentAt))
+	logLatencies(t, window, protocol, idx, "caller_send_to_sim_receive", callerStageLatencies(t, conn, c.sentAt))
 	c.mu.Lock()
 	agent := agentStageLatencies(c.received, c.recvAt, c.agentAt, c.tag)
 	first, firstOK := firstAudioLatency(c.recvAt, c.agentAt)
@@ -246,12 +306,12 @@ func agentDeliveryEnd(frames [][]byte, recvAt, agentAt []time.Time, tag byte) (t
 }
 
 // callerStageLatencies returns, for each caller frame the simulator captured,
-// the time from its send to its receive. Captured appends are in arrival order
-// and AppendNS is parallel to them. The sequence tag is read back from the
+// the time from its send to its receive. The sequence tag is read back from the
 // frame's audio, so the pairing does not depend on arrival order.
-func callerStageLatencies(conn VoiceConn, sentAt []time.Time) []time.Duration {
+func callerStageLatencies(t *testing.T, conn VoiceConn, sentAt []time.Time) []time.Duration {
+	t.Helper()
 	var out []time.Duration
-	for _, a := range callerAppends(conn) {
+	for _, a := range callerAppends(t, conn) {
 		if a.seq < 1 || a.seq > len(sentAt) {
 			continue
 		}
@@ -267,39 +327,25 @@ type callerAppend struct {
 	at  int64
 }
 
-// callerAppends pairs every captured audio append with its receive time. The
-// simulator records one AppendNS entry per captured append, in the same order,
-// so the lists line up by index. Appends are found by type alone, so an append
-// whose audio does not decode still takes its slot; its tag is 0, which matches
-// no sent frame and is counted as not delivered.
-func callerAppends(conn VoiceConn) []callerAppend {
-	var out []callerAppend
-	ai := 0
-	for _, raw := range conn.Messages {
-		if !isCallerAppend(raw) {
-			continue
-		}
-		if ai >= len(conn.AppendNS) {
-			break
-		}
-		at := conn.AppendNS[ai]
-		ai++
-		_, audio := appendOf(raw)
-		out = append(out, callerAppend{seq: callerSeqOf(audio), at: at})
+// callerAppends pairs every captured caller append with its receive time. The
+// frames come from callerAppendFrames, the same decode the caller duplex check
+// uses. The simulator records one AppendNS entry per captured append, under the
+// same capture bound and in the same order (internal/voicesim/scripted.go
+// recordAt), so the two lists line up by index. A length mismatch fails the
+// test rather than pairing frames with the wrong times. An append whose audio
+// does not decode still takes its slot; its tag is 0, which matches no sent
+// frame and is counted as not delivered.
+func callerAppends(t *testing.T, conn VoiceConn) []callerAppend {
+	t.Helper()
+	frames := callerAppendFrames(t, conn)
+	if len(frames) != len(conn.AppendNS) {
+		t.Fatalf("voice sim connection %d: %d captured caller appends but %d receive times; cannot pair them", conn.Index, len(frames), len(conn.AppendNS))
+	}
+	out := make([]callerAppend, len(frames))
+	for i, f := range frames {
+		out[i] = callerAppend{seq: callerSeqOf(f), at: conn.AppendNS[i]}
 	}
 	return out
-}
-
-// isCallerAppend reports whether a captured message is an audio append, by
-// event type only, for either protocol.
-func isCallerAppend(raw json.RawMessage) bool {
-	var m struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(raw, &m) != nil {
-		return false
-	}
-	return m.Type == "input_audio_buffer.append" || m.Type == "session.input_audio.append"
 }
 
 // assertCallerTagsInOrder checks the captured caller appends against the send
@@ -316,30 +362,10 @@ func assertCallerTagsInOrder(t *testing.T, name string, conn VoiceConn, sent int
 	for i := 1; i <= sent; i++ {
 		sentTags = append(sentTags, tagOf(i))
 	}
-	for _, a := range callerAppends(conn) {
+	for _, a := range callerAppends(t, conn) {
 		appended = append(appended, tagOf(a.seq))
 	}
 	assertCallerDuplex(t, sentTags, appended)
-}
-
-// appendOf returns the event type and decoded audio of a captured audio append,
-// or an empty type for any other message.
-func appendOf(raw json.RawMessage) (string, []byte) {
-	var m struct {
-		Type  string `json:"type"`
-		Audio string `json:"audio"`
-	}
-	if json.Unmarshal(raw, &m) != nil {
-		return "", nil
-	}
-	if m.Type != "input_audio_buffer.append" && m.Type != "session.input_audio.append" {
-		return "", nil
-	}
-	b, err := base64.StdEncoding.DecodeString(m.Audio)
-	if err != nil {
-		return "", nil
-	}
-	return m.Type, b
 }
 
 // callerSeqOf reads the sequence number that callerFrame wrote into the low

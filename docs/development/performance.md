@@ -1,10 +1,10 @@
 # Emulator performance evidence
 
-This page records what was measured for both voice WebSocket modes, `realtime_ws` and `live_ws`, on the loopback emulator stack. Every number here comes from one host, one commit, and the emulators in `compose.test.yaml`. No paid provider was called.
+This page records what was measured for both voice WebSocket modes, `realtime_ws` and `live_ws`, on the loopback emulator stack. Every number here comes from one host and the emulators in `compose.test.yaml`. The Compose numbers come from one run on `cebda26` plus a measured-source overlay (see Host and commit). The benchmark numbers come from an earlier commit, `f04b0d7`. No paid provider was called.
 
 These are not provider, network, telephony, or capacity figures. Read "Not measured" before quoting any number.
 
-Raw evidence: [`perf/2026-12-12-f04b0d7/`](perf/2026-12-12-f04b0d7/). Every number below can be traced to a file there. The evidence comes from one run of three repetitions (`R=3`). No run with fewer repetitions is used.
+Raw evidence: [`perf/2026-12-12-cebda26/`](perf/2026-12-12-cebda26/). Every number below can be traced to a file there. The evidence comes from one run of three repetitions (`R=3`). No run with fewer repetitions is used. Earlier runs are superseded and are not compared with this one.
 
 ## Method and rerun
 
@@ -37,24 +37,26 @@ Per repetition, the script:
 5. stops the sampler, reads the data-volume size, and restarts `callharbor` three times for warm startups;
 6. tears the stack down with its volumes on every exit path, with a unique project name.
 
-`TestPerf` windows, per repetition:
+`TestPerf` order, per repetition. Setup is kept out of the measured windows. The `idle` window runs first, before any admin setup. Then every admin login, user and telephony profile is created and logged in, for every window of both modes, before the first drive window. A 10 s quiet settle sits before `idle` and again before the drive windows. The second settle was meant to let hash memory drain, but in the measured run it did not (see Memory and password hashing).
 
 | Window | What runs |
 | --- | --- |
-| `idle` | 30 s, no call |
+| `idle` | 30 s, no call, no test activity |
 | `1_<mode>` | one call driven through the media path, with stage timings |
 | `barge_<mode>` | one journey call, which measures barge-in (`E2E_BARGEIN_LATENCY`) |
 | `3_<mode>` | three simultaneous calls, each from its own user |
 
+For `1_<mode>` and `3_<mode>`, each call's AI profile setup, default selection, OAuth client registration, grant and call creation run before the window's begin mark, so the marks bracket only the drive. The exception is `barge_<mode>`. Its begin mark comes before the whole `runJourneyBounded` call (`perfBargeCall` in `e2e/perf_test.go`), and the end mark comes after it returns. The barge window therefore includes the entire journey: AI profile setup and default selection, OAuth client registration and grant, the MCP session, call creation, the dial and media run with the barge, hangup, waiting for the call to end, the outcome and turn checks, and recording finalization and download. Only the logging of the recording byte count is after the end mark. The barge spans (about 3.5 to 8 s) are the barge-in measure plus this control-plane and teardown work, so they are not a media-path duration. `runJourneyBounded` does not log in; the users are created and logged in before the first drive window. None of the helpers it calls in that span (`e2e/oauth.go`, `e2e/journey_setup.go`, `e2e/journey_call.go`) logs in or hashes a password, so Argon2id is not expected to fall inside the barge window. That was checked by reading the helpers, not by measurement.
+
 Each drive call sends 1000 caller frames of 20 ms, about 20 s. The first 25 frames are loud and the rest are quiet. Each caller frame carries a sequence tag, and the simulator records the frames in order. `TestPerf` asserts correctness only: every call completes, every agent byte reaches its own Telnyx stream, the caller tags arrive in order, and at least 90% of the sent frames reach the provider in order (`assertCallerDuplex`). It never asserts a latency or throughput threshold. The journey's 2000 ms barge-in sanity bound is off on the perf path (`runJourneyBounded(…, 0)`), and stays at 2000 ms on the main journey.
 
-Microbenchmarks, run once on the same commit, before the stack run:
+Microbenchmarks, run once at the earlier commit `f04b0d7` (not the Compose commit), with this command:
 
 ```sh
 mise exec -- go test -run '^$' -bench . -benchmem -count=10 ./internal/voicebridge/
 ```
 
-The output is in `bench/voicebridge.txt`. The host's 1-minute load was not recorded for this command. Each row below is the median of 10 runs. The median is taken separately for ns/op (field `$3`), B/op (field `$7`) and allocs/op (field `$9`).
+The output is in `bench/voicebridge.txt`. It was run at `f04b0d7`, the commit before this run, and was not rerun for `cebda26`. Between the two commits the only change under `internal/voicebridge` is the added `bench_test.go` itself, so the code being benchmarked is unchanged. The host's 1-minute load was not recorded for this command. Each row below is the median of 10 runs. The median is taken separately for ns/op (field `$3`), B/op (field `$7`) and allocs/op (field `$9`).
 
 ## Host and commit
 
@@ -62,16 +64,16 @@ From `env.txt`:
 
 | Item | Value |
 | --- | --- |
-| Commit | `f04b0d7ef108ff8540566d4369aa8323bcb361eb` (branch `feat/76-security-perf-qualification`) |
-| Working tree | 26 changed or untracked entries at the run, not committed |
+| Commit | `cebda26942ada0fcbb4bdf9d2f31673be25194c0` (`cebda26`, branch `feat/76-security-perf-qualification`) |
+| Measured source | Commit `cebda26` with the working-tree changes recorded in `env.txt`: the `git status --porcelain` list (`e2e/perf_test.go`, `e2e/state.go`, `scripts/perf-compose.sh`) and `git diff HEAD \| sha256sum` (`32daeb7461a8f44ee5121f008518adc8e5e20dad240b8d37bd44d41aadbf181e`). `env.txt` does not record how the tree was prepared. After the run, only two comment blocks in `e2e/perf_test.go` changed: the note on `perfSettleWindow` and the "Memory order" block in the `TestPerf` doc comment. No code changed. The committed file therefore differs from the measured file by those comments alone. |
 | CPU | AMD Ryzen 5 8500G, 4 logical CPUs |
 | Memory | 7.75 GiB (`mem_total_kib=8130988`) |
 | Kernel | 6.12.121 (Debian 13) |
 | Docker | 29.10.2, systemd cgroup driver, cgroup v2 |
 | Go | go1.27.5 |
-| 1-minute load at start | 0.06 |
+| 1-minute load at start | 0.94 |
 
-**The host was not quiet, and this was not controlled.** The 1-minute load before each repetition was 6.49, 0.76 and 1.04. The top-CPU snapshot before repetition 1 showed `opencode` at 1.7% CPU. The snapshot is taken before each repetition's stack starts. The snapshot before repetition 3 showed a `node` process at 54.1% CPU and `npm exec vitest` at 1.8%, so those processes were already running then. Their owner was not identified. `ps` reports lifetime-average CPU per process, so a snapshot shows which processes had been busy, not the instantaneous load.
+**The host was not quiet, and this was not controlled.** The 1-minute load before each repetition was 5.75, 0.90 and 0.34. The top-CPU snapshot before repetition 1 showed a `node-MainThread` process at 37.5% CPU, the largest on the host, with its owner not identified. The snapshot before repetition 3 showed `opencode` at 1.8% and no `node` process above 1%. `ps` reports lifetime-average CPU per process, so a snapshot shows which processes had been busy, not the instantaneous load.
 
 ## Measured on emulators
 
@@ -81,9 +83,11 @@ Cold startup is the time from the container's `StartedAt` to the newest `server 
 
 | Repetition | Cold (ms) | Warm (ms), three restarts |
 | --- | --- | --- |
-| 1 | 224 | 268, 146, 159 |
-| 2 | 248 | 156, 172, 179 |
-| 3 | 227 | 155, 136, 171 |
+| 1 | 529 | 185, 158, 161 |
+| 2 | 253 | 160, 154, 151 |
+| 3 | 277 | 187, 178, 173 |
+
+Repetition 1's cold startup (529 ms) is about 2.1 times repetition 2 (253 ms) and about 1.9 times repetition 3 (277 ms). The 1-minute load before repetition 1 was 5.75, against 0.90 and 0.34 before the others. The load is one possible cause. It was not tested.
 
 ### Resources per window
 
@@ -91,25 +95,37 @@ CPU is the percentage of one core over the sampled span. The span is the interva
 
 | Window (span, s) | CPU % | Anon median (MiB) | `memory.current` max (MiB) | Written (KiB) | Read (KiB) |
 | --- | --- | --- | --- | --- | --- |
-| idle (30.07, 30.07, 30.07) | 0.2, 0.2, 0.2 | 50.5, 64.8, 64.6 | 53.6, 69.6, 68.8 | 496, 496, 456 | 0, 0, 0 |
-| `1_realtime_ws` (20.47, 20.47, 20.47) | 1.3, 1.4, 1.4 | 15.7, 14.2, 13.9 | 21.3, 22.7, 21.0 | 2072, 2072, 2128 | 448, 0, 0 |
-| `barge_realtime_ws` (3.79, 3.79, 3.28) | 4.1, 4.0, 2.0 | 16.7, 16.4, 14.3 | 64.9, 60.1, 24.3 | 4320, 4208, 1520 | 0, 16, 0 |
-| `3_realtime_ws` (20.46, 20.47, 20.72) | 2.4, 2.7, 2.8 | 17.4, 15.7, 15.3 | 28.1, 27.6, 36.2 | 1280, 2504, 7576 | 0, 0, 0 |
-| `1_live_ws` (20.47, 20.47, 20.21) | 1.3, 1.3, 1.0 | 57.1, 14.7, 14.2 | 72.8, 28.7, 28.3 | 2152, 2344, 712 | 0, 0, 0 |
-| `barge_live_ws` (8.34, 8.34, 8.09) | 3.0, 3.2, 2.8 | 58.2, 14.9, 14.4 | 77.7, 65.4, 29.6 | 5168, 5240, 3464 | 16, 0, 0 |
-| `3_live_ws` (20.72, 20.50, 20.46) | 2.4, 2.5, 2.2 | 17.6, 16.1, 15.7 | 36.2, 31.2, 39.1 | 6488, 2064, 5056 | 16, 0, 0 |
+| idle (30.07, 30.07, 30.08) | 0.0, 0.0, 0.0 | 31.4, 30.7, 31.4 | 33.0, 32.5, 33.0 | 0, 0, 0 | 0, 0, 0 |
+| `1_realtime_ws` (20.23, 20.47, 20.47) | 1.1, 1.1, 1.2 | 13.6, 15.2, 14.5 | 24.2, 29.1, 42.0 | 888, 3632, 2392 | 0, 0, 0 |
+| `barge_realtime_ws` (7.33, 7.58, 8.09) | 2.3, 2.2, 2.6 | 13.7, 15.6, 14.2 | 26.8, 25.6, 24.6 | 3552, 2264, 3520 | 0, 0, 0 |
+| `3_realtime_ws` (20.46, 20.47, 20.47) | 2.5, 2.5, 2.6 | 15.6, 17.0, 16.1 | 27.1, 34.6, 25.9 | 2328, 4104, 2824 | 0, 0, 0 |
+| `1_live_ws` (20.21, 20.47, 20.46) | 1.0, 1.2, 1.1 | 14.0, 15.5, 15.3 | 27.8, 27.4, 30.4 | 2032, 4368, 2456 | 0, 0, 0 |
+| `barge_live_ws` (3.54, 3.79, 3.54) | 1.9, 2.4, 2.3 | 13.8, 15.4, 15.0 | 30.0, 28.0, 27.4 | 2064, 3656, 3272 | 0, 0, 0 |
+| `3_live_ws` (20.46, 20.46, 20.75) | 2.2, 2.2, 2.8 | 15.6, 17.0, 16.1 | 30.0, 29.4, 39.4 | 1904, 1732, 4448 | 0, 0, 0 |
 
-`memory.peak` is the cgroup's lifetime peak since container start, including startup. It is not a per-window value. The three repetitions gave 81.37, 73.50 and 73.25 MiB (85,323,776, 77,074,432 and 76,812,288 bytes).
+The barge spans in this run are 7.33, 7.58 and 8.09 s for `realtime_ws` and 3.54, 3.79 and 3.54 s for `live_ws`. They are not the same as the previous run's spans. Their CPU figures are approximate for the reason in Limitations.
 
-The anon median and the `memory.current` maxima are not explained. They are higher in some windows of repetition 1 than in the same windows of repetitions 2 and 3 (for example `1_live_ws` anon 57.1 MiB against 14.7 and 14.2). They do not scale with the number of calls. The cause was not investigated.
+`memory.peak` is the cgroup's lifetime peak since container start, including startup. It is not a per-window value. The three repetitions gave 82,866,176, 82,530,304 and 82,321,408 bytes (79.0, 78.7 and 78.5 MiB).
 
-**Barge-window span.** The `barge_realtime_ws` span was 3.79, 3.79 and 3.28 s. The `barge_live_ws` span was 8.34, 8.34 and 8.09 s. The span differs by about half a second between repetitions, and the barge CPU figures move with it. The cause was not investigated. The spans are reported as measured.
+**Memory and password hashing.** The server hashes passwords with Argon2id at setup, user creation and login (`internal/identity/password.go`). The perf test calls those paths for every user it creates. The test now creates and logs in every user before the first measured window, and runs the idle window before any admin setup, so no hashing falls inside a measured window. Earlier runs did not have this ordering and are superseded, so their numbers are not compared here.
+
+Observed timeline, from the samples and the `PERF_MARK` lines:
+
+- **Idle window:** anon is flat for the whole 30 s, with medians of 31.4, 30.7 and 31.4 MiB. It is 30.5–31.4 MiB over the 10 s before the idle mark (rep 2 is 30.5–30.6, reps 1 and 3 are 31.4).
+- **Drive and barge windows:** medians are 13.6–17.0 MiB.
+- **A plateau before the first drive window:** from about 10.4 s before the `1_realtime_ws` begin mark, anon is between 66.5 and 69.6 MiB (rep 1 at 68.2, rep 2 at 66.5 to 69.6, rep 3 at 66.6 to 69.0) until the mark. Rep 1 is at 47.3 MiB in its last sample before the mark. The plateau is not part of the idle window, which ends about 10 s earlier. It covers the 10 s settle that precedes the drive windows, so the settle did not drain it.
+- **The plateau overlaps the start of `1_realtime_ws`.** It falls within about 0.2 s of the mark in every rep. The last sample before the fall is 47.3 MiB in rep 1 (at −0.03 s), and 69.6 and 69.0 MiB in reps 2 and 3 (at −0.09 and −0.16 s). The first sample after the mark is 12.3, 15.2 and 33.4 MiB for reps 1, 2 and 3, at +0.23, +0.16 and +0.09 s. Rep 3 is at 13.3 MiB at +0.34 s and 13.4 MiB at +1.10 s. The anon then settles at 12–15 MiB. The in-window maxima of `1_realtime_ws` (13.9, 19.9 and 33.4 MiB in reps 1, 2 and 3) are therefore inflated, in some reps much more than the settled level, by the tail of this plateau. Those maxima are reported as measured. They are not the drive-window level.
+- The plateau's cause is not established. It begins between the end of the idle window and the start of the settle that precedes the drive windows, and it ends at the first drive window's begin mark. Neither end was investigated further.
+
+The idle level is still about 2× the drive level. One unverified possibility is the Argon2id dummy hash the server computes once at startup (`internal/identity/service.go:141`). It is not part of the perf test and it runs before the measured windows. The run did not test that, and it would need a run that removes the dummy hash or measures memory around startup.
+
+**Barge-window span.** The span varies between repetitions by about half a second (realtime 7.33 to 8.09 s, live 3.54 to 3.79 s). The cause was not investigated. The spans are reported as measured.
 
 ### Disk
 
-The data volume (`/data`) was 902,072 B before the perf phase in each repetition, and 10,301,982, 10,303,538 and 10,275,662 B after it. Growth was 9,399,910, 9,401,466 and 9,373,590 B over 10 calls (8 drive calls and 2 barge calls), about 0.94 MB per call.
+The data volume (`/data`) was 902,072 B before the perf phase in each repetition, and 10,228,898, 10,238,166 and 10,251,214 B after it. Growth was 9,326,826, 9,336,094 and 9,349,142 B over 10 calls (8 drive calls and 2 barge calls), about 0.93 MB per call.
 
-Per-call recording sizes are in the next section. In repetition 1 the ten recording files total 5,459,476 B (the sum of the ten `recording.txt` values), against 9,399,910 B of volume growth. The remaining 3,940,434 B is not attributed. It includes SQLite pages and other writes, which are not separated. Repetitions 2 and 3 leave 3,940,434 B and 3,944,458 B unattributed in the same way.
+Per-call recording sizes are in the next section. The ten recording files total 5,435,712, 5,444,932 and 5,457,932 B in repetitions 1, 2 and 3 (the sums of the `wav_bytes` values). That leaves 3,891,114, 3,891,162 and 3,891,210 B of the volume growth unattributed. It includes SQLite pages and other writes, which are not separated.
 
 ### Recording bytes per call
 
@@ -117,12 +133,12 @@ Each call records. The logged value `wav_bytes` is the REST `byte_count` of the 
 
 | Window | File bytes per call (min to max, all repetitions) |
 | --- | --- |
-| `1_realtime_ws` (1 call per repetition) | 649,824 to 650,056 |
-| `3_realtime_ws` (3 calls per repetition, 9 values) | 654,352 to 658,792 |
-| `barge_realtime_ws` (1 call per repetition) | 104,156 to 104,488 |
-| `1_live_ws` (1 call per repetition) | 649,852 to 650,548 |
-| `3_live_ws` (3 calls per repetition, 9 values) | 651,448 to 659,924 |
-| `barge_live_ws` (1 call per repetition) | 103,728 to 104,116 |
+| `1_realtime_ws` (1 call per repetition, 3 values) | 649,968 to 651,268 |
+| `3_realtime_ws` (3 calls per repetition, 9 values) | 653,268 to 657,508 |
+| `barge_realtime_ws` (1 call per repetition, 3 values) | 103,876 to 104,188 |
+| `1_live_ws` (1 call per repetition, 3 values) | 650,324 to 651,192 |
+| `3_live_ws` (3 calls per repetition, 9 values) | 653,904 to 659,372 |
+| `barge_live_ws` (1 call per repetition, 3 values) | 103,556 to 104,484 |
 
 ### Call stages
 
@@ -132,32 +148,32 @@ All values are emulator loopback delays, not network or provider timings. Stage 
 
 | Window | Values (ms) |
 | --- | --- |
-| `1_realtime_ws` (3 calls) | 1, 1, 2 |
-| `1_live_ws` (3 calls) | 1, 2, 2 |
-| `3_realtime_ws` (9 calls) | 2, 2, 1, 2, 2, 2, 2, 2, 2 |
-| `3_live_ws` (9 calls) | 2, 2, 2, 2, 2, 2, 2, 2, 1 |
+| `1_realtime_ws` (3 calls) | 1, 2, 2 |
+| `1_live_ws` (3 calls) | 2, 1, 1 |
+| `3_realtime_ws` (9 calls) | 2, 2, 1, 5, 2, 1, 2, 2, 2 |
+| `3_live_ws` (9 calls) | 2, 2, 2, 1, 2, 2, 3, 5, 1 |
 
-**Stage b: caller frame sent to the simulator receiving it.** 1000 samples per call, matched by the sequence tag. Ranges over the calls in the window, in ms.
+**Stage b: caller frame sent to the simulator receiving it.** 1000 samples per call, matched by the sequence tag. Ranges over the calls in the window, in ms. The send stamp is taken before `stream.Send` (`e2e/concurrency_drive.go`), so each value includes the send call and the write to the stream, as well as the transit to the simulator. These are upper bounds on the transit time, for the same reason as stage c.
 
 | Window | p50 range | p99 range | max range |
 | --- | --- | --- | --- |
-| `1_realtime_ws` (3 calls) | 0.31 to 0.32 | 0.60 to 0.64 | 6.55 to 7.49 |
-| `1_live_ws` (3 calls) | 0.31 to 0.33 | 0.59 to 0.63 | 6.18 to 10.51 |
-| `3_realtime_ws` (9 calls) | 0.22 to 0.30 | 0.44 to 1.99 | 5.91 to 17.23 |
-| `3_live_ws` (9 calls) | 0.22 to 0.30 | 0.42 to 2.05 | 5.59 to 15.18 |
+| `1_realtime_ws` (3 calls) | 0.30 to 0.37 | 0.58 to 0.85 | 8.49 to 11.41 |
+| `1_live_ws` (3 calls) | 0.32 to 0.36 | 0.59 to 1.35 | 6.70 to 12.47 |
+| `3_realtime_ws` (9 calls) | 0.23 to 0.29 | 0.45 to 0.83 | 6.70 to 22.19 |
+| `3_live_ws` (9 calls) | 0.23 to 0.36 | 0.42 to 2.37 | 5.93 to 11.71 |
 
-The largest single-sample value in this run is 17.23 ms, in `3_realtime_ws`. Its cause was not investigated.
+The largest single-sample value in this run is 22.19 ms, in `3_realtime_ws`. Its cause was not investigated.
 
 **Stage c: agent chunk pushed by the app to its media frame arriving on the Telnyx stream.** 12 chunks per call, matched by each chunk's unique tagged payload. With 12 samples per call, the p99 is the largest value. In all 24 call rows the p99 equals the max, so the two are reported as one.
 
 | Window | p50 range | p99 = max range |
 | --- | --- | --- |
-| `1_realtime_ws` (3 calls) | 1.40 to 1.67 | 4.05 to 5.86 |
-| `1_live_ws` (3 calls) | 1.54 to 1.56 | 3.28 to 5.99 |
-| `3_realtime_ws` (9 calls) | 1.47 to 2.29 | 2.23 to 8.84 |
-| `3_live_ws` (9 calls) | 1.43 to 2.32 | 2.95 to 11.35 |
+| `1_realtime_ws` (3 calls) | 1.50 to 1.80 | 4.09 to 5.89 |
+| `1_live_ws` (3 calls) | 1.39 to 1.97 | 4.81 to 5.49 |
+| `3_realtime_ws` (9 calls) | 1.49 to 2.51 | 2.66 to 9.99 |
+| `3_live_ws` (9 calls) | 1.45 to 4.95 | 2.41 to 15.50 |
 
-Stage c starts at the sut's push of an agent chunk into the simulator, which stands in for a provider delta. It ends when the matching frame arrives on the Telnyx stream. It covers the app's handling of that delta and the loopback hop. It excludes provider latency, carrier delay, and playout at the handset.
+Stage c starts at the sut's push of an agent chunk into the simulator, which stands in for a provider delta. The start stamp is taken before the push's control request, so the value includes that request and the simulator's write (see First audio, timing bias). It ends when the matching frame arrives on the Telnyx stream. It covers the app's handling of that delta and the loopback hop. It excludes provider latency, carrier delay, and playout at the handset.
 
 **Jitter.** The spread of stage b and c per call (p99 minus p50, and max) is loopback delay variation on this host. It is not network jitter.
 
@@ -167,25 +183,27 @@ First audio is measured from the first agent push of a call to the first outboun
 
 | Window | First audio (ms), per call |
 | --- | --- |
-| `1_realtime_ws` (1 call per repetition) | 1.87, 1.96, 2.14 |
-| `3_realtime_ws` (9 calls) | range 1.72 to 3.15, median 2.22 |
-| `1_live_ws` (1 call per repetition) | 1.66, 3.00, 2.28 |
-| `3_live_ws` (9 calls) | range 1.90 to 2.47, median 1.94 |
+| `1_realtime_ws` (1 call per repetition) | 1.80, 1.49, 1.98 |
+| `3_realtime_ws` (9 calls) | range 1.74 to 2.51, median 2.08 |
+| `1_live_ws` (1 call per repetition) | 2.46, 1.60, 1.83 |
+| `3_live_ws` (9 calls) | range 1.94 to 6.15, median 2.81 |
 
 The 1-call values are listed in repetition order (repetitions 1, 2 and 3).
 
-The barge journey call logs its own first audio on the same definition (`E2E_FIRST_AUDIO`, integer ms, first agent push to first media frame): `realtime_ws` 2, 2, 1 ms; `live_ws` 2, 1, 2 ms in repetitions 1, 2 and 3.
+The barge journey call logs its own first audio on the same definition (`E2E_FIRST_AUDIO`, integer ms, from the first agent push to the first media frame): `realtime_ws` 1, 2, 1 ms; `live_ws` 2, 2, 4 ms in repetitions 1, 2 and 3.
 
 For drive calls, the first agent push also has a delivery-end value: the time from the first push to the last media frame for that call's 12 chunks. This is the delivery of all of that call's agent audio to the leg. It is not an interruption measure.
 
 | Window | First push to last agent frame (ms), range over calls |
 | --- | --- |
-| `1_realtime_ws` | 17.87 to 22.10 |
-| `3_realtime_ws` | 16.91 to 26.03 |
-| `1_live_ws` | 17.51 to 22.28 |
-| `3_live_ws` | 17.84 to 28.47 |
+| `1_realtime_ws` | 17.48 to 22.88 |
+| `3_realtime_ws` | 18.80 to 28.21 |
+| `1_live_ws` | 18.28 to 21.67 |
+| `3_live_ws` | 17.98 to 58.66 |
 
-**First-audio bias.** First audio and the other agent-side stamps are taken after the push call returns. A media frame that arrives before that stamp is skipped, so first-audio values can only be biased high by that race. The race was not measured.
+The `3_live_ws` maximum (58.66 ms) is the largest delivery-end value in the run. It is one call in repetition 3. The other two calls in that repetition's window were 52.46 and 34.01 ms. The cause was not investigated.
+
+**First-audio timing bias.** First audio, the delivery-end values and the other agent-side stamps (stage c's push time) are taken before the push call. The test takes `time.Now()` before the control HTTP request that carries the push, and the simulator writes the chunk after receiving it. So each value includes the test-to-simulator control request and the simulator's write, not only the time from the provider delta to the leg. These are upper bounds on the push-to-media latency. The size of the control request and write was not measured separately, so the values cannot be corrected for them.
 
 ### Barge-in and interruption
 
@@ -198,9 +216,9 @@ The barge-in measure is the emulated interruption-to-silence. It is the time fro
 
 | Repetition | `realtime_ws` (onset `provider_speech_started`) | `live_ws` (onset `caller_frame`) | Media frames after `clear` (500 ms), realtime / live |
 | --- | --- | --- | --- |
-| 1 | 7 ms | 41 ms | 0 / 0 |
-| 2 | 6 ms | 41 ms | 0 / 0 |
-| 3 | 6 ms | 41 ms | 0 / 0 |
+| 1 | 6 ms | 40 ms | 0 / 0 |
+| 2 | 5 ms | 40 ms | 0 / 0 |
+| 3 | 7 ms | 41 ms | 0 / 0 |
 
 Real silence at the caller's handset is later than the `clear` arrival. It also includes Telnyx's processing of `clear`, and handset and network buffering. None of those is measured here.
 
@@ -237,7 +255,7 @@ These are static limits in the code. They are not measured occupancy.
 | Caller audio queue into the voice engine | 64 frames (64 × 20 ms = 1.28 s) | `internal/voicecall/bridge.go` (`callerQueue`) |
 | Speech event queue | 8 | `internal/voicecall/bridge.go`, `internal/voicebridge/bridge.go` |
 | Telnyx playout marks awaiting echo | 4096 marks | `internal/telephony/telnyx/mediaserver.go` (`MaxPendingMarks`). The seconds depend on marks per chunk, which was not checked. |
-| Held agent audio while the gate is closed | 256 KiB | `internal/telephony/telnyx/mediaserver.go` (`MaxHeldAgentBytes`). About 5.5 s of 24 kHz 16-bit mono. |
+| Held agent audio while the gate is closed | 256 KiB | `internal/telephony/telnyx/mediaserver.go` (`MaxHeldAgentBytes`). At production PCMU 8 kHz (one byte per sample, 8000 samples per second) this is about 33 s. Not configured in production: at 24 kHz 16-bit mono it would be about 5.5 s. |
 | Expired playout entries | 256 | `internal/audio/playout.go` (`MaxExpiredPending`) |
 | Recorder write queue | 256 entries | `internal/recording/recorder.go` (`writerQueue`) |
 | Ledger tolerance and grace (production) | 5 ms and 2 s | `internal/callstream/endpoint.go:266`, `voicebridge.New(leg, provider, 5ms, 2s)` |
@@ -258,17 +276,19 @@ Production does not use an adaptive jitter buffer. No non-test code constructs `
 
 - Three repetitions only, on one host, which was not quiet. Each window has three values, one per repetition, so no distribution or confidence interval is claimed.
 - CPU is sampled every 250 ms. Barge windows last 3.3 to 8.3 s, so their CPU figures are approximate. The CPU is a delta over the sampled span, not an exact window value.
-- The barge-window span varies between repetitions (3.79, 3.79 and 3.28 s for realtime; 8.34, 8.34 and 8.09 s for live). Its cause was not investigated.
-- The anon memory and `memory.current` steps in repetition 1 are not explained.
+- The barge-window span varies between repetitions (7.33, 7.58 and 8.09 s for realtime; 3.54, 3.79 and 3.54 s for live). Its cause was not investigated.
+- The idle anon level is about 2× the drive-window level. A 66.5–69.6 MiB plateau runs from about 10.4 s before the `1_realtime_ws` begin mark to its start, and it inflates that window's in-window maximum. Both are described in Resources per window. Neither cause was established.
 - Startup times come from log timestamps and are upper bounds.
-- First audio and the other agent-side stamps can only be biased high, as described above. The race was not measured.
+- First audio, delivery end and the agent push stamp include the test-to-simulator control request and the simulator's write (see First audio). They are upper bounds, and the size of that overhead was not measured.
+- Host load was not controlled. Repetition 1 started at a 1-minute load of 5.75, and its cold startup was 529 ms.
+- Sample size: three repetitions, one call per drive window and three concurrent calls per drive window, and one barge call per mode. Any percentile is over at most 1000 caller samples per call, and over 12 agent chunks per call for stage c. Nothing here is a distribution.
 - Stage a and stage b compare timestamps across processes on the same host. The cross-process error was not measured.
 
 ## Evidence files
 
-Under `docs/development/perf/2026-12-12-f04b0d7/`:
+Under `docs/development/perf/2026-12-12-cebda26/`:
 
-- `env.txt`: host, commit, Docker and Go versions, load at start, and the image ID used for the e2e build (`callharbor-e2e:local`, `sha256:98b944bd3f3c01e26c699ead7d66562d8e9d9364f0516f8471483a39a7936a83`).
+- `env.txt`: host, commit, the working-tree record (`git status --porcelain` and `git diff HEAD | sha256sum`), Docker and Go versions, load at start, and the image ID used for the e2e build (`callharbor-e2e:local`, `sha256:df7744214b37cbcbf0944029f554c125699241faea850cc86e19c8750dd5601e`).
 - `summary.tsv`: one row per window per repetition, with a header row and a leading `rep` column, then `window`, `span_s`, `cpu_s`, `cpu_pct`, `bytes_written`, `bytes_read`, `anon_median_bytes`, `anon_max_bytes`, `samples`, and `mem_current_max_bytes`. The resource tables above are derived from it (bytes converted to MiB or KiB).
 - `rep-1/` to `rep-3/`, each with:
   - `perf.txt` and `perf.json`: the full `TestPerf` output and its `test2json` stream;

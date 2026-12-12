@@ -112,7 +112,7 @@ func readRunUsernames(dir string) ([]string, error) {
 	return out, nil
 }
 
-// Phase reads E2E_PHASE and rejects anything but the two known phases.
+// Phase reads E2E_PHASE and rejects anything but the three known phases.
 func Phase(getenv func(string) string) (string, error) {
 	p := getenv(envPhase)
 	switch p {
