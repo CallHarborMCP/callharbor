@@ -124,12 +124,16 @@ func dxDropMidBargeIn(t *testing.T, protocol string) {
 	// can drop it without a close frame.
 	dropSock := make(chan *websocket.Conn, 1)
 	var endpoint string
+	// reply is the scripted reply the provider streams before the cut: the
+	// realtime agent chunks, or the Live opening turn.
+	var reply [][]byte
 	// lp is the Live fake, kept so the test can read how much tail it wrote.
 	var lp *dxLive
 	if protocol == "realtime_ws" {
+		reply = dxChunks(50, 1)
 		prov := &dxRealtime{
 			t:         t,
-			agent:     dxChunks(50, 1),
+			agent:     reply,
 			started:   make(chan time.Time, 1),
 			truncs:    make(chan dxTruncate, 4),
 			oobReq:    make(chan struct{}, 1),
@@ -142,9 +146,10 @@ func dxDropMidBargeIn(t *testing.T, protocol string) {
 		t.Cleanup(srv.Close)
 		endpoint = "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/realtime"
 	} else {
+		reply = dxChunks(20, 1)
 		lp = &dxLive{
 			t:       t,
-			turns:   [][][]byte{dxChunks(20, 1)},
+			turns:   [][][]byte{reply},
 			closeEv: make(chan struct{}, 1),
 			turnEnd: make(chan int, 8),
 			speech:  make(chan time.Time, 4),
@@ -191,13 +196,11 @@ func dxDropMidBargeIn(t *testing.T, protocol string) {
 			}
 		}
 	}
-	// Reply audio flows until the cut, so there is audio to cut.
-	for i := 0; i < 10; i++ {
-		raw := dxRecv(t, s, ctx)
-		if err := pl.Receive(raw); err != nil {
-			t.Fatal(err)
-		}
-	}
+	// Reply audio flows until the cut, so there is audio to cut. Receive the
+	// whole reply before the clock advances. If the clock advanced while the
+	// client was still queueing the reply, the playout could end before the
+	// onset. The cut would then not be audible and no clear would follow.
+	dxReceiveReply(t, s, ctx, pl, reply, "reply")
 	dxAdvance(clk, pl, 100*time.Millisecond)
 	dxEcho(t, s, ctx, pl, &seq)
 
@@ -210,19 +213,24 @@ func dxDropMidBargeIn(t *testing.T, protocol string) {
 	}
 	dxReceiveUntilClear(t, s, ctx, pl)
 
-	// Live's cut reply keeps streaming through the caller's silence. Send
-	// silent frames until the fake has written each tail chunk, so the drop
-	// lands after post-clear provider audio that a gate would have to stop.
+	// Live's cut reply keeps streaming through the caller's silence. The fake
+	// writes one tail chunk per silent frame of the cut turn, so send exactly
+	// len(lp.tail) silent frames, then wait for every tail chunk to be written.
+	// The drop then lands after post-clear provider audio that a gate would
+	// have to stop.
 	if lp != nil {
-		for i := 0; lp.tailCount() < 4; i++ {
-			if i > 200 {
-				t.Fatal("live provider wrote no tail after the clear")
-			}
+		for range lp.tail {
 			seq++
 			if err := s.Send(ctx, dxInbound(t, dxSilence(), seq)); err != nil {
 				t.Fatal(err)
 			}
-			time.Sleep(time.Millisecond)
+		}
+		for lp.tailCount() < len(lp.tail) {
+			select {
+			case <-ctx.Done():
+				t.Fatalf("live provider wrote %d of %d tail chunks after the clear", lp.tailCount(), len(lp.tail))
+			case <-time.After(time.Millisecond):
+			}
 		}
 	}
 
