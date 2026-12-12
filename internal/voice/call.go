@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"time"
 
@@ -128,6 +129,38 @@ var ErrVoicemailReported = errors.New("voice: voicemail reported by the voice mo
 // produces. A provider error, a disconnect or a close failure is not one.
 func isStopCancellation(err error) bool {
 	return errors.Is(err, context.Canceled)
+}
+
+// isStopTeardown reports whether err, observed after a stop cancelled the read,
+// is the stop's own teardown: the cancelled context, or the socket the stop
+// closed (a closed-connection write, or a read that surfaces as a disconnect).
+// A provider error event is not teardown.
+func isStopTeardown(err error) bool {
+	return isStopCancellation(err) || errors.Is(err, net.ErrClosed) || errors.Is(err, realtime.ErrDisconnected)
+}
+
+// stopWithoutClose ends the downlink for a stop when the session has no close
+// handshake. A downlink that already failed before the stop cancelled the read
+// keeps its error, so a provider failure observed earlier is returned as itself.
+// Cancelling the read closes the socket, so a failure observed after the cancel
+// is the stop's own teardown and is attributed to the stop.
+//
+// Residual window: a provider disconnect that arrives between the non-blocking
+// check above and the cancel is indistinguishable from the stop's teardown, so
+// it is attributed to the stop. The error values are the same in both cases, so
+// no check on the error can separate them.
+func stopWithoutClose(stopRead context.CancelFunc, done <-chan step, callerCtx context.Context) error {
+	select {
+	case s := <-done:
+		return stopOutcome(s.err, callerCtx)
+	default:
+	}
+	stopRead()
+	s := <-done
+	if isStopTeardown(s.err) {
+		return callerCtx.Err()
+	}
+	return stopOutcome(s.err, callerCtx)
 }
 
 // stopOutcome is the error a caller-side stop returns when the downlink ended
@@ -361,6 +394,12 @@ func RunWith(ctx context.Context, sess realtime.Session, bridge AudioBridge, sin
 	return res, nil
 }
 
+// step is the outcome of one downlink pump.
+type step struct {
+	res Result
+	err error
+}
+
 // runDownlink reads events until the provider closes, fails, or the run stops.
 // On a caller-side stop with a healthy provider it requests the protocol close
 // and keeps reading until session.closed arrives or GracefulCloseTimeout
@@ -369,10 +408,6 @@ func RunWith(ctx context.Context, sess realtime.Session, bridge AudioBridge, sin
 func runDownlink(runCtx, callerCtx context.Context, sess realtime.Session, bridge AudioBridge, sink EventSink, joinSession func(), vm *voicemailHangup) (Result, error) {
 	readCtx, stopRead := context.WithCancel(context.WithoutCancel(runCtx))
 	defer stopRead()
-	type step struct {
-		res Result
-		err error
-	}
 	done := make(chan step, 1)
 	go func() {
 		res, err := pumpDownlink(readCtx, sess, bridge, sink, vm)
@@ -394,9 +429,7 @@ func runDownlink(runCtx, callerCtx context.Context, sess realtime.Session, bridg
 	}
 	rc, ok := sess.(Closer)
 	if !ok {
-		stopRead()
-		s := <-done
-		return Result{}, stopOutcome(s.err, callerCtx)
+		return Result{}, stopWithoutClose(stopRead, done, callerCtx)
 	}
 	reqCtx, reqCancel := context.WithTimeout(context.Background(), GracefulCloseTimeout)
 	defer reqCancel()

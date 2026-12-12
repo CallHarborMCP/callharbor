@@ -44,6 +44,9 @@ type dxVoicemailRealtime struct {
 	// quietCh is signalled once the report and response.done are sent, so the
 	// harness can stop the caller's tone. It is optional (nil means no signal).
 	quietCh chan struct{}
+	// streamAgent keeps the agent streaming audio deltas after the report, one
+	// per caller frame, so agent audio is still in flight when a stop fires.
+	streamAgent bool
 }
 
 const dxVMResp = "resp_vm_dx"
@@ -56,8 +59,11 @@ func (p *dxVoicemailRealtime) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 	defer func() { _ = c.CloseNow() }()
 	ctx := r.Context()
+	var wmu sync.Mutex
 	send := func(v map[string]any) {
 		b, _ := json.Marshal(v)
+		wmu.Lock()
+		defer wmu.Unlock()
 		_ = c.Write(ctx, websocket.MessageText, b)
 	}
 	send(map[string]any{"type": "session.created", "event_id": "evt_created", "session": map[string]any{"id": "sess_vm", "type": "realtime"}})
@@ -97,6 +103,24 @@ func (p *dxVoicemailRealtime) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 				"call_id": "call_vm", "name": "report_task_outcome", "arguments": p.reportArgs})
 			send(map[string]any{"type": "response.done", "event_id": "evt_vm_d", "response": map[string]any{
 				"id": dxVMResp, "status": p.responseStatus, "output": []any{}}})
+			if p.streamAgent {
+				// Agent audio keeps arriving on the socket after the report, so the
+				// downlink is reading when a stop fires.
+				go func() {
+					t := time.NewTicker(time.Millisecond)
+					defer t.Stop()
+					for {
+						select {
+						case <-ctx.Done():
+							return
+						case <-t.C:
+							send(map[string]any{"type": "response.output_audio.delta", "event_id": "evt_vm_s", "response_id": dxVMResp,
+								"item_id": "item_vm", "output_index": 0, "content_index": 0,
+								"delta": base64.StdEncoding.EncodeToString(p.reply[0])})
+						}
+					}
+				}()
+			}
 			select {
 			case p.reported <- struct{}{}:
 			default:
@@ -221,6 +245,28 @@ func TestDuplexRealtimeVoicemailReportEndsRun(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("report was never acknowledged")
+	}
+}
+
+// SIMULATED regression, realtime_ws socket level. The agent keeps streaming audio
+// after a completed voicemail report. The drain cap then fires while that audio
+// is still arriving, so the stop cancels the read with audio in flight. The
+// socket fails as the read is cancelled, and that closed-connection error is
+// the stop's own doing, not a provider failure. The run must end as voicemail.
+// Before the fix this was recorded as media failure about 6 times in 60 runs.
+func TestDuplexRealtimeVoicemailStopWithAudioInFlightEndsAsVoicemail(t *testing.T) {
+	prov := &dxVoicemailRealtime{t: t, reportArgs: dxVMArgs, responseStatus: "completed",
+		reply: dxChunks(1, 3), closed: make(chan struct{}, 1), reported: make(chan struct{}, 1), acked: make(chan string, 4), quietCh: make(chan struct{}, 1),
+		streamAgent: true}
+	// The silence timeout is far above the drain window, so only the voicemail
+	// stop can end the run. The caller goes quiet after the report, so with the
+	// default timeout the silence watchdog could fire first and mask the result.
+	errs, ctx, clk, cleanup := dxVMRun(t, prov, 60*time.Second)
+	defer cleanup()
+
+	err := awaitVoicemailRun(t, clk, errs, ctx)
+	if !errors.Is(err, voice.ErrVoicemailReported) {
+		t.Fatalf("run returned %v with agent audio in flight, want voice.ErrVoicemailReported", err)
 	}
 }
 

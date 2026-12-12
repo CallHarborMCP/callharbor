@@ -726,3 +726,114 @@ func TestEngineProviderErrorDuringVoicemailStopWithoutCloserIsNotVoicemail(t *te
 		t.Fatal("run did not end")
 	}
 }
+
+// teardownSession has no close handshake. Its read blocks until the stop
+// cancels it, and then fails the way a socket torn down by that cancel does: a
+// closed-connection error wrapped as a disconnect. The stop is the cause, so
+// the voicemail run must end as voicemail, not as a provider failure.
+type teardownSession struct {
+	*ackSession
+}
+
+func (s *teardownSession) Next(ctx context.Context) (realtime.Event, error) {
+	ev, err := s.ackSession.Next(ctx)
+	if err == nil {
+		return ev, nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return realtime.Event{}, fmt.Errorf("%w: use of closed network connection", realtime.ErrDisconnected)
+	}
+	return ev, err
+}
+
+// SIMULATED: a voicemail stop on a session with no close handshake. The stop
+// cancels the read, and the socket's teardown then surfaces as a disconnect. That
+// failure is the stop's own, so the run must end as voicemail.
+func TestEngineVoicemailStopTeardownIsNotProviderFailure(t *testing.T) {
+	clock := &vmClock{t: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)}
+	sess := &teardownSession{newAckSession(nil)}
+	seen := make(chan struct{}, 4)
+	sess.events <- vmReport("resp_1", vmVoicemail)
+	sess.events <- realtime.Event{Kind: realtime.EventResponseDone, ResponseID: "resp_1", ResponseStatus: "completed"}
+
+	vmCh := make(chan *voicemailHangup, 1)
+	ch := vmRunAsync(sess, newFakeBridge(), Options{
+		Caps:                 realtime.RealtimeCapabilities,
+		Now:                  clock.Now,
+		VoicemailHangupGrace: 200 * time.Millisecond,
+		VoicemailDrainMax:    20 * time.Second,
+		voicemailState:       func(v *voicemailHangup) { vmCh <- v },
+	}, seen)
+	vm := <-vmCh
+	<-seen
+	waitVoicemailStatus(t, vm, "confirmed", func(_, confirmed bool) bool { return confirmed })
+	clock.Advance(5 * time.Second)
+
+	select {
+	case o := <-ch:
+		if !errors.Is(o.err, ErrVoicemailReported) {
+			t.Fatalf("err = %v, want ErrVoicemailReported: the stop's own teardown was read as a provider failure", o.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not end")
+	}
+}
+
+// closeFailSession has a close handshake whose request fails. The stop then
+// cancels the read, and the provider's disconnect is what that read returns: a
+// real provider failure that is not the stop's own teardown.
+type closeFailSession struct {
+	*ackSession
+}
+
+func (s *closeFailSession) RequestClose(context.Context) error {
+	return fmt.Errorf("%w: close request refused", realtime.ErrDisconnected)
+}
+
+func (s *closeFailSession) Next(ctx context.Context) (realtime.Event, error) {
+	ev, err := s.ackSession.Next(ctx)
+	if err == nil {
+		return ev, nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return realtime.Event{}, fmt.Errorf("%w: provider dropped the connection", realtime.ErrDisconnected)
+	}
+	return ev, err
+}
+
+// SIMULATED: a voicemail stop where the close request fails and the provider
+// then drops. The disconnect is a real provider failure, so the run must return
+// it, not voicemail.
+func TestEngineCloseRequestFailureIsNotVoicemail(t *testing.T) {
+	clock := &vmClock{t: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)}
+	sess := &closeFailSession{newAckSession(nil)}
+	seen := make(chan struct{}, 4)
+	sess.events <- vmReport("resp_1", vmVoicemail)
+	sess.events <- realtime.Event{Kind: realtime.EventResponseDone, ResponseID: "resp_1", ResponseStatus: "completed"}
+
+	vmCh := make(chan *voicemailHangup, 1)
+	ch := vmRunAsync(sess, newFakeBridge(), Options{
+		Caps:                 realtime.RealtimeCapabilities,
+		Now:                  clock.Now,
+		VoicemailHangupGrace: 200 * time.Millisecond,
+		VoicemailDrainMax:    20 * time.Second,
+		voicemailState:       func(v *voicemailHangup) { vmCh <- v },
+	}, seen)
+	vm := <-vmCh
+	<-seen
+	// Move the clock only once the end is confirmed, so the watcher sees it due.
+	waitVoicemailStatus(t, vm, "confirmed", func(_, confirmed bool) bool { return confirmed })
+	clock.Advance(5 * time.Second)
+
+	select {
+	case o := <-ch:
+		if errors.Is(o.err, ErrVoicemailReported) {
+			t.Fatal("a provider disconnect after a failed close request was recorded as voicemail")
+		}
+		if !errors.Is(o.err, realtime.ErrDisconnected) {
+			t.Fatalf("err = %v, want ErrDisconnected", o.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not end")
+	}
+}
