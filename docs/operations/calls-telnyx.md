@@ -164,7 +164,7 @@ takes its full ring timeout holds back every queued call behind it.
 
 ## Ending a call from CallHarbor
 
-CallHarbor ends a live call itself in three cases:
+CallHarbor ends a live call itself in five cases:
 
 | Reason (`outcome_reason_code`) | When |
 | --- | --- |

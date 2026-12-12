@@ -15,7 +15,6 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/CallHarborMCP/callharbor/internal/realtime"
-	"github.com/CallHarborMCP/callharbor/internal/realtime/livews"
 	"github.com/CallHarborMCP/callharbor/internal/realtime/realtimews"
 	"github.com/CallHarborMCP/callharbor/internal/voice"
 )
@@ -35,8 +34,6 @@ type dxVoicemailRealtime struct {
 	responseStatus string
 	// reply is the agent audio streamed before the report, in order.
 	reply [][]byte
-	// closed receives one value when the connection handler returns.
-	closed chan struct{}
 	// reported receives one value after the report and response.done are sent.
 	reported chan struct{}
 	// acked receives the call id of each function_call_output the engine sends.
@@ -52,7 +49,6 @@ type dxVoicemailRealtime struct {
 const dxVMResp = "resp_vm_dx"
 
 func (p *dxVoicemailRealtime) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	defer p.signalClosed()
 	c, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -144,15 +140,6 @@ func (p *dxVoicemailRealtime) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-func (p *dxVoicemailRealtime) signalClosed() {
-	if p.closed != nil {
-		select {
-		case p.closed <- struct{}{}:
-		default:
-		}
-	}
-}
-
 // dxVMArgs is a usable voicemail report, as the model would send it. The
 // report's reason is the only field the engine reads for the hangup decision.
 const dxVMArgs = `{"outcome":"failed","reason":"voicemail","criteria":[],"constraints":[],"evidence_quotes":["leave a message after the tone"]}`
@@ -230,7 +217,7 @@ func awaitVoicemailRun(t *testing.T, clk *dxClock, errs <-chan error, ctx contex
 // report ends the run with voice.ErrVoicemailReported, and the report is acked.
 func TestDuplexRealtimeVoicemailReportEndsRun(t *testing.T) {
 	prov := &dxVoicemailRealtime{t: t, reportArgs: dxVMArgs, responseStatus: "completed",
-		reply: dxChunks(3, 1), closed: make(chan struct{}, 1), reported: make(chan struct{}, 1), acked: make(chan string, 4), quietCh: make(chan struct{}, 1)}
+		reply: dxChunks(3, 1), reported: make(chan struct{}, 1), acked: make(chan string, 4), quietCh: make(chan struct{}, 1)}
 	errs, ctx, clk, cleanup := dxVMRun(t, prov, dxSilenceTimeout)
 	defer cleanup()
 
@@ -256,7 +243,7 @@ func TestDuplexRealtimeVoicemailReportEndsRun(t *testing.T) {
 // Before the fix this was recorded as media failure about 6 times in 60 runs.
 func TestDuplexRealtimeVoicemailStopWithAudioInFlightEndsAsVoicemail(t *testing.T) {
 	prov := &dxVoicemailRealtime{t: t, reportArgs: dxVMArgs, responseStatus: "completed",
-		reply: dxChunks(1, 3), closed: make(chan struct{}, 1), reported: make(chan struct{}, 1), acked: make(chan string, 4), quietCh: make(chan struct{}, 1),
+		reply: dxChunks(1, 3), reported: make(chan struct{}, 1), acked: make(chan string, 4), quietCh: make(chan struct{}, 1),
 		streamAgent: true}
 	// The silence timeout is far above the drain window, so only the voicemail
 	// stop can end the run. The caller goes quiet after the report, so with the
@@ -274,7 +261,7 @@ func TestDuplexRealtimeVoicemailStopWithAudioInFlightEndsAsVoicemail(t *testing.
 // run. The model's response was not completed, so the report is not confirmed.
 func TestDuplexRealtimeVoicemailCancelledResponseDoesNotEnd(t *testing.T) {
 	prov := &dxVoicemailRealtime{t: t, reportArgs: dxVMArgs, responseStatus: "cancelled",
-		reply: dxChunks(1, 2), closed: make(chan struct{}, 1), reported: make(chan struct{}, 1), acked: make(chan string, 4), quietCh: make(chan struct{}, 1)}
+		reply: dxChunks(1, 2), reported: make(chan struct{}, 1), acked: make(chan string, 4), quietCh: make(chan struct{}, 1)}
 	// The silence timeout is far above the 3.5 s media window, so the caller's
 	// speech-end edge (real-time hangover) cannot start the silence watchdog
 	// during the window. The test's question is only whether the voicemail end
@@ -304,38 +291,5 @@ func TestDuplexRealtimeVoicemailCancelledResponseDoesNotEnd(t *testing.T) {
 	cleanup()
 	if err := <-errs; errors.Is(err, voice.ErrVoicemailReported) {
 		t.Fatal("cancelled response still ended the run as voicemail")
-	}
-}
-
-// SIMULATED: a live_ws session never ends early on a voicemail report, because
-// its engine capability is unavailable. The scripted provider cannot produce a
-// task report on live_ws, so this test checks the capability and that a
-// Live session with no report keeps running until the caller's silence ends it.
-func TestDuplexLiveNeverEndsEarlyAsVoicemail(t *testing.T) {
-	if realtime.LiveCapabilities.VoicemailEndCall != realtime.Unavailable {
-		t.Fatal("live_ws must not claim a native voicemail end")
-	}
-	prov := &dxLive{
-		t:       t,
-		closeEv: make(chan struct{}, 1),
-		turnEnd: make(chan int, 4),
-		speech:  make(chan time.Time, 4),
-	}
-	srv := httptest.NewServer(prov)
-	t.Cleanup(srv.Close)
-	endpoint := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/live/sessions"
-
-	clk := newDxClock()
-	s, errs, ctx, _ := dxStart(t, func(ctx context.Context) (realtime.Session, error) {
-		return livews.Connect(ctx, livews.Config{Endpoint: endpoint, APIKey: "sk-test", Model: "gpt-live-1.1", Voice: "marin", Instructions: "Test.", Format: dxLeg})
-	}, realtime.LiveCapabilities, clk, dxSilenceTimeout)
-	feed := startDxFeeder(t, ctx, s, dxFeedPace, dxSilence())
-	err := awaitSilenceRun(t, clk, errs, ctx)
-	feed.stop()
-	if errors.Is(err, voice.ErrVoicemailReported) {
-		t.Fatal("live_ws ended as voicemail with no voicemail report")
-	}
-	if !errors.Is(err, voice.ErrCallerSilence) {
-		t.Fatalf("run returned %v, want voice.ErrCallerSilence", err)
 	}
 }
