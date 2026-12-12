@@ -581,6 +581,8 @@ func pumpSpeech(ctx context.Context, sb SpeechBridge, ti TurnInterrupter, sess r
 				err := settleCut(wctx, sess, cut)
 				cancel()
 				if err != nil && ctx.Err() == nil {
+					// A failed write is a session write: classify it as the uplink does.
+					err = realtime.Transport(err)
 					fail.set(err)
 					return
 				}
@@ -701,7 +703,9 @@ func bargeIn(ctx context.Context, sess realtime.Session, bridge AudioBridge) err
 	if err != nil {
 		return err
 	}
-	return settleCut(ctx, sess, cut)
+	// The truncate or note is a session write, classified as the uplink write is.
+	// The Telnyx-side interrupt above stays unwrapped.
+	return realtime.Transport(settleCut(ctx, sess, cut))
 }
 
 // truncateCut reports the played position of a cut item to the provider.
