@@ -135,7 +135,10 @@ const dxVMArgs = `{"outcome":"failed","reason":"voicemail","criteria":[],"constr
 
 // dxVMRun starts a realtime_ws voicemail run with the given scripted provider
 // and returns its stream, result channel and bounding context.
-func dxVMRun(t *testing.T, prov *dxVoicemailRealtime) (<-chan error, context.Context, *dxClock, func()) {
+// silence is the caller-silence timeout for the run. A test whose media window
+// is longer than the default must pass a larger value, so the silence watchdog
+// cannot end the run while the test is still advancing the clock.
+func dxVMRun(t *testing.T, prov *dxVoicemailRealtime, silence time.Duration) (<-chan error, context.Context, *dxClock, func()) {
 	t.Helper()
 	srv := httptest.NewServer(prov)
 	t.Cleanup(srv.Close)
@@ -143,7 +146,7 @@ func dxVMRun(t *testing.T, prov *dxVoicemailRealtime) (<-chan error, context.Con
 	clk := newDxClock()
 	s, errs, ctx, stop := dxStart(t, func(ctx context.Context) (realtime.Session, error) {
 		return realtimews.Connect(ctx, realtimews.Config{Endpoint: endpoint, APIKey: "sk-test", Model: "gpt-realtime-2.1", Voice: "marin", Instructions: "Test.", Format: dxLeg})
-	}, realtime.RealtimeCapabilities, clk, dxSilenceTimeout)
+	}, realtime.RealtimeCapabilities, clk, silence)
 	// The caller talks until the model has reported. After the report the caller
 	// is quiet, so the only thing that can end the run is the voicemail end
 	// itself. Caller speech after a confirmed report would cancel the end (see
@@ -204,7 +207,7 @@ func awaitVoicemailRun(t *testing.T, clk *dxClock, errs <-chan error, ctx contex
 func TestDuplexRealtimeVoicemailReportEndsRun(t *testing.T) {
 	prov := &dxVoicemailRealtime{t: t, reportArgs: dxVMArgs, responseStatus: "completed",
 		reply: dxChunks(3, 1), closed: make(chan struct{}, 1), reported: make(chan struct{}, 1), acked: make(chan string, 4), quietCh: make(chan struct{}, 1)}
-	errs, ctx, clk, cleanup := dxVMRun(t, prov)
+	errs, ctx, clk, cleanup := dxVMRun(t, prov, dxSilenceTimeout)
 	defer cleanup()
 
 	err := awaitVoicemailRun(t, clk, errs, ctx)
@@ -226,7 +229,11 @@ func TestDuplexRealtimeVoicemailReportEndsRun(t *testing.T) {
 func TestDuplexRealtimeVoicemailCancelledResponseDoesNotEnd(t *testing.T) {
 	prov := &dxVoicemailRealtime{t: t, reportArgs: dxVMArgs, responseStatus: "cancelled",
 		reply: dxChunks(1, 2), closed: make(chan struct{}, 1), reported: make(chan struct{}, 1), acked: make(chan string, 4), quietCh: make(chan struct{}, 1)}
-	errs, ctx, clk, cleanup := dxVMRun(t, prov)
+	// The silence timeout is far above the 3.5 s media window, so the caller's
+	// speech-end edge (real-time hangover) cannot start the silence watchdog
+	// during the window. The test's question is only whether the voicemail end
+	// fires, not whether silence does.
+	errs, ctx, clk, cleanup := dxVMRun(t, prov, 30*time.Second)
 	defer cleanup()
 
 	// Wait until the report has been sent, then give the engine a bounded

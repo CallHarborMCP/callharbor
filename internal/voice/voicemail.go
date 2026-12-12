@@ -119,6 +119,14 @@ func (v *voicemailHangup) responseDone(responseID, status string, at time.Time) 
 	v.confirmedAt = at
 }
 
+// status reports whether a voicemail end is confirmed and not yet cancelled or
+// ended, and whether it is armed. Tests use it to wait on the state, not sleep.
+func (v *voicemailHangup) status() (armed, confirmed bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.armed, v.confirmed
+}
+
 // audio records an agent audio event, which restarts the quiet period.
 func (v *voicemailHangup) audio(at time.Time) {
 	v.mu.Lock()

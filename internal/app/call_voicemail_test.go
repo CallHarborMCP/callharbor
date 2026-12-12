@@ -208,11 +208,16 @@ func TestVoicemailCorrectionKeepsCallOpen(t *testing.T) {
 	c.finish("ended")
 }
 
-// SIMULATED: M4. After a confirmed voicemail report, the callee speaks loudly
-// over the pending end. Caller speech that is not audible over agent audio
-// cancels the end, so CallHarbor sends no hangup inside the window. The
-// speech is real inbound media, so the local detector sees a Start edge.
-func TestVoicemailCallerSpeechAfterConfirmationCancelsHangup(t *testing.T) {
+// SIMULATED: M4. The callee speaks loudly while a voicemail end is pending, right
+// after the model's completed report. The app exposes no signal for when the end
+// becomes confirmed, so this test does not wait for confirmation. The speech may
+// land while the end is only armed or already confirmed. Either way, caller
+// speech that is not audible over agent audio cancels it, so CallHarbor sends no
+// hangup inside the window. The engine test
+// TestEngineCallerSpeechCancelsConfirmedVoicemail covers the confirmed-only
+// ordering deterministically. The speech is real inbound media, so the local
+// detector sees a Start edge.
+func TestVoicemailCallerSpeechDuringPendingEndCancelsHangup(t *testing.T) {
 	c := startOutcomeCall(t, realtime.ProtocolRealtime, "vm-m4", observability.NewLogger(io.Discard, slog.LevelError),
 		[]string{"A table for two is booked"}, nil)
 	c.calleeSpeaks("Please leave a message after the tone.")

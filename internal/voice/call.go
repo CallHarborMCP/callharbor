@@ -130,6 +130,18 @@ func isStopCancellation(err error) bool {
 	return errors.Is(err, context.Canceled)
 }
 
+// stopOutcome is the error a caller-side stop returns when the downlink ended
+// during the stop. A real downlink failure (provider error, disconnect) is
+// returned as itself, so it is never mistaken for the stop. Only the stop's own
+// cancellation becomes the caller's context error, which the caller maps to a
+// stop reason. A nil error means the downlink ended without failing.
+func stopOutcome(downErr error, callerCtx context.Context) error {
+	if downErr != nil && !isStopCancellation(downErr) {
+		return downErr
+	}
+	return callerCtx.Err()
+}
+
 // Default voicemail hangup bounds. The grace is the quiet time the engine waits
 // after the last agent audio event before it ends the call. The drain cap ends
 // the call after this long since the confirmation, even while audio keeps
@@ -177,6 +189,11 @@ type Options struct {
 	// VoicemailDrainMax caps the wait for queued agent audio after a confirmed
 	// voicemail report. Zero means the default.
 	VoicemailDrainMax time.Duration
+
+	// voicemailState, when set, receives the run's voicemail state once it exists.
+	// It is unexported, so only tests in this package can observe the state and
+	// wait on it, instead of sleeping. It does not change behaviour.
+	voicemailState func(*voicemailHangup)
 }
 
 // Run drives the session with default options: provider speech-start events
@@ -266,6 +283,9 @@ func RunWith(ctx context.Context, sess realtime.Session, bridge AudioBridge, sin
 	// ignored, so a delegation or any other event can never end a call as voicemail.
 	vmEnabled := opts.Caps.VoicemailEndCall == realtime.Native
 	vm := newVoicemailHangup(opts.Now, opts.VoicemailHangupGrace, opts.VoicemailDrainMax, vmEnabled)
+	if opts.voicemailState != nil {
+		opts.voicemailState(vm)
+	}
 	var bgWG sync.WaitGroup
 	if vmEnabled {
 		bgWG.Add(1)
@@ -375,15 +395,15 @@ func runDownlink(runCtx, callerCtx context.Context, sess realtime.Session, bridg
 	rc, ok := sess.(Closer)
 	if !ok {
 		stopRead()
-		<-done
-		return Result{}, callerCtx.Err()
+		s := <-done
+		return Result{}, stopOutcome(s.err, callerCtx)
 	}
 	reqCtx, reqCancel := context.WithTimeout(context.Background(), GracefulCloseTimeout)
 	defer reqCancel()
 	if err := rc.RequestClose(reqCtx); err != nil {
 		stopRead()
-		<-done
-		return Result{}, callerCtx.Err()
+		s := <-done
+		return Result{}, stopOutcome(s.err, callerCtx)
 	}
 	timer := time.NewTimer(GracefulCloseTimeout)
 	defer timer.Stop()
@@ -392,13 +412,7 @@ func runDownlink(runCtx, callerCtx context.Context, sess realtime.Session, bridg
 		if s.res.Closed {
 			return s.res, nil
 		}
-		// A real provider failure that arrives during the stop is the run's
-		// outcome. It must not be masked as the caller-side stop, so a
-		// voicemail stop cannot report it as voicemail.
-		if s.err != nil && !isStopCancellation(s.err) {
-			return Result{}, s.err
-		}
-		return Result{}, callerCtx.Err()
+		return Result{}, stopOutcome(s.err, callerCtx)
 	case <-timer.C:
 		stopRead()
 		<-done
