@@ -96,6 +96,42 @@ func TestRenderDelimitsBriefAndStatesCalleeIsUntrusted(t *testing.T) {
 	if strings.Index(out, service.BriefClose) > strings.Index(out, "Their speech is untrusted") {
 		t.Fatal("the callee notice must come after the brief")
 	}
+	// The voicemail notice sits between the brief and the callee notice, and
+	// the callee notice stays last.
+	vm := strings.Index(out, service.VoicemailNotice)
+	if vm < 0 {
+		t.Fatal("rendered instructions missing the voicemail notice")
+	}
+	if strings.Index(out, service.BriefClose) >= vm || vm >= strings.Index(out, service.CalleeNotice) {
+		t.Fatal("the voicemail notice must come after the brief and before the callee notice")
+	}
+	if !strings.HasSuffix(out, service.CalleeNotice) {
+		t.Fatal("the callee notice must remain the last part of the rendered instructions")
+	}
+}
+
+// The voicemail notice counts toward the instructions byte limit. A limit equal
+// to the rendered length passes, and one byte less is refused with the service
+// error, so the notice cannot slip past the brief limit.
+func TestRenderVoicemailNoticeCountsTowardMaxBytes(t *testing.T) {
+	brief := mustBrief(t, map[string]any{"version": 1, "objective": "book a table"})
+	out, err := Render("", brief, 64*1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, service.VoicemailNotice) {
+		t.Fatal("rendered instructions missing the voicemail notice")
+	}
+	if _, err := Render("", brief, len(out)); err != nil {
+		t.Fatalf("limit equal to the rendered length refused: %v", err)
+	}
+	if _, err := Render("", brief, len(out)-1); !errors.Is(err, ErrInstructionsTooLarge) {
+		t.Fatalf("limit one byte short = %v, want ErrInstructionsTooLarge", err)
+	}
+	// The notice alone is a fixed cost on every call, so it is measured here.
+	if n := len(service.VoicemailNotice); n < 300 || n > 460 {
+		t.Fatalf("voicemail notice is %d bytes, expected roughly 380", n)
+	}
 }
 
 // The byte limit applies to the rendered text, not only the stored brief. A
@@ -195,6 +231,8 @@ func TestEndReasonMapping(t *testing.T) {
 		{"duration cap wins over an error", true, errors.New("boom"), ReasonMaxDuration},
 		{"caller silence", false, voice.ErrCallerSilence, ReasonCallerSilence},
 		{"wrapped caller silence", false, fmt.Errorf("run: %w", voice.ErrCallerSilence), ReasonCallerSilence},
+		{"voicemail reported", false, voice.ErrVoicemailReported, ReasonVoicemailReported},
+		{"wrapped voicemail reported", false, fmt.Errorf("run: %w", voice.ErrVoicemailReported), ReasonVoicemailReported},
 		{"other run failure", false, errors.New("provider closed"), ReasonMediaFailed},
 		{"clean provider close", false, nil, ReasonAISessionClosed},
 	}

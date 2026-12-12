@@ -22,6 +22,9 @@ const (
 	ReasonMediaFailed        = "media_failed"
 	ReasonAISessionClosed    = "ai_session_closed"
 	ReasonCallerSilence      = "caller_silence"
+	// ReasonVoicemailReported is the voice model's own voicemail report, acted on
+	// after its message played. It is not a confirmed voicemail.
+	ReasonVoicemailReported = "voicemail_reported"
 )
 
 // SilenceTimeout is how long a call may go with neither caller speech nor

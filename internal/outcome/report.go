@@ -64,7 +64,10 @@ func ReportTool() map[string]any {
 		"name": ReportToolName,
 		"description": "Call exactly once, when the outcome is final, before ending the call. " +
 			"Report whether the task succeeded, partly succeeded or failed. For each success criterion, " +
-			"cite only the callee's exact words, copied from what the callee said. Never invent a quote.",
+			"cite only the callee's exact words, copied from what the callee said. Never invent a quote. " +
+			"If you reached voicemail, first leave any message the brief asks for, then call this with outcome failed " +
+			"and reason voicemail, quoting the greeting in evidence_quotes. CallHarbor then ends the call after your message has played. " +
+			"Never use reason voicemail for a person, a short greeting or silence.",
 		"parameters": map[string]any{
 			"type":     "object",
 			"required": []string{"outcome", "reason", "criteria", "constraints"},

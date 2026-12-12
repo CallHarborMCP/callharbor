@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { causeLabel } from "./detailFormat";
+import { causeLabel, reasonLabel } from "./detailFormat";
+
+describe("reasonLabel", () => {
+  // The voice model's own voicemail report is not a confirmed voicemail. The
+  // label must say the model reported it, and must not read as a plain fact.
+  it("labels a model-reported voicemail as the model's report", () => {
+    expect(reasonLabel("voicemail_reported")).toBe("The voice model reported voicemail");
+  });
+});
 
 describe("causeLabel", () => {
   it("names the provider speech start in plain words", () => {

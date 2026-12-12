@@ -69,6 +69,13 @@ type Capabilities struct {
 	// is never forwarded to the model, because digits may be PINs and no
 	// documented input event carries them.
 	DTMFInput Availability
+	// VoicemailEndCall is the engine's ability to end the call after the
+	// voice model reports voicemail through a completed response. Native on
+	// Realtime, where the report arrives as a function call tied to its
+	// response.done. Unavailable on Live: its delegation events are never read
+	// as a voicemail report, so no early end is made there. The shared prompt
+	// still applies on Live, and the model's report is still recorded.
+	VoicemailEndCall Availability
 }
 
 var (
@@ -92,6 +99,7 @@ var RealtimeCapabilities = Capabilities{
 	Delegation:          Unavailable,
 	SpeechStartEvents:   Native,
 	DTMFInput:           Unavailable,
+	VoicemailEndCall:    Native,
 }
 
 // LiveCapabilities documents GPT-Live over the primary WebSocket.
@@ -112,6 +120,7 @@ var LiveCapabilities = Capabilities{
 	Delegation:          Native,
 	SpeechStartEvents:   Unavailable,
 	DTMFInput:           Unavailable,
+	VoicemailEndCall:    Unavailable,
 }
 
 // For returns the capability matrix for p.

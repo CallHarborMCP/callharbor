@@ -164,13 +164,14 @@ takes its full ring timeout holds back every queued call behind it.
 
 ## Ending a call from CallHarbor
 
-CallHarbor ends a live call itself in three cases:
+CallHarbor ends a live call itself in five cases:
 
 | Reason (`outcome_reason_code`) | When |
 | --- | --- |
 | `max_duration` | The call's `max_duration_seconds` expired. |
 | `media_failed` | The AI session failed mid-call (a provider error or a dropped connection). |
 | `ai_session_closed` | The AI session closed cleanly while the caller was still connected. |
+| `voicemail_reported` | The voice model reported voicemail on `realtime_ws` through a completed response, after any message it was asked to leave had played. The hangup comes after the audio has been quiet for 2 s, or after the 20 s drain cap, whichever comes first, and the cap can cut a longer message. This is the model's own report, not a verified voicemail: CallHarbor does not check it against the audio. CallHarbor ends the call through the same graceful stop as `caller_silence`. A later usable report with another reason cancels the pending hangup, and so does a caller speech onset that does not overlap agent audio. Speech that starts while agent audio is audible does not cancel, because it may be echo of the agent's own message. The model's own replies do not cancel it. A false cancel leaves the call to `caller_silence` or `max_duration`, which is safe. A person who answers after a confirmed report is hung up on unless the model corrects its report or the caller speaks without overlapping agent audio. Silence takes precedence: a `caller_silence` stop is recorded instead. `live_ws` never uses this reason. |
 | `caller_silence` | No caller speech and no agent audio for `callstream.SilenceTimeout` (30 s). The window starts when the caller's last speech ended or when the agent's last queued audio finished, whichever is later, so a long agent reply does not count toward it, and a pause after a reply is measured from the reply's end. CallHarbor closes the AI session and hangs up the leg. Caller speech is detected by a local energy detector. Line noise that stays above the detector's gate reads as caller speech. A caller turn that stays open longer than 15 s (`MaxCallerTurn`) is force-ended and the detector is reset. Noise that falls below the gate does not count as speech, so once it is quiet the silence window runs and this reason can fire. A steady line that stays above the gate keeps the turn open, so `caller_silence` does not fire while the turn is open. When the 15 s bound force-ends the turn, the detector is reset and can re-arm on that same line, which holds the call active again. The detector is live-unverified. |
 
 When one of these happens, the call moves to `ending` and one `call.ending`
