@@ -40,6 +40,7 @@ type noteSession struct {
 	*fakeSession
 	mu    sync.Mutex
 	calls []string
+	err   error // returned from NoteInterruption when non-nil
 }
 
 func (s *noteSession) Truncate(_ context.Context, item string, _ int, _ int64) error {
@@ -53,7 +54,7 @@ func (s *noteSession) NoteInterruption(context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, "note")
-	return nil
+	return s.err
 }
 
 func (s *noteSession) sent() []string {
@@ -190,6 +191,33 @@ func TestSpeechStartedTruncateDropEndsAsDisconnect(t *testing.T) {
 	_, err := Run(context.Background(), sess, br, nil)
 	if !errors.Is(err, realtime.ErrDisconnected) {
 		t.Fatalf("Run err = %v, want realtime.ErrDisconnected", err)
+	}
+}
+
+// The local barge-in path has the same contract: a provider drop during the
+// cut's interruption note ends the run as realtime.ErrDisconnected. The cut is
+// anonymous (no item id), so settleCut sends the note.
+func TestLocalBargeInNoteDropEndsAsDisconnect(t *testing.T) {
+	t0 := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	now := func() time.Time { return t0 }
+	br := newTurnBridge(t0, t0.Add(time.Second))
+	br.open = 1
+	sess := &noteSession{fakeSession: newFakeSession(), err: errors.New("failed to write msg: connection reset by peer")}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	res := make(chan error, 1)
+	go func() {
+		_, err := RunWith(ctx, sess, br, nil, Options{Caps: realtime.LiveCapabilities, Now: now})
+		res <- err
+	}()
+	br.speech <- SpeechEvent{Started: true, At: t0, Turn: 1, Audible: true}
+	select {
+	case err := <-res:
+		if !errors.Is(err, realtime.ErrDisconnected) {
+			t.Fatalf("RunWith err = %v, want realtime.ErrDisconnected", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("run did not end after the note write dropped")
 	}
 }
 
