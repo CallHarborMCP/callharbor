@@ -13,18 +13,19 @@ import (
 )
 
 // truncSession is a fakeSession that also implements Truncater and records
-// the truncate call.
+// the truncate call. A non-nil err is returned from Truncate instead of nil.
 type truncSession struct {
 	*fakeSession
 	mu        sync.Mutex
 	truncates []string
+	err       error
 }
 
 func (s *truncSession) Truncate(_ context.Context, item string, idx int, ms int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.truncates = append(s.truncates, item)
-	return nil
+	return s.err
 }
 
 func (s *truncSession) truncated() []string {
@@ -176,6 +177,19 @@ func TestSpeechStartedTruncatesInterruptedItem(t *testing.T) {
 	}
 	if got := sess.truncated(); len(got) != 1 || got[0] != "item_9" {
 		t.Fatalf("truncates = %v, want [item_9]", got)
+	}
+}
+
+// A provider drop during the cut's truncate write is a provider disconnect, not
+// an opaque error: the run must end as realtime.ErrDisconnected, as it does for
+// a drop on the uplink.
+func TestSpeechStartedTruncateDropEndsAsDisconnect(t *testing.T) {
+	sess := &truncSession{fakeSession: newFakeSession(), err: errors.New("failed to write msg: connection reset by peer")}
+	br := &cutBridge{fakeBridge: newFakeBridge(), cut: Cut{ItemID: "item_9", ContentIndex: 0, Played: 200 * time.Millisecond, Sent: time.Second, Audible: true}}
+	sess.events <- realtime.Event{Kind: realtime.EventSpeechStarted}
+	_, err := Run(context.Background(), sess, br, nil)
+	if !errors.Is(err, realtime.ErrDisconnected) {
+		t.Fatalf("Run err = %v, want realtime.ErrDisconnected", err)
 	}
 }
 
