@@ -1,0 +1,156 @@
+package voice
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/CallHarborMCP/callharbor/internal/outcome"
+	"github.com/CallHarborMCP/callharbor/internal/realtime"
+)
+
+// voicemailHangup decides when a voicemail report from the voice model ends the
+// call. It is the engine's only voicemail logic, and it is protocol-neutral: it
+// reads normalized events, and never a provider's JSON.
+//
+// The lifecycle is:
+//   - armed: a usable voicemail report with a response id arrived.
+//   - confirmed: a response.done with the same response id and status
+//     "completed" arrived. A cancelled or incomplete response disarms the report.
+//   - cancelled: a later usable report whose reason is not voicemail arrived
+//     (the model corrected itself, for example because a person answered during
+//     the greeting). It clears both armed and confirmed. It has no effect once
+//     the call has ended.
+//   - due: queued agent audio has finished playing, no agent audio event has
+//     arrived for the grace period, or the drain cap has passed since the
+//     confirmation, whichever ends the wait first.
+//
+// The model's report is a claim. Nothing here confirms that the callee is a
+// voicemail; the end reason says "reported", not "confirmed".
+type voicemailHangup struct {
+	mu sync.Mutex
+	// now is the engine clock (Options.Now), so the grace and cap are testable.
+	now      func() time.Time
+	grace    time.Duration
+	drainMax time.Duration
+
+	armed       bool
+	responseID  string
+	confirmed   bool
+	confirmedAt time.Time
+	lastAudio   time.Time
+	ended       bool
+}
+
+func newVoicemailHangup(now func() time.Time, grace, drainMax time.Duration) *voicemailHangup {
+	if grace == 0 {
+		grace = DefaultVoicemailHangupGrace
+	}
+	if drainMax == 0 {
+		drainMax = DefaultVoicemailDrainMax
+	}
+	return &voicemailHangup{now: now, grace: grace, drainMax: drainMax}
+}
+
+// reportSeen applies one task report to the pending hangup. An unusable report
+// (flagged by the adapter, or failing the outcome parser) changes nothing. A
+// usable report whose reason is not voicemail cancels a pending hangup. A usable
+// voicemail report arms it, but only when it names the response it came from.
+func (v *voicemailHangup) reportSeen(ev realtime.Event) {
+	if ev.Kind != realtime.EventTaskReport || ev.ReportInvalid {
+		return
+	}
+	r, err := outcome.ParseReport([]byte(ev.Arguments))
+	if err != nil {
+		return
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.ended {
+		return
+	}
+	if r.Reason != outcome.ReasonVoicemail {
+		v.armed, v.confirmed = false, false
+		return
+	}
+	if ev.ResponseID == "" || v.confirmed {
+		return
+	}
+	v.armed, v.responseID = true, ev.ResponseID
+}
+
+// responseDone confirms the armed report when its own response completed, and
+// disarms it when that response ended in any other status. A response.done for
+// any other response is ignored.
+func (v *voicemailHangup) responseDone(responseID, status string, at time.Time) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.armed || v.confirmed || responseID != v.responseID {
+		return
+	}
+	v.armed = false
+	if status != "completed" {
+		return
+	}
+	v.confirmed = true
+	v.confirmedAt = at
+}
+
+// audio records an agent audio event, which restarts the quiet period.
+func (v *voicemailHangup) audio(at time.Time) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if at.After(v.lastAudio) {
+		v.lastAudio = at
+	}
+}
+
+// takeDue reports whether the confirmed hangup may end the call now, and if so
+// marks it ended. It is called by the watcher, which then stops the run.
+func (v *voicemailHangup) takeDue(now time.Time, clock PlayoutClock) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.confirmed || v.ended {
+		return false
+	}
+	if now.Sub(v.confirmedAt) < v.drainMax {
+		quietFrom := v.confirmedAt
+		if v.lastAudio.After(quietFrom) {
+			quietFrom = v.lastAudio
+		}
+		if now.Sub(quietFrom) < v.grace {
+			return false
+		}
+		if clock != nil && clock.PlayoutEnd().After(now) {
+			return false
+		}
+	}
+	v.ended = true
+	return true
+}
+
+// watchVoicemail polls the confirmed hangup until it is due, then stops the run
+// through fire, the same local-stop path the silence watchdog uses. Before a
+// confirmation it does nothing.
+func watchVoicemail(ctx context.Context, v *voicemailHangup, clock PlayoutClock, fire func()) {
+	period := v.grace / 4
+	if period > 100*time.Millisecond {
+		period = 100 * time.Millisecond
+	}
+	if period <= 0 {
+		period = time.Millisecond
+	}
+	t := time.NewTicker(period)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if v.takeDue(v.now(), clock) {
+				fire()
+				return
+			}
+		}
+	}
+}

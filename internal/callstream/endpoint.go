@@ -191,6 +191,8 @@ func endReason(capped bool, runErr error) string {
 		return ReasonMaxDuration
 	case errors.Is(runErr, voice.ErrCallerSilence):
 		return ReasonCallerSilence
+	case errors.Is(runErr, voice.ErrVoicemailReported):
+		return ReasonVoicemailReported
 	case runErr != nil:
 		return ReasonMediaFailed
 	default:

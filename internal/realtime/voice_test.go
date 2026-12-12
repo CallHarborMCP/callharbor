@@ -74,6 +74,11 @@ func TestCapabilityMatrix(t *testing.T) {
 	if RealtimeCapabilities.DTMFInput != Unavailable || LiveCapabilities.DTMFInput != Unavailable {
 		t.Fatal("neither primary WebSocket accepts DTMF input; digits must never reach the model")
 	}
+	// Voicemail end is native only where the report is a function call tied to
+	// its response. live_ws delegation is never read as a voicemail report.
+	if RealtimeCapabilities.VoicemailEndCall != Native || LiveCapabilities.VoicemailEndCall != Unavailable {
+		t.Fatal("voicemail end: realtime_ws native, live_ws unavailable")
+	}
 }
 
 func TestValidateEndpoint(t *testing.T) {

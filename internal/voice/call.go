@@ -117,6 +117,21 @@ var ErrProviderError = errors.New("voice: provider error")
 // through the same path as a local stop.
 var ErrCallerSilence = errors.New("voice: caller silence timeout")
 
+// ErrVoicemailReported reports that the run ended because the voice model
+// reported voicemail through a completed response, after any message it was
+// asked to leave had played. The report is the model's own claim, not a
+// confirmed voicemail. Precedence: a caller-silence stop wins over this
+// sentinel, so a silence end is never recorded as a voicemail end.
+var ErrVoicemailReported = errors.New("voice: voicemail reported by the voice model")
+
+// Default voicemail hangup bounds. The grace is the quiet time the engine waits
+// after the last agent audio event before it ends the call. The drain cap ends
+// the call anyway when audio keeps arriving.
+const (
+	DefaultVoicemailHangupGrace = 2 * time.Second
+	DefaultVoicemailDrainMax    = 20 * time.Second
+)
+
 // GracefulCloseTimeout bounds how long a locally stopped call waits for the
 // provider's close acknowledgement before dropping the socket.
 const GracefulCloseTimeout = 5 * time.Second
@@ -149,6 +164,12 @@ type Options struct {
 	SilenceTimeout time.Duration
 	// Now is the clock for silence accounting. Nil means time.Now.
 	Now func() time.Time
+	// VoicemailHangupGrace is the quiet time after the last agent audio event
+	// before a confirmed voicemail report ends the call. Zero means the default.
+	VoicemailHangupGrace time.Duration
+	// VoicemailDrainMax caps the wait for queued agent audio after a confirmed
+	// voicemail report. Zero means the default.
+	VoicemailDrainMax time.Duration
 }
 
 // Run drives the session with default options: provider speech-start events
@@ -191,6 +212,10 @@ func RunWith(ctx context.Context, sess realtime.Session, bridge AudioBridge, sin
 	speechErr.cancel = cancel
 	var silenced bool
 	var silencedMu sync.Mutex
+	// voicemailEnded is set only by the voicemail watcher's local stop. It is
+	// read after the run joins, and silence takes precedence over it.
+	var voicemailEnded bool
+	var vmMu sync.Mutex
 
 	localBarge := opts.Caps.SpeechStartEvents != realtime.Native
 	ti, canTurnCut := bridge.(TurnInterrupter)
@@ -229,7 +254,18 @@ func RunWith(ctx context.Context, sess realtime.Session, bridge AudioBridge, sin
 		sessWG.Wait()
 	}
 
+	vm := newVoicemailHangup(opts.Now, opts.VoicemailHangupGrace, opts.VoicemailDrainMax)
 	var bgWG sync.WaitGroup
+	bgWG.Add(1)
+	go func() {
+		defer bgWG.Done()
+		watchVoicemail(runCtx, vm, clock, func() {
+			vmMu.Lock()
+			voicemailEnded = true
+			vmMu.Unlock()
+			stopLocal()
+		})
+	}()
 	if hasSpeech {
 		sessWG.Add(1)
 		go func() {
@@ -250,7 +286,7 @@ func RunWith(ctx context.Context, sess realtime.Session, bridge AudioBridge, sin
 		}()
 	}
 
-	res, downErr := runDownlink(runCtx, stopCtx, sess, bridge, sink, joinSession)
+	res, downErr := runDownlink(runCtx, stopCtx, sess, bridge, sink, joinSession, vm)
 
 	cancel()
 	joinSession()
@@ -261,11 +297,18 @@ func RunWith(ctx context.Context, sess realtime.Session, bridge AudioBridge, sin
 	silencedMu.Lock()
 	wasSilenced := silenced
 	silencedMu.Unlock()
+	vmMu.Lock()
+	wasVoicemail := voicemailEnded
+	vmMu.Unlock()
 
 	// A local stop (silence watchdog) reports its own reason first. Uplink
 	// errors that follow a stop are not reported; see the uplink goroutine.
+	// Precedence: silence, then a voicemail stop, then the run's own outcome.
 	if wasSilenced {
 		return res, ErrCallerSilence
+	}
+	if wasVoicemail {
+		return res, ErrVoicemailReported
 	}
 	if upErr != nil {
 		return res, fmt.Errorf("voice: uplink: %w", upErr)
@@ -287,7 +330,7 @@ func RunWith(ctx context.Context, sess realtime.Session, bridge AudioBridge, sin
 // and keeps reading until session.closed arrives or GracefulCloseTimeout
 // passes. Reads run on a context detached from cancellation, because cancelling
 // a socket read closes the connection and would prevent the graceful close.
-func runDownlink(runCtx, callerCtx context.Context, sess realtime.Session, bridge AudioBridge, sink EventSink, joinSession func()) (Result, error) {
+func runDownlink(runCtx, callerCtx context.Context, sess realtime.Session, bridge AudioBridge, sink EventSink, joinSession func(), vm *voicemailHangup) (Result, error) {
 	readCtx, stopRead := context.WithCancel(context.WithoutCancel(runCtx))
 	defer stopRead()
 	type step struct {
@@ -296,7 +339,7 @@ func runDownlink(runCtx, callerCtx context.Context, sess realtime.Session, bridg
 	}
 	done := make(chan step, 1)
 	go func() {
-		res, err := pumpDownlink(readCtx, sess, bridge, sink)
+		res, err := pumpDownlink(readCtx, sess, bridge, sink, vm)
 		done <- step{res, err}
 	}()
 	select {
@@ -524,7 +567,7 @@ func (f *firstError) get() error {
 	return f.err
 }
 
-func pumpDownlink(ctx context.Context, sess realtime.Session, bridge AudioBridge, sink EventSink) (Result, error) {
+func pumpDownlink(ctx context.Context, sess realtime.Session, bridge AudioBridge, sink EventSink, vm *voicemailHangup) (Result, error) {
 	for {
 		ev, err := sess.Next(ctx)
 		if err != nil {
@@ -533,9 +576,12 @@ func pumpDownlink(ctx context.Context, sess realtime.Session, bridge AudioBridge
 		sink(ev)
 		switch ev.Kind {
 		case realtime.EventAudio:
+			vm.audio(vm.now())
 			if err := bridge.Play(ctx, ev.Audio); err != nil {
 				return Result{}, err
 			}
+		case realtime.EventResponseDone:
+			vm.responseDone(ev.ResponseID, ev.ResponseStatus, vm.now())
 		case realtime.EventSpeechStarted:
 			if err := bargeIn(ctx, sess, bridge); err != nil {
 				return Result{}, err
@@ -549,6 +595,7 @@ func pumpDownlink(ctx context.Context, sess realtime.Session, bridge AudioBridge
 			// without response.create. An unusable report has no call id to ack,
 			// and an ack failure is not a call failure: the report is still stored.
 			ackTaskReport(ctx, sess, ev)
+			vm.reportSeen(ev)
 		}
 	}
 }

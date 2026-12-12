@@ -60,6 +60,7 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   hangup: "Call ended normally",
   time_limit: "Time limit reached",
   local_hangup: "Ended by CallHarbor",
+  voicemail_reported: "The voice model reported voicemail",
   media_failed: "Audio stream failed",
   unknown: "Unknown cause",
   call_failed: "Call failed",
