@@ -40,9 +40,35 @@ func TestVoicemailReportEndsCallWithOneHangup(t *testing.T) {
 	// ending, and exactly one hangup reaches Telnyx for the leg.
 	waitAISessionClosed(t, c.ai)
 	waitHangups(t, c.tel, 1)
-	if reason := callReason(t, c.env, c.h, c.callID); reason != "voicemail_reported" {
-		t.Fatalf("outcome_reason_code = %q, want voicemail_reported", reason)
+	pollReason(t, c, "voicemail_reported")
+	// Settle: over a bounded window, no second hangup may follow the first.
+	deadline := time.Now().Add(voicemailQuietWindow)
+	for time.Now().Before(deadline) {
+		if n := len(c.tel.hangupsSeen()); n != 1 {
+			t.Fatalf("hangups while settling = %d, want exactly 1", n)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
+	if n := len(c.tel.hangupsSeen()); n != 1 {
+		t.Fatalf("hangups after settling = %d, want exactly 1", n)
+	}
+}
+
+// pollReason waits for the call's outcome_reason_code to reach want, then fails.
+// It polls rather than reading once, because the reason is written after the
+// hangup is sent.
+func pollReason(t *testing.T, c *outcomeCall, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	got := ""
+	for time.Now().Before(deadline) {
+		got = callReason(t, c.env, c.h, c.callID)
+		if got == want {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("outcome_reason_code = %q, want %q", got, want)
 }
 
 // quietFor observes a bounded real-time window and fails if CallHarbor sends a
@@ -63,7 +89,8 @@ func quietFor(t *testing.T, c *outcomeCall, window time.Duration) {
 }
 
 // voicemailQuietWindow is longer than the production voicemail grace (2 s), so a
-// hangup that a confirmed report would cause inside the window is observed.
+// hangup that a confirmed report would cause inside the window is observed. The
+// grace is not shortened in these tests: the window is what makes them strict.
 const voicemailQuietWindow = 3 * time.Second
 
 // SIMULATED: ambiguous speech with no report. A greeting-like "Hello?" alone is
@@ -91,11 +118,12 @@ func TestVoicemailLeaveMessageThenHangup(t *testing.T) {
 	c.assertReportAck()
 	c.voicemailEnd("completed")
 
+	// The message audio has reached Telnyx. For about a second after it, no
+	// hangup may arrive: the grace has not passed.
+	quietFor(t, c, time.Second)
 	waitAISessionClosed(t, c.ai)
 	waitHangups(t, c.tel, 1)
-	if reason := callReason(t, c.env, c.h, c.callID); reason != "voicemail_reported" {
-		t.Fatalf("outcome_reason_code = %q, want voicemail_reported", reason)
-	}
+	pollReason(t, c, "voicemail_reported")
 }
 
 // SIMULATED: human answer. The callee is a person, the model reports success
@@ -150,11 +178,9 @@ func TestVoicemailReportWithCancelledResponseDoesNotEndEarly(t *testing.T) {
 	c.assertReportAck()
 	c.voicemailEnd("cancelled")
 
-	// No early hangup: the Telnyx hangup count stays at zero until the caller
-	// side ends the call, which the finish helper then sends.
-	if n := len(c.tel.hangupsSeen()); n != 0 {
-		t.Fatalf("hangups before finish = %d, want 0 after a cancelled response", n)
-	}
+	// No early hangup: the window is longer than the grace, so a wrongly armed
+	// hangup would have been sent inside it.
+	quietFor(t, c, voicemailQuietWindow)
 	c.finish("ended")
 }
 
@@ -176,9 +202,29 @@ func TestVoicemailCorrectionKeepsCallOpen(t *testing.T) {
 	c.ai.sendRaw(c.t, map[string]any{"type": "response.done", "event_id": "ev_rd2_" + c.key,
 		"response": map[string]any{"id": "resp_r2_" + c.key, "status": "completed", "output": []any{}}})
 
-	// The correction is not a voicemail end: no hangup reaches Telnyx.
-	if n := len(c.tel.hangupsSeen()); n != 0 {
-		t.Fatalf("hangups after a correction = %d, want 0", n)
+	// The correction is not a voicemail end: no hangup reaches Telnyx, even
+	// after the grace would have passed.
+	quietFor(t, c, voicemailQuietWindow)
+	c.finish("ended")
+}
+
+// SIMULATED: M4. After a confirmed voicemail report, the callee speaks loudly
+// over the pending end. Caller speech that is not audible over agent audio
+// cancels the end, so CallHarbor sends no hangup inside the window. The
+// speech is real inbound media, so the local detector sees a Start edge.
+func TestVoicemailCallerSpeechAfterConfirmationCancelsHangup(t *testing.T) {
+	c := startOutcomeCall(t, realtime.ProtocolRealtime, "vm-m4", observability.NewLogger(io.Discard, slog.LevelError),
+		[]string{"A table for two is booked"}, nil)
+	c.calleeSpeaks("Please leave a message after the tone.")
+	c.report(`{"outcome":"failed","reason":"voicemail","criteria":[],"constraints":[],"evidence_quotes":["leave a message after the tone"]}`)
+	c.assertReportAck()
+	c.voicemailEnd("completed")
+	// The person answers during the pending end, with loud inbound audio.
+	loud := recLoudPCMU(t)
+	for i := 0; i < 10; i++ {
+		sendMedia(t, c.media, loud)
+		time.Sleep(20 * time.Millisecond)
 	}
+	quietFor(t, c, voicemailQuietWindow)
 	c.finish("ended")
 }

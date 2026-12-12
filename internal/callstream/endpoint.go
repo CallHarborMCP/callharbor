@@ -357,7 +357,9 @@ func (m *Media) attach(sess realtime.Session, st storage.MediaCall, leg, provide
 				}
 			}()
 		}
-		opts := voice.Options{Caps: caps, SilenceTimeout: SilenceTimeout}
+		// One clock for the call: the engine's silence and voicemail timers and
+		// the sink's frame stamps all read m.Now.
+		opts := voice.Options{Caps: caps, SilenceTimeout: SilenceTimeout, Now: m.Now}
 		_, capped, runErr := Run(runCtx, sess, ab, sink, opts, time.Duration(st.MaxDurationSecs)*time.Second)
 		if m.Logger != nil && runErr != nil {
 			m.Logger.Info("call media ended", "call_id", st.ID, "error", runErr.Error())

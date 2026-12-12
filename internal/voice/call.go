@@ -124,9 +124,16 @@ var ErrCallerSilence = errors.New("voice: caller silence timeout")
 // sentinel, so a silence end is never recorded as a voicemail end.
 var ErrVoicemailReported = errors.New("voice: voicemail reported by the voice model")
 
+// isStopCancellation reports whether err is only the cancellation a local stop
+// produces. A provider error, a disconnect or a close failure is not one.
+func isStopCancellation(err error) bool {
+	return errors.Is(err, context.Canceled)
+}
+
 // Default voicemail hangup bounds. The grace is the quiet time the engine waits
 // after the last agent audio event before it ends the call. The drain cap ends
-// the call anyway when audio keeps arriving.
+// the call after this long since the confirmation, even while audio keeps
+// arriving, so a message longer than the cap is cut off.
 const (
 	DefaultVoicemailHangupGrace = 2 * time.Second
 	DefaultVoicemailDrainMax    = 20 * time.Second
@@ -254,23 +261,29 @@ func RunWith(ctx context.Context, sess realtime.Session, bridge AudioBridge, sin
 		sessWG.Wait()
 	}
 
-	vm := newVoicemailHangup(opts.Now, opts.VoicemailHangupGrace, opts.VoicemailDrainMax)
+	// The voicemail end is available only where the protocol declares it Native.
+	// Elsewhere the hangup is disabled: no watcher runs, and every event is
+	// ignored, so a delegation or any other event can never end a call as voicemail.
+	vmEnabled := opts.Caps.VoicemailEndCall == realtime.Native
+	vm := newVoicemailHangup(opts.Now, opts.VoicemailHangupGrace, opts.VoicemailDrainMax, vmEnabled)
 	var bgWG sync.WaitGroup
-	bgWG.Add(1)
-	go func() {
-		defer bgWG.Done()
-		watchVoicemail(runCtx, vm, clock, func() {
-			vmMu.Lock()
-			voicemailEnded = true
-			vmMu.Unlock()
-			stopLocal()
-		})
-	}()
+	if vmEnabled {
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			watchVoicemail(runCtx, vm, clock, func() {
+				vmMu.Lock()
+				voicemailEnded = true
+				vmMu.Unlock()
+				stopLocal()
+			})
+		}()
+	}
 	if hasSpeech {
 		sessWG.Add(1)
 		go func() {
 			defer sessWG.Done()
-			pumpSpeech(sessCtx, sb, ti, sess, opts, act, localBarge, &speechErr)
+			pumpSpeech(sessCtx, sb, ti, sess, opts, act, localBarge, &speechErr, vm)
 		}()
 	}
 	if opts.SilenceTimeout > 0 {
@@ -303,12 +316,12 @@ func RunWith(ctx context.Context, sess realtime.Session, bridge AudioBridge, sin
 
 	// A local stop (silence watchdog) reports its own reason first. Uplink
 	// errors that follow a stop are not reported; see the uplink goroutine.
-	// Precedence: silence, then a voicemail stop, then the run's own outcome.
+	// Precedence: silence, then a real failure, then a voicemail stop. A real
+	// failure (provider error, provider close, uplink or speech fault) is
+	// never reported as voicemail. The voicemail stop cancels the run, so the
+	// downlink then returns only a context error, which is not a failure.
 	if wasSilenced {
 		return res, ErrCallerSilence
-	}
-	if wasVoicemail {
-		return res, ErrVoicemailReported
 	}
 	if upErr != nil {
 		return res, fmt.Errorf("voice: uplink: %w", upErr)
@@ -316,8 +329,11 @@ func RunWith(ctx context.Context, sess realtime.Session, bridge AudioBridge, sin
 	if err := speechErr.get(); err != nil {
 		return res, fmt.Errorf("voice: caller speech: %w", err)
 	}
-	if downErr != nil {
+	if downErr != nil && (!wasVoicemail || !isStopCancellation(downErr)) {
 		return res, downErr
+	}
+	if wasVoicemail {
+		return res, ErrVoicemailReported
 	}
 	if closeErr != nil && !res.Closed {
 		return res, fmt.Errorf("voice: close session: %w", closeErr)
@@ -375,6 +391,12 @@ func runDownlink(runCtx, callerCtx context.Context, sess realtime.Session, bridg
 	case s := <-done:
 		if s.res.Closed {
 			return s.res, nil
+		}
+		// A real provider failure that arrives during the stop is the run's
+		// outcome. It must not be masked as the caller-side stop, so a
+		// voicemail stop cannot report it as voicemail.
+		if s.err != nil && !isStopCancellation(s.err) {
+			return Result{}, s.err
 		}
 		return Result{}, callerCtx.Err()
 	case <-timer.C:
@@ -479,13 +501,17 @@ func (a *activity) silentFor(now time.Time) time.Duration {
 // here: the transport does it synchronously in the media path, before the
 // provider can reply to the caller's turn. An onset while the agent is silent
 // is an ordinary turn and cuts nothing.
-func pumpSpeech(ctx context.Context, sb SpeechBridge, ti TurnInterrupter, sess realtime.Session, opts Options, act *activity, localBarge bool, fail *firstError) {
+func pumpSpeech(ctx context.Context, sb SpeechBridge, ti TurnInterrupter, sess realtime.Session, opts Options, act *activity, localBarge bool, fail *firstError, vm *voicemailHangup) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case ev := <-sb.CallerSpeech():
 			act.onSpeech(ev)
+			// A caller speech edge that is not audible over agent audio cancels a
+			// pending voicemail end, like a correction. Protocol-neutral: it reads
+			// the transport's edge, not provider events.
+			vm.callerSpeech(ev)
 			if !localBarge || !ev.Started || !ev.Audible {
 				continue
 			}

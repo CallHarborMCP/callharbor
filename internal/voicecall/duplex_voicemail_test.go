@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,6 +41,9 @@ type dxVoicemailRealtime struct {
 	reported chan struct{}
 	// acked receives the call id of each function_call_output the engine sends.
 	acked chan string
+	// quietCh is signalled once the report and response.done are sent, so the
+	// harness can stop the caller's tone. It is optional (nil means no signal).
+	quietCh chan struct{}
 }
 
 const dxVMResp = "resp_vm_dx"
@@ -97,6 +101,12 @@ func (p *dxVoicemailRealtime) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			case p.reported <- struct{}{}:
 			default:
 			}
+			if p.quietCh != nil {
+				select {
+				case p.quietCh <- struct{}{}:
+				default:
+				}
+			}
 		case "conversation.item.create":
 			if item, ok := m["item"].(map[string]any); ok && item["type"] == "function_call_output" {
 				if id, ok := item["call_id"].(string); ok {
@@ -134,8 +144,38 @@ func dxVMRun(t *testing.T, prov *dxVoicemailRealtime) (<-chan error, context.Con
 	s, errs, ctx, stop := dxStart(t, func(ctx context.Context) (realtime.Session, error) {
 		return realtimews.Connect(ctx, realtimews.Config{Endpoint: endpoint, APIKey: "sk-test", Model: "gpt-realtime-2.1", Voice: "marin", Instructions: "Test.", Format: dxLeg})
 	}, realtime.RealtimeCapabilities, clk, dxSilenceTimeout)
+	// The caller talks until the model has reported. After the report the caller
+	// is quiet, so the only thing that can end the run is the voicemail end
+	// itself. Caller speech after a confirmed report would cancel the end (see
+	// the caller-speech rule in internal/voice/voicemail.go), which is a
+	// different behaviour and is tested separately.
 	feed := startDxFeeder(t, ctx, s, dxFeedPace, dxTone())
-	return errs, ctx, clk, func() { feed.stop(); stop() }
+	// The provider's report is observed through prov.reported by the tests that
+	// need it. This goroutine waits on the same signal through a separate hook,
+	// so both can run without competing for one value.
+	var mu sync.Mutex
+	var quiet *dxFeeder
+	go func() {
+		select {
+		case <-prov.quietCh:
+		case <-ctx.Done():
+			return
+		}
+		feed.stop()
+		mu.Lock()
+		quiet = startDxFeeder(t, ctx, s, dxFeedPace, dxSilence())
+		mu.Unlock()
+	}()
+	return errs, ctx, clk, func() {
+		feed.stop()
+		mu.Lock()
+		q := quiet
+		mu.Unlock()
+		if q != nil {
+			q.stop()
+		}
+		stop()
+	}
 }
 
 // awaitVoicemailRun advances the media clock while waiting, so the engine's
@@ -163,7 +203,7 @@ func awaitVoicemailRun(t *testing.T, clk *dxClock, errs <-chan error, ctx contex
 // report ends the run with voice.ErrVoicemailReported, and the report is acked.
 func TestDuplexRealtimeVoicemailReportEndsRun(t *testing.T) {
 	prov := &dxVoicemailRealtime{t: t, reportArgs: dxVMArgs, responseStatus: "completed",
-		reply: dxChunks(3, 1), closed: make(chan struct{}, 1), reported: make(chan struct{}, 1), acked: make(chan string, 4)}
+		reply: dxChunks(3, 1), closed: make(chan struct{}, 1), reported: make(chan struct{}, 1), acked: make(chan string, 4), quietCh: make(chan struct{}, 1)}
 	errs, ctx, clk, cleanup := dxVMRun(t, prov)
 	defer cleanup()
 
@@ -185,7 +225,7 @@ func TestDuplexRealtimeVoicemailReportEndsRun(t *testing.T) {
 // run. The model's response was not completed, so the report is not confirmed.
 func TestDuplexRealtimeVoicemailCancelledResponseDoesNotEnd(t *testing.T) {
 	prov := &dxVoicemailRealtime{t: t, reportArgs: dxVMArgs, responseStatus: "cancelled",
-		reply: dxChunks(1, 2), closed: make(chan struct{}, 1), reported: make(chan struct{}, 1), acked: make(chan string, 4)}
+		reply: dxChunks(1, 2), closed: make(chan struct{}, 1), reported: make(chan struct{}, 1), acked: make(chan string, 4), quietCh: make(chan struct{}, 1)}
 	errs, ctx, clk, cleanup := dxVMRun(t, prov)
 	defer cleanup()
 
@@ -196,9 +236,12 @@ func TestDuplexRealtimeVoicemailCancelledResponseDoesNotEnd(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("provider never sent the report")
 	}
-	for i := 0; i < 20; i++ {
+	// Advance media time past the 2 s grace plus margin, to 3.5 s in total. Steps
+	// are spaced in real time so the watcher observes each one.
+	const window = 3500 * time.Millisecond
+	for moved := time.Duration(0); moved < window; moved += dxFeedPace {
 		clk.advance(dxFeedPace)
-		time.Sleep(time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	select {
 	case err := <-errs:

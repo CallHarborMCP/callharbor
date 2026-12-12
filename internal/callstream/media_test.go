@@ -110,6 +110,30 @@ func TestRenderDelimitsBriefAndStatesCalleeIsUntrusted(t *testing.T) {
 	}
 }
 
+// The voicemail notice counts toward the instructions byte limit. A limit equal
+// to the rendered length passes, and one byte less is refused with the service
+// error, so the notice cannot slip past the brief limit.
+func TestRenderVoicemailNoticeCountsTowardMaxBytes(t *testing.T) {
+	brief := mustBrief(t, map[string]any{"version": 1, "objective": "book a table"})
+	out, err := Render("", brief, 64*1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, service.VoicemailNotice) {
+		t.Fatal("rendered instructions missing the voicemail notice")
+	}
+	if _, err := Render("", brief, len(out)); err != nil {
+		t.Fatalf("limit equal to the rendered length refused: %v", err)
+	}
+	if _, err := Render("", brief, len(out)-1); !errors.Is(err, ErrInstructionsTooLarge) {
+		t.Fatalf("limit one byte short = %v, want ErrInstructionsTooLarge", err)
+	}
+	// The notice alone is a fixed cost on every call, so it is measured here.
+	if n := len(service.VoicemailNotice); n < 300 || n > 460 {
+		t.Fatalf("voicemail notice is %d bytes, expected roughly 380", n)
+	}
+}
+
 // The byte limit applies to the rendered text, not only the stored brief. A
 // rendered result over the limit is refused, never truncated.
 func TestRenderRefusesOversizeRatherThanTruncating(t *testing.T) {

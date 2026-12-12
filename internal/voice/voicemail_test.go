@@ -60,7 +60,7 @@ func TestVoicemailHangupStateMachine(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
 	const grace, drainMax = 2 * time.Second, 20 * time.Second
 	fresh := func() *voicemailHangup {
-		return newVoicemailHangup(func() time.Time { return t0 }, grace, drainMax)
+		return newVoicemailHangup(func() time.Time { return t0 }, grace, drainMax, true)
 	}
 
 	t.Run("no report never ends the call", func(t *testing.T) {
@@ -273,19 +273,58 @@ func TestEngineVoicemailReportEndsCallAfterCompletedResponse(t *testing.T) {
 }
 
 // SIMULATED: a report whose response was cancelled never ends the call. The
-// provider's own close ends the run, with no error.
+// manual clock moves well past the grace and the drain cap before the provider
+// closes, so a wrongly armed hangup would have fired by then. The run must end
+// with the provider's close and no error.
 func TestEngineVoicemailReportWithoutCompletedResponseDoesNotEnd(t *testing.T) {
+	clock := &vmClock{t: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)}
 	sess := &vmSession{newAckSession(nil)}
+	seen := make(chan struct{}, 4)
+	sink := func(ev realtime.Event) {
+		if ev.Kind == realtime.EventResponseDone {
+			seen <- struct{}{}
+		}
+	}
 	sess.events <- vmReport("resp_1", vmVoicemail)
 	sess.events <- realtime.Event{Kind: realtime.EventResponseDone, ResponseID: "resp_1", ResponseStatus: "cancelled"}
+
+	type out struct {
+		res Result
+		err error
+	}
+	ch := make(chan out, 1)
+	go func() {
+		res, err := RunWith(context.Background(), sess, newFakeBridge(), sink, Options{
+			Caps:                 realtime.RealtimeCapabilities,
+			Now:                  clock.Now,
+			VoicemailHangupGrace: 2 * time.Second,
+			VoicemailDrainMax:    20 * time.Second,
+		})
+		ch <- out{res, err}
+	}()
+	<-seen
+	// Past the grace and the drain cap. The watcher polls every grace/4 (500 ms
+	// here, capped at 100 ms), so real time must pass between steps for it to
+	// observe the clock. A wrongly armed hangup would have fired by then.
+	for i := 0; i < 10; i++ {
+		clock.Advance(5 * time.Second)
+		time.Sleep(150 * time.Millisecond)
+	}
 	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "done"}
 
-	res, err := runVM(t, sess, Options{Caps: realtime.RealtimeCapabilities, VoicemailHangupGrace: 20 * time.Millisecond})
-	if err != nil {
-		t.Fatalf("err = %v, want nil: a cancelled response must not end the call as voicemail", err)
-	}
-	if !res.Closed {
-		t.Fatal("Closed = false, want the provider's own close")
+	select {
+	case o := <-ch:
+		if errors.Is(o.err, ErrVoicemailReported) {
+			t.Fatal("a cancelled response ended the call as voicemail")
+		}
+		if o.err != nil {
+			t.Fatalf("err = %v, want nil: a cancelled response must not end the call as voicemail", o.err)
+		}
+		if !o.res.Closed {
+			t.Fatal("Closed = false, want the provider's own close")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not end on the provider's close")
 	}
 }
 
@@ -331,5 +370,275 @@ func TestEngineSilenceEndsCallWhileVoicemailPending(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("silence watchdog did not end the run")
+	}
+}
+
+// SIMULATED: state-machine rules for caller speech. A non-audible Start edge
+// cancels a confirmed end, as a correction does. An audible one (agent echo)
+// does not.
+func TestVoicemailCallerSpeechCancelsOnlyWhenNotAudible(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	confirm := func() *voicemailHangup {
+		v := newVoicemailHangup(func() time.Time { return t0 }, 2*time.Second, 20*time.Second, true)
+		v.reportSeen(vmReport("resp_1", vmVoicemail))
+		v.responseDone("resp_1", "completed", t0)
+		return v
+	}
+
+	t.Run("non-audible start after confirmation cancels", func(t *testing.T) {
+		v := confirm()
+		v.callerSpeech(SpeechEvent{Started: true, Audible: false})
+		if v.takeDue(t0.Add(time.Hour), nil) {
+			t.Fatal("a non-audible caller start did not cancel the confirmed end")
+		}
+	})
+
+	t.Run("audible start does not cancel", func(t *testing.T) {
+		v := confirm()
+		v.callerSpeech(SpeechEvent{Started: true, Audible: true})
+		if !v.takeDue(t0.Add(time.Hour), nil) {
+			t.Fatal("an audible start (possible agent echo) cancelled the end")
+		}
+	})
+
+	t.Run("speech end edge does not cancel", func(t *testing.T) {
+		v := confirm()
+		v.callerSpeech(SpeechEvent{Started: false, Audible: false})
+		if !v.takeDue(t0.Add(time.Hour), nil) {
+			t.Fatal("a caller end edge cancelled the end")
+		}
+	})
+
+	t.Run("non-audible start cancels an armed end too", func(t *testing.T) {
+		v := newVoicemailHangup(func() time.Time { return t0 }, 2*time.Second, 20*time.Second, true)
+		v.reportSeen(vmReport("resp_1", vmVoicemail))
+		v.callerSpeech(SpeechEvent{Started: true, Audible: false})
+		v.responseDone("resp_1", "completed", t0)
+		if v.takeDue(t0.Add(time.Hour), nil) {
+			t.Fatal("a non-audible start did not cancel an armed end")
+		}
+	})
+
+	t.Run("a cancelled end after the call ended has no effect", func(t *testing.T) {
+		v := confirm()
+		if !v.takeDue(t0.Add(time.Hour), nil) {
+			t.Fatal("end not due")
+		}
+		v.callerSpeech(SpeechEvent{Started: true, Audible: false})
+		if v.takeDue(t0.Add(2*time.Hour), nil) {
+			t.Fatal("end fired twice")
+		}
+	})
+}
+
+// SIMULATED: a disabled hangup (protocol without a Native voicemail end) ignores
+// every event and never becomes due.
+func TestVoicemailDisabledHangupIgnoresEverything(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	v := newVoicemailHangup(func() time.Time { return t0 }, 2*time.Second, 20*time.Second, false)
+	v.reportSeen(vmReport("resp_1", vmVoicemail))
+	v.responseDone("resp_1", "completed", t0)
+	if v.takeDue(t0.Add(time.Hour), nil) {
+		t.Fatal("disabled hangup became due")
+	}
+}
+
+// vmRunAsync starts RunWith on a goroutine and returns its outcome channel. The
+// sink signals on each response.done, so a test can wait for the report and
+// its completion before it moves the clock.
+func vmRunAsync(sess realtime.Session, br AudioBridge, opts Options, seen chan<- struct{}) <-chan vmOutcome {
+	sink := func(ev realtime.Event) {
+		if ev.Kind == realtime.EventResponseDone {
+			select {
+			case seen <- struct{}{}:
+			default:
+			}
+		}
+	}
+	ch := make(chan vmOutcome, 1)
+	go func() {
+		res, err := RunWith(context.Background(), sess, br, sink, opts)
+		ch <- vmOutcome{res, err}
+	}()
+	return ch
+}
+
+type vmOutcome struct {
+	res Result
+	err error
+}
+
+// SIMULATED: M1. On a protocol whose VoicemailEndCall is not Native (live_ws),
+// a usable voicemail report followed by a completed response must not end the
+// run as voicemail. The clock moves well past the grace and the drain cap, in
+// real-time steps the watcher would observe, so a wrongly enabled watcher would
+// have fired. The run ends only by the provider's close.
+func TestEngineVoicemailEndDisabledWithoutNativeCapability(t *testing.T) {
+	clock := &vmClock{t: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)}
+	sess := &vmSession{newAckSession(nil)}
+	seen := make(chan struct{}, 4)
+	sess.events <- vmReport("resp_1", vmVoicemail)
+	sess.events <- realtime.Event{Kind: realtime.EventResponseDone, ResponseID: "resp_1", ResponseStatus: "completed"}
+
+	ch := vmRunAsync(sess, newFakeBridge(), Options{
+		Caps:                 realtime.LiveCapabilities,
+		Now:                  clock.Now,
+		VoicemailHangupGrace: 2 * time.Second,
+		VoicemailDrainMax:    20 * time.Second,
+	}, seen)
+	<-seen
+	for i := 0; i < 10; i++ {
+		clock.Advance(5 * time.Second)
+		time.Sleep(150 * time.Millisecond)
+	}
+	select {
+	case o := <-ch:
+		t.Fatalf("live_ws run ended before the provider closed: %v", o.err)
+	default:
+	}
+	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "done"}
+
+	select {
+	case o := <-ch:
+		if errors.Is(o.err, ErrVoicemailReported) {
+			t.Fatal("live_ws (no native voicemail end) ended as voicemail")
+		}
+		if o.err != nil {
+			t.Fatalf("err = %v, want nil: the provider closed", o.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not end on the provider's close")
+	}
+}
+
+// SIMULATED: M2 engine path. After a confirmed voicemail report, a caller speech
+// Start edge that is not audible over agent audio cancels the pending end. The
+// speech edge is sent before the grace would expire, so the run cannot end as
+// voicemail once the clock has moved. It then ends only by the provider's close.
+func TestEngineCallerSpeechCancelsConfirmedVoicemail(t *testing.T) {
+	clock := &vmClock{t: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)}
+	sess := &vmSession{newAckSession(nil)}
+	br := &speechBridge{cutBridge: &cutBridge{fakeBridge: newFakeBridge()}, speech: make(chan SpeechEvent, 8), now: clock.Now}
+	seen := make(chan struct{}, 4)
+	sess.events <- vmReport("resp_1", vmVoicemail)
+	sess.events <- realtime.Event{Kind: realtime.EventResponseDone, ResponseID: "resp_1", ResponseStatus: "completed"}
+
+	ch := vmRunAsync(sess, br, Options{
+		Caps:                 realtime.RealtimeCapabilities,
+		Now:                  clock.Now,
+		VoicemailHangupGrace: 2 * time.Second,
+		VoicemailDrainMax:    20 * time.Second,
+	}, seen)
+	<-seen
+	// A non-audible Start edge is caller speech, not echo of the agent's message.
+	br.speech <- SpeechEvent{Started: true, At: clock.Now(), Turn: 1, Audible: false}
+	// Wait until the watcher has taken the edge, which happens on the speech
+	// pump, not the clock. Then move the clock far past grace and cap.
+	time.Sleep(50 * time.Millisecond)
+	for i := 0; i < 10; i++ {
+		clock.Advance(5 * time.Second)
+		time.Sleep(150 * time.Millisecond)
+	}
+	select {
+	case o := <-ch:
+		if errors.Is(o.err, ErrVoicemailReported) {
+			t.Fatal("caller speech did not cancel the pending voicemail end")
+		}
+		t.Fatalf("run ended before the provider closed: %v", o.err)
+	default:
+	}
+	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "done"}
+
+	select {
+	case o := <-ch:
+		if errors.Is(o.err, ErrVoicemailReported) {
+			t.Fatal("caller speech did not cancel the pending voicemail end")
+		}
+		if o.err != nil {
+			t.Fatalf("err = %v, want nil: the provider closed", o.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not end on the provider's close")
+	}
+}
+
+// SIMULATED: M2 control. With no caller speech, the same confirmed report does
+// end the run as voicemail once the grace passes. This proves the M2 test above
+// would detect a missing cancellation: the end does fire when nothing cancels it.
+func TestEngineConfirmedVoicemailEndsWithoutCallerSpeech(t *testing.T) {
+	clock := &vmClock{t: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)}
+	sess := &vmSession{newAckSession(nil)}
+	seen := make(chan struct{}, 4)
+	sess.events <- vmReport("resp_1", vmVoicemail)
+	sess.events <- realtime.Event{Kind: realtime.EventResponseDone, ResponseID: "resp_1", ResponseStatus: "completed"}
+
+	ch := vmRunAsync(sess, newFakeBridge(), Options{
+		Caps:                 realtime.RealtimeCapabilities,
+		Now:                  clock.Now,
+		VoicemailHangupGrace: 200 * time.Millisecond,
+		VoicemailDrainMax:    20 * time.Second,
+	}, seen)
+	<-seen
+	// Move the clock past the grace in real-time steps, so the watcher observes it.
+	for i := 0; i < 5; i++ {
+		clock.Advance(5 * time.Second)
+		time.Sleep(150 * time.Millisecond)
+	}
+	select {
+	case o := <-ch:
+		if !errors.Is(o.err, ErrVoicemailReported) {
+			t.Fatalf("err = %v, want ErrVoicemailReported without caller speech", o.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("confirmed voicemail did not end the run within the bound")
+	}
+}
+
+// vmFailClose is a session whose graceful close is answered by a provider error
+// instead of session.closed. It is the provider failing during the stop.
+type vmFailClose struct {
+	*ackSession
+}
+
+func (s *vmFailClose) RequestClose(context.Context) error {
+	s.events <- realtime.Event{Kind: realtime.EventError, ErrCode: "server_error", ErrMessage: "boom"}
+	return nil
+}
+
+// SIMULATED: m1. A real provider failure during a voicemail stop must not be
+// reported as voicemail. The report is confirmed and the grace is short, so the
+// voicemail stop fires. Its graceful close then gets a provider error instead of
+// session.closed. The run must return that provider error, not ErrVoicemailReported.
+func TestEngineProviderErrorDuringVoicemailStopIsNotVoicemail(t *testing.T) {
+	clock := &vmClock{t: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)}
+	sess := &vmFailClose{newAckSession(nil)}
+	seen := make(chan struct{}, 4)
+	sess.events <- vmReport("resp_1", vmVoicemail)
+	sess.events <- realtime.Event{Kind: realtime.EventResponseDone, ResponseID: "resp_1", ResponseStatus: "completed"}
+
+	ch := vmRunAsync(sess, newFakeBridge(), Options{
+		Caps:                 realtime.RealtimeCapabilities,
+		Now:                  clock.Now,
+		VoicemailHangupGrace: 200 * time.Millisecond,
+		VoicemailDrainMax:    20 * time.Second,
+	}, seen)
+	<-seen
+	// The confirmed end becomes due, so the voicemail stop runs and requests the
+	// graceful close. The provider answers that close with an error.
+	for i := 0; i < 5; i++ {
+		clock.Advance(5 * time.Second)
+		time.Sleep(150 * time.Millisecond)
+	}
+
+	select {
+	case o := <-ch:
+		if errors.Is(o.err, ErrVoicemailReported) {
+			t.Fatal("a provider error during a voicemail stop was recorded as voicemail")
+		}
+		if !errors.Is(o.err, ErrProviderError) {
+			t.Fatalf("err = %v, want ErrProviderError", o.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not end on the provider error")
 	}
 }
