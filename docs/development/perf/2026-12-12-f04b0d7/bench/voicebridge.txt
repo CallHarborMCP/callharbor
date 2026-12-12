@@ -1,0 +1,66 @@
+goos: linux
+goarch: amd64
+pkg: github.com/CallHarborMCP/callharbor/internal/voicebridge
+cpu: AMD Ryzen 5 8500G w/ Radeon 740M Graphics      
+BenchmarkCallerAudio/PCMU8k-4         	 1226166	       999.2 ns/op	 160.13 MB/s	    1520 B/op	      13 allocs/op
+BenchmarkCallerAudio/PCMU8k-4         	 1215207	       985.8 ns/op	 162.30 MB/s	    1520 B/op	      13 allocs/op
+BenchmarkCallerAudio/PCMU8k-4         	 1246173	       958.5 ns/op	 166.93 MB/s	    1520 B/op	      13 allocs/op
+BenchmarkCallerAudio/PCMU8k-4         	 1000000	      1010 ns/op	 158.49 MB/s	    1520 B/op	      13 allocs/op
+BenchmarkCallerAudio/PCMU8k-4         	 1200199	       939.1 ns/op	 170.38 MB/s	    1520 B/op	      13 allocs/op
+BenchmarkCallerAudio/PCMU8k-4         	 1224368	      1015 ns/op	 157.57 MB/s	    1520 B/op	      13 allocs/op
+BenchmarkCallerAudio/PCMU8k-4         	 1207563	       954.7 ns/op	 167.60 MB/s	    1520 B/op	      13 allocs/op
+BenchmarkCallerAudio/PCMU8k-4         	 1000000	      1025 ns/op	 156.13 MB/s	    1520 B/op	      13 allocs/op
+BenchmarkCallerAudio/PCMU8k-4         	  991983	      1010 ns/op	 158.44 MB/s	    1520 B/op	      13 allocs/op
+BenchmarkCallerAudio/PCMU8k-4         	 1217640	       999.1 ns/op	 160.14 MB/s	    1520 B/op	      13 allocs/op
+BenchmarkCallerAudio/L16_24k-4        	  413445	      2890 ns/op	  55.36 MB/s	    6376 B/op	      24 allocs/op
+BenchmarkCallerAudio/L16_24k-4        	  389546	      2850 ns/op	  56.14 MB/s	    6376 B/op	      24 allocs/op
+BenchmarkCallerAudio/L16_24k-4        	  454848	      3047 ns/op	  52.51 MB/s	    6376 B/op	      24 allocs/op
+BenchmarkCallerAudio/L16_24k-4        	  414331	      3118 ns/op	  51.31 MB/s	    6376 B/op	      24 allocs/op
+BenchmarkCallerAudio/L16_24k-4        	  350776	      3012 ns/op	  53.11 MB/s	    6376 B/op	      24 allocs/op
+BenchmarkCallerAudio/L16_24k-4        	  326738	      3194 ns/op	  50.10 MB/s	    6376 B/op	      24 allocs/op
+BenchmarkCallerAudio/L16_24k-4        	  359886	      2978 ns/op	  53.72 MB/s	    6376 B/op	      24 allocs/op
+BenchmarkCallerAudio/L16_24k-4        	  383886	      3187 ns/op	  50.21 MB/s	    6376 B/op	      24 allocs/op
+BenchmarkCallerAudio/L16_24k-4        	  362636	      3160 ns/op	  50.64 MB/s	    6376 B/op	      24 allocs/op
+BenchmarkCallerAudio/L16_24k-4        	  358762	      3014 ns/op	  53.08 MB/s	    6376 B/op	      24 allocs/op
+BenchmarkCallerAudio/L16_16k-4        	  486925	      2247 ns/op	  71.20 MB/s	    4968 B/op	      23 allocs/op
+BenchmarkCallerAudio/L16_16k-4        	  505903	      2293 ns/op	  69.78 MB/s	    4968 B/op	      23 allocs/op
+BenchmarkCallerAudio/L16_16k-4        	  535315	      2207 ns/op	  72.51 MB/s	    4968 B/op	      23 allocs/op
+BenchmarkCallerAudio/L16_16k-4        	  448566	      2247 ns/op	  71.22 MB/s	    4968 B/op	      23 allocs/op
+BenchmarkCallerAudio/L16_16k-4        	  555942	      2186 ns/op	  73.20 MB/s	    4968 B/op	      23 allocs/op
+BenchmarkCallerAudio/L16_16k-4        	  522280	      2078 ns/op	  77.00 MB/s	    4968 B/op	      23 allocs/op
+BenchmarkCallerAudio/L16_16k-4        	  456062	      2200 ns/op	  72.73 MB/s	    4968 B/op	      23 allocs/op
+BenchmarkCallerAudio/L16_16k-4        	  536604	      2136 ns/op	  74.92 MB/s	    4968 B/op	      23 allocs/op
+BenchmarkCallerAudio/L16_16k-4        	  447308	      2368 ns/op	  67.57 MB/s	    4968 B/op	      23 allocs/op
+BenchmarkCallerAudio/L16_16k-4        	  516678	      2180 ns/op	  73.38 MB/s	    4968 B/op	      23 allocs/op
+BenchmarkAgentAudio/PCMU8k-4          	  861698	      1329 ns/op	 120.37 MB/s	    1673 B/op	      15 allocs/op
+BenchmarkAgentAudio/PCMU8k-4          	  937875	      1302 ns/op	 122.85 MB/s	    1679 B/op	      15 allocs/op
+BenchmarkAgentAudio/PCMU8k-4          	  860148	      1323 ns/op	 120.92 MB/s	    1673 B/op	      15 allocs/op
+BenchmarkAgentAudio/PCMU8k-4          	  819434	      1369 ns/op	 116.88 MB/s	    1675 B/op	      15 allocs/op
+BenchmarkAgentAudio/PCMU8k-4          	  738348	      1479 ns/op	 108.19 MB/s	    1680 B/op	      15 allocs/op
+BenchmarkAgentAudio/PCMU8k-4          	  910310	      1317 ns/op	 121.46 MB/s	    1681 B/op	      15 allocs/op
+BenchmarkAgentAudio/PCMU8k-4          	  767116	      1315 ns/op	 121.72 MB/s	    1678 B/op	      15 allocs/op
+BenchmarkAgentAudio/PCMU8k-4          	  848480	      1316 ns/op	 121.59 MB/s	    1674 B/op	      15 allocs/op
+BenchmarkAgentAudio/PCMU8k-4          	  774687	      1314 ns/op	 121.81 MB/s	    1678 B/op	      15 allocs/op
+BenchmarkAgentAudio/PCMU8k-4          	  949621	      1304 ns/op	 122.70 MB/s	    1679 B/op	      15 allocs/op
+BenchmarkAgentAudio/L16_24k-4         	  462002	      2237 ns/op	 429.10 MB/s	    3717 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_24k-4         	  469120	      2217 ns/op	 432.99 MB/s	    3726 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_24k-4         	  494245	      2180 ns/op	 440.38 MB/s	    3724 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_24k-4         	  543048	      2219 ns/op	 432.54 MB/s	    3720 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_24k-4         	  473048	      2203 ns/op	 435.77 MB/s	    3726 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_24k-4         	  509654	      2180 ns/op	 440.41 MB/s	    3723 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_24k-4         	  503302	      2227 ns/op	 431.11 MB/s	    3723 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_24k-4         	  518470	      2209 ns/op	 434.59 MB/s	    3722 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_24k-4         	  529586	      2232 ns/op	 430.11 MB/s	    3721 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_24k-4         	  495996	      2196 ns/op	 437.23 MB/s	    3724 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_16k-4         	  542376	      2154 ns/op	 297.17 MB/s	    3720 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_16k-4         	  493262	      2063 ns/op	 310.27 MB/s	    3724 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_16k-4         	  531928	      2103 ns/op	 304.29 MB/s	    3721 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_16k-4         	  506202	      2179 ns/op	 293.69 MB/s	    3723 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_16k-4         	  565750	      2150 ns/op	 297.66 MB/s	    3718 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_16k-4         	  462621	      2172 ns/op	 294.72 MB/s	    3717 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_16k-4         	  571807	      2111 ns/op	 303.20 MB/s	    3718 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_16k-4         	  522177	      2127 ns/op	 300.87 MB/s	    3722 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_16k-4         	  503763	      2092 ns/op	 305.87 MB/s	    3723 B/op	      23 allocs/op
+BenchmarkAgentAudio/L16_16k-4         	  520753	      2115 ns/op	 302.57 MB/s	    3722 B/op	      23 allocs/op
+PASS
+ok  	github.com/CallHarborMCP/callharbor/internal/voicebridge	132.318s

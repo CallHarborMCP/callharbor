@@ -50,16 +50,28 @@ type journeyRun struct {
 	// cutChunks are the agent chunks queued but not yet played when the cut
 	// lands. Any of them after clear on the Telnyx stream is a leaked cut.
 	cutChunks [][]byte
+	// firstAgentPushAt is when the first agent delta was pushed to the sim.
+	// firstMediaAt is the arrival of the first outbound media frame after it.
+	// Both are on the sut's clock, and feed the first-audio measure.
+	firstAgentPushAt time.Time
+	firstMediaAt     time.Time
 	// bargeOnsetAt is when the first loud caller frame of the barge-in was sent.
 	bargeOnsetAt time.Time
 	// bargeOnset names what bargeOnsetAt is: provider_speech_started (realtime)
 	// or caller_frame (live). It is logged with the latency.
 	bargeOnset string
+	// bargeBoundMS is the sanity bound on barge-in latency in ms. The main
+	// journey keeps 2000; TestPerf sets 0, which disables the bound because
+	// performance is measured, not asserted.
+	bargeBoundMS int64
 	// clearAt is when the reader goroutine received the clear frame. It is the
 	// stamp the barge latency is measured to, not the test's read time.
 	clearAt time.Time
 	// cutStartBytes is the agent media length on the Telnyx stream at clear.
 	cutStartBytes int
+	// postClearMediaFrames counts outbound media frames read in the settle
+	// window after clear. It should be 0; anything else is a leak.
+	postClearMediaFrames int
 	// playedAtClearMS is the independent emulator's played audio, in ms, at the
 	// instant of clear. It is taken once, at clear, because the emulator keeps
 	// playing the continuation afterwards.
@@ -78,8 +90,9 @@ func newJourneyRun(t *testing.T, cfg Config, protocol string, signer *Signer) *j
 	hc := cfg.httpClient()
 	r := &journeyRun{
 		t: t, cfg: cfg, protocol: protocol, seq: 1, signer: signer, hc: hc,
-		tel:   NewTelnyxControl(cfg),
-		voice: NewVoiceControl(hc, voiceBase(cfg, protocol), cfg.VoiceControlKey),
+		tel:          NewTelnyxControl(cfg),
+		voice:        NewVoiceControl(hc, voiceBase(cfg, protocol), cfg.VoiceControlKey),
+		bargeBoundMS: 2000,
 	}
 	conns, err := r.voice.Connections(context.Background())
 	if err != nil {

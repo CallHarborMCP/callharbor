@@ -1,0 +1,1 @@
+loadavg_before_rep=6.49 2.00 1.25

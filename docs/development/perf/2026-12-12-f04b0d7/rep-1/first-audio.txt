@@ -1,0 +1,10 @@
+PERF_FIRST_AUDIO window=1_realtime_ws protocol=realtime_ws call=0 ms=1.87
+E2E_FIRST_AUDIO protocol=realtime_ws window=journey ms=2
+PERF_FIRST_AUDIO window=3_realtime_ws protocol=realtime_ws call=0 ms=2.73
+PERF_FIRST_AUDIO window=3_realtime_ws protocol=realtime_ws call=1 ms=2.52
+PERF_FIRST_AUDIO window=3_realtime_ws protocol=realtime_ws call=2 ms=2.22
+PERF_FIRST_AUDIO window=1_live_ws protocol=live_ws call=0 ms=1.66
+E2E_FIRST_AUDIO protocol=live_ws window=journey ms=2
+PERF_FIRST_AUDIO window=3_live_ws protocol=live_ws call=0 ms=1.90
+PERF_FIRST_AUDIO window=3_live_ws protocol=live_ws call=1 ms=2.40
+PERF_FIRST_AUDIO window=3_live_ws protocol=live_ws call=2 ms=1.94

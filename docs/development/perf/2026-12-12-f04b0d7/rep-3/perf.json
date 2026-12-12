@@ -1,0 +1,101 @@
+{"Action":"start"}
+{"Action":"output","Output":" Volume ch-perf-77c2a94c_sut-state Creating \n"}
+{"Action":"output","Output":" Volume ch-perf-77c2a94c_sut-state Created \n"}
+{"Action":"output","Output":" Container ch-perf-77c2a94c-sut-run-2f2f1835b5e1 Creating \n"}
+{"Action":"output","Output":" Container ch-perf-77c2a94c-sut-run-2f2f1835b5e1 Created \n"}
+{"Action":"run","Test":"TestPerf"}
+{"Action":"output","Test":"TestPerf","Output":"=== RUN   TestPerf\n","OutputType":"frame"}
+{"Action":"run","Test":"TestPerf/idle"}
+{"Action":"output","Test":"TestPerf/idle","Output":"=== RUN   TestPerf/idle\n","OutputType":"frame"}
+{"Action":"output","Test":"TestPerf/idle","Output":"    perf_test.go:59: PERF_MARK 2026-12-12T20:46:43.297266312Z idle begin\n"}
+{"Action":"output","Test":"TestPerf/idle","Output":"    perf_test.go:61: PERF_MARK 2026-12-12T20:47:13.306124846Z idle end\n"}
+{"Action":"run","Test":"TestPerf/realtime_ws"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"=== RUN   TestPerf/realtime_ws\n","OutputType":"frame"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:65: PERF_MARK 2026-12-12T20:47:13.504541567Z 1_realtime_ws begin\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:65: PERF_MARK 2026-12-12T20:47:33.886159552Z 1_realtime_ws end\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:65: PERF_STAGE window=1_realtime_ws protocol=realtime_ws call=0 stage=start_to_connect n=1 ms=2\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:65: PERF_STAGE window=1_realtime_ws protocol=realtime_ws call=0 stage=caller_send_to_sim_receive n=1000 p50_ms=0.32 p95_ms=0.48 p99_ms=0.64 max_ms=6.55\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:65: PERF_STAGE window=1_realtime_ws protocol=realtime_ws call=0 stage=agent_push_to_stream_frame n=12 p50_ms=1.67 p95_ms=5.86 p99_ms=5.86 max_ms=5.86\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:65: PERF_FIRST_AUDIO window=1_realtime_ws protocol=realtime_ws call=0 ms=2.14\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:65: PERF_AGENT_END window=1_realtime_ws protocol=realtime_ws call=0 last_media_after_push_ms=22.10\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:65: PERF_RECORDING window=1_realtime_ws protocol=realtime_ws call=0 wav_bytes=650056 channels=2 sample_rate=8000\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:66: PERF_MARK 2026-12-12T20:47:34.010300309Z barge_realtime_ws begin\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:66: E2E_BARGEIN_LATENCY protocol=realtime_ws onset=provider_speech_started ms=6\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:66: E2E_FIRST_AUDIO protocol=realtime_ws window=journey ms=1\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:66: E2E_POST_CLEAR_MEDIA_FRAMES protocol=realtime_ws window_ms=500 count=0\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:66: E2E_TRUNCATE protocol=realtime_ws audio_end_ms=359 played_ms=356 sent_before_clear_ms=600\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:66: E2E_CONTINUATION protocol=realtime_ws after_clear_ms=1539 quiet_gap_ms=810\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:66: E2E_PLAYED protocol=realtime_ws played_ms=359 emulator_at_clear_ms=356 sent_before_clear_ms=600 generated_ms=600 fidelity=interrupted_text_includes_unplayed\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:66: E2E_TRUNCATED_ITEMS protocol=realtime_ws items=[asst_1 asst_2]\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:66: call call_R_HSxnak88icuJdz_7QQEg ended ended with outcome success\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:66: PERF_MARK 2026-12-12T20:47:37.537338632Z barge_realtime_ws end\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:66: PERF_RECORDING window=barge_realtime_ws protocol=realtime_ws call=0 wav_bytes=104488 channels=2 sample_rate=8000\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_MARK 2026-12-12T20:47:38.010574729Z 3_realtime_ws begin\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_MARK 2026-12-12T20:47:58.534725857Z 3_realtime_ws end\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=0 stage=start_to_connect n=1 ms=2\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=0 stage=caller_send_to_sim_receive n=1000 p50_ms=0.23 p95_ms=0.33 p99_ms=0.44 max_ms=17.23\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=0 stage=agent_push_to_stream_frame n=12 p50_ms=1.83 p95_ms=7.29 p99_ms=7.29 max_ms=7.29\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_FIRST_AUDIO window=3_realtime_ws protocol=realtime_ws call=0 ms=1.83\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_AGENT_END window=3_realtime_ws protocol=realtime_ws call=0 last_media_after_push_ms=22.00\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_RECORDING window=3_realtime_ws protocol=realtime_ws call=0 wav_bytes=654960 channels=2 sample_rate=8000\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=1 stage=start_to_connect n=1 ms=2\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=1 stage=caller_send_to_sim_receive n=1000 p50_ms=0.23 p95_ms=0.33 p99_ms=0.48 max_ms=14.17\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=1 stage=agent_push_to_stream_frame n=12 p50_ms=2.29 p95_ms=6.43 p99_ms=6.43 max_ms=6.43\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_FIRST_AUDIO window=3_realtime_ws protocol=realtime_ws call=1 ms=1.72\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_AGENT_END window=3_realtime_ws protocol=realtime_ws call=1 last_media_after_push_ms=24.30\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_RECORDING window=3_realtime_ws protocol=realtime_ws call=1 wav_bytes=655164 channels=2 sample_rate=8000\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=2 stage=start_to_connect n=1 ms=2\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=2 stage=caller_send_to_sim_receive n=1000 p50_ms=0.30 p95_ms=0.44 p99_ms=0.51 max_ms=6.50\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=2 stage=agent_push_to_stream_frame n=12 p50_ms=1.47 p95_ms=2.74 p99_ms=2.74 max_ms=2.74\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_FIRST_AUDIO window=3_realtime_ws protocol=realtime_ws call=2 ms=1.74\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_AGENT_END window=3_realtime_ws protocol=realtime_ws call=2 last_media_after_push_ms=16.91\n"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    perf_test.go:67: PERF_RECORDING window=3_realtime_ws protocol=realtime_ws call=2 wav_bytes=654352 channels=2 sample_rate=8000\n"}
+{"Action":"run","Test":"TestPerf/live_ws"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"=== RUN   TestPerf/live_ws\n","OutputType":"frame"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:65: PERF_MARK 2026-12-12T20:47:58.772551301Z 1_live_ws begin\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:65: PERF_MARK 2026-12-12T20:48:19.173278512Z 1_live_ws end\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:65: PERF_STAGE window=1_live_ws protocol=live_ws call=0 stage=start_to_connect n=1 ms=2\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:65: PERF_STAGE window=1_live_ws protocol=live_ws call=0 stage=caller_send_to_sim_receive n=1000 p50_ms=0.33 p95_ms=0.48 p99_ms=0.63 max_ms=10.51\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:65: PERF_STAGE window=1_live_ws protocol=live_ws call=0 stage=agent_push_to_stream_frame n=12 p50_ms=1.56 p95_ms=5.99 p99_ms=5.99 max_ms=5.99\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:65: PERF_FIRST_AUDIO window=1_live_ws protocol=live_ws call=0 ms=2.28\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:65: PERF_AGENT_END window=1_live_ws protocol=live_ws call=0 last_media_after_push_ms=22.28\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:65: PERF_RECORDING window=1_live_ws protocol=live_ws call=0 wav_bytes=650548 channels=2 sample_rate=8000\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:66: PERF_MARK 2026-12-12T20:48:19.303629912Z barge_live_ws begin\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:66: E2E_BARGEIN_LATENCY protocol=live_ws onset=caller_frame ms=41\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:66: E2E_FIRST_AUDIO protocol=live_ws window=journey ms=2\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:66: E2E_POST_CLEAR_MEDIA_FRAMES protocol=live_ws window_ms=500 count=0\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:66: E2E_CONTINUATION protocol=live_ws after_clear_ms=1506 quiet_gap_ms=813\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:66: E2E_PLAYED protocol=live_ws played_ms=395 emulator_at_clear_ms=392 sent_before_clear_ms=600 generated_ms=600 fidelity=interrupted_text_includes_unplayed\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:66: call call_gjmkOTjPC448IQOvdrVzQw ended ended with outcome unknown\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:66: PERF_MARK 2026-12-12T20:48:27.502409094Z barge_live_ws end\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:66: PERF_RECORDING window=barge_live_ws protocol=live_ws call=0 wav_bytes=104116 channels=2 sample_rate=8000\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_MARK 2026-12-12T20:48:27.89666372Z 3_live_ws begin\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_MARK 2026-12-12T20:48:48.323458282Z 3_live_ws end\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_live_ws protocol=live_ws call=0 stage=start_to_connect n=1 ms=2\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_live_ws protocol=live_ws call=0 stage=caller_send_to_sim_receive n=1000 p50_ms=0.27 p95_ms=0.43 p99_ms=0.55 max_ms=10.19\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_live_ws protocol=live_ws call=0 stage=agent_push_to_stream_frame n=12 p50_ms=1.76 p95_ms=6.53 p99_ms=6.53 max_ms=6.53\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_FIRST_AUDIO window=3_live_ws protocol=live_ws call=0 ms=1.93\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_AGENT_END window=3_live_ws protocol=live_ws call=0 last_media_after_push_ms=22.30\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_RECORDING window=3_live_ws protocol=live_ws call=0 wav_bytes=652104 channels=2 sample_rate=8000\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_live_ws protocol=live_ws call=1 stage=start_to_connect n=1 ms=2\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_live_ws protocol=live_ws call=1 stage=caller_send_to_sim_receive n=1000 p50_ms=0.30 p95_ms=0.45 p99_ms=0.55 max_ms=11.40\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_live_ws protocol=live_ws call=1 stage=agent_push_to_stream_frame n=12 p50_ms=2.17 p95_ms=6.29 p99_ms=6.29 max_ms=6.29\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_FIRST_AUDIO window=3_live_ws protocol=live_ws call=1 ms=2.09\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_AGENT_END window=3_live_ws protocol=live_ws call=1 last_media_after_push_ms=22.97\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_RECORDING window=3_live_ws protocol=live_ws call=1 wav_bytes=651896 channels=2 sample_rate=8000\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_live_ws protocol=live_ws call=2 stage=start_to_connect n=1 ms=1\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_live_ws protocol=live_ws call=2 stage=caller_send_to_sim_receive n=1000 p50_ms=0.22 p95_ms=0.35 p99_ms=0.45 max_ms=5.59\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_STAGE window=3_live_ws protocol=live_ws call=2 stage=agent_push_to_stream_frame n=12 p50_ms=1.43 p95_ms=3.43 p99_ms=3.43 max_ms=3.43\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_FIRST_AUDIO window=3_live_ws protocol=live_ws call=2 ms=2.47\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_AGENT_END window=3_live_ws protocol=live_ws call=2 last_media_after_push_ms=17.84\n"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    perf_test.go:67: PERF_RECORDING window=3_live_ws protocol=live_ws call=2 wav_bytes=651448 channels=2 sample_rate=8000\n"}
+{"Action":"output","Test":"TestPerf","Output":"--- PASS: TestPerf (125.18s)\n","OutputType":"frame"}
+{"Action":"output","Test":"TestPerf/idle","Output":"    --- PASS: TestPerf/idle (30.01s)\n","OutputType":"frame"}
+{"Action":"pass","Test":"TestPerf/idle"}
+{"Action":"output","Test":"TestPerf/realtime_ws","Output":"    --- PASS: TestPerf/realtime_ws (45.29s)\n","OutputType":"frame"}
+{"Action":"pass","Test":"TestPerf/realtime_ws"}
+{"Action":"output","Test":"TestPerf/live_ws","Output":"    --- PASS: TestPerf/live_ws (49.79s)\n","OutputType":"frame"}
+{"Action":"pass","Test":"TestPerf/live_ws"}
+{"Action":"pass","Test":"TestPerf"}
+{"Action":"output","Output":"PASS\n","OutputType":"frame"}
+{"Action":"pass"}

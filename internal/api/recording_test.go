@@ -193,6 +193,52 @@ func TestV1RecordingAudioUnsatisfiableRangeIs416(t *testing.T) {
 	}
 }
 
+// TestV1RecordingAudioAdversarialRangeHeaders checks CallHarbor's properties
+// under hostile Range headers, not net/http's parser: no 500, the body never
+// exceeds the file (a multi-range request whose ranges sum past the file is
+// served as a full 200, so it cannot amplify), and every request is audited.
+func TestV1RecordingAudioAdversarialRangeHeaders(t *testing.T) {
+	f := newFixture(t)
+	pcm := make([]byte, 100)
+	writeAliceRecording(t, f, "rec_adv", pcm)
+	fileLen := 44 + len(pcm)
+	amplified := strings.TrimSuffix(strings.Repeat("0-143,", 3), ",")
+	cases := []struct {
+		name    string
+		header  string
+		code    int // 0 means any status other than 500
+		maxBody int // upper bound on the response body, in bytes
+	}{
+		{"multi-range within file", "bytes=0-1,5-9", 0, 1024},
+		{"multi-range summing past file", "bytes=" + amplified, 0, fileLen},
+		{"suffix", "bytes=-10", 0, 10},
+		{"suffix larger than file", "bytes=-99999", 0, fileLen},
+		{"malformed", "bytes=abc", http.StatusRequestedRangeNotSatisfiable, 256},
+		{"overflow end", "bytes=0-99999999999999999999", http.StatusRequestedRangeNotSatisfiable, 256},
+	}
+	before := admScalar(t, f, `SELECT COUNT(*) FROM audit_events WHERE action = 'recording.audio_read' AND outcome = 'success'`)
+	for _, c := range cases {
+		req := httptest.NewRequest(http.MethodGet, audioPath("alice-call"), nil)
+		req.AddCookie(f.aliceCk)
+		req.Header.Set("Range", c.header)
+		rec := httptest.NewRecorder()
+		f.mux.ServeHTTP(rec, req)
+		if rec.Code == http.StatusInternalServerError {
+			t.Fatalf("%s: status = 500 (body %.80q)", c.name, rec.Body.String())
+		}
+		if c.code != 0 && rec.Code != c.code {
+			t.Fatalf("%s: status = %d, want %d (body %.80q)", c.name, rec.Code, c.code, rec.Body.String())
+		}
+		if n := rec.Body.Len(); n > c.maxBody {
+			t.Fatalf("%s: body = %d bytes, want at most %d", c.name, n, c.maxBody)
+		}
+	}
+	after := admScalar(t, f, `SELECT COUNT(*) FROM audit_events WHERE action = 'recording.audio_read' AND outcome = 'success'`)
+	if after-before != len(cases) {
+		t.Fatalf("audited %d successful reads, want %d", after-before, len(cases))
+	}
+}
+
 func TestV1RecordingAudioDownloadDisposition(t *testing.T) {
 	f := newFixture(t)
 	writeAliceRecording(t, f, "rec_dl", make([]byte, 40))

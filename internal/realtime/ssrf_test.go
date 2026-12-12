@@ -25,6 +25,13 @@ func TestEndpointPolicyClassifiesAddresses(t *testing.T) {
 		"240.0.0.1",
 		"::1", "fc00::1", "fd12::1", "fe80::1",
 		"::ffff:10.0.0.1", "::ffff:169.254.169.254", "::ffff:127.0.0.1",
+		// Deprecated IPv4-compatible ::/96 (loopback and metadata as ::7f00:1
+		// and ::a9fe:a9fe), discard-only 100::/64, deprecated site-local
+		// fec0::/10 and documentation 3fff::/20 (RFC 9637).
+		"::7f00:1", "::a9fe:a9fe", "100::1", "fec0::1", "3fff::1",
+		// SIIT IPv4-translated ::ffff:0:0:0/96 (RFC 2765, RFC 6145): the
+		// IPv4 address sits in the low 32 bits and is not unmapped.
+		"::ffff:0:a00:1", "::ffff:0:7f00:1",
 	}
 	for _, s := range blocked {
 		ip := netip.MustParseAddr(s)

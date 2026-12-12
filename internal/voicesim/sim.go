@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -347,8 +348,11 @@ func (s *Sim) drainWith(ctx context.Context, conn *websocket.Conn, idx int, lc *
 		if err != nil {
 			return
 		}
+		// Stamp the receive time before any work, so an append's arrival is
+		// not inflated by the capture lock.
+		at := time.Now().UnixNano()
 		s.addEvent(idx, typ)
-		lc.record(typ, msg)
+		lc.recordAt(typ, msg, at)
 		if lc != nil && typ == "session.close" {
 			if err := writeJSON(ctx, conn, map[string]any{"type": "session.closed"}); err != nil {
 				return

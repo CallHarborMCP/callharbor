@@ -27,7 +27,22 @@ type concurrentCall struct {
 	controlID  string     // filled by drive
 	sent       []byte     // agent bytes pushed, in order; filled by drive
 	received   [][]byte   // outbound frames read from this call's Telnyx stream
-	mu         sync.Mutex // guards received while the reader runs
+	mu         sync.Mutex // guards received and recvAt while the reader runs
+
+	// tagCaller and callerFrames are opt-in: only the performance test sets them.
+	// Other callers leave them zero, and drive sends 25 untagged frames as before.
+	tagCaller    bool // stamp each caller frame with its sequence tag
+	callerFrames int  // caller frames to send; 0 means 25
+	// The timing fields below are recorded for every call that drive runs, not
+	// only the performance test. They are slices of time.Time, one entry per
+	// caller frame, agent chunk or received outbound frame, so their size grows
+	// with the call. The existing callers send 25 frames and a few dozen outbound
+	// frames, so this is small there. Only the 1000-frame perf calls are large.
+	startAt  time.Time   // when the media start frame was sent
+	sentAt   []time.Time // send time of each caller frame, in order
+	agentAt  []time.Time // push time of each agent chunk, in order
+	recvAt   []time.Time // arrival time of each received frame, parallel to received
+	simIndex int         // the simulator connection index drive used; set once found
 }
 
 // concurrencyChunks is the number of agent audio chunks per call.
@@ -86,15 +101,31 @@ func drive(ctx context.Context, cfg Config, signer *Signer, tel *TelnyxControl, 
 			}
 			c.mu.Lock()
 			c.received = append(c.received, it.frame)
+			c.recvAt = append(c.recvAt, it.at)
 			c.mu.Unlock()
 		}
 		readErr <- nil
 	}()
+	c.startAt = time.Now()
 	if err := stream.Send(ctx, streamStart(ctl)); err != nil {
 		return fmt.Errorf("send start: %w", err)
 	}
-	for seq := 1; seq <= 25; seq++ {
-		if err := stream.Send(ctx, streamMedia(seq, base64.StdEncoding.EncodeToString(loudPayload()))); err != nil {
+	callerN := 25
+	if c.callerFrames > 0 {
+		callerN = c.callerFrames
+	}
+	for seq := 1; seq <= callerN; seq++ {
+		payload := loudPayload()
+		if c.tagCaller {
+			// A long perf call is loud for its first burst and quiet after, so
+			// the caller's VAD does not stay in speech for the whole call.
+			if seq > perfSpeechFrames {
+				payload = quietPayload()
+			}
+			payload = callerFrame(seq, payload)
+		}
+		c.sentAt = append(c.sentAt, time.Now())
+		if err := stream.Send(ctx, streamMedia(seq, base64.StdEncoding.EncodeToString(payload))); err != nil {
 			return fmt.Errorf("caller audio %d: %w", seq, err)
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -104,9 +135,11 @@ func drive(ctx context.Context, cfg Config, signer *Signer, tel *TelnyxControl, 
 	if err != nil {
 		return err
 	}
+	c.simIndex = conn.Index
 	for i := 0; i < concurrencyChunks; i++ {
 		p := taggedPayload(c.tag, i)
 		c.sent = append(c.sent, p...)
+		c.agentAt = append(c.agentAt, time.Now())
 		if err := pushAgentChunk(ctx, voice, conn.Index, c.protocol, c.tag, i, p); err != nil {
 			return fmt.Errorf("agent chunk %d: %w", i, err)
 		}

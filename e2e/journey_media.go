@@ -57,6 +57,9 @@ func (r *journeyRun) readStreamUntil(what string, stop func(streamSeen) bool) {
 				t.Fatalf("outbound media payload is not base64: %v", err)
 			}
 			r.seen.media = append(r.seen.media, raw...)
+			if r.firstMediaAt.IsZero() && !r.firstAgentPushAt.IsZero() && it.at.After(r.firstAgentPushAt) {
+				r.firstMediaAt = it.at
+			}
 		case "clear":
 			r.seen.clear = true
 		}
@@ -367,8 +370,12 @@ func (r *journeyRun) assertNoCutAudioAfterClear() {
 		if err != nil {
 			t.Fatalf("outbound media payload is not base64: %v", err)
 		}
+		// Any media after clear is a leak signal: the playout emulator drops
+		// queued media at clear. The count is logged as the leak check.
+		r.postClearMediaFrames++
 		r.seen.media = append(r.seen.media, raw...)
 	}
+	t.Logf("E2E_POST_CLEAR_MEDIA_FRAMES protocol=%s window_ms=%d count=%d", r.protocol, cutSettle.Milliseconds(), r.postClearMediaFrames)
 	// A media frame after clear is only allowed if it is not cut reply audio.
 	// The cut chunks are known bytes; any run of them after clear is a leak.
 	for _, chunk := range r.cutChunks {
@@ -409,8 +416,11 @@ func (r *journeyRun) barge(index int) {
 	if !r.bargeOnsetAt.IsZero() {
 		ms := r.clearAt.Sub(r.bargeOnsetAt).Milliseconds()
 		t.Logf("E2E_BARGEIN_LATENCY protocol=%s onset=%s ms=%d", r.protocol, r.bargeOnset, ms)
-		if ms > 2000 {
-			t.Fatalf("barge-in clear took %d ms, sanity bound 2000 ms", ms)
+		if !r.firstMediaAt.IsZero() {
+			t.Logf("E2E_FIRST_AUDIO protocol=%s window=journey ms=%d", r.protocol, r.firstMediaAt.Sub(r.firstAgentPushAt).Milliseconds())
+		}
+		if r.bargeBoundMS > 0 && ms > r.bargeBoundMS {
+			t.Fatalf("barge-in clear took %d ms, sanity bound %d ms", ms, r.bargeBoundMS)
 		}
 	}
 	// Nothing from the cut reply may follow clear. Only media bytes already

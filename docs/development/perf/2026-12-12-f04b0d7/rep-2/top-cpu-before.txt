@@ -1,0 +1,11 @@
+%CPU     PID COMMAND
+ 1.7    1207 opencode
+ 0.3  229050 docker-proxy
+ 0.2     823 dockerd
+ 0.1     775 netbird
+ 0.1     588 jbd2/vda-8
+ 0.0      53 kcompactd0
+ 0.0  995763 kworker/u16:0-writeback
+ 0.0     783 containerd
+ 0.0  890372 opencode
+ 0.0      67 kswapd0

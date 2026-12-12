@@ -1,6 +1,6 @@
 # Security overview
 
-This page summarizes the security boundaries operators should understand before exposing a CallHarbor installation. It is not a security certification or guarantee that every deployment is safe. Configure and maintain the host, TLS proxy, secrets, backups and network policy according to your threat model. Report vulnerabilities through the private process in [`.github/SECURITY.md`](../../.github/SECURITY.md); do not post exploit details publicly.
+This page summarizes the security boundaries operators should understand before exposing a CallHarbor installation. It is not a security certification or guarantee that every deployment is safe. The repository threat model, with per-risk controls, tests and accepted residual risks, is in [threat-model.md](threat-model.md). Configure and maintain the host, TLS proxy, secrets, backups and network policy according to your threat model. Report vulnerabilities through the private process in [`.github/SECURITY.md`](../../.github/SECURITY.md); do not post exploit details publicly.
 
 ## Trust boundaries and sensitive data
 

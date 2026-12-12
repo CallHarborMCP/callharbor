@@ -168,6 +168,8 @@ Source: `internal/realtime/voice.go`, tested in `TestCapabilityMatrix`.
 
 ## 7. Simulation limits
 
+Emulator-only performance evidence (CPU, memory, disk, stage latencies and conversion costs for both modes) is in [development/performance.md](../development/performance.md). Its numbers are loopback emulator measurements, not provider or network figures.
+
 ### Barge-in measurements (emulator only)
 
 These numbers come from loopback emulators (`telnyxfake`, the independent fake Realtime and Live servers), not from Telnyx or a live provider. They measure CallHarbor's own path: media frame in, provider event, Telnyx `clear` out. Real Telnyx `clear` latency is **unmeasured**.

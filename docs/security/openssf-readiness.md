@@ -147,7 +147,7 @@ Scope: Best Practices Passing and Silver MUST and SHOULD/SUGGESTED items, and OS
 | version_tags_signed (SHOULD) | Important tags signed | Planned | No tags | | DEV-63 |
 | input_validation | Allowlist validation of untrusted inputs | Planned | `.agents/API_CONTRACT.md` and `SECURITY.md` require it. No code | | Feature PRs with negative tests |
 | hardening (SHOULD) | Hardening mechanisms | Planned | Docker nonroot and least privilege are required by `SECURITY.md` | | DEV-2 |
-| assurance_case | Threat model, trust boundaries, secure-design and weakness arguments | Partial | `.agents/SECURITY.md` and `GUARDRAILS.md` are requirements. No public threat model or assurance case | | Threat model (`docs/security/`) |
+| assurance_case | Threat model, trust boundaries, secure-design and weakness arguments | Partial | `.agents/SECURITY.md` and `GUARDRAILS.md` are requirements. Public threat model in `docs/security/threat-model.md`; no assurance case | | Threat model (`docs/security/threat-model.md`) |
 | static_analysis_common_vulnerabilities | Static analysis with common-vulnerability rules | Planned | See Passing | | DEV-33 |
 | static_analysis_fixed | Fix confirmed findings | N/A (none yet) | See Passing | | |
 | dynamic_analysis (Silver) | Dynamic analysis on each major production release | Planned | See Passing | | DEV-33 |
@@ -189,7 +189,7 @@ OSPS Level 2 and 3 controls were not assessed in this report.
 - No OpenSSF Best Practices badge (Passing, Silver or Gold) has been registered or awarded.
 - No OSPS Baseline attestation has been registered.
 - No OpenSSF Scorecard result has been produced or checked against the project.
-- No release, signed artifact, SBOM or threat model exists.
+- No release, signed artifact or SBOM exists. A repository threat model is in `docs/security/threat-model.md`; it is not a release artifact.
 - No CallHarbor frontend, release or signed artifact exists. The Go backend coverage figure (91.5%) is measured on the PR branch, not on a release.
 
 ## Owner actions required
@@ -206,4 +206,4 @@ OSPS Level 2 and 3 controls were not assessed in this report.
 - Test suite, coding-standard names and secret scanning (DEV-33). Second maintainer and bus-factor plan (owner).
 - Go and React coverage, `npm audit`, ESLint and TypeScript analysis are enforced by `verify-local.sh` and the `required` check. Remaining open items are a JavaScript security rule set and the Dependabot alert verification.
 - Badges and the Scorecard workflow (DEV-36).
-- Signed releases, checksums, SBOM, release notes and the public threat model (DEV-31, DEV-63).
+- Signed releases, checksums, SBOM and release notes (DEV-31, DEV-63). The repository threat model exists; its open items are listed in `docs/security/threat-model.md`.

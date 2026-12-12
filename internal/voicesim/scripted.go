@@ -57,6 +57,10 @@ type ConnectionView struct {
 	AudioAppends      int               `json:"audio_appends"`
 	AudioBytes        int64             `json:"audio_bytes"`
 	TranscriptionSeen bool              `json:"transcription_seen"`
+	// OpenedNS is when the connection was accepted; AppendNS is the receive
+	// time of each captured audio append, in arrival order (UnixNano).
+	OpenedNS int64   `json:"opened_ns"`
+	AppendNS []int64 `json:"append_ns"`
 }
 
 // liveConn is one accepted scripted connection. A nil *liveConn is valid and
@@ -78,6 +82,10 @@ type liveConn struct {
 	audioAppends  int
 	audioBytes    int64
 	transcription bool
+	// openedNS is when the connection was accepted. appendNS holds the receive
+	// time of each captured audio append, in the same order as messages.
+	openedNS int64
+	appendNS []int64
 }
 
 // NewScripted builds a simulator in scripted mode. The key rules match New.
@@ -118,7 +126,7 @@ func (s *Sim) track(path, protocol string, conn *websocket.Conn) *liveConn {
 	s.cmu.Lock()
 	defer s.cmu.Unlock()
 	s.connSeq++
-	c := &liveConn{id: s.connSeq, path: path, protocol: protocol, conn: conn}
+	c := &liveConn{id: s.connSeq, path: path, protocol: protocol, conn: conn, openedNS: time.Now().UnixNano()}
 	s.conns = append(s.conns, c)
 	return c
 }
@@ -149,14 +157,24 @@ func (c *liveConn) setModel(model string) {
 	c.model = model
 }
 
-// record captures one client message. typ and raw come from readEvent.
+// record captures one client message without a receive time.
 func (c *liveConn) record(typ string, raw []byte) {
+	c.recordAt(typ, raw, time.Now().UnixNano())
+}
+
+// recordAt captures one client message. typ and raw come from readEvent; at is
+// the receive time in UnixNano. The time is kept only for audio appends, one
+// entry per captured append, so it lines up with the captured messages.
+func (c *liveConn) recordAt(typ string, raw []byte, at int64) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.eventCount++
+	if (typ == audioAppendRealtime || typ == audioAppendLive) && len(c.messages) < maxCapturedMessages && c.msgBytes+len(raw) <= maxCapturedBytes {
+		c.appendNS = append(c.appendNS, at)
+	}
 	if len(c.messages) < maxCapturedMessages && c.msgBytes+len(raw) <= maxCapturedBytes {
 		c.messages = append(c.messages, append(json.RawMessage(nil), raw...))
 		c.events = append(c.events, typ)
@@ -217,6 +235,8 @@ func (c *liveConn) view() ConnectionView {
 		AudioAppends:      c.audioAppends,
 		AudioBytes:        c.audioBytes,
 		TranscriptionSeen: c.transcription,
+		OpenedNS:          c.openedNS,
+		AppendNS:          append([]int64{}, c.appendNS...),
 	}
 }
 

@@ -48,10 +48,20 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("::/128"),
 	netip.MustParsePrefix("::1/128"),
+	// Deprecated IPv4-compatible addresses (RFC 4291 section 2.5.5.1) embed an
+	// IPv4 address in the low 32 bits, so ::7f00:1 reaches loopback.
+	netip.MustParsePrefix("::/96"),
+	// SIIT IPv4-translated addresses (RFC 2765, RFC 6145) embed an IPv4
+	// address in the low 32 bits. Unmap does not convert them, so they are
+	// refused here.
+	netip.MustParsePrefix("::ffff:0:0:0/96"),
+	netip.MustParsePrefix("100::/64"),
 	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fec0::/10"),
 	netip.MustParsePrefix("fe80::/10"),
 	netip.MustParsePrefix("ff00::/8"),
 	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("3fff::/20"),
 	// Translation and tunnel prefixes embed an IPv4 address that may be
 	// private, so a public-looking IPv6 address can reach an internal host.
 	// NAT64 (RFC 6052, RFC 8215), 6to4 (RFC 3056), Teredo (RFC 4380).

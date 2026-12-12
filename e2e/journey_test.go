@@ -89,6 +89,14 @@ const journeyUser = "journey-user"
 // make_call, then the signed call flow and every post-call check.
 func runJourney(t *testing.T, cfg Config, user *Session, protocol, telephonyID string, signer *Signer) (aiID, callID string) {
 	t.Helper()
+	return runJourneyBounded(t, cfg, user, protocol, telephonyID, signer, 2000)
+}
+
+// runJourneyBounded is runJourney with an explicit barge-in sanity bound in
+// ms. TestPerf passes 0, which disables the bound: performance is reported, not
+// asserted. The main journey always passes 2000.
+func runJourneyBounded(t *testing.T, cfg Config, user *Session, protocol, telephonyID string, signer *Signer, bargeBoundMS int64) (aiID, callID string) {
+	t.Helper()
 	aiID = setupAIProfile(t, user, cfg, protocol, simEndpoint(protocol))
 	setDefaultAIProfile(t, user, aiID)
 
@@ -99,6 +107,7 @@ func runJourney(t *testing.T, cfg Config, user *Session, protocol, telephonyID s
 	// Baseline first: the AI profile validation has already run, so the
 	// connection indexes this call creates all sit above the baseline.
 	run := newJourneyRun(t, cfg, protocol, signer)
+	run.bargeBoundMS = bargeBoundMS
 	run.callID = makeCall(t, mcp, telephonyID, "journey-"+protocol)
 
 	run.dialAndAnswer()
