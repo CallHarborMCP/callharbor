@@ -23,6 +23,8 @@ bash -n scripts/release-notes.sh
 bash -n scripts/release-notes-test.sh
 bash -n scripts/release-package.sh
 bash -n scripts/release-smoke.sh
+shellcheck scripts/verify-release-artifacts.sh scripts/release-notes.sh scripts/release-notes-test.sh \
+  scripts/release-package.sh scripts/release-smoke.sh
 bash scripts/release-notes-test.sh
 actionlint .github/workflows/*.yml
 sha256sum -c .agents/LOCKED_SHA256SUMS
