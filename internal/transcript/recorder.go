@@ -200,7 +200,7 @@ func truncateUTF8(s string, n int) string {
 // bound is not reached in practice; it is what keeps a runaway provider bounded.
 //
 // Per-turn release is deliberately not implemented. Live turns never truly
-// settle: a late fragment re-attributes a turn (see liveAgentTurnLocked), and
+// settle: a late fragment re-attributes a turn (see lateAgentTurnLocked), and
 // out-of-order placement needs every fragment's timing. Releasing Realtime
 // fragments alone frees little, because each delta also adds a source id that
 // must be kept for provenance, so MaxCallSources is reached at the same rate.
@@ -534,7 +534,7 @@ func (r *Recorder) nearestCallerTurnLocked(startMS int64) *turn {
 	return best
 }
 
-// liveAgentTurnLocked returns the agent turn a timed Live delta joins. The local
+// lateAgentTurnLocked returns the agent turn a timed Live delta joins. The local
 // utterance turn u is the default. A delta joins the previous utterance's turn P
 // only when it is positively late: a caller fragment started after the delta
 // began and before u's own text, and no caller fragment started between P's
