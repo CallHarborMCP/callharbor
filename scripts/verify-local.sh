@@ -19,6 +19,12 @@ else
 fi
 
 bash -n scripts/verify-release-artifacts.sh
+bash -n scripts/release-notes.sh
+bash -n scripts/release-notes-test.sh
+bash -n scripts/release-package.sh
+bash -n scripts/release-smoke.sh
+bash scripts/release-notes-test.sh
+actionlint .github/workflows/*.yml
 sha256sum -c .agents/LOCKED_SHA256SUMS
 
 gitleaks git --no-banner --exit-code 1 --log-opts=HEAD .
@@ -66,6 +72,15 @@ if [[ "$MODE" == --full ]]; then
   if [[ -f web/playwright.config.ts ]]; then
     (cd web && npx playwright install --with-deps chromium && npx playwright test)
   fi
+  # Release-candidate exercise: a native candidate from this tree, packaged and smoke-tested
+  # without any push or login. --previous is the same image, so this checks the upgrade and
+  # rollback mechanics only, not a version-to-version upgrade.
+  CANDIDATE_TAG="callharbor:verify-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+  CANDIDATE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/callharbor-candidate.XXXXXX")"
+  trap 'docker image rm -f "$CANDIDATE_TAG" >/dev/null 2>&1 || true; rm -rf "$CANDIDATE_DIR"' EXIT
+  docker build -t "$CANDIDATE_TAG" .
+  bash scripts/release-package.sh "$CANDIDATE_TAG" "$CANDIDATE_DIR/package"
+  bash scripts/release-smoke.sh "$CANDIDATE_TAG" "$CANDIDATE_DIR/package" --previous "$CANDIDATE_TAG"
 fi
 
 if [[ ! -f go.mod || ! -f web/package.json ]]; then

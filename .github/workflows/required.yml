@@ -8,8 +8,8 @@ on:
 permissions:
   contents: read
 jobs:
-  required:
-    name: required
+  verify:
+    name: verify
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -48,3 +48,50 @@ jobs:
           if-no-files-found: ignore
       # Feature PRs must add actual reproducible product tests to verify-local.sh.
       # Telnyx calls and paid AI are never used in CI.
+
+  # Native arm64 candidate: build, package and smoke-test without push, GHCR login or secrets.
+  arm64-candidate:
+    name: arm64-candidate
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build native arm64 candidate
+        env:
+          CANDIDATE_TAG: callharbor:ci-arm64-${{ github.run_id }}
+        run: docker build -t "$CANDIDATE_TAG" .
+      - name: Package and smoke-test candidate
+        env:
+          CANDIDATE_TAG: callharbor:ci-arm64-${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/callharbor-arm64.XXXXXX")"
+          trap 'docker image rm -f "$CANDIDATE_TAG" >/dev/null 2>&1 || true; rm -rf "$dir"' EXIT
+          bash scripts/release-package.sh "$CANDIDATE_TAG" "$dir/package"
+          bash scripts/release-smoke.sh "$CANDIDATE_TAG" "$dir/package" --previous "$CANDIDATE_TAG"
+
+  # Single required check context (branch protection): fails unless every job succeeded.
+  required:
+    name: required
+    if: always()
+    needs: [verify, arm64-candidate]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require all jobs to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          python3 -c '
+          import json, os, sys
+          needs = json.loads(os.environ["RESULTS"])
+          bad = {k: v["result"] for k, v in needs.items() if v["result"] != "success"}
+          if bad:
+              sys.exit("required jobs not successful: " + json.dumps(bad))
+          print("all required jobs succeeded")
+          '
