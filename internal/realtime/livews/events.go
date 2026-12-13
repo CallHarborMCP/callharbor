@@ -37,6 +37,9 @@ func ParseServerEvent(b []byte) (realtime.Event, error) {
 		return realtime.Event{}, fmt.Errorf("%w: %v", realtime.ErrProtocol, err)
 	}
 	ev := realtime.Event{RawType: e.Type, EventID: e.EventID}
+	if err := realtime.CheckIDs(e.EventID); err != nil {
+		return ev, err
+	}
 	bad := func(what string) error {
 		return fmt.Errorf("%w: %s missing %s", realtime.ErrProtocol, e.Type, what)
 	}
@@ -79,6 +82,9 @@ func ParseServerEvent(b []byte) (realtime.Event, error) {
 	case "session.delegation.created":
 		if e.Delegation == nil || e.Delegation.ID == "" {
 			return ev, bad("delegation.id")
+		}
+		if err := realtime.CheckIDs(e.Delegation.ID); err != nil {
+			return ev, err
 		}
 		ev.Kind, ev.DelegationID = realtime.EventDelegation, e.Delegation.ID
 	case "session.closed":

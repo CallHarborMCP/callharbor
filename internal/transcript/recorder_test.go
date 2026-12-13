@@ -711,30 +711,91 @@ func TestOversizedDoneTextIsTruncatedAndFlagged(t *testing.T) {
 	}
 }
 
-// Live: a caller speech edge falls between an agent's audio and its late
-// transcript delta. The agent text was sent and audible, so it must not be
-// claimed not_played, and the turn carries the local attribution flag.
+// Live: a timed agent delta is joined to the previous utterance's turn only with
+// positive caller evidence, and at most one utterance back. Otherwise it stays in
+// its own utterance. The late text is never claimed not_played, the row's turn
+// count shows whether an extra turn was created, and every Live agent turn
+// carries the local attribution flag. wantCorr is the turn that must hold the
+// text marked "late".
 func TestLiveAgentTurnSplitByCallerEdgeIsNotNotPlayed(t *testing.T) {
-	h := newHarness(t, realtime.LiveCapabilities)
-	h.rec.Observe(realtime.Event{Kind: realtime.EventAudio, Audio: []byte{1}})
-	h.setPlayout(audio.SourceRef{Utterance: 1}, played(500*ms))
-	h.nextUtterance()
-	h.rec.Observe(realtime.Event{Kind: realtime.EventSpeechStarted, EventID: "sp_1", HasTiming: true, StartMS: 200})
-	h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDelta, EventID: "o1", Text: "Sure thing.", HasTiming: true, StartMS: 300, EndMS: 600})
-	h.close(t)
-	for _, a := range h.store.latest() {
-		if a.Speaker != storage.SpeakerAssistant || a.Text != "Sure thing." {
-			continue
-		}
-		if a.Fidelity == "not_played" || hasFlag(a.Quality, FlagAgentNotPlayed) {
-			t.Fatalf("late agent text claimed not played: %+v", a)
-		}
-		if !hasFlag(a.Quality, FlagPlayoutAttribution) {
-			t.Fatalf("live agent turn lacks %s: %+v", FlagPlayoutAttribution, a)
-		}
-		return
+	aud := func(h *harness) { h.rec.Observe(realtime.Event{Kind: realtime.EventAudio, Audio: []byte{1}}) }
+	in := func(h *harness, text string, s, e int64) {
+		h.rec.Observe(realtime.Event{Kind: realtime.EventCallerTranscriptDelta, EventID: "i_" + text, Text: text, HasTiming: true, StartMS: s, EndMS: e})
 	}
-	t.Fatal("no agent turn with the late text recorded")
+	out := func(h *harness, text string, s, e int64) {
+		h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDelta, EventID: "o_" + text, Text: text, HasTiming: true, StartMS: s, EndMS: e})
+	}
+	cases := []struct {
+		name       string
+		script     func(h *harness)
+		wantCorr   string
+		wantFid    string
+		wantAgents int
+	}{
+		{"late delta adopted by previous turn", func(h *harness) {
+			aud(h)
+			h.setPlayout(audio.SourceRef{Utterance: 1}, played(500*ms))
+			h.nextUtterance()
+			in(h, "Book ", 100, 150)
+			out(h, "late ", 50, 90)
+		}, "utterance:1", "played", 1},
+		{"late delta for N after N+1 has text goes to N", func(h *harness) {
+			out(h, "Hi ", 0, 40)
+			h.setPlayout(audio.SourceRef{Utterance: 1}, played(300*ms))
+			h.nextUtterance()
+			in(h, "uh", 150, 170)
+			out(h, "Sure.", 300, 400)
+			out(h, "late ", 50, 90)
+		}, "utterance:1", "played", 2},
+		{"no caller evidence yet stays in its utterance", func(h *harness) {
+			out(h, "Hi ", 0, 40)
+			h.setPlayout(audio.SourceRef{Utterance: 1}, played(300*ms))
+			h.nextUtterance()
+			out(h, "Sure.", 300, 400)
+			out(h, "late ", 100, 140)
+		}, "utterance:2", "playout_unconfirmed", 2},
+		{"caller turn between the previous text and the delta stays in its utterance", func(h *harness) {
+			out(h, "Hi ", 0, 40)
+			h.setPlayout(audio.SourceRef{Utterance: 1}, played(300*ms))
+			in(h, "Book ", 150, 180)
+			h.nextUtterance()
+			out(h, "Next.", 300, 400)
+			in(h, "a table", 250, 280)
+			out(h, "late ", 200, 240)
+		}, "utterance:2", "playout_unconfirmed", 2},
+		{"audio-only turn two utterances back is never adopted", func(h *harness) {
+			aud(h)
+			h.setPlayout(audio.SourceRef{Utterance: 1}, played(500*ms))
+			h.nextUtterance()
+			h.nextUtterance()
+			in(h, "Book ", 100, 150)
+			out(h, "late ", 50, 90)
+		}, "utterance:3", "playout_unconfirmed", 2},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, realtime.LiveCapabilities)
+			c.script(h)
+			h.close(t)
+			var agents, late []storage.TranscriptRevision
+			for _, a := range h.store.latest() {
+				if a.Speaker != storage.SpeakerAssistant {
+					continue
+				}
+				agents = append(agents, a)
+				if strings.Contains(a.Text, "late") {
+					late = append(late, a)
+				}
+			}
+			if len(agents) != c.wantAgents || len(late) != 1 {
+				t.Fatalf("agent turns %d, late turns %d: %+v", len(agents), len(late), agents)
+			}
+			a := late[0]
+			if a.CorrelationID != c.wantCorr || a.Fidelity != c.wantFid || hasFlag(a.Quality, FlagAgentNotPlayed) || !hasFlag(a.Quality, FlagPlayoutAttribution) {
+				t.Fatalf("late text turn = %+v, want %s with fidelity %s", a, c.wantCorr, c.wantFid)
+			}
+		})
+	}
 }
 
 // Live: text with no sent audio is playout_unconfirmed rather than a claim
@@ -854,6 +915,31 @@ func TestCallTextBudgetIsBounded(t *testing.T) {
 	}
 	if flags, _ := h.store.summary(t); !hasFlag(flags, FlagEventsDropped) {
 		t.Fatalf("flags %v, want %s once the text budget is reached", flags, FlagEventsDropped)
+	}
+}
+
+// A runaway provider that sends one fragment with one event id per delta is
+// bounded by the per-call fragment and source caps: both stop at their cap and
+// the call is flagged events_dropped. Each turn stays under MaxTurnSources, so
+// only the per-call caps bind. Text is one byte per delta.
+func TestRunawayFragmentsAndSourcesAreCapped(t *testing.T) {
+	h := newHarness(t, realtime.RealtimeCapabilities)
+	perTurn := MaxTurnSources
+	turns := MaxCallFragments / perTurn
+	for i := range turns {
+		item := "item_" + strconv.Itoa(i)
+		for j := range perTurn {
+			h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDelta, EventID: "d_" + strconv.Itoa(i) + "_" + strconv.Itoa(j), ItemID: item, Text: "a"})
+		}
+	}
+	// One more delta past the call caps, on a fresh turn.
+	h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDelta, EventID: "d_over", ItemID: "item_over", Text: "a"})
+	if h.rec.callFrags > MaxCallFragments || h.rec.callSources > MaxCallSources {
+		t.Fatalf("call holds %d fragments and %d sources, caps %d and %d", h.rec.callFrags, h.rec.callSources, MaxCallFragments, MaxCallSources)
+	}
+	h.close(t)
+	if flags, _ := h.store.summary(t); !hasFlag(flags, FlagEventsDropped) {
+		t.Fatalf("flags %v, want %s past the fragment and source caps", flags, FlagEventsDropped)
 	}
 }
 

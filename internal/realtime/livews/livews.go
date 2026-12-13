@@ -179,6 +179,18 @@ func (s *Session) read(ctx context.Context) (string, []byte, error) {
 	if err := json.Unmarshal(b, &h); err != nil || h.Type == "" {
 		return "", nil, fmt.Errorf("%w: message without type", realtime.ErrProtocol)
 	}
+	// Ids are bounded before any message is handled, as on realtime_ws. The
+	// lenient decode leaves type mismatches to the handler of each field.
+	var ids struct {
+		EventID    string `json:"event_id"`
+		Delegation struct {
+			ID string `json:"id"`
+		} `json:"delegation"`
+	}
+	_ = json.Unmarshal(b, &ids)
+	if err := realtime.CheckIDs(ids.EventID, ids.Delegation.ID); err != nil {
+		return "", nil, err
+	}
 	return h.Type, b, nil
 }
 

@@ -131,11 +131,14 @@ func (o *oobState) request(itemID string) ([]byte, error) {
 	if o.requested[itemID] {
 		return nil, nil
 	}
-	o.remember(itemID)
-	switch {
-	case !itemIDPattern.MatchString(itemID):
+	if !itemIDPattern.MatchString(itemID) {
+		// An invalid id is failed once and never remembered, so it cannot
+		// evict a valid id from the bounded requested set.
 		o.fifo = append(o.fifo, localFail(itemID, "item_id_invalid"))
 		return nil, nil
+	}
+	o.remember(itemID)
+	switch {
 	case o.unsupported:
 		o.fifo = append(o.fifo, localFail(itemID, "out_of_band_unsupported"))
 		return nil, nil

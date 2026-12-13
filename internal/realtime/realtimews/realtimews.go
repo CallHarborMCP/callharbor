@@ -218,6 +218,24 @@ func (s *Session) readRaw(ctx context.Context) (rawMsg, error) {
 	if err := json.Unmarshal(b, &h); err != nil || h.Type == "" {
 		return rawMsg{}, fmt.Errorf("%w: message without type", realtime.ErrProtocol)
 	}
+	// Every id the out-of-band path stores is bounded here, before any message
+	// is handled, so an oversized id never reaches a map. The lenient decode
+	// ignores type mismatches: those are left to the handler that owns the field.
+	var ids struct {
+		EventID    string `json:"event_id"`
+		ItemID     string `json:"item_id"`
+		ResponseID string `json:"response_id"`
+		Response   struct {
+			ID string `json:"id"`
+		} `json:"response"`
+		Item struct {
+			ID string `json:"id"`
+		} `json:"item"`
+	}
+	_ = json.Unmarshal(b, &ids)
+	if err := realtime.CheckIDs(ids.EventID, ids.ItemID, ids.ResponseID, ids.Response.ID, ids.Item.ID); err != nil {
+		return rawMsg{}, err
+	}
 	return rawMsg{Type: h.Type, raw: b}, nil
 }
 

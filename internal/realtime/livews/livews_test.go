@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -99,6 +100,27 @@ func TestSessionStartMatchesUpstreamShape(t *testing.T) {
 		if _, err := SessionStart(Config{Model: "m", Format: f}); !errors.Is(err, realtime.ErrCapability) {
 			t.Errorf("%v accepted: %v", f, err)
 		}
+	}
+}
+
+// event_id and delegation.id accept exactly realtime.MaxProviderID bytes and
+// reject one more with ErrProtocol.
+func TestProviderIDBoundPerField(t *testing.T) {
+	fields := map[string]string{
+		"event_id":      `{"type":"session.usage.updated","event_id":%q,"usage":{"seconds":1}}`,
+		"delegation.id": `{"type":"session.delegation.created","event_id":"e","delegation":{"id":%q}}`,
+	}
+	for name, tmpl := range fields {
+		t.Run(name, func(t *testing.T) {
+			ok := strings.Repeat("a", realtime.MaxProviderID)
+			if _, err := ParseServerEvent([]byte(fmt.Sprintf(tmpl, ok))); err != nil {
+				t.Fatalf("%d-byte %s rejected: %v", len(ok), name, err)
+			}
+			long := strings.Repeat("a", realtime.MaxProviderID+1)
+			if _, err := ParseServerEvent([]byte(fmt.Sprintf(tmpl, long))); !errors.Is(err, realtime.ErrProtocol) {
+				t.Fatalf("%d-byte %s: got %v, want ErrProtocol", len(long), name, err)
+			}
+		})
 	}
 }
 

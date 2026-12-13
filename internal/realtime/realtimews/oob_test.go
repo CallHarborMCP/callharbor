@@ -3,6 +3,7 @@ package realtimews
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -127,6 +128,33 @@ func collect(t *testing.T, s *Session, stop func([]realtime.Event) bool) []realt
 		out = append(out, ev)
 	}
 	return out
+}
+
+// An over-long id in an out-of-band message is refused at the read, before the
+// out-of-band maps see it: Next returns ErrProtocol for response.created with a
+// long response.id and for conversation.item.added with a long item.id.
+func TestOverlongIDInOutOfBandMessageIsProtocolError(t *testing.T) {
+	long := strings.Repeat("a", realtime.MaxProviderID+1)
+	cases := map[string]string{
+		"response.created response.id": `{"type":"response.created","event_id":"ev_rc","response":{"id":"` + long + `","status":"in_progress","metadata":{}}}`,
+		"conversation.item.added item.id": `{"type":"conversation.item.added","event_id":"ev_i","item":{"id":"` + long +
+			`","type":"message","status":"completed","role":"user","content":[{"type":"input_audio"}]}}`,
+	}
+	for name, msg := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := &oobEndpoint{afterUpd: []string{msg}}
+			s := connectOOB(t, e, time.Now)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := s.Next(ctx); !errors.Is(err, realtime.ErrProtocol) {
+				t.Fatalf("Next = %v, want ErrProtocol", err)
+			}
+			if len(s.oob.requested) != 0 || len(s.oob.pending) != 0 || len(s.oob.byResponse) != 0 {
+				t.Fatalf("oversized id reached the out-of-band maps: requested %d pending %d byResponse %d",
+					len(s.oob.requested), len(s.oob.pending), len(s.oob.byResponse))
+			}
+		})
+	}
 }
 
 // The request for a caller audio item has the documented shape: conversation

@@ -38,9 +38,25 @@ const (
 // same limit the outcome parser enforces, so the two cannot drift apart.
 const MaxTaskReportArgs = outcome.MaxReportBytes
 
+// MaxProviderID bounds every provider identifier the protocol parsers accept
+// (event, item, response, delegation and call ids). It matches the
+// correlation_id CHECK in the transcript and call event schema.
+const MaxProviderID = 128
+
 // MaxTaskReportCallID bounds the function call id of a task report. A longer id
 // is treated as unusable: the report is flagged and not acknowledged.
-const MaxTaskReportCallID = 128
+const MaxTaskReportCallID = MaxProviderID
+
+// CheckIDs returns an ErrProtocol error if any id is longer than MaxProviderID.
+// Empty ids are not checked here; each parser still requires the ids it needs.
+func CheckIDs(ids ...string) error {
+	for _, id := range ids {
+		if len(id) > MaxProviderID {
+			return fmt.Errorf("%w: provider id of %d bytes exceeds %d", ErrProtocol, len(id), MaxProviderID)
+		}
+	}
+	return nil
+}
 
 // Event is a normalized server event. Provider IDs are kept verbatim for
 // provenance; fields not supplied by the protocol stay zero and HasTiming
