@@ -270,13 +270,17 @@ func checkAIPrivatePrefix(p netip.Prefix) error {
 	return nil
 }
 
-// aiTranslationPrefixes are NAT64, 6to4 and Teredo. Each embeds an IPv4 address,
-// so an entry containing one of them could reach an internal or metadata host.
+// aiTranslationPrefixes must match realtime's translationPrefixes: NAT64, 6to4,
+// Teredo, IPv4-compatible ::/96 and SIIT ::ffff:0:0:0/96. Each embeds an IPv4
+// address, so an entry containing one of them could reach an internal or
+// metadata host. The realtime policy refuses those addresses at every dial.
 var aiTranslationPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("64:ff9b:1::/48"),
 	netip.MustParsePrefix("2002::/16"),
 	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("::ffff:0:0:0/96"),
 }
 
 func parseTrustedEntry(entry string) (netip.Prefix, error) {

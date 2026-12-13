@@ -1,0 +1,91 @@
+ Volume ch-perf-f3ea9271_sut-state Creating 
+ Volume ch-perf-f3ea9271_sut-state Created 
+ Container ch-perf-f3ea9271-sut-run-4f10174e64b4 Creating 
+ Container ch-perf-f3ea9271-sut-run-4f10174e64b4 Created 
+=== RUN   TestPerf
+=== RUN   TestPerf/idle
+    perf_test.go:66: PERF_MARK 2026-12-12T22:46:50.618198912Z idle begin
+    perf_test.go:68: PERF_MARK 2026-12-12T22:47:20.645311152Z idle end
+=== RUN   TestPerf/realtime_ws
+    perf_test.go:86: PERF_MARK 2026-12-12T22:47:31.746202698Z 1_realtime_ws begin
+    perf_test.go:86: PERF_MARK 2026-12-12T22:47:52.134112022Z 1_realtime_ws end
+    perf_test.go:86: PERF_STAGE window=1_realtime_ws protocol=realtime_ws call=0 stage=start_to_connect n=1 ms=2
+    perf_test.go:86: PERF_STAGE window=1_realtime_ws protocol=realtime_ws call=0 stage=caller_send_to_sim_receive n=1000 p50_ms=0.30 p95_ms=0.48 p99_ms=0.58 max_ms=10.96
+    perf_test.go:86: PERF_STAGE window=1_realtime_ws protocol=realtime_ws call=0 stage=agent_push_to_stream_frame n=12 p50_ms=1.50 p95_ms=4.09 p99_ms=4.09 max_ms=4.09
+    perf_test.go:86: PERF_FIRST_AUDIO window=1_realtime_ws protocol=realtime_ws call=0 ms=1.49
+    perf_test.go:86: PERF_AGENT_END window=1_realtime_ws protocol=realtime_ws call=0 last_media_after_push_ms=17.48
+    perf_test.go:86: PERF_RECORDING window=1_realtime_ws protocol=realtime_ws call=0 wav_bytes=649968 channels=2 sample_rate=8000
+    perf_test.go:87: PERF_MARK 2026-12-12T22:47:52.149669791Z barge_realtime_ws begin
+    perf_test.go:87: E2E_BARGEIN_LATENCY protocol=realtime_ws onset=provider_speech_started ms=5
+    perf_test.go:87: E2E_FIRST_AUDIO protocol=realtime_ws window=journey ms=2
+    perf_test.go:87: E2E_POST_CLEAR_MEDIA_FRAMES protocol=realtime_ws window_ms=500 count=0
+    perf_test.go:87: E2E_TRUNCATE protocol=realtime_ws audio_end_ms=352 played_ms=349 sent_before_clear_ms=600
+    perf_test.go:87: E2E_CONTINUATION protocol=realtime_ws after_clear_ms=1536 quiet_gap_ms=810
+    perf_test.go:87: E2E_PLAYED protocol=realtime_ws played_ms=352 emulator_at_clear_ms=349 sent_before_clear_ms=600 generated_ms=600 fidelity=interrupted_text_includes_unplayed
+    perf_test.go:87: E2E_TRUNCATED_ITEMS protocol=realtime_ws items=[asst_1 asst_2]
+    perf_test.go:87: call call_2zORwma2pU8Xw-a_vueNfg ended ended with outcome success
+    perf_test.go:87: PERF_MARK 2026-12-12T22:47:59.944415273Z barge_realtime_ws end
+    perf_test.go:87: PERF_RECORDING window=barge_realtime_ws protocol=realtime_ws call=0 wav_bytes=103876 channels=2 sample_rate=8000
+    perf_test.go:88: PERF_MARK 2026-12-12T22:48:00.227339008Z 3_realtime_ws begin
+    perf_test.go:88: PERF_MARK 2026-12-12T22:48:20.714485785Z 3_realtime_ws end
+    perf_test.go:88: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=0 stage=start_to_connect n=1 ms=5
+    perf_test.go:88: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=0 stage=caller_send_to_sim_receive n=1000 p50_ms=0.29 p95_ms=0.45 p99_ms=0.55 max_ms=16.70
+    perf_test.go:88: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=0 stage=agent_push_to_stream_frame n=12 p50_ms=1.94 p95_ms=6.26 p99_ms=6.26 max_ms=6.26
+    perf_test.go:88: PERF_FIRST_AUDIO window=3_realtime_ws protocol=realtime_ws call=0 ms=2.24
+    perf_test.go:88: PERF_AGENT_END window=3_realtime_ws protocol=realtime_ws call=0 last_media_after_push_ms=22.28
+    perf_test.go:88: PERF_RECORDING window=3_realtime_ws protocol=realtime_ws call=0 wav_bytes=653352 channels=2 sample_rate=8000
+    perf_test.go:88: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=1 stage=start_to_connect n=1 ms=2
+    perf_test.go:88: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=1 stage=caller_send_to_sim_receive n=1000 p50_ms=0.23 p95_ms=0.35 p99_ms=0.46 max_ms=12.32
+    perf_test.go:88: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=1 stage=agent_push_to_stream_frame n=12 p50_ms=2.29 p95_ms=6.89 p99_ms=6.89 max_ms=6.89
+    perf_test.go:88: PERF_FIRST_AUDIO window=3_realtime_ws protocol=realtime_ws call=1 ms=2.51
+    perf_test.go:88: PERF_AGENT_END window=3_realtime_ws protocol=realtime_ws call=1 last_media_after_push_ms=22.06
+    perf_test.go:88: PERF_RECORDING window=3_realtime_ws protocol=realtime_ws call=1 wav_bytes=653328 channels=2 sample_rate=8000
+    perf_test.go:88: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=2 stage=start_to_connect n=1 ms=1
+    perf_test.go:88: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=2 stage=caller_send_to_sim_receive n=1000 p50_ms=0.23 p95_ms=0.34 p99_ms=0.46 max_ms=9.40
+    perf_test.go:88: PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=2 stage=agent_push_to_stream_frame n=12 p50_ms=1.55 p95_ms=3.62 p99_ms=3.62 max_ms=3.62
+    perf_test.go:88: PERF_FIRST_AUDIO window=3_realtime_ws protocol=realtime_ws call=2 ms=2.08
+    perf_test.go:88: PERF_AGENT_END window=3_realtime_ws protocol=realtime_ws call=2 last_media_after_push_ms=18.80
+    perf_test.go:88: PERF_RECORDING window=3_realtime_ws protocol=realtime_ws call=2 wav_bytes=653268 channels=2 sample_rate=8000
+=== RUN   TestPerf/live_ws
+    perf_test.go:86: PERF_MARK 2026-12-12T22:48:20.848994112Z 1_live_ws begin
+    perf_test.go:86: PERF_MARK 2026-12-12T22:48:41.259589261Z 1_live_ws end
+    perf_test.go:86: PERF_STAGE window=1_live_ws protocol=live_ws call=0 stage=start_to_connect n=1 ms=1
+    perf_test.go:86: PERF_STAGE window=1_live_ws protocol=live_ws call=0 stage=caller_send_to_sim_receive n=1000 p50_ms=0.35 p95_ms=0.50 p99_ms=0.93 max_ms=6.70
+    perf_test.go:86: PERF_STAGE window=1_live_ws protocol=live_ws call=0 stage=agent_push_to_stream_frame n=12 p50_ms=1.39 p95_ms=5.49 p99_ms=5.49 max_ms=5.49
+    perf_test.go:86: PERF_FIRST_AUDIO window=1_live_ws protocol=live_ws call=0 ms=1.60
+    perf_test.go:86: PERF_AGENT_END window=1_live_ws protocol=live_ws call=0 last_media_after_push_ms=18.28
+    perf_test.go:86: PERF_RECORDING window=1_live_ws protocol=live_ws call=0 wav_bytes=650960 channels=2 sample_rate=8000
+    perf_test.go:87: PERF_MARK 2026-12-12T22:48:41.275601145Z barge_live_ws begin
+    perf_test.go:87: E2E_BARGEIN_LATENCY protocol=live_ws onset=caller_frame ms=40
+    perf_test.go:87: E2E_FIRST_AUDIO protocol=live_ws window=journey ms=2
+    perf_test.go:87: E2E_POST_CLEAR_MEDIA_FRAMES protocol=live_ws window_ms=500 count=0
+    perf_test.go:87: E2E_CONTINUATION protocol=live_ws after_clear_ms=1503 quiet_gap_ms=813
+    perf_test.go:87: E2E_PLAYED protocol=live_ws played_ms=392 emulator_at_clear_ms=389 sent_before_clear_ms=600 generated_ms=600 fidelity=interrupted_text_includes_unplayed
+    perf_test.go:87: call call_L5bES8A9_HGeK6KqbFSQCQ ended ended with outcome unknown
+    perf_test.go:87: PERF_MARK 2026-12-12T22:48:44.975801419Z barge_live_ws end
+    perf_test.go:87: PERF_RECORDING window=barge_live_ws protocol=live_ws call=0 wav_bytes=104320 channels=2 sample_rate=8000
+    perf_test.go:88: PERF_MARK 2026-12-12T22:48:45.224308043Z 3_live_ws begin
+    perf_test.go:88: PERF_MARK 2026-12-12T22:49:05.857644587Z 3_live_ws end
+    perf_test.go:88: PERF_STAGE window=3_live_ws protocol=live_ws call=0 stage=start_to_connect n=1 ms=1
+    perf_test.go:88: PERF_STAGE window=3_live_ws protocol=live_ws call=0 stage=caller_send_to_sim_receive n=1000 p50_ms=0.27 p95_ms=0.43 p99_ms=0.55 max_ms=6.33
+    perf_test.go:88: PERF_STAGE window=3_live_ws protocol=live_ws call=0 stage=agent_push_to_stream_frame n=12 p50_ms=2.16 p95_ms=9.68 p99_ms=9.68 max_ms=9.68
+    perf_test.go:88: PERF_FIRST_AUDIO window=3_live_ws protocol=live_ws call=0 ms=2.20
+    perf_test.go:88: PERF_AGENT_END window=3_live_ws protocol=live_ws call=0 last_media_after_push_ms=23.32
+    perf_test.go:88: PERF_RECORDING window=3_live_ws protocol=live_ws call=0 wav_bytes=658792 channels=2 sample_rate=8000
+    perf_test.go:88: PERF_STAGE window=3_live_ws protocol=live_ws call=1 stage=start_to_connect n=1 ms=2
+    perf_test.go:88: PERF_STAGE window=3_live_ws protocol=live_ws call=1 stage=caller_send_to_sim_receive n=1000 p50_ms=0.23 p95_ms=0.32 p99_ms=0.42 max_ms=7.12
+    perf_test.go:88: PERF_STAGE window=3_live_ws protocol=live_ws call=1 stage=agent_push_to_stream_frame n=12 p50_ms=2.14 p95_ms=9.93 p99_ms=9.93 max_ms=9.93
+    perf_test.go:88: PERF_FIRST_AUDIO window=3_live_ws protocol=live_ws call=1 ms=3.29
+    perf_test.go:88: PERF_AGENT_END window=3_live_ws protocol=live_ws call=1 last_media_after_push_ms=23.90
+    perf_test.go:88: PERF_RECORDING window=3_live_ws protocol=live_ws call=1 wav_bytes=658960 channels=2 sample_rate=8000
+    perf_test.go:88: PERF_STAGE window=3_live_ws protocol=live_ws call=2 stage=start_to_connect n=1 ms=2
+    perf_test.go:88: PERF_STAGE window=3_live_ws protocol=live_ws call=2 stage=caller_send_to_sim_receive n=1000 p50_ms=0.23 p95_ms=0.37 p99_ms=0.51 max_ms=5.93
+    perf_test.go:88: PERF_STAGE window=3_live_ws protocol=live_ws call=2 stage=agent_push_to_stream_frame n=12 p50_ms=1.45 p95_ms=3.25 p99_ms=3.25 max_ms=3.25
+    perf_test.go:88: PERF_FIRST_AUDIO window=3_live_ws protocol=live_ws call=2 ms=1.94
+    perf_test.go:88: PERF_AGENT_END window=3_live_ws protocol=live_ws call=2 last_media_after_push_ms=18.85
+    perf_test.go:88: PERF_RECORDING window=3_live_ws protocol=live_ws call=2 wav_bytes=658108 channels=2 sample_rate=8000
+--- PASS: TestPerf (145.30s)
+    --- PASS: TestPerf/idle (30.03s)
+    --- PASS: TestPerf/realtime_ws (49.14s)
+    --- PASS: TestPerf/live_ws (45.14s)
+PASS

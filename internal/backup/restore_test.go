@@ -302,6 +302,24 @@ func TestRestoreRefusesPathTraversalInManifest(t *testing.T) {
 	}
 }
 
+// TestValidManifestPathRejectsUnsafeForms covers every rejection branch of the
+// manifest path check, not only "../", which the restore test exercises.
+func TestValidManifestPathRejectsUnsafeForms(t *testing.T) {
+	bad := []string{
+		"", "/etc/passwd", "../x", "a/../b", "a/./b", "./a", "a//b", "a/", `a\b`, "a\x00b", "..",
+	}
+	for _, p := range bad {
+		if validManifestPath(p) {
+			t.Errorf("unsafe manifest path %q accepted", p)
+		}
+	}
+	for _, p := range []string{"data.db", "recordings/alice/rec-1.chrec", "wal/x_y.log"} {
+		if !validManifestPath(p) {
+			t.Errorf("safe manifest path %q refused", p)
+		}
+	}
+}
+
 func TestRestoreRefusesNonEmptyTarget(t *testing.T) {
 	f, backupDir := makeBackup(t)
 	target := t.TempDir()

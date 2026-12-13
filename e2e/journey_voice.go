@@ -194,6 +194,9 @@ func (r *journeyRun) agentAudioDelta(conn VoiceConn, i int) []byte {
 	r.t.Helper()
 	payload := agentPayload(i)
 	enc := base64.StdEncoding.EncodeToString(payload)
+	if r.firstAgentPushAt.IsZero() {
+		r.firstAgentPushAt = time.Now()
+	}
 	if r.protocol == "live_ws" {
 		r.pushEvent(conn, map[string]any{"type": "session.output_audio.delta",
 			"event_id": fmt.Sprintf("ev_ao_%d", i), "delta": enc, "start_ms": i * 20, "end_ms": (i + 1) * 20})

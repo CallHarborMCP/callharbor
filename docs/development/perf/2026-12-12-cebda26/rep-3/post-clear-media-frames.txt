@@ -1,0 +1,2 @@
+E2E_POST_CLEAR_MEDIA_FRAMES protocol=realtime_ws window_ms=500 count=0
+E2E_POST_CLEAR_MEDIA_FRAMES protocol=live_ws window_ms=500 count=0

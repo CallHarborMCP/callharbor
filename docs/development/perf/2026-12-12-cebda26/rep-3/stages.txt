@@ -1,0 +1,24 @@
+PERF_STAGE window=1_realtime_ws protocol=realtime_ws call=0 stage=start_to_connect n=1 ms=2
+PERF_STAGE window=1_realtime_ws protocol=realtime_ws call=0 stage=caller_send_to_sim_receive n=1000 p50_ms=0.35 p95_ms=0.48 p99_ms=0.68 max_ms=8.49
+PERF_STAGE window=1_realtime_ws protocol=realtime_ws call=0 stage=agent_push_to_stream_frame n=12 p50_ms=1.67 p95_ms=5.89 p99_ms=5.89 max_ms=5.89
+PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=0 stage=start_to_connect n=1 ms=2
+PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=0 stage=caller_send_to_sim_receive n=1000 p50_ms=0.24 p95_ms=0.40 p99_ms=0.63 max_ms=6.70
+PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=0 stage=agent_push_to_stream_frame n=12 p50_ms=1.74 p95_ms=5.59 p99_ms=5.59 max_ms=5.59
+PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=1 stage=start_to_connect n=1 ms=2
+PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=1 stage=caller_send_to_sim_receive n=1000 p50_ms=0.27 p95_ms=0.42 p99_ms=0.83 max_ms=22.19
+PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=1 stage=agent_push_to_stream_frame n=12 p50_ms=2.28 p95_ms=9.74 p99_ms=9.74 max_ms=9.74
+PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=2 stage=start_to_connect n=1 ms=2
+PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=2 stage=caller_send_to_sim_receive n=1000 p50_ms=0.25 p95_ms=0.40 p99_ms=0.51 max_ms=8.53
+PERF_STAGE window=3_realtime_ws protocol=realtime_ws call=2 stage=agent_push_to_stream_frame n=12 p50_ms=1.78 p95_ms=2.66 p99_ms=2.66 max_ms=2.66
+PERF_STAGE window=1_live_ws protocol=live_ws call=0 stage=start_to_connect n=1 ms=1
+PERF_STAGE window=1_live_ws protocol=live_ws call=0 stage=caller_send_to_sim_receive n=1000 p50_ms=0.36 p95_ms=0.50 p99_ms=1.35 max_ms=12.47
+PERF_STAGE window=1_live_ws protocol=live_ws call=0 stage=agent_push_to_stream_frame n=12 p50_ms=1.97 p95_ms=4.81 p99_ms=4.81 max_ms=4.81
+PERF_STAGE window=3_live_ws protocol=live_ws call=0 stage=start_to_connect n=1 ms=3
+PERF_STAGE window=3_live_ws protocol=live_ws call=0 stage=caller_send_to_sim_receive n=1000 p50_ms=0.36 p95_ms=0.71 p99_ms=2.37 max_ms=8.90
+PERF_STAGE window=3_live_ws protocol=live_ws call=0 stage=agent_push_to_stream_frame n=12 p50_ms=4.95 p95_ms=9.99 p99_ms=9.99 max_ms=9.99
+PERF_STAGE window=3_live_ws protocol=live_ws call=1 stage=start_to_connect n=1 ms=5
+PERF_STAGE window=3_live_ws protocol=live_ws call=1 stage=caller_send_to_sim_receive n=1000 p50_ms=0.35 p95_ms=0.84 p99_ms=2.36 max_ms=11.71
+PERF_STAGE window=3_live_ws protocol=live_ws call=1 stage=agent_push_to_stream_frame n=12 p50_ms=4.44 p95_ms=15.50 p99_ms=15.50 max_ms=15.50
+PERF_STAGE window=3_live_ws protocol=live_ws call=2 stage=start_to_connect n=1 ms=1
+PERF_STAGE window=3_live_ws protocol=live_ws call=2 stage=caller_send_to_sim_receive n=1000 p50_ms=0.32 p95_ms=0.58 p99_ms=1.86 max_ms=6.09
+PERF_STAGE window=3_live_ws protocol=live_ws call=2 stage=agent_push_to_stream_frame n=12 p50_ms=2.71 p95_ms=8.99 p99_ms=8.99 max_ms=8.99

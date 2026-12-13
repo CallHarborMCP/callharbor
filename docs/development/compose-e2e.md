@@ -51,6 +51,8 @@ E2E_MAIN_RUN='^TestErrors$' bash scripts/e2e-compose.sh
 
 A subset run fails the gate by design. The gate requires every line in `required-scenarios.txt`, so any scenario the subset omits is reported as missing, and the later phases depend on the main phase's handoff. Use a subset run to iterate on one scenario, then run the full suite before relying on the result.
 
+Opt-in performance measurement runs on the same stack with `scripts/perf-compose.sh`. It is not part of the gate. See [performance.md](performance.md).
+
 ## Phases
 
 The script runs these steps in order:

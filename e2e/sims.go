@@ -38,6 +38,10 @@ type VoiceConn struct {
 	AudioAppends      int               `json:"audio_appends"`
 	AudioBytes        int64             `json:"audio_bytes"`
 	TranscriptionSeen bool              `json:"transcription_seen"`
+	// OpenedNS is when the simulator accepted the connection; AppendNS is the
+	// receive time of each captured audio append, in arrival order (UnixNano).
+	OpenedNS int64   `json:"opened_ns"`
+	AppendNS []int64 `json:"append_ns"`
 }
 
 // simClient is a bearer-authenticated JSON client for one simulator control

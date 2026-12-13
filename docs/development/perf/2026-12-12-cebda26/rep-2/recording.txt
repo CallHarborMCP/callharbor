@@ -1,0 +1,10 @@
+PERF_RECORDING window=1_realtime_ws protocol=realtime_ws call=0 wav_bytes=649968 channels=2 sample_rate=8000
+PERF_RECORDING window=barge_realtime_ws protocol=realtime_ws call=0 wav_bytes=103876 channels=2 sample_rate=8000
+PERF_RECORDING window=3_realtime_ws protocol=realtime_ws call=0 wav_bytes=653352 channels=2 sample_rate=8000
+PERF_RECORDING window=3_realtime_ws protocol=realtime_ws call=1 wav_bytes=653328 channels=2 sample_rate=8000
+PERF_RECORDING window=3_realtime_ws protocol=realtime_ws call=2 wav_bytes=653268 channels=2 sample_rate=8000
+PERF_RECORDING window=1_live_ws protocol=live_ws call=0 wav_bytes=650960 channels=2 sample_rate=8000
+PERF_RECORDING window=barge_live_ws protocol=live_ws call=0 wav_bytes=104320 channels=2 sample_rate=8000
+PERF_RECORDING window=3_live_ws protocol=live_ws call=0 wav_bytes=658792 channels=2 sample_rate=8000
+PERF_RECORDING window=3_live_ws protocol=live_ws call=1 wav_bytes=658960 channels=2 sample_rate=8000
+PERF_RECORDING window=3_live_ws protocol=live_ws call=2 wav_bytes=658108 channels=2 sample_rate=8000

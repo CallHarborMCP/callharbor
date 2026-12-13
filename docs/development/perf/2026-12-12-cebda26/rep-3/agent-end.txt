@@ -1,0 +1,8 @@
+PERF_AGENT_END window=1_realtime_ws protocol=realtime_ws call=0 last_media_after_push_ms=20.24
+PERF_AGENT_END window=3_realtime_ws protocol=realtime_ws call=0 last_media_after_push_ms=21.52
+PERF_AGENT_END window=3_realtime_ws protocol=realtime_ws call=1 last_media_after_push_ms=23.83
+PERF_AGENT_END window=3_realtime_ws protocol=realtime_ws call=2 last_media_after_push_ms=20.59
+PERF_AGENT_END window=1_live_ws protocol=live_ws call=0 last_media_after_push_ms=21.67
+PERF_AGENT_END window=3_live_ws protocol=live_ws call=0 last_media_after_push_ms=58.66
+PERF_AGENT_END window=3_live_ws protocol=live_ws call=1 last_media_after_push_ms=52.46
+PERF_AGENT_END window=3_live_ws protocol=live_ws call=2 last_media_after_push_ms=34.01

@@ -19,6 +19,9 @@ import (
 const (
 	phaseMain     = "main"
 	phaseRecovery = "recovery"
+	// phasePerf runs TestPerf only. It is opt-in: scripts/perf-compose.sh runs
+	// it, and the main gate never does.
+	phasePerf     = "perf"
 	stateFileName = "journey-state.json"
 	envPhase      = "E2E_PHASE"
 )
@@ -109,16 +112,16 @@ func readRunUsernames(dir string) ([]string, error) {
 	return out, nil
 }
 
-// Phase reads E2E_PHASE and rejects anything but the two known phases.
+// Phase reads E2E_PHASE and rejects anything but the three known phases.
 func Phase(getenv func(string) string) (string, error) {
 	p := getenv(envPhase)
 	switch p {
-	case phaseMain, phaseRecovery:
+	case phaseMain, phaseRecovery, phasePerf:
 		return p, nil
 	case "":
-		return "", fmt.Errorf("e2e: %s is required (main or recovery)", envPhase)
+		return "", fmt.Errorf("e2e: %s is required (main, recovery or perf)", envPhase)
 	default:
-		return "", fmt.Errorf("e2e: %s = %q, want main or recovery", envPhase, p)
+		return "", fmt.Errorf("e2e: %s = %q, want main, recovery or perf", envPhase, p)
 	}
 }
 

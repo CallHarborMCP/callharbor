@@ -1,0 +1,11 @@
+%CPU     PID COMMAND
+ 1.8    1207 opencode
+ 0.3  229050 docker-proxy
+ 0.3 1206713 (udev-worker)
+ 0.2     823 dockerd
+ 0.1     775 netbird
+ 0.1 1195998 kworker/u16:2-iou_exit
+ 0.1 1196219 kworker/u16:6-kvfree_rcu_reclaim
+ 0.1     588 jbd2/vda-8
+ 0.0 1166790 opencode
+ 0.0      53 kcompactd0

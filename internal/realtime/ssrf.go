@@ -48,10 +48,13 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("::/128"),
 	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("100::/64"),
 	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fec0::/10"),
 	netip.MustParsePrefix("fe80::/10"),
 	netip.MustParsePrefix("ff00::/8"),
 	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("3fff::/20"),
 	// Translation and tunnel prefixes embed an IPv4 address that may be
 	// private, so a public-looking IPv6 address can reach an internal host.
 	// NAT64 (RFC 6052, RFC 8215), 6to4 (RFC 3056), Teredo (RFC 4380).
@@ -61,14 +64,20 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("2001::/32"),
 }
 
-// translationPrefixes are the NAT64 (RFC 6052, RFC 8215), 6to4 (RFC 3056) and
-// Teredo (RFC 4380) ranges. Each embeds an IPv4 address, so each is refused
-// under every policy. Operators cannot allowlist them.
+// translationPrefixes are the ranges whose addresses embed an IPv4 address: NAT64
+// (RFC 6052, RFC 8215), 6to4 (RFC 3056), Teredo (RFC 4380), the deprecated
+// IPv4-compatible ::/96 (RFC 4291 section 2.5.5.1) and SIIT ::ffff:0:0:0/96
+// (RFC 2765, RFC 6145). Unmap does not convert the last two, so the low 32 bits
+// reach a private or loopback host. Each is refused under every policy, and
+// operators cannot allowlist them. The IPv6 loopback address ::1 lies inside
+// ::/96 but embeds no target; Allowed exempts it (see there).
 var translationPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("64:ff9b:1::/48"),
 	netip.MustParsePrefix("2002::/16"),
 	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("::ffff:0:0:0/96"),
 }
 
 // Allowed reports whether ip may be dialed under the policy. A scoped IPv6
@@ -88,13 +97,17 @@ func (p EndpointPolicy) Allowed(ip netip.Addr) bool {
 	if ip.IsUnspecified() || ip.IsMulticast() {
 		return false
 	}
-	// NAT64, 6to4 and Teredo addresses embed an IPv4 address that can point at a
+	// Addresses in translationPrefixes embed an IPv4 address that can point at a
 	// private or metadata host. No policy dials them, not even an allowlist that
-	// names the translation prefix, so the rule is always refused. The config
-	// loader refuses such allowlist entries at startup as well.
-	for _, pre := range translationPrefixes {
-		if pre.Contains(ip) {
-			return false
+	// names the prefix, so the rule is always refused. The config loader refuses
+	// such allowlist entries at startup as well. ::1 is exempt: it lies inside
+	// ::/96 but is the IPv6 loopback, governed by ::1/128 in blockedPrefixes, so
+	// AllowPrivate continues to admit it as it did before.
+	if ip != netip.IPv6Loopback() {
+		for _, pre := range translationPrefixes {
+			if pre.Contains(ip) {
+				return false
+			}
 		}
 	}
 	if p.AllowPrivate {

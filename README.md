@@ -68,7 +68,7 @@ Calls need a configured Telnyx account and compatible voice WebSocket endpoint. 
 - [Secrets and master key](docs/operations/secrets.md) — key custody, backup, loss and rotation.
 - [Backup, restore, upgrades and rollback](docs/operations/backup-restore.md) — use a separate empty volume for restore drills; restore with the original encryption key.
 - [Retention](docs/operations/retention.md) — configurable recording, transcript and audit windows.
-- [Security overview and threat model](docs/security/overview.md) and [vulnerability reporting policy](.github/SECURITY.md).
+- [Security overview](docs/security/overview.md), [threat model](docs/security/threat-model.md) and [vulnerability reporting policy](.github/SECURITY.md).
 - [System architecture](docs/architecture.md), [API reference](docs/operations/api.md), [protocol feasibility evidence](docs/protocol/FEASIBILITY.md), and [roadmap / qualification status](docs/roadmap.md). Planned work is tracked in the [GitHub issue tracker](https://github.com/CallHarborMCP/callharbor/issues), not a separate release plan.
 
 ## Development and verification
