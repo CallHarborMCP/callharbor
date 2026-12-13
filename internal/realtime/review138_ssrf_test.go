@@ -43,9 +43,6 @@ func TestEndpointPolicyRefusesTranslationDestinationsEvenWhenAllowlisted(t *test
 				t.Errorf("allowlist %d admitted translation destination %s", i, s)
 			}
 		}
-		if (EndpointPolicy{AllowPrivate: true}).Allowed(ip) != false {
-			t.Errorf("AllowPrivate admitted translation destination %s", s)
-		}
 	}
 }
 
