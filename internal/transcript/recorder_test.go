@@ -813,6 +813,41 @@ func TestLiveAgentTurnSplitByCallerEdgeIsNotNotPlayed(t *testing.T) {
 			}
 		})
 	}
+	// The current utterance has audio, and all its timed text is adopted into the
+	// previous turn. The current turn is then left with no text, which is the
+	// documented consequence in FEASIBILITY.md: agent_transcript_missing and
+	// fidelity unavailable.
+	t.Run("current utterance with audio and all text adopted is agent_transcript_missing", func(t *testing.T) {
+		h := newHarness(t, realtime.LiveCapabilities)
+		aud(h)
+		h.setPlayout(audio.SourceRef{Utterance: 1}, played(500*ms))
+		h.nextUtterance()
+		aud(h)
+		h.setPlayout(audio.SourceRef{Utterance: 2}, played(300*ms))
+		in(h, "Book", 500, 540)
+		out(h, "late ", 300, 320)
+		out(h, "more ", 340, 360)
+		out(h, "text ", 380, 400)
+		h.close(t)
+		var u1, u2 *storage.TranscriptRevision
+		for _, a := range h.store.latest() {
+			if a.Speaker != storage.SpeakerAssistant {
+				continue
+			}
+			switch a.CorrelationID {
+			case "utterance:1":
+				u1 = &a
+			case "utterance:2":
+				u2 = &a
+			}
+		}
+		if u1 == nil || !strings.Contains(u1.Text, "late") || !strings.Contains(u1.Text, "text") {
+			t.Fatalf("utterance:1 turn = %+v, want the adopted text", u1)
+		}
+		if u2 == nil || u2.Fidelity != "unavailable" || !hasFlag(u2.Quality, FlagAgentMissing) {
+			t.Fatalf("utterance:2 turn = %+v, want unavailable with %s", u2, FlagAgentMissing)
+		}
+	})
 }
 
 // Live: text with no sent audio is playout_unconfirmed rather than a claim
