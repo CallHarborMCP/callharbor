@@ -9,5 +9,6 @@ status=locked_human_authorized
 - Never run live Telnyx phone calls or pay for AI during automated tests. Use independent Telnyx protocol fixtures and deterministic audio and independent Realtime/GPT-Live emulators; disclose limits of simulation.
 - Never expose or log secrets, other users' data, recordings, production credentials or personal data. Do not change global host configuration or unrelated projects.
 - Recordings OFF for newly created users; configurable per user; respect all locked privacy controls. No country-specific announcements or legal decision automation.
-- Maintain release quality: published image, source tag, release notes, README with authentic UI screenshots, backup/restore proof and clean-install documentation, green main. Release qualification requires genuine artifact verification, protected PRs and green CI.
+- Maintain release quality per `RELEASE_QUALITY.md`: genuine artifact verification, protected PRs and green CI.
+- Preserve unrelated user work. Never fabricate evidence, and never weaken a quality gate to reach green.
 - Locked contracts and their SHA manifest may be changed when an explicit owner-authorized issue changes the corresponding requirement. Update them together in the reviewed PR; never autonomously weaken requirements or release policy. No separate release specification or additional approval is required for such an authorized change.

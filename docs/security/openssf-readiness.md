@@ -50,7 +50,7 @@ Scope: Best Practices Passing and Silver MUST and SHOULD/SUGGESTED items, and OS
 | version_unique | Unique version identifier per release | Planned | No release yet | | First release v1.0.0 (DEV-31, DEV-63) |
 | version_semver | SemVer or CalVer (SHOULD) | Planned | Intended: SemVer, `v1.0.0` | | As above |
 | version_tags | Release identified by git tag (SHOULD) | Planned | No tags yet | | As above |
-| release_notes | Human-readable release notes | Planned | `.agents/DOCUMENTATION.md` requires `docs/releases/v1.0.0.md` | | DEV-63 |
+| release_notes | Human-readable release notes | Planned | Release notes are the factual annotated tag message, extracted and appended to the GitHub Release by `.github/workflows/release.yml` (`scripts/release-notes.sh`). No per-version file is committed; see `.agents/RELEASE_QUALITY.md` | | DEV-63 |
 | release_notes_vulns | Release notes list CVE-assigned run-time vulnerabilities fixed | Planned | No vulnerabilities fixed yet; N/A only if none exist at release | | DEV-63 |
 | report_process | Process for submitting bug reports | Planned | No bug-report instructions outside `SECURITY.md` | | Add bug-report guidance and issue templates |
 | report_tracker | Issue tracker used (SHOULD) | Met | GitHub Issues enabled (`has_issues: true`, verified 2026-11-24) | | |
@@ -83,7 +83,7 @@ Scope: Best Practices Passing and Silver MUST and SHOULD/SUGGESTED items, and OS
 | crypto_password_storage | Passwords stored with iterated salted KDF | Planned | `.agents/SECURITY.md` requires Argon2id. No code | | Auth feature PRs |
 | crypto_random | Keys and nonces from a CSPRNG | Planned | No code | | |
 | delivery_mitm | Delivery counters MITM (HTTPS or ssh) | Met | Git over HTTPS; GitHub Actions and checkout over HTTPS | | |
-| delivery_unsigned | Hashes not used from HTTP without signature | Planned | No releases yet | | Signed checksums and manifest (DEV-31, DEV-63) |
+| delivery_unsigned | Hashes not used from HTTP without signature | Planned | No releases yet. The release workflow publishes `SHA256SUMS`, with GitHub build-provenance attestations for the assets and image digest (`.agents/RELEASE_QUALITY.md`) | | Attested release assets once a release is published (DEV-63) |
 | vulnerabilities_fixed_60_days | No medium+ publicly known unpatched vulnerabilities over 60 days | Met (none known) | No product release; no known vulnerabilities in the repository | | Re-check per release |
 | vulnerabilities_critical_fixed (SHOULD) | Fix critical vulnerabilities rapidly | N/A (none) | No reports | | |
 | no_leaked_credentials | No valid private credentials in the public repository | Met for the tracked tree and history reachable from `HEAD` | `gitleaks git` (history from `HEAD`) and `gitleaks dir` (working tree) run in `verify-local.sh` and the `required` check, with no leaks found. `.gitignore` excludes `.env*`, `*.pem`, `*.key`, `*.db` and `recordings/`. Refs other than `HEAD` are not scanned | | Scan any new branch history before merge (feat/dev-61 findings handled in that PR) |
@@ -143,8 +143,8 @@ Scope: Best Practices Passing and Silver MUST and SHOULD/SUGGESTED items, and OS
 | crypto_tls12 (SHOULD) | Support at least TLS 1.2 | Planned | Delegated to the user's reverse proxy | | Deployment docs |
 | crypto_certificate_verification | Verify TLS certificates by default | Planned | No code | | Feature PRs |
 | crypto_verification_private | Verify certificates before sending private headers or cookies | Planned | No code | | Feature PRs |
-| signed_releases | Releases cryptographically signed, with public key verification docs | Planned | No release | | DEV-31, DEV-63 |
-| version_tags_signed (SHOULD) | Important tags signed | Planned | No tags | | DEV-63 |
+| signed_releases | Releases cryptographically signed, with public key verification docs | Planned | No release. The release workflow attests the image digest and assets with GitHub artifact attestations; verification commands are in `docs/operations/docker.md` | | DEV-63 |
+| version_tags_signed (SHOULD) | Important tags signed | Planned | No tags. Release tags are annotated; signing is not enforced by the release workflow | | DEV-63 |
 | input_validation | Allowlist validation of untrusted inputs | Planned | `.agents/API_CONTRACT.md` and `SECURITY.md` require it. No code | | Feature PRs with negative tests |
 | hardening (SHOULD) | Hardening mechanisms | Planned | Docker nonroot and least privilege are required by `SECURITY.md` | | DEV-2 |
 | assurance_case | Threat model, trust boundaries, secure-design and weakness arguments | Partial | `.agents/SECURITY.md` and `GUARDRAILS.md` are requirements. Public threat model in `docs/security/threat-model.md`; no assurance case | | Threat model (`docs/security/threat-model.md`) |
@@ -164,7 +164,7 @@ Scope: Best Practices Passing and Silver MUST and SHOULD/SUGGESTED items, and OS
 | osps_br_01_01 | Untrusted CI metadata is validated before use | Met | `required.yml` uses no `github.event` inputs in `run` steps. It uses `contents: read` and the default token | | Re-check on each new workflow |
 | osps_br_01_03 | Untrusted code snapshots cannot reach privileged credentials | Met (partial) | `pull_request` triggers do not expose repository secrets to fork PRs. `contents: read` is set. Owner verifies fork-PR workflow approval | Owner confirms GitHub fork-PR setting | |
 | osps_br_03_01 | Official project URIs use encrypted channels | Met | Repository and documentation URLs use HTTPS | | |
-| osps_br_03_02 | Official distribution channels are authenticated | Planned | No release channel yet. GHCR images need signing and digest verification | | DEV-31, DEV-63 |
+| osps_br_03_02 | Official distribution channels are authenticated | Planned | No release channel yet. The release workflow attests GHCR image digests; anonymous readability and digest verification are checked at publication (`.agents/RELEASE_QUALITY.md`) | | DEV-63 |
 | osps_br_07_01 | Prevent unencrypted secrets in version control | Met (partial) | `gitleaks` runs in CI and in `verify-local.sh` over the working tree and history from `HEAD`, with no leaks found. `.gitignore` excludes secret file patterns. No pre-commit hook | | Pre-commit hook optional |
 | osps_do_01_01 | Documentation includes user guides for all basic functionality | Planned | Required for release | | DEV-31, DEV-63 |
 | osps_do_02_01 | Documentation includes a guide for reporting defects | Planned | Only vulnerability reporting exists | | Bug-report guide |

@@ -11,6 +11,11 @@ Tests may never call live Telnyx endpoints or incur call charges in CI. Real tel
 6. Performance: repeated container benchmark idle, single call, multiple concurrent calls; document actual RAM peak/steady-state, CPU, per-call latency, disk and recording file size with raw evidence. No arbitrary fixed RAM threshold; regressions require explanation and optimization.
 7. OAuth/MCP conformance: OAuth metadata/discovery, PKCE, invalid redirect/issuer/audience, token revocation, CSRF, consent; endpoint actual MCP client; mobile/desktop web E2E.
 
+## Risk-proportionate test scope
+- Inspect existing coverage first and reuse or extend it where it is sufficient. Scale test depth to the risk, complexity and impact of the change.
+- Avoid tests of wording, scaffolding or duplicated low-value cases. Removing, consolidating or replacing redundant, obsolete, brittle or low-value tests within the authorized scope is routine and needs no owner approval, provided meaningful coverage and required gates are preserved; the PR explains what was removed and what coverage remains.
+- Existing stronger requirements stay in force, including the 80% Go and React statement coverage gates in `scripts/verify-local.sh`.
+
 ## No heavyweight AI in test suite
 Do not deploy CPU STT/LLM/TTS on Hetzner or in GitHub Actions for standard gates. Use real audio fixtures and a deterministic realtime protocol emulator, not AI quality testing. All test dependencies can run locally via Docker Compose test profile, ideally entirely on a GitHub Actions runner.
 

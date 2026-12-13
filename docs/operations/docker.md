@@ -123,7 +123,23 @@ printf '\nPrevious image: %s\nNew image: %s\n' "$OLD_TAG" "$NEW_TAG"
 # After taking a backup, update CALLHARBOR_IMAGE in .env to NEW_TAG.
 ```
 
-Then run `docker compose up -d` (no `--build`, and do not overwrite the old tag). Rollback requires restoring the pre-upgrade backup into a fresh volume, setting `CALLHARBOR_IMAGE` back to the exact `OLD_TAG`, and `CALLHARBOR_DATA_VOLUME` to the new volume before starting; keep the upgraded volume intact. See [backup-restore.md](backup-restore.md). Once published and verified, a future release may use `ghcr.io/callharbormcp/callharbor:<semver>`; this is not available now.
+Then run `docker compose up -d` (no `--build`, and do not overwrite the old tag). Rollback requires restoring the pre-upgrade backup into a fresh volume, setting `CALLHARBOR_IMAGE` back to the exact `OLD_TAG`, and `CALLHARBOR_DATA_VOLUME` to the new volume before starting; keep the upgraded volume intact. See [backup-restore.md](backup-restore.md).
+
+### Published releases (not available yet)
+
+No release has been published, so there is no GHCR image to install. Once a release is published, its images are at `ghcr.io/callharbormcp/callharbor`, and each release has an annotated `vX.Y.Z` git tag, a GitHub Release and downloadable assets (`compose.yaml`, `example.env`, `INSTALL.txt`, `SHA256SUMS`). The release workflow ([`.github/workflows/release.yml`](../../.github/workflows/release.yml)) publishes the image for `linux/amd64` and `linux/arm64` with GitHub artifact attestations. The publication contract is [`.agents/RELEASE_QUALITY.md`](../../.agents/RELEASE_QUALITY.md).
+
+To install from a published release, after downloading its assets into one directory:
+
+```sh
+sha256sum -c SHA256SUMS
+gh attestation verify oci://ghcr.io/callharbormcp/callharbor@sha256:<digest> --repo CallHarborMCP/callharbor
+docker pull ghcr.io/callharbormcp/callharbor@sha256:<digest>
+```
+
+Replace `<digest>` with the digest given in the release notes. Use the digest form because the Compose service sets `pull_policy: never` and does not pull images. Copy `example.env` to `.env` as in the clean install, and set `CALLHARBOR_IMAGE` to `ghcr.io/callharbormcp/callharbor@sha256:<digest>`. Then run `docker compose config --quiet && docker compose up -d`.
+
+To upgrade to a published release, follow the [Upgrades](backup-restore.md#upgrades) steps: take a backup, record the current `CALLHARBOR_IMAGE` value (the old digest or tag) as the rollback image and keep it, then set `CALLHARBOR_IMAGE` to the new digest and run `docker compose up -d` on the same data volume. To roll back, use the [Rollback](backup-restore.md#rollback) procedure with the saved old digest.
 
 ## Subcommands
 
