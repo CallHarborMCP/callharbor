@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -131,6 +132,29 @@ func TestUpstreamServerEventsParse(t *testing.T) {
 				t.Fatal(err)
 			}
 			check(t, ev)
+		})
+	}
+}
+
+// Each provider id field accepts exactly realtime.MaxProviderID bytes and
+// rejects one more with ErrProtocol.
+func TestProviderIDBoundPerField(t *testing.T) {
+	fields := map[string]string{
+		"event_id":    `{"type":"error","event_id":%q,"error":{"code":"x","message":"m"}}`,
+		"item_id":     `{"type":"response.output_audio_transcript.delta","item_id":%q,"delta":"x"}`,
+		"response_id": `{"type":"response.output_audio.delta","response_id":%q,"item_id":"i","delta":"AAA="}`,
+		"response.id": `{"type":"response.done","response":{"id":%q,"status":"completed"}}`,
+	}
+	for name, tmpl := range fields {
+		t.Run(name, func(t *testing.T) {
+			ok := strings.Repeat("a", realtime.MaxProviderID)
+			if _, err := ParseServerEvent([]byte(fmt.Sprintf(tmpl, ok))); err != nil {
+				t.Fatalf("%d-byte %s rejected: %v", len(ok), name, err)
+			}
+			long := strings.Repeat("a", realtime.MaxProviderID+1)
+			if _, err := ParseServerEvent([]byte(fmt.Sprintf(tmpl, long))); !errors.Is(err, realtime.ErrProtocol) {
+				t.Fatalf("%d-byte %s: got %v, want ErrProtocol", len(long), name, err)
+			}
 		})
 	}
 }

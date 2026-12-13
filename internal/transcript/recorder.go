@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -66,9 +67,9 @@ const (
 	FlagCallerEmpty = "caller_text_empty"
 )
 
-// maxProviderID is the longest provider identifier stored. It matches the
-// correlation_id CHECK in the transcript and call event schema.
-const maxProviderID = 128
+// maxProviderID is the longest provider identifier stored. The protocol parsers
+// already reject longer ids; the recorder keeps its own check as a defence.
+const maxProviderID = realtime.MaxProviderID
 
 // Bounds on what one call may hold in memory and in storage. Past a bound the
 // excess is dropped and flagged, never silently cut.
@@ -185,8 +186,10 @@ func truncateUTF8(s string, n int) string {
 //     fragments and text.
 //   - source IDs: MaxCallSources (2^17) × ~64 B ≈ 8 MiB, then flagged
 //     events_dropped. MaxTurnSources (256) bounds each turn.
-//   - provider IDs: each stored id is at most maxProviderID (128) bytes; longer
-//     ids are dropped and flagged provider_id_invalid.
+//   - provider IDs: the protocol parsers reject any id over realtime.MaxProviderID
+//     (128) bytes with ErrProtocol, so a longer id never reaches the recorder.
+//     The recorder still drops an oversized id it is given and flags it
+//     provider_id_invalid.
 //   - replay IDs: maxSeenEvents (8192) rolling window, ~0.5 MiB.
 //   - pending events: MaxEvents (4000) until the next flush writes them.
 //
@@ -195,6 +198,13 @@ func truncateUTF8(s string, n int) string {
 //
 // A 7200 s call produces far fewer turns and text than these ceilings, so the
 // bound is not reached in practice; it is what keeps a runaway provider bounded.
+//
+// Per-turn release is deliberately not implemented. Live turns never truly
+// settle: a late fragment re-attributes a turn (see lateAgentTurnLocked), and
+// out-of-order placement needs every fragment's timing. Releasing Realtime
+// fragments alone frees little, because each delta also adds a source id that
+// must be kept for provenance, so MaxCallSources is reached at the same rate.
+// The per-call caps above are the memory bound.
 type Recorder struct {
 	cfg   Config
 	start time.Time
@@ -318,9 +328,11 @@ func (r *Recorder) sinceStart() int64 {
 func (r *Recorder) Observe(ev realtime.Event) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// An oversized event id is neither stored nor remembered for replay. Item
-	// and response ids are bounded where they are stored, not here, because an
-	// agent item id is still needed to find its playout accounting.
+	// The protocol parsers already refuse event, item and response ids over
+	// MaxProviderID. An oversized event id is still neither stored nor remembered
+	// for replay, as a defence. Item and response ids are bounded where they are
+	// stored, not here, because an agent item id is still needed to find its
+	// playout accounting.
 	if len(ev.EventID) > maxProviderID {
 		r.flags[FlagProviderIDInvalid] = true
 		ev.EventID = ""
@@ -341,7 +353,14 @@ func (r *Recorder) Observe(ev realtime.Event) {
 			r.touchLocal(t, now)
 		}
 	case realtime.EventAgentTranscriptDelta:
-		t := r.agentTurnLocked(r.cfg.SourceOf(ev), now)
+		src := r.cfg.SourceOf(ev)
+		t, late := (*turn)(nil), false
+		if r.live && ev.HasTiming {
+			t, late = r.lateAgentTurnLocked(src, ev)
+		}
+		if !late {
+			t = r.agentTurnLocked(src, now)
+		}
 		r.addFragmentLocked(t, ev, now)
 	case realtime.EventAgentTranscriptDone:
 		t := r.agentTurnLocked(r.cfg.SourceOf(ev), now)
@@ -509,10 +528,59 @@ func (r *Recorder) nearestCallerTurnLocked(startMS int64) *turn {
 	if best == nil || bestDist > CallerTurnGap.Milliseconds() {
 		return nil
 	}
-	if r.agentStartedBetweenLocked(min(startMS, best.startMS), max(startMS, best.startMS)) {
+	if r.startedBetweenLocked(recording.SpeakerAgent, min(startMS, best.startMS), max(startMS, best.startMS)) {
 		return nil
 	}
 	return best
+}
+
+// lateAgentTurnLocked returns the agent turn a timed Live delta joins. The local
+// utterance turn u is the default. A delta joins the previous utterance's turn P
+// only when it is positively late: a caller fragment started after the delta
+// began and before u's own text, and no caller fragment started between P's
+// text and the delta. That is the case of a late delta that the local end edge
+// split away from its utterance. Only one step back is considered. If P had no
+// timed text, its first adopted delta makes it timed, so later deltas before the
+// next caller fragment also join P; the bound is one step, not one delta.
+func (r *Recorder) lateAgentTurnLocked(src audio.SourceRef, ev realtime.Event) (*turn, bool) {
+	if src.Utterance <= 1 {
+		return nil, false
+	}
+	p, ok := r.agentBySrc[audio.SourceRef{Utterance: src.Utterance - 1}]
+	if !ok {
+		return nil, false
+	}
+	// (a) A caller fragment starts after this text began and before U's own
+	// text. With no timed text in U, any later caller fragment counts.
+	hi := int64(math.MaxInt64)
+	if u, ok := r.agentBySrc[src]; ok && u.timed {
+		hi = u.startMS
+	}
+	if !r.startedBetweenLocked(recording.SpeakerCaller, ev.StartMS, hi) {
+		return nil, false
+	}
+	// (b) No caller fragment starts between P's last timed text and this delta.
+	// Vacuously true when P has no timed text. Once a delta joins P it is timed
+	// text, so later deltas that start before the next caller fragment also join
+	// P: each is checked against the same rule, not against a single delta.
+	if p.timed {
+		from := lastTimedStart(p)
+		if r.startedBetweenLocked(recording.SpeakerCaller, min(from, ev.StartMS), max(from, ev.StartMS)) {
+			return nil, false
+		}
+	}
+	return p, true
+}
+
+// lastTimedStart is the latest provider start of the timed fragments of t.
+func lastTimedStart(t *turn) int64 {
+	var last int64
+	for _, f := range t.frags {
+		if f.timed && f.startMS > last {
+			last = f.startMS
+		}
+	}
+	return last
 }
 
 // distanceTo is the distance from x to the window [lo, hi], zero inside it.
@@ -526,11 +594,11 @@ func distanceTo(x, lo, hi int64) int64 {
 	return 0
 }
 
-// agentStartedBetweenLocked reports whether an agent fragment starts on the
+// startedBetweenLocked reports whether a timed fragment of speaker starts on the
 // provider timeline strictly between lo and hi.
-func (r *Recorder) agentStartedBetweenLocked(lo, hi int64) bool {
+func (r *Recorder) startedBetweenLocked(speaker recording.Speaker, lo, hi int64) bool {
 	for _, t := range r.turns {
-		if t.speaker != recording.SpeakerAgent {
+		if t.speaker != speaker {
 			continue
 		}
 		for _, f := range t.frags {
@@ -750,8 +818,7 @@ func (r *Recorder) addFragmentLocked(t *turn, ev realtime.Event, now int64) {
 
 // rememberEventLocked records a provider event id for replay detection. Only the
 // most recent maxSeenEvents ids are kept, so a long call holds bounded memory.
-// Live turns settle only at close, so a per-turn release cannot bound them
-// (tracked in #117).
+// Live turns settle only at close, so a per-turn release cannot bound them.
 func (r *Recorder) rememberEventLocked(id string) {
 	if len(r.seenOrder) >= maxSeenEvents {
 		delete(r.seenEvents, r.seenOrder[0])

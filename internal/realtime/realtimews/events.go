@@ -48,6 +48,13 @@ func ParseServerEvent(b []byte) (realtime.Event, error) {
 	if e.ItemID != nil {
 		ev.ItemID = *e.ItemID
 	}
+	respID := ""
+	if e.Response != nil {
+		respID = e.Response.ID
+	}
+	if err := realtime.CheckIDs(e.EventID, ev.ItemID, e.ResponseID, respID); err != nil {
+		return ev, err
+	}
 	need := func(cond bool, what string) error {
 		if !cond {
 			return fmt.Errorf("%w: %s missing %s", realtime.ErrProtocol, e.Type, what)
