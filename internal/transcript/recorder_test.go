@@ -763,6 +763,23 @@ func TestLiveAgentTurnSplitByCallerEdgeIsNotNotPlayed(t *testing.T) {
 			in(h, "a table", 250, 280)
 			out(h, "late ", 200, 240)
 		}, "utterance:2", "playout_unconfirmed", 2},
+		{"caller fragment after the current utterance's text does not pull a delta back", func(h *harness) {
+			out(h, "Hi ", 0, 40)
+			h.setPlayout(audio.SourceRef{Utterance: 1}, played(300*ms))
+			h.nextUtterance()
+			out(h, "Sure.", 300, 400)
+			in(h, "Book", 350, 380)
+			out(h, "late ", 100, 140)
+		}, "utterance:2", "playout_unconfirmed", 2},
+		{"audio-only previous turn adopts every delta before a later caller fragment", func(h *harness) {
+			aud(h)
+			h.setPlayout(audio.SourceRef{Utterance: 1}, played(500*ms))
+			h.nextUtterance()
+			in(h, "Book", 500, 540)
+			out(h, "late ", 300, 320)
+			out(h, "more ", 340, 360)
+			out(h, "text ", 380, 400)
+		}, "utterance:1", "played", 1},
 		{"audio-only turn two utterances back is never adopted", func(h *harness) {
 			aud(h)
 			h.setPlayout(audio.SourceRef{Utterance: 1}, played(500*ms))
@@ -918,28 +935,30 @@ func TestCallTextBudgetIsBounded(t *testing.T) {
 	}
 }
 
-// A runaway provider that sends one fragment with one event id per delta is
-// bounded by the per-call fragment and source caps: both stop at their cap and
-// the call is flagged events_dropped. Each turn stays under MaxTurnSources, so
-// only the per-call caps bind. Text is one byte per delta.
-func TestRunawayFragmentsAndSourcesAreCapped(t *testing.T) {
+// A runaway provider that sends done events, each with a new event id, is
+// bounded by the per-call source cap: the count stops at MaxCallSources and the
+// call is flagged events_dropped. Only the source cap binds here, because done
+// events add no fragment.
+func TestRunawaySourcesAreCapped(t *testing.T) {
 	h := newHarness(t, realtime.RealtimeCapabilities)
-	perTurn := MaxTurnSources
-	turns := MaxCallFragments / perTurn
+	// Done events add a source and no fragment, so the source cap binds alone.
+	// Each item is one turn that takes MaxTurnSources sources, so the turn cap is
+	// not reached. The done text is one byte, so the text budget is not either.
+	turns := MaxCallSources / MaxTurnSources
 	for i := range turns {
 		item := "item_" + strconv.Itoa(i)
-		for j := range perTurn {
-			h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDelta, EventID: "d_" + strconv.Itoa(i) + "_" + strconv.Itoa(j), ItemID: item, Text: "a"})
+		for j := range MaxTurnSources {
+			h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDone, EventID: "s_" + strconv.Itoa(i) + "_" + strconv.Itoa(j), ItemID: item, Text: "a"})
 		}
 	}
-	// One more delta past the call caps, on a fresh turn.
-	h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDelta, EventID: "d_over", ItemID: "item_over", Text: "a"})
-	if h.rec.callFrags > MaxCallFragments || h.rec.callSources > MaxCallSources {
-		t.Fatalf("call holds %d fragments and %d sources, caps %d and %d", h.rec.callFrags, h.rec.callSources, MaxCallFragments, MaxCallSources)
+	// One more source past the call cap, on a fresh turn.
+	h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDone, EventID: "s_over", ItemID: "item_over", Text: "a"})
+	if h.rec.callSources != MaxCallSources || h.rec.callFrags != 0 {
+		t.Fatalf("call holds %d sources and %d fragments, want %d sources and no fragments", h.rec.callSources, h.rec.callFrags, MaxCallSources)
 	}
 	h.close(t)
 	if flags, _ := h.store.summary(t); !hasFlag(flags, FlagEventsDropped) {
-		t.Fatalf("flags %v, want %s past the fragment and source caps", flags, FlagEventsDropped)
+		t.Fatalf("flags %v, want %s past the source cap", flags, FlagEventsDropped)
 	}
 }
 

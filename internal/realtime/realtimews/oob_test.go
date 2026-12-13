@@ -136,7 +136,7 @@ func collect(t *testing.T, s *Session, stop func([]realtime.Event) bool) []realt
 func TestOverlongIDInOutOfBandMessageIsProtocolError(t *testing.T) {
 	long := strings.Repeat("a", realtime.MaxProviderID+1)
 	cases := map[string]string{
-		"response.created response.id": `{"type":"response.created","event_id":"ev_rc","response":{"id":"` + long + `","status":"in_progress","metadata":{}}}`,
+		"response.created response.id": `{"type":"response.created","event_id":"ev_rc","response":{"id":"` + long + `","status":"in_progress","conversation_id":null,"metadata":{}}}`,
 		"conversation.item.added item.id": `{"type":"conversation.item.added","event_id":"ev_i","item":{"id":"` + long +
 			`","type":"message","status":"completed","role":"user","content":[{"type":"input_audio"}]}}`,
 	}
@@ -149,9 +149,9 @@ func TestOverlongIDInOutOfBandMessageIsProtocolError(t *testing.T) {
 			if _, err := s.Next(ctx); !errors.Is(err, realtime.ErrProtocol) {
 				t.Fatalf("Next = %v, want ErrProtocol", err)
 			}
-			if len(s.oob.requested) != 0 || len(s.oob.pending) != 0 || len(s.oob.byResponse) != 0 {
-				t.Fatalf("oversized id reached the out-of-band maps: requested %d pending %d byResponse %d",
-					len(s.oob.requested), len(s.oob.pending), len(s.oob.byResponse))
+			if len(s.oob.requested) != 0 || len(s.oob.pending) != 0 || len(s.oob.byResponse) != 0 || len(s.oob.retired) != 0 {
+				t.Fatalf("oversized id reached the out-of-band maps: requested %d pending %d byResponse %d retired %d",
+					len(s.oob.requested), len(s.oob.pending), len(s.oob.byResponse), len(s.oob.retired))
 			}
 		})
 	}

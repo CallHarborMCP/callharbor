@@ -539,7 +539,9 @@ func (r *Recorder) nearestCallerTurnLocked(startMS int64) *turn {
 // only when it is positively late: a caller fragment started after the delta
 // began and before u's own text, and no caller fragment started between P's
 // text and the delta. That is the case of a late delta that the local end edge
-// split away from its utterance. Only one step back is considered.
+// split away from its utterance. Only one step back is considered. If P had no
+// timed text, its first adopted delta makes it timed, so later deltas before the
+// next caller fragment also join P; the bound is one step, not one delta.
 func (r *Recorder) lateAgentTurnLocked(src audio.SourceRef, ev realtime.Event) (*turn, bool) {
 	if src.Utterance <= 1 {
 		return nil, false
@@ -558,7 +560,9 @@ func (r *Recorder) lateAgentTurnLocked(src audio.SourceRef, ev realtime.Event) (
 		return nil, false
 	}
 	// (b) No caller fragment starts between P's last timed text and this delta.
-	// Vacuously true when P has no timed text.
+	// Vacuously true when P has no timed text. Once a delta joins P it is timed
+	// text, so later deltas that start before the next caller fragment also join
+	// P: each is checked against the same rule, not against a single delta.
 	if p.timed {
 		from := lastTimedStart(p)
 		if r.startedBetweenLocked(recording.SpeakerCaller, min(from, ev.StartMS), max(from, ev.StartMS)) {
