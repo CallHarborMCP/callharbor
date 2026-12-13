@@ -935,31 +935,52 @@ func TestCallTextBudgetIsBounded(t *testing.T) {
 	}
 }
 
-// A runaway provider that sends done events, each with a new event id, is
-// bounded by the per-call source cap: the count stops at MaxCallSources and the
-// call is flagged events_dropped. Only the source cap binds here, because done
-// events add no fragment.
-func TestRunawaySourcesAreCapped(t *testing.T) {
-	h := newHarness(t, realtime.RealtimeCapabilities)
-	// Done events add a source and no fragment, so the source cap binds alone.
-	// Each item is one turn that takes MaxTurnSources sources, so the turn cap is
-	// not reached. The done text is one byte, so the text budget is not either.
-	turns := MaxCallSources / MaxTurnSources
-	for i := range turns {
-		item := "item_" + strconv.Itoa(i)
-		for j := range MaxTurnSources {
-			h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDone, EventID: "s_" + strconv.Itoa(i) + "_" + strconv.Itoa(j), ItemID: item, Text: "a"})
+// A runaway provider is bounded by the per-call caps. Each phase runs on a fresh
+// harness so the counts do not carry over. Deltas add a fragment and a source
+// each. Done events add a source and no fragment, so the source cap binds alone.
+// In every phase the call stops at its cap and is flagged events_dropped.
+func TestRunawayFragmentsAndSourcesAreCapped(t *testing.T) {
+	t.Run("fragments", func(t *testing.T) {
+		h := newHarness(t, realtime.RealtimeCapabilities)
+		// Each item is one turn with MaxTurnSources deltas, so no per-turn cap binds.
+		turns := MaxCallFragments / MaxTurnSources
+		for i := range turns {
+			item := "item_" + strconv.Itoa(i)
+			for j := range MaxTurnSources {
+				h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDelta, EventID: "d_" + strconv.Itoa(i) + "_" + strconv.Itoa(j), ItemID: item, Text: "a"})
+			}
 		}
-	}
-	// One more source past the call cap, on a fresh turn.
-	h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDone, EventID: "s_over", ItemID: "item_over", Text: "a"})
-	if h.rec.callSources != MaxCallSources || h.rec.callFrags != 0 {
-		t.Fatalf("call holds %d sources and %d fragments, want %d sources and no fragments", h.rec.callSources, h.rec.callFrags, MaxCallSources)
-	}
-	h.close(t)
-	if flags, _ := h.store.summary(t); !hasFlag(flags, FlagEventsDropped) {
-		t.Fatalf("flags %v, want %s past the source cap", flags, FlagEventsDropped)
-	}
+		// One more delta past the call cap, on a fresh turn.
+		h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDelta, EventID: "d_over", ItemID: "item_over", Text: "a"})
+		if h.rec.callFrags != MaxCallFragments {
+			t.Fatalf("call holds %d fragments, want %d", h.rec.callFrags, MaxCallFragments)
+		}
+		h.close(t)
+		if flags, _ := h.store.summary(t); !hasFlag(flags, FlagEventsDropped) {
+			t.Fatalf("flags %v, want %s past the fragment cap", flags, FlagEventsDropped)
+		}
+	})
+	t.Run("sources", func(t *testing.T) {
+		h := newHarness(t, realtime.RealtimeCapabilities)
+		// Each item is one turn with MaxTurnSources done events, so no per-turn cap
+		// binds. The done text is one byte, so the text budget does not either.
+		turns := MaxCallSources / MaxTurnSources
+		for i := range turns {
+			item := "item_" + strconv.Itoa(i)
+			for j := range MaxTurnSources {
+				h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDone, EventID: "s_" + strconv.Itoa(i) + "_" + strconv.Itoa(j), ItemID: item, Text: "a"})
+			}
+		}
+		// One more source past the call cap, on a fresh turn.
+		h.rec.Observe(realtime.Event{Kind: realtime.EventAgentTranscriptDone, EventID: "s_over", ItemID: "item_over", Text: "a"})
+		if h.rec.callSources != MaxCallSources || h.rec.callFrags != 0 {
+			t.Fatalf("call holds %d sources and %d fragments, want %d sources and no fragments", h.rec.callSources, h.rec.callFrags, MaxCallSources)
+		}
+		h.close(t)
+		if flags, _ := h.store.summary(t); !hasFlag(flags, FlagEventsDropped) {
+			t.Fatalf("flags %v, want %s past the source cap", flags, FlagEventsDropped)
+		}
+	})
 }
 
 // A cut with no sent audio omits played_ms and sent_ms instead of writing 0.
