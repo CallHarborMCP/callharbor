@@ -8,28 +8,35 @@ on:
 permissions:
   contents: read
 jobs:
+  # One leg per verify-local.sh full-mode stage. Each leg runs on its own runner, so the legs run in
+  # parallel. The stage list must match FULL_STAGES in scripts/verify-local.sh: its lint stage fails
+  # on any difference.
   verify:
-    name: verify
+    name: verify (${{ matrix.stage }})
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [lint, go-test, web, compose-e2e, browser-e2e, candidate]
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # release tag ancestry checks must work from CI
+          fetch-depth: 0  # release tag ancestry checks must work from CI (gitleaks git, lint stage)
       - uses: jdx/mise-action@v5
-      - name: Run standard product tests
-        run: mise exec -- bash scripts/verify-local.sh
+      - name: Run verification stage
+        run: mise exec -- bash scripts/verify-local.sh --full --stage ${{ matrix.stage }}
       - name: Upload Go coverage artifact
-        if: success()
+        if: success() && matrix.stage == 'go-test'
         uses: actions/upload-artifact@v7
         with:
           name: go-coverage
           path: coverage-go.out
           retention-days: 14
       - name: Upload web coverage artifact
-        if: success()
+        if: success() && matrix.stage == 'web'
         uses: actions/upload-artifact@v7
         with:
           name: web-coverage
@@ -37,7 +44,7 @@ jobs:
           retention-days: 14
       # Browser failures are diagnosed from the report and traces, uploaded only when a step failed.
       - name: Upload Playwright report on failure
-        if: failure()
+        if: failure() && matrix.stage == 'browser-e2e'
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report

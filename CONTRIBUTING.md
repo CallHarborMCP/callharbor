@@ -49,7 +49,7 @@ Run the full command without `--quick` only when you need the production Docker 
 - Go statement coverage must be at least 80%, measured with `go test -coverprofile` and enforced by `scripts/verify-local.sh` and the `required` check. React statement coverage is enforced at 80% by Vitest V8 in `web/vite.config.ts` and runs in `verify-local.sh`. React branch coverage is printed by `verify-local.sh` but is not gated.
 - Tests must not be weakened, skipped or removed to make a change pass.
 - Only test files may be excluded from coverage (the React configuration excludes `src/**/*.test.{ts,tsx}` and nothing else). Any other exclusion needs a written reason in the pull request.
-- `scripts/verify-local.sh` runs the static analysis, secret scanning, vulnerability checks and tests above. The `required` workflow runs the same script on every pull request and blocks merge when it fails.
+- `scripts/verify-local.sh` runs the static analysis, secret scanning, vulnerability checks and tests above. The `required` workflow runs the same script on every pull request and blocks merge when it fails. In full mode, each stage (`lint`, `go-test`, `web`, `compose-e2e`, `browser-e2e`, `candidate`) runs as its own `verify` job; run one locally with `bash scripts/verify-local.sh --full --stage <name>`.
 
 ## Sign-off (Developer Certificate of Origin)
 
