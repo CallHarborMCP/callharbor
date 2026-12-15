@@ -184,6 +184,10 @@ func TestDialRejectionScripted(t *testing.T) {
 	if len(st.Dials) != 1 || st.Dials[0].CallControlID != "" {
 		t.Fatalf("rejected dial should record no call id: %+v", st.Dials)
 	}
+	// An empty script object clears the scripts; the e2e cleanup relies on it.
+	if code, _ := doReq(t, http.MethodPut, ctl.URL+"/_sim/script", ccControlKey, `{}`); code != http.StatusNoContent {
+		t.Fatalf("empty script clear: %d", code)
+	}
 }
 
 func TestStatusReadScripts(t *testing.T) {
@@ -250,20 +254,6 @@ func TestControlRequiresControlKey(t *testing.T) {
 		if code, _ := doReq(t, http.MethodPut, ctl.URL+"/_sim/reset", key, ""); code != http.StatusUnauthorized {
 			t.Fatalf("reset with %q: %d", key, code)
 		}
-	}
-}
-
-func TestScriptRejectsBadBody(t *testing.T) {
-	_, _, ctl := newCC(t)
-	if code, _ := doReq(t, http.MethodPut, ctl.URL+"/_sim/script", ccControlKey, `not json`); code != http.StatusBadRequest {
-		t.Fatalf("bad json: %d", code)
-	}
-	big := `{"dial_scripts":{"x":{"reject_code":"` + strings.Repeat("a", maxScriptBody) + `"}}}`
-	if code, _ := doReq(t, http.MethodPut, ctl.URL+"/_sim/script", ccControlKey, big); code != http.StatusBadRequest {
-		t.Fatalf("oversize: %d", code)
-	}
-	if code, _ := doReq(t, http.MethodPut, ctl.URL+"/_sim/script", ccControlKey, `{}`); code != http.StatusNoContent {
-		t.Fatalf("empty object should clear scripts: %d", code)
 	}
 }
 

@@ -14,6 +14,7 @@ Tests may never call live Telnyx endpoints or incur call charges in CI. Real tel
 ## Risk-proportionate test scope
 - Inspect existing coverage first and reuse or extend it where it is sufficient. Scale test depth to the risk, complexity and impact of the change.
 - Avoid tests of wording, scaffolding or duplicated low-value cases. Removing, consolidating or replacing redundant, obsolete, brittle or low-value tests within the authorized scope is routine and needs no owner approval, provided meaningful coverage and required gates are preserved; the PR explains what was removed and what coverage remains.
+- Keep simulator self-tests to the behavior that could invalidate product evidence (auth, signed media, timing, barge-in, malformed frames); do not add separate tests for simulator helpers that product tests already exercise or for simulator-only control details such as test-control body limits.
 - Existing stronger requirements stay in force, including the 80% Go and React statement coverage gates in `scripts/verify-local.sh`.
 
 ## No heavyweight AI in test suite

@@ -199,3 +199,50 @@ func TestRevokeAnotherUsersGrantIs404(t *testing.T) {
 		t.Fatalf("foreign revoke changed the grant: %+v err=%v", g, err)
 	}
 }
+
+func TestDecisionAPIRejectsUnauthenticatedCaller(t *testing.T) {
+	f := newFixture(t)
+	mux := f.consentMux(deniedAuth, deniedAuth)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/oauth/requests/x/decision", strings.NewReader(`{"approve":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("decision response not no-store")
+	}
+}
+
+func TestDecisionAPIRejectsUnknownRequestAsNotFound(t *testing.T) {
+	f := newFixture(t)
+	mux := f.consentMux(testAuth(f.userID), testAuth(f.userID))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/oauth/requests/cho_q_missing/decision", strings.NewReader(`{"approve":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+}
+
+func TestDecisionAPIRejectsMalformedBody(t *testing.T) {
+	f := newFixture(t)
+	mux := f.consentMux(testAuth(f.userID), testAuth(f.userID))
+	for name, body := range map[string]string{
+		"not json":        `approve=true`,
+		"missing approve": `{}`,
+		"unknown field":   `{"approve":true,"extra":1}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/oauth/requests/x/decision", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400", rec.Code)
+			}
+		})
+	}
+}

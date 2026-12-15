@@ -218,9 +218,66 @@ func TestDecisionIsSingleUse(t *testing.T) {
 	f := newFixture(t)
 	id := location(t, get(t, f.authorizeURL(nil))).Query().Get("request")
 	f.consentFor(id, true)
-	// The second decision must not produce a second code.
-	if _, err := f.srv.Decide(f.ctx, id, f.userID, true); err == nil {
-		t.Fatal("request was decided twice")
+	// Neither a second approval (which would mint a second code) nor a later
+	// denial may act on a decided request; both report it as not found.
+	for _, approve := range []bool{true, false} {
+		if _, err := f.srv.Decide(f.ctx, id, f.userID, approve); !errors.Is(err, ErrRequestNotFound) {
+			t.Fatalf("decide(approve=%v) after approval err = %v, want ErrRequestNotFound", approve, err)
+		}
+	}
+}
+
+func TestLoadConsentRequestShowsPendingRequestOnly(t *testing.T) {
+	f := newFixture(t)
+	id := location(t, get(t, f.authorizeURL(nil))).Query().Get("request")
+
+	got, err := f.srv.LoadConsentRequest(f.ctx, id)
+	if err != nil {
+		t.Fatalf("pending request: %v", err)
+	}
+	if got.ClientID != testClientID || got.Resource != f.cfg.Resource() {
+		t.Fatalf("consent view = %+v", got)
+	}
+	if strings.Join(got.Scopes, " ") != "mcp:read mcp:call" {
+		t.Fatalf("scopes = %v", got.Scopes)
+	}
+
+	f.consentFor(id, true)
+	if _, err := f.srv.LoadConsentRequest(f.ctx, id); !errors.Is(err, ErrRequestNotFound) {
+		t.Fatalf("decided request err = %v, want ErrRequestNotFound", err)
+	}
+}
+
+func TestLoadConsentRequestUnknownAndExpired(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.srv.LoadConsentRequest(f.ctx, "cho_q_missing"); !errors.Is(err, ErrRequestNotFound) {
+		t.Fatalf("unknown err = %v", err)
+	}
+	id := location(t, get(t, f.authorizeURL(nil))).Query().Get("request")
+	f.clock.Advance(authRequestTTL + time.Second)
+	if _, err := f.srv.LoadConsentRequest(f.ctx, id); !errors.Is(err, ErrRequestNotFound) {
+		t.Fatalf("expired err = %v", err)
+	}
+}
+
+func TestDecisionRequiresAnExistingUser(t *testing.T) {
+	f := newFixture(t)
+	id := location(t, get(t, f.authorizeURL(nil))).Query().Get("request")
+	// An unknown user cannot satisfy the active-user lookup.
+	if _, err := f.srv.Decide(f.ctx, id, "usr_nobody", true); !errors.Is(err, ErrRequestNotFound) {
+		t.Fatalf("foreign user err = %v, want ErrRequestNotFound", err)
+	}
+}
+
+// TestMapDecisionErrTranslatesRaceToNotFound covers the storage race that
+// Decide and LoadConsentRequest translate to the generic not-found error.
+func TestMapDecisionErrTranslatesRaceToNotFound(t *testing.T) {
+	if err := mapDecisionErr(storage.ErrOAuthRequestNotDecidable); !errors.Is(err, ErrRequestNotFound) {
+		t.Fatalf("race err = %v, want ErrRequestNotFound", err)
+	}
+	other := context.Canceled
+	if err := mapDecisionErr(other); !errors.Is(err, other) {
+		t.Fatalf("other err changed: %v", err)
 	}
 }
 
