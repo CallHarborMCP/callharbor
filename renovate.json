@@ -18,6 +18,13 @@
       "description": "Playwright client and browser image move together: the container must match @playwright/test (web/tests-e2e/browser.Dockerfile).",
       "matchPackageNames": ["@playwright/test", "mcr.microsoft.com/playwright"],
       "groupName": "playwright"
+    },
+    {
+      "description": "Workaround for https://github.com/renovatebot/renovate/issues/45236: Docker Hub digest updates stay pending on renovate/stability-days because the branch-stage check treats the missing releaseTimestamp as not aged. Age is still enforced at lookup via Docker Hub tag_last_pushed. Remove this rule once that upstream issue is fixed.",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["digest"],
+      "matchPackageNames": ["/^((index\\.)?docker\\.io/)?[a-z0-9_-]+(/[a-z0-9._-]+)*$/"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
     }
   ]
 }
