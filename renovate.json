@@ -20,10 +20,11 @@
       "groupName": "playwright"
     },
     {
-      "description": "Workaround for https://github.com/renovatebot/renovate/issues/45236: Docker Hub digest updates stay pending on renovate/stability-days because the branch-stage check treats the missing releaseTimestamp as not aged. Age is still enforced at lookup via Docker Hub tag_last_pushed. Remove this rule once that upstream issue is fixed.",
+      "description": "Workaround for https://github.com/renovatebot/renovate/issues/45236: applies to tag+digest Docker Hub pins, whose age is enforced at lookup via the tag's Docker Hub tag_last_pushed. Known limitation: if the Docker Hub tag API is unavailable and Renovate falls back to registry tags without a timestamp, the update is not age-gated. Remove once that upstream issue is fixed.",
       "matchDatasources": ["docker"],
       "matchUpdateTypes": ["digest"],
       "matchPackageNames": ["/^((index\\.)?docker\\.io/)?[a-z0-9_-]+(/[a-z0-9._-]+)*$/"],
+      "matchCurrentValue": "/.+/",
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     }
   ]
