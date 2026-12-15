@@ -50,27 +50,28 @@ jobs:
             -f head_sha="$SHA" -f event=push -f branch=main -f status=success --jq '.total_count')"
           [[ "$ci" -ge 1 ]] || { echo "::error::no successful required.yml push run on main for $SHA" >&2; exit 1; }
 
-          state=none
-          if rel="$(gh release view "$TAG" -R "$GH_REPO" --json isDraft,isPrerelease 2>/dev/null)"; then
-            if [[ "$(jq -r .isDraft <<<"$rel")" == true ]]; then state=draft; else state=published; fi
+          # This read-only token sees only published releases; a draft reads as unpublished here.
+          # The publish job, which has contents: write, reuses or creates the draft.
+          state=unpublished
+          if [[ "$(gh release view "$TAG" -R "$GH_REPO" --json isDraft --jq .isDraft 2>/dev/null || true)" == false ]]; then
+            state=published
           fi
           if [[ "$state" == published ]]; then
             echo "$TAG is already published; verifying it without republishing"
             bash scripts/verify-release-artifacts.sh "$TAG" --check-latest
           fi
 
-          # Highest stable tag decides whether latest may move; previous is the highest published stable release below TAG.
-          git ls-remote --tags --refs origin 'refs/tags/v*' | awk -F'refs/tags/' '{print $2}' > "$RUNNER_TEMP/tags.txt"
+          # Highest = highest published stable release, counting TAG itself since it is being published.
+          # It decides whether latest may move; previous is the highest published stable release below TAG.
           gh release list -R "$GH_REPO" --limit 1000 --json tagName,isDraft,isPrerelease > "$RUNNER_TEMP/releases.json"
-          python3 - "$RUNNER_TEMP/tags.txt" "$RUNNER_TEMP/releases.json" "$TAG" "$GITHUB_OUTPUT" "$state" "$SHA" <<'PY'
+          python3 - "$RUNNER_TEMP/releases.json" "$TAG" "$GITHUB_OUTPUT" "$state" "$SHA" <<'PY'
           import json, re, sys
-          tags_path, rel_path, tag, out_path, state, sha = sys.argv[1:7]
+          rel_path, tag, out_path, state, sha = sys.argv[1:6]
           key = lambda t: tuple(int(x) for x in t[1:].split("."))
           stable = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
-          tags = [t.strip() for t in open(tags_path) if stable.fullmatch(t.strip())]
-          highest = max(tags + [tag], key=key) == tag
           published = [r["tagName"] for r in json.load(open(rel_path))
                        if not r["isDraft"] and not r["isPrerelease"] and stable.fullmatch(r["tagName"])]
+          highest = max(published + [tag], key=key) == tag
           lower = [t for t in published if key(t) < key(tag)]
           prev = max(lower, key=key) if lower else ""
           with open(out_path, "a") as out:
@@ -140,7 +141,7 @@ jobs:
             index:org.opencontainers.image.source=https://github.com/CallHarborMCP/callharbor
             index:org.opencontainers.image.revision=${{ needs.validate.outputs.sha }}
             index:org.opencontainers.image.version=${{ github.ref_name }}
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
       - name: Resolve image digest
         id: resolve
         env:
@@ -159,16 +160,6 @@ jobs:
           subject-digest: ${{ steps.resolve.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
-      - name: Verify image attestation source
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DIGEST: ${{ steps.resolve.outputs.digest }}
-          SHA: ${{ needs.validate.outputs.sha }}
-        run: |
-          set -Eeuo pipefail
-          gh attestation verify "oci://$IMAGE@$DIGEST" -R "$GH_REPO" \
-            --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
-            --source-digest "$SHA" --source-ref "refs/tags/$GITHUB_REF_NAME" >/dev/null
 
   smoke:
     name: smoke ${{ matrix.arch }}
@@ -313,13 +304,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          STATE: ${{ needs.validate.outputs.state }}
         run: |
           set -Eeuo pipefail
-          if [[ "$STATE" == none ]]; then
-            gh release create "$TAG" -R "$GH_REPO" --draft --verify-tag --latest=false \
-              --title "CallHarbor $TAG" --notes-file dist/notes.md
-          fi
+          # Looked up here, not in validate: the read-only token there cannot see drafts.
+          # Lines are the draft flag of each release for this tag; an empty result means none.
+          releases="$(gh api "repos/$GH_REPO/releases" --paginate \
+            --jq '.[] | select(.tag_name == env.TAG) | .draft')"
+          count="$(printf '%s' "$releases" | grep -c . || true)"
+          case "$count" in
+            0)
+              gh release create "$TAG" -R "$GH_REPO" --draft --verify-tag --latest=false \
+                --title "CallHarbor $TAG" --notes-file dist/notes.md ;;
+            1)
+              [[ "$releases" == true ]] || { echo "::error::$TAG is already published; not modifying it" >&2; exit 1; } ;;
+            *)
+              echo "::error::$TAG has $count releases; expected at most one draft" >&2; exit 1 ;;
+          esac
           gh release upload "$TAG" -R "$GH_REPO" --clobber \
             dist/release/compose.yaml dist/release/example.env dist/release/INSTALL.txt dist/release/SHA256SUMS
       # Users and the post-publication verifier pull without credentials. A package first pushed

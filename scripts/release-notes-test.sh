@@ -61,6 +61,18 @@ printf 'Release v1.2.5\n\nFixes sync.\n' > "$WORK/ok-title.txt"
 tag_with v1.2.5 "$WORK/ok-title.txt"
 bash "$SCRIPT" v1.2.5 "$WORK/ok.out" || fail "factual notes with a title were rejected"
 
+printf 'Release v1.2.6\n\nRelease v1.2.6\n' > "$WORK/generic-body.txt"
+tag_with v1.2.6 "$WORK/generic-body.txt"
+expect_reject v1.2.6 "generic title repeated as the body"
+
+printf 'Release v1.2.7\n\n- TBD\n' > "$WORK/tbd-line.txt"
+tag_with v1.2.7 "$WORK/tbd-line.txt"
+expect_reject v1.2.7 "placeholder-only list line"
+
+printf 'Release v1.2.8\n\nFix input placeholder contrast.\nTODO list moved to the roadmap.\n' > "$WORK/ok-placeholder.txt"
+tag_with v1.2.8 "$WORK/ok-placeholder.txt"
+bash "$SCRIPT" v1.2.8 "$WORK/ok-placeholder.out" || fail "legitimate notes mentioning placeholder words were rejected"
+
 printf 'Subject\n\nBody text.\n' > "$WORK/rc.txt"
 tag_with v1.2.3-rc.1 "$WORK/rc.txt"
 expect_reject v1.2.3-rc.1 "non-stable tag"

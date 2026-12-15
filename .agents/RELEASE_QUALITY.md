@@ -1,6 +1,6 @@
 # Release quality and publication contract
 
-This file is the enduring technical contract for publishing a CallHarbor stable release. Scheduling, classification, version selection, approval and tagging are handled outside this repository. Nothing here describes a planned release; no release has been published yet.
+This file is the enduring technical contract for publishing a CallHarbor stable release. Scheduling, classification, version selection, approval and tagging are handled outside this repository. Nothing here describes a planned release.
 
 ## Source and versioning
 
@@ -20,7 +20,9 @@ This file is the enduring technical contract for publishing a CallHarbor stable 
 - Notes are the factual body of the annotated tag message, extracted by `scripts/release-notes.sh`. The message is data and is never executed.
 - Empty, title-only, generic-title and placeholder notes (for example `TODO`, `TBD`, `FIXME`, `placeholder`) are rejected. There are no committed per-version notes files and no generic fallback.
 - The GitHub Release body is the tag notes followed by a generated "Artifacts and verification" section (image digest, source commit, checksum and attestation commands).
-- The notes must describe what actually shipped. Product, documentation and evidence content follows `DOCUMENTATION.md`, `TEST_STRATEGY.md` ("Release evidence and honesty") and `UX.md`; this file does not restate it.
+- The tag notes must state the features that actually shipped, the known limitations and the upgrade path from the previous release. They must disclose whether Telnyx behavior was verified by simulation or by a live call.
+- The generated "Artifacts and verification" section provides the checksums, the image digest and registry artifacts, and the source commit, so the tag notes need not repeat them.
+- Product, documentation and evidence content follows `DOCUMENTATION.md`, `TEST_STRATEGY.md` ("Release evidence and honesty") and `UX.md`.
 
 ## Artifacts
 
@@ -60,7 +62,7 @@ Before tagging, the candidate commit must have:
 
 ## Disclosure of what only publication exercises
 
-Ordinary CI cannot exercise these; they are verified only when a release is published: GHCR push, attestation storage and verification of the published package, anonymous GHCR readability, GitHub Release creation, and a version-to-version upgrade. CI's upgrade step uses the same image as the previous step and exercises only the upgrade and rollback mechanics.
+Ordinary CI cannot exercise these; they are verified only when a release is published: GHCR push, attestation storage and verification of the published package, anonymous GHCR readability, GitHub Release creation, a version-to-version upgrade, and the multi-platform cross-compiled buildx release build itself (CI builds natively per architecture). CI's upgrade step uses the same image as the previous step and exercises only the upgrade and rollback mechanics.
 
 Live Telnyx or provider calls are not a release prerequisite. Autonomous emulator qualification (#106, see `docs/protocol/FEASIBILITY.md`) remains the basis for release decisions. `Live Telnyx tested` stays false unless a permitted live call was actually made.
 

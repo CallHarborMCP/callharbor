@@ -70,10 +70,16 @@ def canon(s):
 
 
 generic = {canon(c) for c in (tag, tag[1:], "Release " + tag, "Release " + tag[1:])}
-if canon(body) in generic:
+if canon(body) in generic or canon(rest) in generic:
     fail("tag " + tag + " has notes that are only the tag name or a generic title")
 
-if re.search(r"\b(todo|tbd|fixme|placeholder|lorem ipsum)\b", body, re.IGNORECASE):
+# A line is a placeholder only if, ignoring list markers and trailing punctuation, it is just a
+# placeholder word, or starts with TODO:, TBD: or FIXME:. Other lines may mention these words.
+PLACEHOLDER = re.compile(
+    r"[\s\-*+>#.)\d]*(?:(?:todo|tbd|fixme|placeholder|lorem ipsum)[\W_]*|(?:todo|tbd|fixme):.*)",
+    re.IGNORECASE,
+)
+if any(PLACEHOLDER.fullmatch(line.strip()) for line in body.split("\n")):
     fail("tag " + tag + " has placeholder notes")
 
 with open(out_path, "wb") as f:

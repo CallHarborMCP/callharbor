@@ -78,7 +78,7 @@ wait_ready() {
   die "callharbor did not become ready on $BASE/readyz within ${READY_TIMEOUT}s"
 }
 
-# expect_status PATH CODE: POST the credentials and require the exact HTTP status.
+# post_credentials PATH CODE: POST the credentials and require the exact HTTP status.
 post_credentials() {
   local path="$1" want="$2" got
   got="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data-binary "@$CREDS" "$BASE$path")"

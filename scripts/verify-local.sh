@@ -18,11 +18,6 @@ else
   unset CALLHARBOR_E2E_SKIP_BROWSER_SERVER
 fi
 
-bash -n scripts/verify-release-artifacts.sh
-bash -n scripts/release-notes.sh
-bash -n scripts/release-notes-test.sh
-bash -n scripts/release-package.sh
-bash -n scripts/release-smoke.sh
 shellcheck scripts/verify-release-artifacts.sh scripts/release-notes.sh scripts/release-notes-test.sh \
   scripts/release-package.sh scripts/release-smoke.sh
 bash scripts/release-notes-test.sh
