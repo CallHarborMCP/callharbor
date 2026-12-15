@@ -31,7 +31,7 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.{ts,tsx}"],
-      exclude: ["src/**/*.test.{ts,tsx}", "src/fixtures/**"],
+      exclude: ["src/**/*.test.{ts,tsx}"],
       reporter: ["text-summary", "json-summary", "lcov"],
       reportsDirectory: "coverage",
       thresholds: {

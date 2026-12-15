@@ -25,9 +25,14 @@ const EVENT_LABELS: Readonly<Record<string, string>> = {
   "provider.caller_transcript_failed": "Recipient speech could not be transcribed",
 };
 
+/** Looks up a server-supplied key in a label table. Inherited keys such as "constructor" are not labels. */
+function ownLabel(labels: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(labels, key) ? labels[key] : undefined;
+}
+
 /** Human label for a known event kind, or a generic label built from the kind. */
 export function eventLabel(kind: string): string {
-  const known = EVENT_LABELS[kind];
+  const known = ownLabel(EVENT_LABELS, kind);
   if (known) return known;
   const words = kind.replace(/[._]+/g, " ").trim();
   return words === "" ? "Event" : words.charAt(0).toUpperCase() + words.slice(1);
@@ -82,7 +87,7 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
 
 /** Human sentence for a reason code. The raw code is always shown beside it by the caller. */
 export function reasonLabel(code: string): string {
-  return REASON_LABELS[code] ?? "Reason recorded";
+  return ownLabel(REASON_LABELS, code) ?? "Reason recorded";
 }
 
 const FIDELITY_LABELS: Readonly<Record<Fidelity, string>> = {
@@ -160,7 +165,7 @@ export function causeLabel(cause: string): string {
 
 /** Readable sentence for a quality flag. Unknown flags keep their raw text, so nothing is hidden. */
 export function flagLabel(flag: string): string {
-  return FLAG_LABELS[flag] ?? flag.replace(/_/g, " ");
+  return ownLabel(FLAG_LABELS, flag) ?? flag.replace(/_/g, " ");
 }
 
 const RECORDING_FLAG_SET: ReadonlySet<string> = new Set(Object.keys(FLAG_LABELS));

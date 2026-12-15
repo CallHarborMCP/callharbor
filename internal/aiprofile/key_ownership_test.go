@@ -179,9 +179,9 @@ func TestKeyOwnershipOnReplaceClearDelete(t *testing.T) {
 		if rec := f.call(t, http.MethodPut, "/api/ai-profiles/"+id, rebind, cookie, csrf); rec.Code != http.StatusOK {
 			t.Fatalf("rebind: %d %s", rec.Code, rec.Body.String())
 		}
-		clear := validProfile()
-		clear["api_secret_id"] = nil
-		if rec := f.call(t, http.MethodPut, "/api/ai-profiles/"+id, clear, cookie, csrf); rec.Code != http.StatusOK {
+		cleared := validProfile()
+		cleared["api_secret_id"] = nil
+		if rec := f.call(t, http.MethodPut, "/api/ai-profiles/"+id, cleared, cookie, csrf); rec.Code != http.StatusOK {
 			t.Fatalf("clear bound: %d %s", rec.Code, rec.Body.String())
 		}
 		if !secretExists(t, f, "root", "user-bound-key") {

@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 )
@@ -45,7 +46,7 @@ func TestAppearanceRejectsValuesOutsideClosedSets(t *testing.T) {
 		{},
 	}
 	for _, in := range bad {
-		if _, err := svc.SetAppearance(ctx, sess["alice"].p, in); err != ErrInvalidInput {
+		if _, err := svc.SetAppearance(ctx, sess["alice"].p, in); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("SetAppearance(%+v) = %v, want ErrInvalidInput", in, err)
 		}
 	}

@@ -58,7 +58,7 @@ func (p *Playout) Receive(frame []byte) error {
 		} `json:"mark"`
 	}
 	if err := json.Unmarshal(frame, &m); err != nil {
-		return fmt.Errorf("100003 malformed_frame: %v", err)
+		return fmt.Errorf("100003 malformed_frame: %v", err) //nolint:errorlint // wire error text is formatted, not wrapped, on purpose
 	}
 	switch m.Event {
 	case "media":

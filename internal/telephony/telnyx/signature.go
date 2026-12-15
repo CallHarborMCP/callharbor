@@ -84,7 +84,7 @@ func (v *Verifier) check(h http.Header, message []byte) ([32]byte, error) {
 	}
 	ts, err := strconv.ParseInt(tsStr, 10, 64)
 	if err != nil {
-		return [32]byte{}, fmt.Errorf("%w: timestamp: %v", ErrMalformedHeader, err)
+		return [32]byte{}, fmt.Errorf("%w: timestamp: %v", ErrMalformedHeader, err) //nolint:errorlint // wraps a stdlib parse error as text on purpose; not exposed as a matchable cause
 	}
 	sig, err := base64.StdEncoding.Strict().DecodeString(sigB64)
 	if err != nil || len(sig) != ed25519.SignatureSize {

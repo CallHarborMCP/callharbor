@@ -339,7 +339,7 @@ func (w *Worker) Run(parent context.Context) error {
 // evaluateOutcomes already logged. Run skips logging only that. Any error joined
 // with it, such as a list or dial failure, is still logged.
 func isOutcomeLogged(err error) bool {
-	_, ok := err.(outcomeLoggedError)
+	_, ok := err.(outcomeLoggedError) //nolint:errorlint // exact match on purpose: errors.As would also match an outcome error joined with a list/dial failure and suppress that failure's log
 	return ok
 }
 

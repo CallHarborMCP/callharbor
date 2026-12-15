@@ -159,9 +159,9 @@ func TestProfileUpdateKeyLifecycle(t *testing.T) {
 	}
 
 	// Explicit null clears the binding.
-	clear := validProfile()
-	clear["api_secret_id"] = nil
-	if rec := f.call(t, http.MethodPut, "/api/ai-profiles/"+id, clear, cookie, csrf); rec.Code != http.StatusOK {
+	cleared := validProfile()
+	cleared["api_secret_id"] = nil
+	if rec := f.call(t, http.MethodPut, "/api/ai-profiles/"+id, cleared, cookie, csrf); rec.Code != http.StatusOK {
 		t.Fatalf("clear: %d %s", rec.Code, rec.Body.String())
 	}
 	if got, _ := f.store.GetAIProfile(ctx, root.ID, id); got.APISecretID != "" {

@@ -97,7 +97,7 @@ func (p ProductionPlanner) Plan(ctx context.Context, c storage.QueuedCallRef) (P
 	webhook := base + "/telnyx/calls/" + c.ID + "/webhook"
 	stream, err := StreamURL(base, c.ID, token)
 	if err != nil {
-		return Plan{}, ReasonURLsUnavailable, nil
+		return Plan{}, ReasonURLsUnavailable, nil //nolint:nilerr // documented contract: a profile that cannot place a call returns a reason, not an error, so the call fails visibly instead of being retried
 	}
 	dialer, err := p.Dialers(res.APIKey)
 	if err != nil {

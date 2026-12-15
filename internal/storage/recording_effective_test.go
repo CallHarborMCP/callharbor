@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 )
@@ -75,7 +76,7 @@ func TestInsertCallIdempotentReplayComparesRecordRequested(t *testing.T) {
 	}
 	again := newCallInsert("c-r2", "alice", "alice-tel", "alice-ai", "replay-key")
 	again.RecordRequested = false
-	if err := s.InsertCall(ctx, again); err != ErrCallIdempotencyConflict {
+	if err := s.InsertCall(ctx, again); !errors.Is(err, ErrCallIdempotencyConflict) {
 		t.Fatalf("replay with different record flag = %v, want ErrCallIdempotencyConflict", err)
 	}
 }
@@ -168,5 +169,47 @@ func TestClearRecordEffectiveAfterOptOut(t *testing.T) {
 	}
 	if c.RecordEffective {
 		t.Fatal("call view still reports record_effective after the clear")
+	}
+}
+
+// TestSetRecordingEnabledKeepsConsentAcknowledgement: turning recording on
+// stamps the acknowledgement, and turning it off keeps that acknowledgement so
+// the record of consent is not erased. Each write leaves an audit event.
+func TestSetRecordingEnabledKeepsConsentAcknowledgement(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "pref.db"))
+	seedProfiles(t, s)
+	audit := func(action string) AuditEvent {
+		return AuditEvent{OccurredAt: testTime, Action: action, ResourceType: "user", ResourceID: "alice", Outcome: "success", DetailJSON: "{}"}
+	}
+
+	on, err := s.SetRecordingEnabled(ctx, "alice", true, testTime, testTime, audit("recording.enable"))
+	if err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	if !on.Enabled || on.AcknowledgedAt != testTime {
+		t.Fatalf("enable returned %+v, want enabled with acknowledgement %q", on, testTime)
+	}
+
+	off, err := s.SetRecordingEnabled(ctx, "alice", false, "", "2026-11-23T11:00:00.000Z", audit("recording.disable"))
+	if err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	if off.Enabled || off.AcknowledgedAt != testTime {
+		t.Fatalf("disable returned %+v, want disabled with the original acknowledgement kept", off)
+	}
+
+	got, err := s.GetRecordingPreference(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != off {
+		t.Fatalf("stored preference %+v differs from returned %+v", got, off)
+	}
+	if n := scalarInt(t, s, "SELECT COUNT(*) FROM audit_events WHERE action IN ('recording.enable', 'recording.disable')"); n != 2 {
+		t.Fatalf("audit events for the two writes = %d, want 2", n)
+	}
+	if _, err := s.GetRecordingPreference(ctx, "nobody"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown user: err = %v, want ErrNotFound", err)
 	}
 }

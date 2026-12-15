@@ -7,12 +7,12 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error -- plain ESM script with no type declarations; its exports are typed below.
 import * as guard from "../scripts/check-design-classes.mjs";
 
-type Guard = {
+interface Guard {
   missingClasses: (stylesheet: string, files: ReadonlyMap<string, string>) => string[];
   stripComments: (stylesheet: string) => string;
   definedClasses: (stylesheet: string) => Set<string>;
   DYNAMIC_VARIANTS: Readonly<Record<string, readonly string[]>>;
-};
+}
 
 const { missingClasses, stripComments, definedClasses, DYNAMIC_VARIANTS } = guard as Guard;
 

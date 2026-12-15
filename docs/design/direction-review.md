@@ -18,7 +18,7 @@ The prototypes live in `web/prototypes/a` and `web/prototypes/b`. The `prototype
 
 All files are in `docs/design/screenshots/`. To refresh them after an intentional prototype change, run `cd web && npx playwright test --project=prototypes --update-snapshots`, then review each changed image as described in `docs/development/browser-e2e.md`.
 
-The data in both prototypes is the synthetic fixture set in `web/src/fixtures/calls.ts`.
+The data in both prototypes is the synthetic fixture set in `web/prototypes/fixtures/calls.ts`.
 
 ## Comparison
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"testing"
@@ -93,7 +94,7 @@ func TestRetentionPreferenceRejectsOutOfRange(t *testing.T) {
 		{RecordingDays: 10, TranscriptDays: 0},
 		{RecordingDays: 10, TranscriptDays: 201},
 	} {
-		if _, err := svc.SetRetentionPreference(ctx, sess["alice"].p, in); err != ErrInvalidInput {
+		if _, err := svc.SetRetentionPreference(ctx, sess["alice"].p, in); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("%+v = %v, want ErrInvalidInput", in, err)
 		}
 	}

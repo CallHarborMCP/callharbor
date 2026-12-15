@@ -38,17 +38,17 @@ Run the full command without `--quick` only when you need the production Docker 
 
 ## Code style
 
-- Go code must be formatted with `gofmt` and pass `go vet`, `golangci-lint`, `gosec`, `govulncheck` and `go test -race`.
-- TypeScript and React code must pass the lint and type checks configured in the repository. The style guides and enforced tooling are described in `.agents/CODE_QUALITY.md`.
+- Go code follows the Effective Go and Go Code Review Comments conventions. It must be formatted with `gofmt` and pass `go vet`, `golangci-lint`, `gosec`, `govulncheck` and `go test -race`.
+- TypeScript and React code follows the typescript-eslint `strict` and `stylistic` shared configs and the `eslint-plugin-security` recommended rules. `npm run lint` must pass with zero warnings, and `tsc` runs in strict mode (`web/tsconfig.app.json`). The enforced tooling is described in `.agents/CODE_QUALITY.md`.
 - Secrets must never be committed. `gitleaks` scans the full git history and the working tree.
 
 ## Testing policy
 
 - New functionality must include automated tests at the level described in `.agents/TEST_STRATEGY.md`.
 - Bug fixes must include a regression test that fails before the fix and passes after it.
-- Go statement coverage must be at least 80%, measured with `go test -coverprofile` and enforced by `scripts/verify-local.sh` and the `required` check. React statement coverage is enforced at 80% by Vitest V8 in `web/vite.config.ts` and runs in `verify-local.sh`.
+- Go statement coverage must be at least 80%, measured with `go test -coverprofile` and enforced by `scripts/verify-local.sh` and the `required` check. React statement coverage is enforced at 80% by Vitest V8 in `web/vite.config.ts` and runs in `verify-local.sh`. React branch coverage is printed by `verify-local.sh` but is not gated.
 - Tests must not be weakened, skipped or removed to make a change pass.
-- Exclude code from coverage only when it is generated, test or vendor code. Each exclusion needs a written reason in the pull request.
+- Only test files may be excluded from coverage (the React configuration excludes `src/**/*.test.{ts,tsx}` and nothing else). Any other exclusion needs a written reason in the pull request.
 - `scripts/verify-local.sh` runs the static analysis, secret scanning, vulnerability checks and tests above. The `required` workflow runs the same script on every pull request and blocks merge when it fails.
 
 ## Sign-off (Developer Certificate of Origin)

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 )
@@ -74,7 +75,34 @@ func TestSetRetentionPreferenceUnknownUserIsNotFound(t *testing.T) {
 			OccurredAt: "2026-12-01T10:00:00.000Z", Action: "retention.preference_changed",
 			ResourceType: "user", ResourceID: "nobody", Outcome: "success", DetailJSON: "{}",
 		})
-	if err != ErrNotFound {
+	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown user = %v, want ErrNotFound", err)
+	}
+}
+
+// TestRecordingStatusCountsReportsEveryStatus: the storage usage view needs every
+// status key, with zero where no row exists, and exact counts otherwise.
+func TestRecordingStatusCountsReportsEveryStatus(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "counts.db"))
+	seedTenants(t, s)
+	created := "2026-11-20T10:00:00.000Z"
+	seedEndedCall(t, s, "c-a", created)
+	seedEndedCall(t, s, "c-b", created)
+	seedRecordingRow(t, s, "rec-a", "c-a", "complete", created, "2026-12-20T10:00:00.000Z")
+	seedRecordingRow(t, s, "rec-b", "c-b", "complete", created, "2026-12-20T10:00:00.000Z")
+
+	counts, err := s.RecordingStatusCounts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"recording": 0, "complete": 2, "partial": 0, "failed": 0, "deleted": 0}
+	if len(counts) != len(want) {
+		t.Fatalf("counts has %d keys, want %d: %v", len(counts), len(want), counts)
+	}
+	for status, n := range want {
+		if counts[status] != n {
+			t.Fatalf("count[%s] = %d, want %d", status, counts[status], n)
+		}
 	}
 }

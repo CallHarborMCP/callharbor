@@ -3,6 +3,7 @@ package telnyx_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -230,14 +231,14 @@ func TestPendingMarkCapIsEnforced(t *testing.T) {
 	if lastErr == nil {
 		t.Fatal("pending marks grew past the cap with no backpressure")
 	}
-	if want := telnyx.ErrPlayoutBackpressure; lastErr != want {
+	if want := telnyx.ErrPlayoutBackpressure; !errors.Is(lastErr, want) {
 		t.Fatalf("err = %v, want ErrPlayoutBackpressure", lastErr)
 	}
 	if sent != telnyx.MaxPendingMarks {
 		t.Fatalf("accepted %d chunks, want exactly the cap %d", sent, telnyx.MaxPendingMarks)
 	}
 	before := len(*events)
-	if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "over"}, gateChunk()); err != telnyx.ErrPlayoutBackpressure {
+	if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "over"}, gateChunk()); !errors.Is(err, telnyx.ErrPlayoutBackpressure) {
 		t.Fatalf("over-cap err = %v", err)
 	}
 	if len(*events) != before {
@@ -258,7 +259,7 @@ func TestExpiredMarksDoNotCountTowardCap(t *testing.T) {
 			t.Fatalf("chunk %d refused before the cap: %v", i, err)
 		}
 	}
-	if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "full"}, gateChunk()); err != telnyx.ErrPlayoutBackpressure {
+	if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "full"}, gateChunk()); !errors.Is(err, telnyx.ErrPlayoutBackpressure) {
 		t.Fatalf("at the cap err = %v, want ErrPlayoutBackpressure", err)
 	}
 	// Every queued chunk finishes and its echo never comes: past the grace the

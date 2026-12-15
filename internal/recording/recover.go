@@ -231,7 +231,7 @@ func scanSegments(f io.ReaderAt, size int64, aead cipher.AEAD, aad []byte) (scan
 		}
 		n := min(remain, stride)
 		sealed := buf[:n]
-		if _, err := f.ReadAt(sealed, off); err != nil && (!errors.Is(err, io.EOF) || int64(n) != remain) {
+		if _, err := f.ReadAt(sealed, off); err != nil && (!errors.Is(err, io.EOF) || n != remain) {
 			return res, fmt.Errorf("recording: read during recovery: %w", err)
 		}
 		// A full-size window is a non-final segment: a final is always shorter

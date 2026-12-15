@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { calls } from "../src/fixtures/calls";
+import { calls } from "../prototypes/fixtures/calls";
 import { captureChecked } from "./visual-helpers";
 
 // Visual review of the two design prototypes, served from prototypes-dist by vite

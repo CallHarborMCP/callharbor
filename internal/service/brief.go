@@ -147,12 +147,12 @@ func ValidateMakeCall(in MakeCallInput, maxBriefBytes int) (RenderedBrief, error
 }
 
 // checkRunes rejects a string longer than max runes. Empty strings pass.
-func checkRunes(name, s string, max int) error {
+func checkRunes(name, s string, limit int) error {
 	if !utf8.ValidString(s) {
 		return invalidInput("%s must be valid UTF-8", name)
 	}
-	if utf8.RuneCountInString(s) > max {
-		return invalidInput("%s may be at most %d characters", name, max)
+	if utf8.RuneCountInString(s) > limit {
+		return invalidInput("%s may be at most %d characters", name, limit)
 	}
 	return nil
 }

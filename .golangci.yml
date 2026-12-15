@@ -1,0 +1,15 @@
+version: "2"
+
+# The standard default linter set is kept. The additional linters below are
+# correctness checks. bodyclose, noctx and contextcheck are deliberately NOT
+# enabled: they produce high false-positive volume in test code and in the
+# simulated telephony/voice endpoints, so they would add noise without
+# catching real defects here.
+linters:
+  enable:
+    - errorlint
+    - nilerr
+    - predeclared
+    - rowserrcheck
+    - sqlclosecheck
+    - unconvert

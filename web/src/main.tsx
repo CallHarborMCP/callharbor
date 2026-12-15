@@ -113,7 +113,7 @@ function Screen({ gate, session, onCreated, onSignedIn, onSignedOut }: ScreenPro
   return <main aria-busy="true" />;
 }
 
-createRoot(document.getElementById("root")!).render(
+createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>
     <App />
   </StrictMode>,

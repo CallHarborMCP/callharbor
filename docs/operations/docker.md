@@ -90,7 +90,7 @@ Add `CALLHARBOR_PUBLIC_URL=https://callharbor.example.com` (replace the hostname
 docker compose config --quiet && docker compose up -d
 ```
 
-Check `/healthz` and `/readyz` through the HTTPS proxy and sign in over HTTPS. This checks HTTPS routing, not Telnyx WSS or live call behavior. See the [Compose simulator suite](../development/compose-e2e.md) for tested TLS/WSS paths. Configure [trusted proxy addresses and forwarding](oauth-mcp.md#behind-a-reverse-proxy) only for the proxy's exact source IP/CIDR as observed by the app. If it cannot be identified, leave `CALLHARBOR_TRUSTED_PROXIES` unset. Do not expose port 8080 publicly. Proxy configuration is not bundled.
+Configure the proxy for TLS 1.2 or later. For TLS 1.2, allow only forward-secret (ECDHE) cipher suites; TLS 1.3 is always forward-secret. Check your proxy's current TLS defaults and disable protocol versions older than TLS 1.2. Check `/healthz` and `/readyz` through the HTTPS proxy and sign in over HTTPS. This checks HTTPS routing, not Telnyx WSS or live call behavior. See the [Compose simulator suite](../development/compose-e2e.md) for tested TLS/WSS paths. Configure [trusted proxy addresses and forwarding](oauth-mcp.md#behind-a-reverse-proxy) only for the proxy's exact source IP/CIDR as observed by the app. If it cannot be identified, leave `CALLHARBOR_TRUSTED_PROXIES` unset. Do not expose port 8080 publicly. Proxy configuration is not bundled.
 
 Compose creates exactly one application data volume at `/data`; `docker compose down` preserves it, while `docker compose down -v` deletes it. The nonroot process can write to the image-created volume. A bind mount instead must be writable by UID 65532 and is not covered by this recipe. At startup the server checks that its data directory exists, is a directory and writable.
 
@@ -188,6 +188,33 @@ Here `B = max(T/3, 5 s)`. The worst case is `T + 5 s + 3B`. At the default `T = 
 Docker's default stop timeout is 10 s, which is shorter than the sum. If Docker sends `SIGKILL` first, the hangups are never sent and live legs can stay up at Telnyx. Set the stop timeout to at least the sum, with a margin. At the default, the root `compose.yaml` sets `stop_grace_period: 40s`, which covers the 35 s sum, so `docker compose stop callharbor` uses it. If you stop the container with raw `docker stop`, pass `--time 40`. Raise the value if the host is slow to exit.
 
 Data stays in the named volume. `docker rm` removes the container, not the volume. Removing the volume with `docker volume rm callharbor-data` deletes all stored data.
+
+## Uninstall
+
+Run these from the install directory (the checkout that contains `compose.yaml` and `.env`). The volume name is `CALLHARBOR_DATA_VOLUME` in `.env` (default `callharbor-data`).
+
+1. Take a backup first if you may need the data later. Use the [backup procedure](backup-restore.md#creating-a-backup) while the service is still running, or keep an existing backup. Store it outside the host you are removing.
+2. Stop and remove the containers and network. This keeps the data volume:
+
+   ```sh
+   docker compose down
+   ```
+
+3. Delete the data only when you are sure it is no longer needed. This is irreversible, so confirm the volume name first:
+
+   ```sh
+   docker volume rm "$(sed -n 's/^CALLHARBOR_DATA_VOLUME=//p' .env)"
+   ```
+
+4. Remove the local image tag (`CALLHARBOR_IMAGE` in `.env`). Do this only after you no longer need rollback to it:
+
+   ```sh
+   docker image rm "$(sed -n 's/^CALLHARBOR_IMAGE=//p' .env)"
+   ```
+
+5. Remove the master key, the runtime settings file and `.env` only when you have a verified backup and separately stored copy of the key. Losing the key makes encrypted secrets and recordings unrecoverable. The paths are `CALLHARBOR_MASTER_KEY_PATH`, `CALLHARBOR_OPTIONAL_ENV_FILE` and `.env` in the install directory.
+
+Removing the checkout does not remove the volume or the key; delete those explicitly with the steps above.
 
 ## Troubleshooting
 

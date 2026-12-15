@@ -77,10 +77,10 @@ func BuildDialRequest(p DialParams) (DialRequest, error) {
 		return DialRequest{}, fmt.Errorf("%w: from/to must be E.164", ErrInvalidDial)
 	}
 	if err := requireURL(p.WebhookURL, "https"); err != nil {
-		return DialRequest{}, fmt.Errorf("%w: webhook_url: %v", ErrInvalidDial, err)
+		return DialRequest{}, fmt.Errorf("%w: webhook_url: %v", ErrInvalidDial, err) //nolint:errorlint // wraps a stdlib URL error as text on purpose; the URL error is not exposed as a matchable cause
 	}
 	if err := requireURL(p.StreamURL, "wss"); err != nil {
-		return DialRequest{}, fmt.Errorf("%w: stream_url: %v", ErrInvalidDial, err)
+		return DialRequest{}, fmt.Errorf("%w: stream_url: %v", ErrInvalidDial, err) //nolint:errorlint // wraps a stdlib URL error as text on purpose; the URL error is not exposed as a matchable cause
 	}
 	if !supportedStreamFormats[p.Codec] {
 		return DialRequest{}, fmt.Errorf("%w: unsupported bidirectional format %v", ErrInvalidDial, p.Codec)

@@ -78,7 +78,9 @@ func Transport(err error) error {
 	if errors.Is(err, ErrProtocol) {
 		return err
 	}
-	return fmt.Errorf("%w: %v", ErrDisconnected, err)
+	// The socket error is deliberately not wrapped with %w: callers must see only
+	// ErrDisconnected, not the raw net error, so classification stays here.
+	return fmt.Errorf("%w: %v", ErrDisconnected, err) //nolint:errorlint // intentional: do not expose raw socket error as a matchable cause
 }
 
 func isToken(s string) bool {

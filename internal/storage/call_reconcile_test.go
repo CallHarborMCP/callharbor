@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ func TestRecordHangupSentCountsAttemptsAndSetsMarker(t *testing.T) {
 	if attempts != 2 || marked != at.UTC().Format(storageTime) {
 		t.Fatalf("attempts=%d marked=%q, want 2 and %q", attempts, marked, at.UTC().Format(storageTime))
 	}
-	if err := s.RecordHangupSent(ctx, "missing", at); err != ErrCallNotFound {
+	if err := s.RecordHangupSent(ctx, "missing", at); !errors.Is(err, ErrCallNotFound) {
 		t.Fatalf("missing call error = %v, want ErrCallNotFound", err)
 	}
 }

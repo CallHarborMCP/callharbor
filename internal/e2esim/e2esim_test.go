@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -207,7 +208,7 @@ func TestWriteBundleRefusesNonEmptyDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := NewBundle(testNow, rand.Reader)
-	if err := WriteBundle(dir, b, testNow); err != ErrOutDirNotEmpty {
+	if err := WriteBundle(dir, b, testNow); !errors.Is(err, ErrOutDirNotEmpty) {
 		t.Fatalf("non-empty dir: %v", err)
 	}
 }

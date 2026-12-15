@@ -2,7 +2,6 @@ package callstream
 
 import (
 	"context"
-	"crypto/ed25519"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -120,7 +119,7 @@ func (w *Webhooks) Verifier(publicKeyB64 string) (*telnyx.Verifier, error) {
 	if v, ok := w.verifiers[cacheKey]; ok {
 		return v, nil
 	}
-	v, err := telnyx.NewVerifier(ed25519.PublicKey(raw), webhookTolerance, w.now)
+	v, err := telnyx.NewVerifier(raw, webhookTolerance, w.now)
 	if err != nil {
 		return nil, err
 	}

@@ -228,14 +228,14 @@ func TestExpiredAuthRequestCannotBeDecided(t *testing.T) {
 	f := newFixture(t)
 	id := location(t, get(t, f.authorizeURL(nil))).Query().Get("request")
 	f.clock.Advance(authRequestTTL + time.Second)
-	if _, err := f.srv.Decide(f.ctx, id, f.userID, true); err != ErrRequestNotFound {
+	if _, err := f.srv.Decide(f.ctx, id, f.userID, true); !errors.Is(err, ErrRequestNotFound) {
 		t.Fatalf("expired request err = %v, want ErrRequestNotFound", err)
 	}
 }
 
 func TestDecisionForUnknownRequestIsNotFound(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.srv.Decide(f.ctx, "cho_q_nope", f.userID, true); err != ErrRequestNotFound {
+	if _, err := f.srv.Decide(f.ctx, "cho_q_nope", f.userID, true); !errors.Is(err, ErrRequestNotFound) {
 		t.Fatalf("err = %v, want ErrRequestNotFound", err)
 	}
 }

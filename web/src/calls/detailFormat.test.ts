@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { causeLabel, reasonLabel } from "./detailFormat";
+import { causeLabel, eventLabel, flagLabel, reasonLabel } from "./detailFormat";
 
 describe("reasonLabel", () => {
   // The voice model's own voicemail report is not a confirmed voicemail. The
   // label must say the model reported it, and must not read as a plain fact.
   it("labels a model-reported voicemail as the model's report", () => {
     expect(reasonLabel("voicemail_reported")).toBe("The voice model reported voicemail");
+  });
+
+  // Codes come from the server. Inherited Object keys must not leak as labels.
+  it("does not treat inherited object keys as known labels", () => {
+    expect(reasonLabel("constructor")).toBe("Reason recorded");
+    expect(eventLabel("constructor")).toBe("Constructor");
+    expect(flagLabel("constructor")).toBe("constructor");
   });
 });
 

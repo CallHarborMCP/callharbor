@@ -92,7 +92,7 @@ type AIProfile struct {
 // is not a WebSocket URL. The protocol is always explicit.
 func ValidateAIProfile(p AIProfile) error {
 	if err := validateAIProfile(p); err != nil {
-		return fmt.Errorf("%w: %s", ErrInvalidAIProfile, err)
+		return fmt.Errorf("%w: %w", ErrInvalidAIProfile, err)
 	}
 	return nil
 }

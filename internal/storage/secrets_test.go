@@ -105,3 +105,37 @@ func TestCountSecretsCountsAllOwners(t *testing.T) {
 		t.Fatalf("count %d -> %d, want +1", before, after)
 	}
 }
+
+// TestDeleteOwnedSecretIsOwnerScopedAndKeepsReferencedSecrets: a foreign owner
+// cannot delete a secret, and a secret that a profile still references is kept
+// by the restrict foreign key, so a rollback cannot orphan a profile.
+func TestDeleteOwnedSecretIsOwnerScopedAndKeepsReferencedSecrets(t *testing.T) {
+	s := openMigrated(t, filepath.Join(t.TempDir(), "db.sqlite"))
+	seedTenants(t, s)
+	ctx := context.Background()
+	if err := s.InsertSecret(ctx, testSecret("sec-del", "alice", "rollback", "ai_api_key")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.DeleteOwnedSecret(ctx, "bob", "sec-del"); err != nil {
+		t.Fatalf("foreign delete returned error: %v", err)
+	}
+	if _, err := s.GetSecret(ctx, "alice", "sec-del"); err != nil {
+		t.Fatalf("foreign owner deleted the secret: %v", err)
+	}
+
+	if err := s.DeleteOwnedSecret(ctx, "alice", "sec-del"); err != nil {
+		t.Fatalf("owner delete: %v", err)
+	}
+	if _, err := s.GetSecret(ctx, "alice", "sec-del"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("owner-deleted secret still present: %v", err)
+	}
+
+	// alice-key backs alice-tel. The restrict foreign key must refuse the delete.
+	if err := s.DeleteOwnedSecret(ctx, "alice", "alice-key"); err == nil {
+		t.Fatal("deleting a secret that a profile references succeeded")
+	}
+	if _, err := s.GetSecret(ctx, "alice", "alice-key"); err != nil {
+		t.Fatalf("referenced secret removed: %v", err)
+	}
+}

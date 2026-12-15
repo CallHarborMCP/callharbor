@@ -49,6 +49,9 @@ func contentAccessRows(t *testing.T, f *fixture, outcome string) []accessRow {
 		}
 		out = append(out, r)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }
 
@@ -68,6 +71,9 @@ func auditActionRows(t *testing.T, f *fixture, action string) [][3]string {
 			t.Fatal(err)
 		}
 		out = append(out, [3]string{a, r, tg})
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	return out
 }

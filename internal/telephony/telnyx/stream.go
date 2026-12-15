@@ -364,7 +364,7 @@ func (s *MediaSession) serve(ctx context.Context, conn *websocket.Conn) error {
 	for {
 		select {
 		case err := <-readErr:
-			return fmt.Errorf("%w: socket ended before stop: %v", ErrStreamProtocol, err)
+			return fmt.Errorf("%w: socket ended before stop: %v", ErrStreamProtocol, err) //nolint:errorlint // wraps a socket or clock error as text on purpose; not exposed as a matchable cause
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-idle.C:
@@ -432,7 +432,7 @@ func (s *MediaSession) handle(f Frame) (bool, error) {
 		}
 		outcome, err := s.ledger.Echo(f.MarkName, s.cfg.Now())
 		if err != nil {
-			return false, fmt.Errorf("%w: %v", ErrStreamProtocol, err)
+			return false, fmt.Errorf("%w: %v", ErrStreamProtocol, err) //nolint:errorlint // wraps the ledger error as text on purpose so its mark sentinels are not exposed to stream callers
 		}
 		switch outcome {
 		case audio.MarkPlayed:
@@ -500,7 +500,7 @@ func (s *MediaSession) play(f Frame) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrStreamProtocol, err)
+		return fmt.Errorf("%w: %v", ErrStreamProtocol, err) //nolint:errorlint // wraps a socket or clock error as text on purpose; not exposed as a matchable cause
 	}
 	if len(f.Payload)%s.bps != 0 {
 		return fmt.Errorf("%w: payload not whole samples", ErrStreamProtocol)

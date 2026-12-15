@@ -127,7 +127,7 @@ func ParseFrame(b []byte) (Frame, error) {
 	}
 	var r rawFrame
 	if err := json.Unmarshal(b, &r); err != nil {
-		return Frame{}, fmt.Errorf("%w: %v", ErrInvalidFrame, err)
+		return Frame{}, fmt.Errorf("%w: %v", ErrInvalidFrame, err) //nolint:errorlint // wraps a stdlib decode/validation error as text on purpose; not exposed as a matchable cause
 	}
 	f := Frame{Event: r.Event, StreamID: r.StreamID, Sequence: r.SequenceNumber.v, HasSeq: r.SequenceNumber.set}
 	switch r.Event {
@@ -146,7 +146,7 @@ func ParseFrame(b []byte) (Frame, error) {
 			af.LittleEndian = true
 		}
 		if err := af.Validate(); err != nil {
-			return Frame{}, fmt.Errorf("%w: %v", ErrInvalidFrame, err)
+			return Frame{}, fmt.Errorf("%w: %v", ErrInvalidFrame, err) //nolint:errorlint // wraps a stdlib decode/validation error as text on purpose; not exposed as a matchable cause
 		}
 		f.CallControlID = r.Start.CallControlID
 		f.CallSessionID = r.Start.CallSessionID

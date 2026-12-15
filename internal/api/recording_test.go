@@ -335,6 +335,9 @@ func TestV1RecordingAuditRecordsReadsAndRefusals(t *testing.T) {
 			t.Fatalf("audit detail names a path: %s", detail)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	want := []string{
 		"recording.read/success",
 		"recording.audio_read/success",

@@ -73,6 +73,9 @@ func auditRows(t *testing.T, f *fixture, callID string) []string {
 		}
 		out = append(out, s)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("audit rows: %v", err)
+	}
 	return out
 }
 
