@@ -14,6 +14,7 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/config"
 	"github.com/CallHarborMCP/callharbor/internal/recording"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 // fixture is a real store, a temp data dir and a sweeper with a fixed clock.
@@ -30,16 +31,8 @@ const stamp = "2026-12-01T00:00:00.000Z"
 
 func newFixture(t *testing.T, policy config.RetentionPolicy) *fixture {
 	t.Helper()
-	ctx := context.Background()
 	dataDir := t.TempDir()
-	store, err := storage.Open(ctx, filepath.Join(dataDir, "callharbor.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := storagetest.OpenMigrated(t, filepath.Join(dataDir, "callharbor.db"))
 	// A second handle on the same file seeds rows directly. Store.db is unexported.
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "callharbor.db"))
 	if err != nil {

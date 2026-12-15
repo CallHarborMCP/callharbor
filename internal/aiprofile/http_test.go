@@ -14,6 +14,7 @@ import (
 
 	"github.com/CallHarborMCP/callharbor/internal/identity"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 const (
@@ -46,15 +47,7 @@ func newFixtureWith(t *testing.T, sec Secrets, v Validator) fixture {
 // newFixtureLogged is newFixtureWith with a logger for server-side causes.
 func newFixtureLogged(t *testing.T, sec Secrets, v Validator, logger *slog.Logger) fixture {
 	t.Helper()
-	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "profiles.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	store := storagetest.OpenMigrated(t, filepath.Join(t.TempDir(), "profiles.db"))
 	svc, err := identity.NewService(store, func() time.Time { return time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC) })
 	if err != nil {
 		t.Fatal(err)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/CallHarborMCP/callharbor/internal/config"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 const (
@@ -21,16 +22,7 @@ const (
 // exported storage write path, as production does.
 func statsStore(t *testing.T) *storage.Store {
 	t.Helper()
-	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "db.sqlite"))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	return s
+	return storagetest.OpenMigrated(t, filepath.Join(t.TempDir(), "db.sqlite"))
 }
 
 // seedStatsOwner creates an active user with one telephony and one AI profile.

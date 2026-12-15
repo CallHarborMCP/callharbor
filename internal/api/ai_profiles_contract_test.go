@@ -13,7 +13,7 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/aiprofile"
 	"github.com/CallHarborMCP/callharbor/internal/identity"
 	"github.com/CallHarborMCP/callharbor/internal/service"
-	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 // aiContractFixture mounts the real AI profile handlers on the v1 table. The
@@ -21,14 +21,7 @@ import (
 func aiContractFixture(t *testing.T) (*http.ServeMux, *http.Cookie, string) {
 	t.Helper()
 	ctx := t.Context()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "ai-contract.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	store := storagetest.OpenMigrated(t, filepath.Join(t.TempDir(), "ai-contract.db"))
 	now := func() time.Time { return time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC) }
 	idSvc, err := identity.NewService(store, now)
 	if err != nil {

@@ -26,6 +26,7 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/realtime/realtimews"
 	"github.com/CallHarborMCP/callharbor/internal/secrets"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx"
 	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx/telnyxfake"
 	"github.com/CallHarborMCP/callharbor/internal/voice"
@@ -168,14 +169,7 @@ type fixture struct {
 func newFixture(t *testing.T) fixture {
 	t.Helper()
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "call.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	store := storagetest.OpenMigrated(t, filepath.Join(t.TempDir(), "call.db"))
 	idSvc, err := identity.NewService(store, func() time.Time { return when })
 	if err != nil {
 		t.Fatal(err)

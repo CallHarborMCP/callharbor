@@ -14,6 +14,7 @@ import (
 
 	"github.com/CallHarborMCP/callharbor/internal/secrets"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx"
 )
 
@@ -50,14 +51,7 @@ func (p *editingProvider) FindPhoneNumber(context.Context, string) (telnyx.Phone
 func TestValidationRaceAuditPersistsInRealSQLite(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "race.db")
-	store, err := storage.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	store := storagetest.OpenMigrated(t, path)
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)

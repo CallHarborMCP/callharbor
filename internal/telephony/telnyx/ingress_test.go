@@ -16,6 +16,7 @@ import (
 
 	"github.com/CallHarborMCP/callharbor/internal/call"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 type memReceipts struct {
@@ -246,14 +247,7 @@ func TestIngressDispatchWritesCommitWithReceiptOnSQLite(t *testing.T) {
 	ctx := context.Background()
 	h := newIngressHarness(t)
 	path := filepath.Join(t.TempDir(), "app.db")
-	s, err := storage.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	s := storagetest.OpenMigrated(t, path)
 	countState := func() int {
 		t.Helper()
 		db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")

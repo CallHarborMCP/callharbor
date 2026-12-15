@@ -13,6 +13,7 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/datadir"
 	"github.com/CallHarborMCP/callharbor/internal/service"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 // showcaseDir seeds the showcase scenario into a fresh migrated database for
@@ -21,14 +22,7 @@ func showcaseDir(t *testing.T, now time.Time) (Manifest, *storage.Store, string)
 	t.Helper()
 	dir := t.TempDir()
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(dir, datadir.DatabaseFile))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	s := storagetest.OpenMigrated(t, filepath.Join(dir, datadir.DatabaseFile))
 	ts := now.Format(storage.TimeLayout)
 	audit := storage.AuditEvent{OccurredAt: ts, Action: "user.create", ResourceType: "user", Outcome: "success", DetailJSON: "{}"}
 	if err := s.CreateUser(ctx, storage.User{ID: "usr_alice", Username: "alice", Role: "user", PasswordHash: "hash", Active: true, CreatedAt: ts, UpdatedAt: ts}, audit); err != nil {

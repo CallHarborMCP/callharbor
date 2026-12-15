@@ -15,6 +15,7 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/recording"
 	"github.com/CallHarborMCP/callharbor/internal/secrets"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 const fxTime = "2026-12-01T12:00:00.000Z"
@@ -50,15 +51,8 @@ func newFixture(t *testing.T) *fixture {
 	f.ring = ring
 
 	dbPath := filepath.Join(f.dataDir, dbFileName)
-	st, err := storage.Open(ctx, dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	st := storagetest.OpenMigrated(t, dbPath)
 	f.store = st
-	t.Cleanup(func() { _ = st.Close() })
 
 	// Parent rows: a user first, then the secret it owns, then the profiles.
 	raw := openRaw(t, dbPath)

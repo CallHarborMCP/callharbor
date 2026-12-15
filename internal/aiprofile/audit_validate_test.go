@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/identity"
-	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 
 	_ "modernc.org/sqlite"
 )
@@ -20,14 +20,7 @@ import (
 func TestValidateRaceAuditMatchesTelephony(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "audit.db")
-	store, err := storage.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	store := storagetest.OpenMigrated(t, path)
 	now := func() time.Time { return time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC) }
 	svc, err := identity.NewService(store, now)
 	if err != nil {
