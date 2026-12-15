@@ -326,3 +326,18 @@ describe("no default AI profile warning", () => {
     expect(screen.queryByText(NO_DEFAULT_WARNING)).not.toBeInTheDocument();
   });
 });
+
+describe("AIProfileList with a server-supplied protocol", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  // The protocol is a server string used as a key into PROTOCOL_LABELS. An inherited key must not
+  // render a function as the protocol badge.
+  it.each(["constructor", "__proto__"])("shows the fixed unknown-protocol label for the inherited protocol %s", async (protocol) => {
+    await loadedList([profile({ protocol: protocol as AIProfile["protocol"] })]);
+
+    expect(itemFor("Front desk")).toHaveTextContent("Unknown protocol");
+  });
+});

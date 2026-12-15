@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { ownValue } from "../lib/ownKey";
 import { login, SessionError, type Session } from "./session";
 import {
   listOIDCProviders,
@@ -54,7 +55,7 @@ export function LoginForm({ onSignedIn }: LoginFormProps) {
       onSignedIn(session);
     } catch (caught) {
       const code = caught instanceof SessionError ? caught.code : "internal";
-      setError(messages[code] ?? messages.internal);
+      setError(ownValue(messages, code) ?? messages.internal);
     } finally {
       setSubmitting(false);
     }

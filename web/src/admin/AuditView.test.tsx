@@ -317,3 +317,19 @@ describe("AuditView", () => {
     expect(within(region).getByText("Unknown user")).toBeInTheDocument();
   });
 });
+
+describe("AuditView with a server-supplied outcome", () => {
+  // The outcome is a server string used as a key into OUTCOME_LABELS. An inherited key must not
+  // render a function as the badge text.
+  it.each(["constructor", "__proto__"])("shows the fixed Unknown badge for the inherited outcome %s", async (outcome) => {
+    stubRoutes({
+      "/api/users": jsonResponse(200, users),
+      "/api/v1/audit-events": jsonResponse(200, { items: [event(1, { outcome })], next_cursor: null }),
+    });
+    const { container } = render(<AuditView search="" />);
+
+    await waitFor(() => expect(container.querySelector(".ch-badge")).not.toBeNull());
+    const badge = container.querySelector(".ch-badge");
+    expect(badge?.textContent).toBe("Unknown");
+  });
+});

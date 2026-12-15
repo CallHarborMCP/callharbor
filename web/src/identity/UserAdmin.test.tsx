@@ -285,3 +285,19 @@ describe("UserAdmin", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
   });
 });
+
+describe("UserAdmin with server-supplied codes", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  // The load error code comes from the server body. An inherited key must not render a function.
+  it.each(["constructor", "__proto__"])("shows the generic internal message for the inherited load code %s", async (code) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(403, { error: { code } })));
+
+    render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
+
+    expect(await screen.findByText("Something went wrong. Try again.")).toBeInTheDocument();
+  });
+});

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { listConnectedApps, OAuthError, revokeConnectedApp, type ConnectedApp } from "./api";
+import { ownValue } from "../lib/ownKey";
 import { describeScope, formatDate, hostOf } from "./format";
 
 export interface ConnectedAppsProps {
@@ -15,7 +16,7 @@ const messages: Record<string, string> = {
 
 function describe(error: unknown): string {
   const code = error instanceof OAuthError ? error.code : "internal";
-  return messages[code] ?? messages.internal;
+  return ownValue(messages, code) ?? messages.internal;
 }
 
 export function ConnectedApps({ csrfToken }: ConnectedAppsProps) {

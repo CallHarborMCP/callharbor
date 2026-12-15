@@ -21,6 +21,7 @@ import { listUsers, type ManagedUser } from "../identity/users";
 import { replaceLocation } from "../shell/navigation";
 import { adminPath } from "../shell/routes";
 import { formatTimestamp } from "../calls/format";
+import { ownValue } from "../lib/ownKey";
 import { PHONE_QUERY, useMediaQuery } from "../shell/useMediaQuery";
 import { usePagedSection } from "../calls/sectionHooks";
 
@@ -334,7 +335,7 @@ function WhenText({ value }: { readonly value: string }) {
 }
 
 function OutcomeBadge({ outcome }: { readonly outcome: AuditOutcome }) {
-  return <span className={`ch-badge ch-badge--outcome-${outcome}`}>{OUTCOME_LABELS[outcome]}</span>;
+  return <span className={`ch-badge ch-badge--outcome-${outcome}`}>{ownValue(OUTCOME_LABELS, outcome) ?? "Unknown"}</span>;
 }
 
 

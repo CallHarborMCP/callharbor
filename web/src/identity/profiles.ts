@@ -1,3 +1,5 @@
+import { ownValue } from "../lib/ownKey";
+
 export type AIProtocol = "realtime_ws" | "live_ws";
 export type ConnectivityStatus = "unknown" | "verified" | "failed";
 
@@ -123,12 +125,12 @@ export function describeProfileError(error: unknown): string {
   if (error.serverMessage !== "") {
     return error.serverMessage;
   }
-  return ERROR_MESSAGES[error.code] ?? ERROR_MESSAGES.internal;
+  return ownValue(ERROR_MESSAGES, error.code) ?? ERROR_MESSAGES.internal;
 }
 
 /** The English explanation for a failed check, from a fixed reason code. */
 export function connectivityReasonMessage(reason: string): string {
-  return REASON_MESSAGES[reason] ?? "The connection check failed.";
+  return ownValue(REASON_MESSAGES, reason) ?? "The connection check failed.";
 }
 
 /** Client-side endpoint rule. The server enforces the same rule on save. */

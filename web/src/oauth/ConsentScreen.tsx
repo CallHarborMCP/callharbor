@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { logout, type Session } from "../identity/session";
 import { decideConsent, getConsentRequest, OAuthError, type ConsentRequest } from "./api";
+import { ownValue } from "../lib/ownKey";
 import { describeScope, hostOf, isHttpsURL } from "./format";
 
 export interface ConsentScreenProps {
@@ -23,7 +24,7 @@ const messages: Record<string, string> = {
 
 function describe(error: unknown): string {
   const code = error instanceof OAuthError ? error.code : "internal";
-  return messages[code] ?? messages.internal;
+  return ownValue(messages, code) ?? messages.internal;
 }
 
 const assign = (url: string) => window.location.assign(url);

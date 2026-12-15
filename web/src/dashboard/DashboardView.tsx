@@ -12,6 +12,7 @@ import {
   technicalStatusLabel,
 } from "../calls/format";
 import { AppLink } from "../shell/AppLink";
+import { ownValue } from "../lib/ownKey";
 import { callDetailPath, callsPath } from "../shell/routes";
 
 type Window = "7" | "30" | "all";
@@ -30,7 +31,7 @@ const messages: Record<string, string> = {
 
 function describeError(error: unknown): string {
   const code = error instanceof CallsApiError ? error.code : "internal";
-  return messages[code] ?? "Something went wrong. Try again.";
+  return ownValue(messages, code) ?? "Something went wrong. Try again.";
 }
 
 type StatsState =

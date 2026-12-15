@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { ownValue } from "../lib/ownKey";
 import { ApiError, createFirstAdmin } from "./api";
 import { hasErrors, validateFirstAdmin, type FirstAdminErrors } from "./validation";
 
@@ -38,7 +39,7 @@ export function FirstAdminWizard({ onCreated }: FirstAdminWizardProps) {
       onCreated();
     } catch (error) {
       const code = error instanceof ApiError ? error.code : "internal";
-      setServerError(serverMessages[code] ?? serverMessages.internal);
+      setServerError(ownValue(serverMessages, code) ?? serverMessages.internal);
     } finally {
       setSubmitting(false);
     }

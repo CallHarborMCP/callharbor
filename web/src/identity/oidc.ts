@@ -2,6 +2,8 @@
 // map to stable codes so components can show a fixed message and never echo
 // server or provider text.
 
+import { ownValue } from "../lib/ownKey";
+
 export interface OIDCProvider {
   readonly id: string;
   readonly display_name: string;
@@ -38,9 +40,7 @@ export function oidcErrorMessage(code: string | null): string | null {
   if (code === null || code === "") {
     return null;
   }
-  return Object.prototype.hasOwnProperty.call(oidcErrorMessages, code)
-    ? oidcErrorMessages[code as OIDCErrorCode]
-    : genericOIDCMessage;
+  return ownValue(oidcErrorMessages, code) ?? genericOIDCMessage;
 }
 
 // readAndClearQueryParam returns a query value and removes it from the address

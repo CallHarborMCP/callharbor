@@ -119,13 +119,13 @@ Reproduce with:
 mise exec -- go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}' ./cmd/callharbor | sort -u
 ```
 
-At this commit the build graph has 35 third-party modules. Each has a LICENSE file in the module cache. Identification was done by reading each LICENSE header:
+At this commit the build graph has 36 third-party modules (`go list -deps`, excluding the main module). Each has a LICENSE file in the module cache. Identification was done by reading each LICENSE header:
 
 - **MIT:** `bmatcuk/doublestar/v4`, `cespare/xxhash/v2`, `dustin/go-humanize`, `go-chi/chi/v5`, `google/jsonschema-go`, `rs/cors`, `segmentio/asm`, `segmentio/encoding`.
 - **ISC:** `coder/websocket`.
 - **Unlicense (public domain dedication):** `muhlemmer/gu`.
 - **BSD-3-Clause:** `google/uuid`, `gorilla/securecookie`, `muhlemmer/httpforwarded`, `remyoudompheng/bigfft`, `yosida95/uritemplate/v3`, `zitadel/schema`, `golang.org/x/{crypto,oauth2,sync,sys,text,time}`, `modernc.org/{sqlite,libc,mathutil,memory}`.
-- **Apache-2.0:** `go-jose/go-jose/v4`, `go-logr/logr`, `go-logr/stdr`, `zitadel/oidc/v3`, `go.opentelemetry.io/otel`, `.../otel/metric`, `.../otel/trace`, `go.opentelemetry.io/auto/sdk`.
+- **Apache-2.0:** `go-jose/go-jose/v4`, `go-logr/logr`, `go-logr/stdr`, `zitadel/oidc/v3`, `go.opentelemetry.io/otel`, `.../otel/log`, `.../otel/metric`, `.../otel/trace`, `go.opentelemetry.io/auto/sdk`.
 - **Apache-2.0 with transition notice:** `modelcontextprotocol/go-sdk` v1.9.1. Its LICENSE says that code contributed under MIT stays MIT and new code is Apache-2.0. Both are permissive.
 
 No copyleft or non-commercial license was found among these modules.

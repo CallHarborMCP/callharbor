@@ -1,6 +1,6 @@
 # OpenSSF readiness — CallHarbor
 
-**Status: not a certification.** CallHarbor has **not attained** OpenSSF Best Practices Passing or Silver, has **not registered** any Best Practices project or badge, and has **not attested** OSPS Baseline Level 1. No release, tag or GitHub Release exists, so release-conditional items cannot be met yet. Blockers are listed in [Release blockers](#release-blockers-mandatory-unmet).
+**Status: not a certification.** CallHarbor has **not attained** OpenSSF Best Practices Passing or Silver, has **not registered** any Best Practices project or badge, and has **not attested** OSPS Baseline Level 1. No release, tag or GitHub Release exists, so Pre-release items cannot be met yet. Blockers are listed in [Release blockers](#release-blockers-mandatory-unmet).
 
 ## Criteria versions and repository state
 
@@ -21,6 +21,8 @@ Scope: Best Practices Passing and Silver criteria at every category, and OSPS Ba
 - **N/A**: not applicable, with the reason stated.
 - **Pre-release**: satisfied only by an actual release; not yet applicable.
 
+Release-conditional rule: a control is **Met** when the repository already provides the documentation or mechanism (for example upgrade guides, `DO-01.01`, `maintenance_or_update`). It is **Pre-release** when satisfying it requires a published artifact or release (for example release assets and checksums, `LE-02.02`, `LE-03.02`, `delivery_unsigned`). Pre-release items are not release blockers until a release is attempted.
+
 **Category** is the criterion's own level: MUST, SHOULD or SUGGESTED. Only MUST and Level 1 controls are release blockers.
 
 ## Repository evidence, verified 2026-12-15
@@ -30,7 +32,7 @@ Scope: Best Practices Passing and Silver criteria at every category, and OSPS Ba
 - Branch protection on `main`: required check `required` (strict), pull request required, 0 approving reviews required, `enforce_admins` true, force pushes and deletions disabled, linear history.
 - Organization: `two_factor_requirement_enabled` is `false`; `default_repository_permission` is `read`. One organization member, one repository collaborator.
 - Fork pull-request approval policy: `first_time_contributors`. Default workflow token permission: `read`.
-- Dependabot vulnerability alerts enabled (alerts only; Renovate performs updates). One open alert: #1, GHSA-q7gw-24fr-5p69 / CVE-2026-128085, medium, `go.opentelemetry.io/otel/trace` below 1.47.0 (transitive). This PR moves otel, otel/metric and otel/trace to v1.47.0; the alert closes on merge.
+- Dependabot vulnerability alerts enabled (alerts only; Renovate performs updates). At the time of the check, alert #1 (GHSA-q7gw-24fr-5p69 / CVE-2026-128085, medium, `go.opentelemetry.io/otel/trace` below 1.47.0) was open. The otel v1.47.0 bump (#90) resolves it.
 - Releases: none. Tags: none.
 - Best Practices project: none registered. Scorecard runs (`.github/workflows/scorecard.yml`); the README Scorecard badge is the only external score (6.1 at `617615a`, from api.scorecard.dev). It is not a Best Practices badge.
 
@@ -38,8 +40,8 @@ Scope: Best Practices Passing and Silver criteria at every category, and OSPS Ba
 
 | Set | Items | Met | Partial | Unmet | Owner | N/A | Pre-release |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Passing | 67 | 50 | 2 | 1 | 2 | 6 | 6 |
-| Silver | 55 | 39 | 0 | 3 | 3 | 8 | 2 |
+| Passing | 67 | 53 | 2 | 1 | 2 | 3 | 6 |
+| Silver | 55 | 39 | 1 | 3 | 3 | 8 | 1 |
 | OSPS Baseline L1 | 24 | 18 | 0 | 0 | 2 | 1 | 3 |
 
 Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SHOULD, 1 SUGGESTED.
@@ -72,8 +74,8 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `release_notes_vulns` | MUST | Pre-release | Applies to the first release; no fixed CVE-assigned vulnerability recorded yet |
 | `report_process` | MUST | Met | CONTRIBUTING.md "Reporting problems" (reproduction guidance); no issue templates |
 | `report_tracker` | SHOULD | Met | GitHub Issues |
-| `report_responses` | MUST | N/A | No outside bug reports exist; re-check when reports arrive |
-| `enhancement_responses` | SHOULD | N/A | No outside enhancement requests exist; re-check when they arrive |
+| `report_responses` | MUST | Met | No outside bug reports exist yet, so the requirement holds vacuously; re-check when reports arrive |
+| `enhancement_responses` | SHOULD | Met | No outside enhancement requests exist yet, so the requirement holds vacuously; re-check when they arrive |
 | `report_archive` | MUST | Met | Public GitHub Issues |
 | `vulnerability_report_process` | MUST | Met | .github/SECURITY.md |
 | `vulnerability_report_private` | MUST | Met | Private vulnerability reporting enabled (API returned {"enabled":true} on 2026-12-15) |
@@ -83,14 +85,14 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `build_floss_tools` | SHOULD | Met | Go, Node, npm and Docker are FLOSS |
 | `test` | MUST | Met | scripts/verify-local.sh: Go tests with -race, Vitest, Playwright, Compose E2E (full mode) |
 | `test_invocation` | SHOULD | Met | README.md and CONTRIBUTING.md: scripts/verify-local.sh |
-| `test_most` | SUGGESTED | Partial | Go statement coverage 83.2% on this branch (82.2% on main); Go branch coverage not measured; React branch 86.88% (reported, not gated) |
+| `test_most` | SUGGESTED | Partial | Go statement coverage 83.2% with #90 (82.2% on main); Go branch coverage not measured; React branch 86.96% (reported, not gated) |
 | `test_continuous_integration` | SUGGESTED | Met | .github/workflows/required.yml on push and pull_request |
 | `test_policy` | MUST | Met | CONTRIBUTING.md "Testing policy" |
 | `tests_are_added` | MUST | Met | All 28 feature commits on first-parent main since 2026-06-15 changed test files (path-pattern count; for e8c9d93 (#82) the test is scripts/release-notes-test.sh) |
 | `tests_documented_added` | SUGGESTED | Met | CONTRIBUTING.md "Acceptable contributions" and "Testing policy" |
 | `warnings` | MUST | Met | verify-local.sh: gofmt, go vet, golangci-lint (0 issues); ESLint --max-warnings 0; tsc strict |
-| `warnings_fixed` | MUST | Met | Strict ESLint found a real defect in web/src/calls/detailFormat.ts; fixed with a regression test (this branch) |
-| `warnings_strict` | SUGGESTED | Met | Go: golangci-lint standard linters plus errorlint, nilerr, unconvert, predeclared, sqlclosecheck and rowserrcheck (`.golangci.yml`), gosec and go vet; zero issues allowed. bodyclose, noctx and contextcheck are not enabled (high false-positive volume in tests and simulators). Web: ESLint strict, stylistic and eslint-plugin-security with zero warnings; tsc strict |
+| `warnings_fixed` | MUST | Met | Strict ESLint found a real defect in web/src/calls/detailFormat.ts; fixed with a regression test (#90) |
+| `warnings_strict` | SUGGESTED | Met | Met where practical. Web: strict and stylistic typescript-eslint, eslint-plugin-security, zero warnings, tsc strict. Go: golangci-lint standard linters plus errorlint, nilerr, unconvert, predeclared, sqlclosecheck, rowserrcheck (.golangci.yml), gosec and go vet, zero issues. bodyclose, noctx and contextcheck are not enabled. A one-off run found 9 findings in production Go code (8 contextcheck, 1 noctx), not individually triaged, and about 70 in tests and simulators |
 | `know_secure_design` | MUST | Owner | Human attestation required; an agent claim is not evidence |
 | `know_common_errors` | MUST | Owner | Human attestation required; docs/security/threat-model.md lists the classes covered |
 | `crypto_published` | MUST | Met | Argon2id (golang.org/x/crypto/argon2, internal/identity/password.go); Ed25519 and AES-GCM from the Go standard library |
@@ -104,11 +106,11 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `crypto_random` | MUST | Met | crypto/rand in production code (internal/identity/password.go, internal/app/app.go) |
 | `delivery_mitm` | MUST | Met | Git over HTTPS; GitHub Actions checkout over HTTPS |
 | `delivery_unsigned` | MUST | Pre-release | No release. release.yml publishes SHA256SUMS and GitHub attestations (.agents/RELEASE_QUALITY.md) |
-| `vulnerabilities_fixed_60_days` | MUST | Met | Met once this PR merges. The only known medium advisory, GHSA-q7gw-24fr-5p69 (GO-2026-6974, CVE-2026-128085), was published 2026-11-13 (GitHub) and 2026-11-23 (Go vulnerability database); either date is within 60 days, and the fix is in this PR |
-| `vulnerabilities_critical_fixed` | SHOULD | N/A | No critical vulnerability known or reported |
+| `vulnerabilities_fixed_60_days` | MUST | Met | Both advisories are fixed by the otel v1.47.0 bump (#90): GHSA-q7gw-24fr-5p69 / GO-2026-6974 / CVE-2026-128085 (otel/trace, otel/sdk), published 2026-11-13 (GitHub) and 2026-11-23 (Go vulnerability database); and GHSA-rrfc-gjm9-cgrj / GO-2026-6975 / CVE-2026-128086 (otel baggage and propagation, medium 5.3), published 2026-11-13 (GitHub) and 2026-11-23 (Go vulnerability database). No release exists, so no released version is vulnerable |
+| `vulnerabilities_critical_fixed` | SHOULD | Met | No critical vulnerability is known or reported, so the requirement holds vacuously; re-check when advisories or reports arrive |
 | `no_leaked_credentials` | MUST | Met | gitleaks git --log-opts=HEAD and gitleaks dir in verify-local.sh and CI: no leaks on main. One synthetic placeholder exists only on unmerged origin/feat/dev-9-telnyx-call-control |
 | `static_analysis` | MUST | Met | verify-local.sh: gofmt, go vet, golangci-lint, gosec, govulncheck; ESLint and tsc |
-| `static_analysis_common_vulnerabilities` | SUGGESTED | Met | gosec (Go); eslint-plugin-security recommended (web, this branch) |
+| `static_analysis_common_vulnerabilities` | SUGGESTED | Met | gosec (Go); eslint-plugin-security recommended (web, #90) |
 | `static_analysis_fixed` | MUST | N/A | No confirmed medium-or-higher static-analysis finding. The one low-severity defect found by strict lint (detailFormat.ts label lookup) was fixed with a test |
 | `static_analysis_often` | SUGGESTED | Met | Runs on every pull request and push to main via required.yml |
 | `dynamic_analysis` | SUGGESTED | Partial | Go -race tests, Playwright functional, visual and axe suites, and Compose chaos and contract E2E against the production image; no fuzzing or sanitizer runs |
@@ -137,7 +139,7 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `accessibility_best_practices` | SHOULD | Met | axe checks in web/tests-e2e (admin, calls, call-detail, appearance, oauth); .agents/UX.md |
 | `internationalization` | SHOULD | N/A | Public docs and UI are English; call speech language is a product setting |
 | `sites_password_security` | MUST | N/A | GitHub hosts the project sites; the project runs no public site with user passwords |
-| `maintenance_or_update` | MUST | Pre-release | No prior release exists; upgrade and rollback guidance is in docs/operations/backup-restore.md and calls-telnyx.md |
+| `maintenance_or_update` | MUST | Met | Upgrade and rollback procedures are documented in docs/operations/backup-restore.md (#upgrades, #rollback), the same guide as DO-01.01. No prior release exists to upgrade from, so the procedure is untested on a real release |
 | `report_tracker` | MUST | Met | GitHub Issues |
 | `vulnerability_report_credit` | MUST | N/A | No resolved vulnerability reports exist; .github/SECURITY.md states credit policy |
 | `vulnerability_response_process` | MUST | Met | .github/SECURITY.md (response, triage, 90-day coordinated disclosure) |
@@ -151,19 +153,19 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `installation_standard_variables` | MUST | N/A | Container-based deployment, not a system installer |
 | `installation_development_quick` | MUST | Met | README.md: mise install and verify-local.sh --quick |
 | `external_dependencies` | MUST | Met | go.mod, web/package-lock.json, .mise.toml, Dockerfile digests; Renovate |
-| `dependency_monitoring` | MUST | Met | Met once this PR merges. Renovate (0-day vulnerability updates), Dependabot alerts, govulncheck and npm audit run in CI; the only open medium advisory, GHSA-q7gw-24fr-5p69 / GO-2026-6974, is fixed in this PR |
+| `dependency_monitoring` | MUST | Met | Renovate (0-day vulnerability updates), Dependabot alerts, govulncheck and npm audit run in CI. Advisory response: Both advisories are fixed by the otel v1.47.0 bump (#90): GHSA-q7gw-24fr-5p69 / GO-2026-6974 / CVE-2026-128085 (otel/trace, otel/sdk), published 2026-11-13 (GitHub) and 2026-11-23 (Go vulnerability database); and GHSA-rrfc-gjm9-cgrj / GO-2026-6975 / CVE-2026-128086 (otel baggage and propagation, medium 5.3), published 2026-11-13 (GitHub) and 2026-11-23 (Go vulnerability database). No release exists, so no released version is vulnerable. Dependabot alert #1 (GHSA-q7gw-24fr-5p69) is resolved by the otel v1.47.0 bump (#90) |
 | `updateable_reused_components` | MUST | Met | renovate.json covers Go modules, npm, .mise.toml, Docker and GitHub Actions; Dependency Dashboard issue #97 is open |
 | `interfaces_current` | SHOULD | Met | api/openapi.json and api/mcp/tools.json are checked against the served routes and schemas by internal/api/ai_profiles_contract_test.go and internal/mcp/contract_test.go |
 | `automated_integration_testing` | MUST | Met | required.yml runs on push and pull_request to main |
-| `regression_tests_added50` | MUST | Met | 6 of 8 product fix commits (75%) on first-parent main since 2026-06-15 changed test files; counting all 8 including two autonomy-tooling fixes (88e3eaa, f0052c8) that changed scripts/ tests, the figure is 8 of 8. Commit-message based, not a bug-tracker count |
-| `test_statement_coverage80` | MUST | Met | Go 83.2% on this branch (82.2% on main), gated at 80% in scripts/verify-local.sh; React 91.7% statements, gated at 80% in web/vite.config.ts |
+| `regression_tests_added50` | MUST | Met | 6 of 6 product fix commits (5edcfc6, f04b0d7, b9a0f12, 4a306b6, 4819d98, 1a21892) on first-parent main since 2026-06-15 changed test files; 2 autonomy-tooling fixes (88e3eaa, f0052c8) also changed tests, so 8 of 8 overall. Commit-title heuristic only: some fix commits are not product bugs (1a21892 is lint and coverage, f04b0d7 is test determinism), and bug fixes inside feat PRs are not counted |
+| `test_statement_coverage80` | MUST | Met | Go 82.2%; React 91.7% statements, gated at 80% in web/vite.config.ts |
 | `test_policy_mandated` | MUST | Met | CONTRIBUTING.md "Testing policy" (the policy is public) |
 | `tests_documented_added` | MUST | Met | CONTRIBUTING.md "Acceptable contributions" and "Testing policy" |
-| `warnings_strict` | MUST | Met | Go: golangci-lint standard linters plus errorlint, nilerr, unconvert, predeclared, sqlclosecheck and rowserrcheck (`.golangci.yml`), gosec and go vet; zero issues allowed. bodyclose, noctx and contextcheck are not enabled (high false-positive volume in tests and simulators). Web: ESLint strict, stylistic and eslint-plugin-security with zero warnings; tsc strict |
+| `warnings_strict` | MUST | Met | Met where practical. Web: strict and stylistic typescript-eslint, eslint-plugin-security, zero warnings, tsc strict. Go: golangci-lint standard linters plus errorlint, nilerr, unconvert, predeclared, sqlclosecheck, rowserrcheck (.golangci.yml), gosec and go vet, zero issues. bodyclose, noctx and contextcheck are not enabled. A one-off run found 9 findings in production Go code (8 contextcheck, 1 noctx), not individually triaged, and about 70 in tests and simulators |
 | `implement_secure_design` | MUST | Met | Implementation, not an attestation: threat-model control-to-test mapping and the Saltzer and Schroeder table in docs/security/threat-model.md. know_secure_design remains Owner |
 | `crypto_weaknesses` | MUST | Met | No weak default algorithms in production Go code |
 | `crypto_algorithm_agility` | SHOULD | Unmet | Algorithms are fixed; the secrets format is versioned (key version) but there is no algorithm-selection mechanism |
-| `crypto_credential_agility` | MUST | Met | Master key is read from the file named by CALLHARBOR_MASTER_KEY_FILE (docs/operations/docker.md), outside config and code. Provider credentials are entered through POST /api/secrets and stored encrypted; AI profiles reference them by id. Admins can reset a user's password with PUT /api/users/{id}/password. No recompilation is needed. Known limitation F10: there is no in-place master-key rotation; replacing the key requires re-entry of stored secrets |
+| `crypto_credential_agility` | MUST | Partial | Master key is read from the file named by CALLHARBOR_MASTER_KEY_FILE, or from CALLHARBOR_MASTER_KEY as a fallback, outside config and code. Provider and other secrets are entered through POST /api/secrets and stored encrypted in the database (secrets table), not in separate files. The only file-based secret inputs are the master-key file and the OIDC client secret file (client_secret_file in the document named by CALLHARBOR_OIDC_CONFIG_FILE). The master key cannot be replaced: docs/operations/secrets.md says not to change or replace it until a rotation procedure ships (threat model F10). Recordings derive their keys from the same master key (HKDF), so replacing it also makes stored recordings unreadable. Gap: see Release blockers (a) |
 | `crypto_used_network` | SHOULD | Met | Outbound endpoints are HTTPS/WSS; inbound TLS is terminated by the operator's proxy |
 | `crypto_tls12` | SHOULD | Met | Outbound clients set MinVersion TLS 1.2 (internal/oauth/cimd.go); inbound TLS is the operator proxy's responsibility, documented in docs/operations/docker.md |
 | `crypto_certificate_verification` | MUST | Met | Outbound Go TLS verifies certificates; no InsecureSkipVerify in production code |
@@ -173,7 +175,7 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `input_validation` | MUST | Met | Allowlist ID checks (docs/security/threat-model.md) and negative tests listed there |
 | `hardening` | SHOULD | Met | Distroless static nonroot image (Dockerfile); CSP, nosniff, frame and referrer headers (internal/server/server.go) |
 | `assurance_case` | MUST | Met | docs/security/threat-model.md "Assurance case": security claims, Saltzer and Schroeder principles mapped to tests, and OWASP Top 10 (2021) mapping with residual risks |
-| `static_analysis_common_vulnerabilities` | MUST | Met | gosec for Go; eslint-plugin-security for web (this branch) |
+| `static_analysis_common_vulnerabilities` | MUST | Met | gosec for Go; eslint-plugin-security for web (#90) |
 | `dynamic_analysis_unsafe` | MUST | N/A | Memory-safe languages; Go -race used |
 
 ## OSPS Baseline Level 1 controls
@@ -209,7 +211,11 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 
 Every MUST or Level 1 item that is not Met, N/A or Pre-release is listed below, grouped by who can close it. Owner items are not claimed here: the owner must provide settings and attestations truthfully, and they are surfaced in final release qualification ([#78](https://github.com/CallHarborMCP/callharbor/issues/78)).
 
-**(a) Engineering gaps (closable in the repository):** none. Every MUST and Level 1 item that the repository can satisfy is Met. Open SHOULD and SUGGESTED items are not blockers: `crypto_algorithm_agility` (SHOULD, Unmet), `version_tags_signed`, `dynamic_analysis_enable_assertions`, `dynamic_analysis` and `test_most` (SUGGESTED).
+**(a) Engineering gaps (closable in the repository):**
+
+- `crypto_credential_agility` (Silver MUST, Partial) is the one remaining Silver MUST engineering gap. There is no in-place master-key rotation (threat model F10). `docs/operations/secrets.md` says not to change or replace the master key on a server with stored secrets until a rotation procedure ships, because replacing it makes the stored secrets unreadable. Recordings derive their keys from the same master key, so replacing it also makes stored recordings unreadable.
+
+Open SHOULD and SUGGESTED items are not blockers: `crypto_algorithm_agility` (SHOULD, Unmet), `version_tags_signed` and `dynamic_analysis_enable_assertions` (SUGGESTED, Unmet), and `test_most` and `dynamic_analysis` (SUGGESTED, Partial).
 
 **(b) Owner settings and attestations (not claimed here)**
 
@@ -228,26 +234,28 @@ No tag or GitHub Release exists. `release.yml` (#82) defines the contract, and `
 
 ## Verification evidence and how to reproduce
 
-Observed 2026-12-15 unless noted. This slice is documentation-only; `verify-local.sh` was not run for it.
+Observed 2026-12-15 unless noted. A full local `mise exec -- bash scripts/verify-local.sh` run exited 0 on 2026-12-15 (133 and 286 Playwright tests, Compose E2E, release-candidate smoke); a later `--quick` run on the final tree passed 633 Vitest tests. The `required` CI job runs full mode on every pull request.
 
 ```sh
 # Full local verification (Docker and browser E2E included)
 mise exec -- bash scripts/verify-local.sh
-# Last full run: main CI, required.yml run 49528598502 (no leaks; 133 and 286 Playwright tests passed on main)
+# Last full run on 2026-12-15: exit 0. Main CI: required.yml run 49528598502
 
 # Secret scanning
 gitleaks git --log-opts=--all --no-banner .   # one historical hit, see note below
 gitleaks git --log-opts=HEAD --no-banner .    # no leaks on main
 
-# Vulnerability check (this PR)
+# Vulnerability check
 govulncheck -show verbose ./...               # no findings after the otel v1.47.0 bump
 
-# Binary reproducibility: two builds with separate caches, then compare
+# Binary reproducibility (one-off same-host check, not a scripted CI check).
+# web/static must first hold the built UI, as in the Dockerfile: scripts/build-web.sh
 D=$(mktemp -d)
 for i in 1 2; do C=$(mktemp -d); GOCACHE="$C" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$D/callharbor$i" ./cmd/callharbor; rm -rf "$C"; done
 sha256sum "$D/callharbor1" "$D/callharbor2"   # both d38164508ef5... on 2026-12-15
 
-# Web bundle reproducibility: npm run build overwrites web/dist, so build copies (without node_modules) and compare manifests
+# Web bundle reproducibility (one-off; run in copies because npm run build overwrites web/dist):
+# copy web/ without node_modules, link node_modules, build each copy into its own outDir, then compare
 find dist -type f -exec sha256sum {} + | sort  # run in each copy; observed: index.html ee878a25..., assets/main-CTknIAjq.js 70291362..., assets/main-Bzdm-ZsN.css e39edff2...
 
 # Regression-test evidence (commit-message based)
@@ -265,9 +273,9 @@ curl -s https://vuln.go.dev/ID/GO-2026-6974.json | jq '.published'   # 2026-11-2
 gh api graphql -f query='query{ securityAdvisory(ghsaId:"GHSA-q7gw-24fr-5p69"){ publishedAt } }'   # 2026-11-13
 ```
 
-- **Binary and web reproducibility:** the Go binary is byte-identical across two builds. The web bundle has three files (`index.html`, one JS and one CSS asset), identical across three independent builds and equal to the repository's `web/dist` hashes. The container image digest is not claimed bit-for-bit reproducible (layer metadata).
-- **Advisory dates:** GHSA-q7gw-24fr-5p69 was published 2026-11-13 (GitHub) and GO-2026-6974 on 2026-11-23 (Go vulnerability database). Both are within 60 days; the fix lands with this PR.
+- **Binary and web reproducibility:** a one-off same-host check, not a scripted CI check. The Go binary was byte-identical across two builds with separate caches. The web bundle has three files (`index.html`, one JS and one CSS asset), identical across three independent builds. The container image digest is not claimed bit-for-bit reproducible (layer metadata).
+- **Advisory dates:** GHSA-q7gw-24fr-5p69 / GO-2026-6974 was published 2026-11-13 (GitHub) and 2026-11-23 (Go vulnerability database). GHSA-rrfc-gjm9-cgrj / GO-2026-6975 was published 2026-11-13 (GitHub) and 2026-11-23 (Go vulnerability database). Both are fixed by the otel v1.47.0 bump (#90), within 60 days. No release exists, so no released version is affected.
 - **Secret history:** the `--log-opts=--all` scan finds one `generic-api-key` hit in `internal/telephony/telnyx/client_test.go` at `2751ed4dad`. It is a synthetic placeholder (`KEY_test_0123456789abcdef`) that exists only on the unmerged `origin/feat/dev-9-telnyx-call-control` branch. It is not reachable from `main`, and the current code uses `"unit-test-placeholder-token" // gitleaks:allow`.
-- **Coverage:** Go statement coverage 82.2% on main CI and 83.2% on this branch (local full verify-local.sh, 2026-12-15; gate 80%); internal/storage 74.0% → 80.4%. React statements 91.7% on this branch (gate 80%); React branches 86.88% reported, not gated. Go branch coverage is not measured.
-- **Static analysis:** golangci-lint 2.16.0 (0 issues at the last run); gosec 2.30.0; ESLint `--max-warnings 0` with the `strict`, `stylistic` and `eslint-plugin-security` rule sets; `tsc` strict.
+- **Coverage:** Go statement coverage 82.2% on main CI and 83.2% with #90 (local full verify-local.sh, 2026-12-15; gate 80%); internal/storage 74.0% → 80.4%. React statements 91.7% with #90 (gate 80%); React branches 86.96% reported, not gated. Go branch coverage is not measured.
+- **Static analysis:** golangci-lint 2.16.0 (0 issues at the last run, with the enabled linters); a one-off run of bodyclose, noctx and contextcheck over the whole module reported 9 findings in production Go code (8 contextcheck, 1 noctx) and about 70 in tests and simulators, not triaged and not enabled; gosec 2.30.0; ESLint `--max-warnings 0` with the `strict`, `stylistic` and `eslint-plugin-security` rule sets; `tsc` strict.
 - **Dependencies:** `npm audit` reports 0 vulnerabilities. GO-2026-5024 does not affect `golang.org/x/sys` v0.51.0.

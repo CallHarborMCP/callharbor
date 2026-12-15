@@ -607,6 +607,28 @@ func TestRevokeOAuthGrantStopsListingAndRotation(t *testing.T) {
 	if g.RevokedAt != oauthLater {
 		t.Fatalf("grant revoked_at = %q, want %q", g.RevokedAt, oauthLater)
 	}
+
+	// A revoked grant must not rotate its refresh token: the attempt reports not
+	// rotated, mints no successor, and leaves the presented token unrotated.
+	next := OAuthToken{TokenHash: hex64('p'), GrantID: "grant-lst", UserID: "alice", ClientID: "https://client.example/meta.json", Audience: "https://cb.example/mcp", Scopes: "mcp:read", CreatedAt: oauthLater, ExpiresAt: oauthLater}
+	nextRefresh := OAuthToken{TokenHash: hex64('q'), GrantID: "grant-lst", UserID: "alice", ClientID: "https://client.example/meta.json", Audience: "https://cb.example/mcp", Scopes: "mcp:read", CreatedAt: oauthLater, ExpiresAt: oauthLater}
+	ok, err := s.RotateOAuthRefreshToken(ctx, hex64('y'), next, nextRefresh, oauthLater)
+	if err != nil || ok {
+		t.Fatalf("rotation after revoke = %v, err = %v; want false, nil", ok, err)
+	}
+	if _, err := s.GetOAuthAccessToken(ctx, hex64('p')); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("revoked grant minted an access token: err = %v", err)
+	}
+	if _, err := s.GetOAuthRefreshToken(ctx, hex64('q')); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("revoked grant minted a refresh token: err = %v", err)
+	}
+	presented, err := s.GetOAuthRefreshToken(ctx, hex64('y'))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if presented.RotatedAt != "" {
+		t.Fatalf("presented refresh token rotated_at = %q after revoke, want empty", presented.RotatedAt)
+	}
 }
 
 // TestGetOAuthGrantForUserIsOwnerScoped: a grant id from another user reads as

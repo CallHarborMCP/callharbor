@@ -1,6 +1,7 @@
 // Pure presentation helpers for call history. Nothing here reads the DOM or the
 // clock, so every label and figure can be unit tested. English only.
 
+import { ownValue } from "../lib/ownKey";
 import type { CallCost, OutcomeFilter, TaskOutcome, TaskOutcomeCounts, TechnicalStatus } from "./api";
 
 /** Technical statuses in lifecycle order, for filter controls. */
@@ -35,17 +36,17 @@ export function isTerminal(status: TechnicalStatus): boolean {
 
 /** The technical state of the call. It says nothing about whether the task succeeded. */
 export function technicalStatusLabel(status: TechnicalStatus): string {
-  return TECHNICAL_LABELS[status];
+  return ownValue(TECHNICAL_LABELS, status) ?? "Unknown";
 }
 
 /** The task result. A null outcome means no assessment has been recorded yet. */
 export function taskOutcomeLabel(outcome: TaskOutcome | null): string {
-  return outcome === null ? "Pending assessment" : OUTCOME_LABELS[outcome];
+  return outcome === null ? "Pending assessment" : (ownValue(OUTCOME_LABELS, outcome) ?? OUTCOME_LABELS.unknown);
 }
 
 /** Label for a filter option, where "pending" means no outcome recorded yet. */
 export function outcomeFilterLabel(filter: OutcomeFilter): string {
-  return filter === "pending" ? "Pending assessment" : OUTCOME_LABELS[filter];
+  return filter === "pending" ? "Pending assessment" : (ownValue(OUTCOME_LABELS, filter) ?? OUTCOME_LABELS.unknown);
 }
 
 /**

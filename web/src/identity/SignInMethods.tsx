@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { ownValue } from "../lib/ownKey";
 import {
   listOIDCProviders,
   OIDCRequestError,
@@ -86,7 +87,7 @@ export function SignInMethods({ csrfToken, linked, onLinkedChange }: SignInMetho
       setStatus("Linked sign-in method removed.");
     } catch (caught) {
       const code = caught instanceof OIDCRequestError ? caught.code : "internal";
-      setError(unlinkMessages[code] ?? "The sign-in method could not be removed. Try again.");
+      setError(ownValue(unlinkMessages, code) ?? "The sign-in method could not be removed. Try again.");
     } finally {
       setBusy(false);
     }

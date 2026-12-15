@@ -2,7 +2,8 @@
 // the DOM or the clock. Unknown kinds, codes and flags fall back to readable text
 // built from the raw value, so new server values are never hidden.
 
-import type { Fidelity, RecordingChannel, RecordingStatus } from "./detailApi";
+import { ownValue } from "../lib/ownKey";
+import type { Fidelity, RecordingStatus } from "./detailApi";
 
 const EVENT_LABELS: Readonly<Record<string, string>> = {
   "call.queued": "Call queued",
@@ -25,14 +26,9 @@ const EVENT_LABELS: Readonly<Record<string, string>> = {
   "provider.caller_transcript_failed": "Recipient speech could not be transcribed",
 };
 
-/** Looks up a server-supplied key in a label table. Inherited keys such as "constructor" are not labels. */
-function ownLabel(labels: Readonly<Record<string, string>>, key: string): string | undefined {
-  return Object.hasOwn(labels, key) ? labels[key] : undefined;
-}
-
 /** Human label for a known event kind, or a generic label built from the kind. */
 export function eventLabel(kind: string): string {
-  const known = ownLabel(EVENT_LABELS, kind);
+  const known = ownValue(EVENT_LABELS, kind);
   if (known) return known;
   const words = kind.replace(/[._]+/g, " ").trim();
   return words === "" ? "Event" : words.charAt(0).toUpperCase() + words.slice(1);
@@ -87,7 +83,7 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
 
 /** Human sentence for a reason code. The raw code is always shown beside it by the caller. */
 export function reasonLabel(code: string): string {
-  return ownLabel(REASON_LABELS, code) ?? "Reason recorded";
+  return ownValue(REASON_LABELS, code) ?? "Reason recorded";
 }
 
 const FIDELITY_LABELS: Readonly<Record<Fidelity, string>> = {
@@ -110,7 +106,7 @@ export function fidelityNeedsNote(fidelity: string): boolean {
 }
 
 function isFidelity(value: string): value is Fidelity {
-  return Object.prototype.hasOwnProperty.call(FIDELITY_LABELS, value);
+  return ownValue(FIDELITY_LABELS, value) !== undefined;
 }
 
 const FLAG_LABELS: Readonly<Record<string, string>> = {
@@ -165,7 +161,7 @@ export function causeLabel(cause: string): string {
 
 /** Readable sentence for a quality flag. Unknown flags keep their raw text, so nothing is hidden. */
 export function flagLabel(flag: string): string {
-  return ownLabel(FLAG_LABELS, flag) ?? flag.replace(/_/g, " ");
+  return ownValue(FLAG_LABELS, flag) ?? flag.replace(/_/g, " ");
 }
 
 const RECORDING_FLAG_SET: ReadonlySet<string> = new Set(Object.keys(FLAG_LABELS));
@@ -187,15 +183,15 @@ export function recordingStatusLabel(status: RecordingStatus): string {
   return RECORDING_STATUS_LABELS[status];
 }
 
-const CHANNEL_NAMES: Readonly<Record<RecordingChannel, string>> = {
+const CHANNEL_NAMES: Readonly<Record<string, string>> = {
   remote_party: "recipient",
   agent: "assistant",
 };
 
 /** "Left channel: recipient · Right channel: assistant", from the server's layout order. */
-export function channelNote(layout: readonly RecordingChannel[]): string {
-  const left = CHANNEL_NAMES[layout[0] ?? "remote_party"];
-  const right = CHANNEL_NAMES[layout[1] ?? "agent"];
+export function channelNote(layout: readonly string[]): string {
+  const left = ownValue(CHANNEL_NAMES, layout[0] ?? "remote_party") ?? "unknown";
+  const right = ownValue(CHANNEL_NAMES, layout[1] ?? "agent") ?? "unknown";
   return `Left channel: ${left} · Right channel: ${right}`;
 }
 

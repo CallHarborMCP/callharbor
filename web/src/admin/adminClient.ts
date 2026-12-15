@@ -3,6 +3,8 @@
 // written once. Server messages are never shown: describeAdminError returns fixed
 // English copy for each code.
 
+import { ownValue } from "../lib/ownKey";
+
 const SERVER_ERROR_CODES = [
   "unauthenticated",
   "forbidden",
@@ -51,7 +53,7 @@ const MESSAGES: Readonly<Record<AdminErrorCode, string>> = {
 
 /** The English message for one server code. Unknown codes read as internal. */
 export function adminErrorMessage(code: string): string {
-  return Object.hasOwn(MESSAGES, code) ? MESSAGES[code as AdminErrorCode] : MESSAGES.internal;
+  return ownValue(MESSAGES, code) ?? MESSAGES.internal;
 }
 
 /**

@@ -1,5 +1,7 @@
 /** Recording opt-in and retention, as the server returns them. */
 
+import { ownValue } from "../lib/ownKey";
+
 export interface RecordingPreference {
   readonly enabled: boolean;
   readonly acknowledged_at: string | null;
@@ -44,7 +46,7 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = {
 /** The English message for a settings error. Unknown codes read as internal. */
 export function describePreferenceError(error: unknown): string {
   const code = error instanceof PreferenceError ? error.code : "internal";
-  return ERROR_MESSAGES[code] ?? ERROR_MESSAGES.internal;
+  return ownValue(ERROR_MESSAGES, code) ?? ERROR_MESSAGES.internal;
 }
 
 async function call(method: string, path: string, csrfToken: string | null, body?: unknown): Promise<unknown> {

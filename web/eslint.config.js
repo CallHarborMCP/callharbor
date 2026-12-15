@@ -37,10 +37,11 @@ export default tseslint.config(
     },
   },
   {
-    // Roughly 100 bracket reads index typed Records or closed unions (status labels, route
-    // tables, option maps) with keys from the TypeScript type, not from input. The rule
-    // cannot tell those apart, so it is off for this codebase. Server-supplied keys are
-    // still checked with own-property lookups (see ownLabel in src/calls/detailFormat.ts).
+    // Off codebase-wide: the rule flags most bracket reads on typed Records and closed unions
+    // (status labels, route tables, option maps), where the key comes from the TypeScript type,
+    // so it produces high false-positive volume. Server-supplied keys are not covered by this
+    // exemption. Every table indexed by a server code, message or enum-like field must read
+    // through ownValue in src/lib/ownKey.ts, which returns only own properties.
     files: ["**/*.{ts,tsx}"],
     rules: {
       "security/detect-object-injection": "off",

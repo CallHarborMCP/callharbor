@@ -4,6 +4,8 @@
  * the provider, so the browser only triggers it and never calls Telnyx itself.
  */
 
+import { ownValue } from "../lib/ownKey";
+
 export type TelephonyConnectivity = "unknown" | "verified" | "failed";
 export type TelephonyAccess = "owner" | "granted";
 
@@ -102,10 +104,10 @@ export function describeTelephonyError(error: unknown): string {
     return ERROR_MESSAGES.internal;
   }
   if (error.code === "invalid_input") {
-    const copy = INVALID_INPUT_COPY[invalidInputDetail(error.detail)];
+    const copy = ownValue(INVALID_INPUT_COPY, invalidInputDetail(error.detail));
     return copy !== undefined ? `${ERROR_MESSAGES.invalid_input} ${copy}` : ERROR_MESSAGES.invalid_input;
   }
-  return ERROR_MESSAGES[error.code] ?? ERROR_MESSAGES.internal;
+  return ownValue(ERROR_MESSAGES, error.code) ?? ERROR_MESSAGES.internal;
 }
 
 /** Mirrors the server name limit (maxName, 128 bytes) and connection ID limit (maxConnectionID, 128 bytes). */

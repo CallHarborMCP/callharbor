@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { causeLabel, eventLabel, flagLabel, reasonLabel } from "./detailFormat";
+import { causeLabel, channelNote, eventLabel, flagLabel, reasonLabel } from "./detailFormat";
 
 describe("reasonLabel", () => {
   // The voice model's own voicemail report is not a confirmed voicemail. The
@@ -30,5 +30,12 @@ describe("causeLabel", () => {
     expect(causeLabel("caller_turn:0")).toBe("caller_turn:0");
     expect(causeLabel("caller_turn:04")).toBe("caller_turn:04");
     expect(causeLabel("something_new")).toBe("something_new");
+  });
+});
+
+describe("channelNote with server-supplied channel names", () => {
+  // The layout comes from the server as strings. Inherited keys must not become channel names.
+  it("names an unknown or inherited channel as unknown instead of printing function source", () => {
+    expect(channelNote(["constructor", "__proto__"])).toBe("Left channel: unknown · Right channel: unknown");
   });
 });
