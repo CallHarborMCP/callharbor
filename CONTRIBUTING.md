@@ -14,7 +14,7 @@ Thank you for considering a contribution to CallHarbor.
 3. Keep each pull request focused on one change and explain why it is needed.
 4. Pull requests must pass the required CI check (`required`) and receive independent review before merge. Direct commits to `main` are not accepted.
 
-The canonical product, architecture, security and API contracts are in `.agents/`. GitHub issues define planned changes and release scope. An explicit owner-authorized issue changing a locked contract authorizes the corresponding contract and lock-manifest updates in the reviewed PR; no separate release specification is needed.
+The canonical product, architecture, security and API contracts are in `.agents/`. GitHub issues define planned changes and their acceptance criteria. An explicit owner-authorized issue changing a locked contract authorizes the corresponding contract and lock-manifest updates in the reviewed PR; no separate release specification is needed. Release publication requirements are in `.agents/RELEASE_QUALITY.md`.
 
 ## Acceptable contributions
 
