@@ -184,9 +184,17 @@ func TestDialRejectionScripted(t *testing.T) {
 	if len(st.Dials) != 1 || st.Dials[0].CallControlID != "" {
 		t.Fatalf("rejected dial should record no call id: %+v", st.Dials)
 	}
-	// An empty script object clears the scripts; the e2e cleanup relies on it.
-	if code, _ := doReq(t, http.MethodPut, ctl.URL+"/_sim/script", ccControlKey, `{}`); code != http.StatusNoContent {
-		t.Fatalf("empty script clear: %d", code)
+	// Clearing scripts with the e2e cleanup body restores normal dialing: the same
+	// number is accepted again. The e2e cleanup relies on this.
+	if code, _ := doReq(t, http.MethodPut, ctl.URL+"/_sim/script", ccControlKey, `{"dial_scripts":{},"status_scripts":{}}`); code != http.StatusNoContent {
+		t.Fatalf("clear scripts: %d", code)
+	}
+	code, b = doReq(t, http.MethodPost, rest.URL+"/v2/calls", ccRESTKey, `{"to":"+14155550199"}`)
+	if code != http.StatusOK {
+		t.Fatalf("dial after clearing scripts: %d %s", code, b)
+	}
+	if data, _ := decodeMap(t, b)["data"].(map[string]any); data["call_control_id"] == nil || data["call_control_id"] == "" {
+		t.Fatalf("dial after clearing scripts: %d %s", code, b)
 	}
 }
 
