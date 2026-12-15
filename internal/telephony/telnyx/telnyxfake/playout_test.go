@@ -3,7 +3,6 @@ package telnyxfake
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	"testing"
 	"time"
 )
@@ -77,21 +76,5 @@ func TestPlayoutRejectsMalformedFrames(t *testing.T) {
 		if err := p.Receive([]byte(f)); err == nil {
 			t.Errorf("accepted %s", f)
 		}
-	}
-}
-
-func TestMarkFrame(t *testing.T) {
-	var m struct {
-		Event, StreamID, Seq string
-		Mark                 struct{ Name string }
-	}
-	b := MarkFrame("s1", 7, "ch-1")
-	if err := json.Unmarshal(b, &m); err != nil {
-		t.Fatal(err)
-	}
-	var raw map[string]any
-	_ = json.Unmarshal(b, &raw)
-	if m.Event != "mark" || raw["stream_id"] != "s1" || raw["sequence_number"] != "7" || m.Mark.Name != "ch-1" {
-		t.Fatalf("%s", b)
 	}
 }

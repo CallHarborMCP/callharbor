@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -16,7 +15,6 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/CallHarborMCP/callharbor/internal/realtime"
-	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx"
 )
 
 // fakeConnectionID is the Telnyx connection the fake account reports. The test
@@ -301,53 +299,6 @@ func (f *fakeTelnyx) dialBodies() []map[string]any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]map[string]any(nil), f.dials...)
-}
-
-// dialBodyAllowlist is the set of keys a dial body may carry, computed from the
-// json tags of telnyx.DialRequest so it cannot drift from production. The
-// telnyx package's boundary test pins DialRequest to its own explicit allowlist.
-var dialBodyAllowlist = dialRequestKeys()
-
-func dialRequestKeys() map[string]bool {
-	rt := reflect.TypeOf(telnyx.DialRequest{})
-	out := make(map[string]bool, rt.NumField())
-	for i := range rt.NumField() {
-		name, _, _ := strings.Cut(rt.Field(i).Tag.Get("json"), ",")
-		if name != "" && name != "-" {
-			out[name] = true
-		}
-	}
-	return out
-}
-
-// dialBodyForbiddenKeys are pinned CallRequest add-on keys (AMD, transcription,
-// recording, assistants, deepfake detection and similar). None may be sent.
-var dialBodyForbiddenKeys = []string{
-	"answering_machine_detection", "answering_machine_detection_config",
-	"assistant", "transcription", "transcription_config", "record",
-	"record_channels", "record_format", "record_max_length", "record_timeout_secs",
-	"record_track", "record_trim", "record_custom_file_name",
-	"conversation_relay_config", "dialogflow_config", "enable_dialogflow",
-	"deepfake_detection", "sound_modifications", "audio_url", "media_name",
-	"send_silence_when_idle",
-}
-
-// assertDialBodiesTelephonyOnly fails for any dial body with a key outside the
-// allowlist or any forbidden add-on key.
-func assertDialBodiesTelephonyOnly(t *testing.T, bodies []map[string]any) {
-	t.Helper()
-	for i, body := range bodies {
-		for k := range body {
-			if !dialBodyAllowlist[k] {
-				t.Errorf("dial %d key %q is outside the telephony-only allowlist", i, k)
-			}
-		}
-		for _, bad := range dialBodyForbiddenKeys {
-			if _, ok := body[bad]; ok {
-				t.Errorf("dial %d carries forbidden add-on key %q", i, bad)
-			}
-		}
-	}
 }
 
 // fakeAI is a loopback realtime_ws or live_ws provider. It records, in arrival

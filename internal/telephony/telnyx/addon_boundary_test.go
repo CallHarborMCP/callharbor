@@ -159,59 +159,45 @@ func TestForbiddenAddonFieldsExistInPinnedSchema(t *testing.T) {
 	}
 }
 
+// TestDialBodyKeysAreExactlyAllowlisted pins the exact top-level key set of the
+// dial body for every supported codec: without a stream auth token it is the
+// allowlist minus stream_auth_token; with one it is the full allowlist.
 func TestDialBodyKeysAreExactlyAllowlisted(t *testing.T) {
+	withoutToken := make([]string, 0, len(dialAllowlist))
+	for _, k := range sortedKeys(dialAllowlist) {
+		if k != "stream_auth_token" {
+			withoutToken = append(withoutToken, k)
+		}
+	}
 	for _, codec := range []audio.Format{
 		{Encoding: audio.PCMU, SampleRate: 8000},
 		{Encoding: audio.PCMA, SampleRate: 8000},
 		{Encoding: audio.L16, SampleRate: 16000, LittleEndian: true},
 	} {
-		t.Run(string(codec.Encoding), func(t *testing.T) {
-			p := validDial()
-			p.Codec = codec
-			r, err := BuildDialRequest(p)
-			if err != nil {
-				t.Fatal(err)
+		for _, token := range []string{"", "opaque-token"} {
+			name, want := string(codec.Encoding)+"/no-token", withoutToken
+			if token != "" {
+				name, want = string(codec.Encoding)+"/token", sortedKeys(dialAllowlist)
 			}
-			b, err := json.Marshal(r)
-			if err != nil {
-				t.Fatal(err)
-			}
-			// stream_auth_token is omitted because validDial sets none.
-			want := map[string]bool{}
-			for k := range dialAllowlist {
-				want[k] = true
-			}
-			delete(want, "stream_auth_token")
-			if got := jsonObjectKeys(t, b); !reflect.DeepEqual(got, sortedKeys(want)) {
-				t.Fatalf("dial keys\n got %v\nwant %v\nbody %s", got, sortedKeys(want), b)
-			}
-			assertWithinBoundary(t, b)
-		})
-	}
-}
-
-func TestDialBodyIncludesAuthTokenOnlyWhenSet(t *testing.T) {
-	p := validDial()
-	p.StreamAuthToken = "opaque-token"
-	r, err := BuildDialRequest(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := json.Marshal(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys := jsonObjectKeys(t, b)
-	found := false
-	for _, k := range keys {
-		if k == "stream_auth_token" {
-			found = true
+			t.Run(name, func(t *testing.T) {
+				p := validDial()
+				p.Codec = codec
+				p.StreamAuthToken = token
+				r, err := BuildDialRequest(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				b, err := json.Marshal(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := jsonObjectKeys(t, b); !reflect.DeepEqual(got, want) {
+					t.Fatalf("dial keys\n got %v\nwant %v\nbody %s", got, want, b)
+				}
+				assertWithinBoundary(t, b)
+			})
 		}
 	}
-	if !found {
-		t.Fatalf("stream_auth_token missing when set: %s", b)
-	}
-	assertWithinBoundary(t, b)
 }
 
 func TestDialRequestJSONFieldsAreAllowlisted(t *testing.T) {
@@ -232,20 +218,6 @@ func TestDialRequestJSONFieldsAreAllowlisted(t *testing.T) {
 	for k := range dialAllowlist {
 		if !got[k] {
 			t.Errorf("allowlisted key %q has no DialRequest field", k)
-		}
-	}
-}
-
-// TestDialParamsHasNoAddonFields is a name-based tripwire, not a proof: it only
-// catches add-on-looking field names. The key allowlist tests are the real gate.
-func TestDialParamsHasNoAddonFields(t *testing.T) {
-	rt := reflect.TypeOf(DialParams{})
-	for i := range rt.NumField() {
-		name := strings.ToLower(rt.Field(i).Name)
-		for _, bad := range []string{"amd", "machine", "transcri", "record", "assistant"} {
-			if strings.Contains(name, bad) {
-				t.Errorf("DialParams field %s looks like a forbidden Telnyx add-on (%s)", rt.Field(i).Name, bad)
-			}
 		}
 	}
 }

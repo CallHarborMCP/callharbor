@@ -87,10 +87,9 @@ func TestCallFlowEndToEnd(t *testing.T) {
 			ai.sendAgentAudio(t, agentChunk)
 			assertStreamMediaPayload(t, mediaConn, agentChunk)
 
-			// Telephony-only boundary (#114): every dial body must stay within the
-			// telephony allowlist with no add-on keys. Unexpected Telnyx requests
-			// are failed by the fake's cleanup.
-			assertDialBodiesTelephonyOnly(t, tel.dialBodies())
+			// Telephony-only boundary (#114): the dial body's exact keys are pinned in
+			// the telnyx package. Unexpected Telnyx requests are failed by the fake's
+			// cleanup.
 			if ai.sawTranscriptionRequest() {
 				t.Error("provider session setup requested billed transcription (#114 forbids it)")
 			}

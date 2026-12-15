@@ -9,8 +9,47 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zitadel/oidc/v3/pkg/oidc"
+	"github.com/zitadel/oidc/v3/pkg/op"
+
 	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
+
+// TestClientViewSatisfiesLibraryInterface pins the public-client policy the
+// authorization validators read through clientView: no secrets or logout
+// surfaces, auth method none, and native application type (allows loopback
+// http redirects).
+func TestClientViewSatisfiesLibraryInterface(t *testing.T) {
+	var v clientView
+	v.c = Client{ID: testClientID, RedirectURIs: []string{testRedirectURI}}
+	if v.GetID() != testClientID || len(v.RedirectURIs()) != 1 {
+		t.Fatal("GetID/RedirectURIs")
+	}
+	if v.PostLogoutRedirectURIs() != nil || v.LoginURL("x") != "" {
+		t.Fatal("logout/login surfaces must be empty for a public client")
+	}
+	if v.AuthMethod() != oidc.AuthMethodNone || v.DevMode() {
+		t.Fatal("public client must use auth method none and no dev mode")
+	}
+	if v.IsScopeAllowed("openid") || v.IDTokenLifetime() != 0 || v.ClockSkew() != 0 {
+		t.Fatal("unexpected scope/ID-token/clock policy")
+	}
+	if v.IDTokenUserinfoClaimsAssertion() || v.RestrictAdditionalIdTokenScopes() != nil || v.RestrictAdditionalAccessTokenScopes() != nil {
+		t.Fatal("unexpected token customization")
+	}
+	if got := v.GrantTypes(); len(got) != 2 {
+		t.Fatalf("grant types = %v", got)
+	}
+	if got := v.ResponseTypes(); len(got) != 1 || got[0] != oidc.ResponseTypeCode {
+		t.Fatalf("response types = %v", got)
+	}
+	if v.ApplicationType() != op.ApplicationTypeNative {
+		t.Fatalf("application type = %v, want native (allows loopback http)", v.ApplicationType())
+	}
+	if v.AccessTokenType() != op.AccessTokenTypeBearer {
+		t.Fatalf("access token type = %v, want bearer", v.AccessTokenType())
+	}
+}
 
 // location returns the redirect target of resp, failing if it is not a
 // redirect.
