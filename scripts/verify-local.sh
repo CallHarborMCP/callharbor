@@ -71,12 +71,23 @@ check_ci_matrix() {
   [[ "$lines" == 1 ]] || { echo "required.yml must contain exactly one 'stage: [...]' line (found $lines)" >&2; exit 1; }
   matrix="$(sed -n 's/^[[:space:]]*stage: \[\(.*\)\][[:space:]]*$/\1/p' .github/workflows/required.yml | tr -d ' ' | tr ',' '\n' | sort)"
   want="$(printf '%s\n' "${FULL_STAGES[@]}" | sort)"
-  [[ -z "$(printf '%s\n' "$want" | uniq -d)" ]] || { echo 'FULL_STAGES in verify-local.sh repeats a stage' >&2; exit 1; }
+  # The matrix is what CI runs. A repeat there, with the same repeat in FULL_STAGES, passes the
+  # sorted comparison below, so the duplicate check belongs on the matrix.
+  [[ -z "$(printf '%s\n' "$matrix" | uniq -d)" ]] || { echo 'required.yml verify matrix repeats a stage' >&2; exit 1; }
   if [[ "$matrix" != "$want" ]]; then
-    printf 'required.yml verify matrix differs from the full-mode stages in verify-local.sh\n--- matrix\n%s\n--- script\n%s\n' "$matrix" "$want" >&2
+    printf 'required.yml verify matrix differs from FULL_STAGES in verify-local.sh.\nEdit both together. Matrix stages in required.yml, then script stages:\n--- matrix\n%s\n--- script\n%s\n' "$matrix" "$want" >&2
     exit 1
   fi
-  echo '[callharbor] CI verify matrix matches the full-mode stages'
+}
+
+# Builds web/static once per invocation. lint, go-test and browser-e2e each need it, and a single
+# quick invocation runs lint and go-test together. A single-stage CI leg runs it once as well.
+BUILT_WEB=0
+build_web_once() {
+  if (( BUILT_WEB == 0 )); then
+    bash scripts/build-web.sh
+    BUILT_WEB=1
+  fi
 }
 
 # Stage lint: static checks, secret scanning, vulnerability checks and compile-time checks.
@@ -87,13 +98,12 @@ stage_lint() {
   bash scripts/release-notes-test.sh
   actionlint .github/workflows/*.yml
   sha256sum -c .agents/LOCKED_SHA256SUMS
-  check_ci_matrix
 
   gitleaks git --no-banner --exit-code 1 --log-opts=HEAD .
   gitleaks dir --no-banner --exit-code 1 .
 
   if [[ -f web/package.json ]]; then
-    bash scripts/build-web.sh
+    build_web_once
   fi
 
   if [[ -f go.mod ]]; then
@@ -123,7 +133,7 @@ stage_lint() {
 # Stage go-test: race-enabled Go tests with the statement coverage gate.
 stage_go_test() {
   if [[ -f web/package.json ]]; then
-    bash scripts/build-web.sh
+    build_web_once
   fi
 
   if [[ -f go.mod ]]; then
@@ -139,7 +149,7 @@ stage_go_test() {
 
 # Stage web: frontend checks and React unit coverage.
 # Quick mode also runs the browser subset here. Full mode does not: browser-e2e runs the full
-# Playwright suite, which contains all 133 tests of this subset (a strict superset), so running
+# Playwright suite, which contains every test of this subset (a strict superset), so running
 # the subset here too would only repeat them.
 stage_web() {
   if [[ -f web/package.json ]]; then
@@ -172,9 +182,9 @@ stage_compose_e2e() {
 # Stage browser-e2e (full only): every Playwright project, including the visual and container browser ones.
 stage_browser_e2e() {
   if [[ -f web/playwright.config.ts ]]; then
-    # This stage runs on its own runner, so the web dependencies are not installed yet. build-web.sh
+    # This stage runs on its own runner, so the web dependencies are not installed yet. build_web_once
     # runs npm ci and syncs web/static, which the Playwright web servers need, before Playwright starts.
-    bash scripts/build-web.sh
+    build_web_once
     (cd web && npx playwright install --with-deps chromium && npx playwright test)
   fi
 }
@@ -203,6 +213,8 @@ run_stage() {
     candidate) stage_candidate ;;
   esac
 }
+
+check_ci_matrix
 
 if (( STAGE_GIVEN )); then
   stages=("$STAGE")

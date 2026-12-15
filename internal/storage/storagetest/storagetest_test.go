@@ -1,22 +1,32 @@
 package storagetest
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
 
-// TestOpenMigratedReturnsMigratedWALStoreAtPath checks the helper's contract:
-// the store is opened at the requested path, is at the latest schema version,
-// and keeps the pragmas Open verifies.
-func TestOpenMigratedReturnsMigratedWALStoreAtPath(t *testing.T) {
+// TestOpenMigratedReturnsLatestSchemaAtPath checks the helper's contract: the
+// store is opened at the requested path, is at the latest schema version, and
+// passes the integrity check.
+func TestOpenMigratedReturnsLatestSchemaAtPath(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fixture.db")
 	s := OpenMigrated(t, path)
-	v, err := s.SchemaVersion(t.Context())
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("fixture not at path: %v", err)
+	}
+	want, err := storage.LatestSchemaVersion()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v == 0 {
-		t.Fatal("schema version = 0, want migrated")
+	got, err := s.SchemaVersion(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("schema version = %d, want latest %d", got, want)
 	}
 	if err := s.IntegrityCheck(t.Context()); err != nil {
 		t.Fatalf("IntegrityCheck: %v", err)

@@ -19,12 +19,12 @@ jobs:
       fail-fast: false
       matrix:
         stage: [lint, go-test, web, compose-e2e, browser-e2e, candidate]
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # release tag ancestry checks must work from CI (gitleaks git, lint stage)
+          # Only lint needs history: gitleaks git scans the log. No stage reads tags or runs gh.
+          # Strings, not numbers: 0 is falsy, so `cond && 0 || 1` would give 1 for lint too.
+          fetch-depth: ${{ matrix.stage == 'lint' && '0' || '1' }}
       - uses: jdx/mise-action@v5
       - name: Run verification stage
         run: mise exec -- bash scripts/verify-local.sh --full --stage ${{ matrix.stage }}
