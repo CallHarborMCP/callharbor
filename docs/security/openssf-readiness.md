@@ -47,9 +47,9 @@ Scope: Best Practices Passing and Silver MUST and SHOULD/SUGGESTED items, and OS
 | repo_track | Repository tracks what changed, who and when | Met | Git history with author and timestamp | | |
 | repo_interim | Interim versions available for review between releases | Met | Feature branches and history on `origin` | | |
 | repo_distributed | Distributed VCS | Met | git | | |
-| version_unique | Unique version identifier per release | Planned | No release yet | | First release v1.0.0 (DEV-31, DEV-63) |
-| version_semver | SemVer or CalVer (SHOULD) | Planned | Intended: SemVer, `v1.0.0` | | As above |
-| version_tags | Release identified by git tag (SHOULD) | Planned | No tags yet | | As above |
+| version_unique | Unique version identifier per release | Planned | No release or tag exists yet. Releases are identified by stable SemVer `vX.Y.Z` tags, validated by `.github/workflows/release.yml` per `.agents/RELEASE_QUALITY.md` | | DEV-63 |
+| version_semver | SemVer or CalVer (SHOULD) | Planned | No release yet. Releases use SemVer `vX.Y.Z`; the release workflow accepts only stable tags of that form (`.agents/RELEASE_QUALITY.md`) | | DEV-63 |
+| version_tags | Release identified by git tag (SHOULD) | Planned | No tags yet. Release tags are annotated `vX.Y.Z` tags on commits reachable from `origin/main` (`.agents/RELEASE_QUALITY.md`) | | DEV-63 |
 | release_notes | Human-readable release notes | Planned | Release notes are the factual annotated tag message, extracted and appended to the GitHub Release by `.github/workflows/release.yml` (`scripts/release-notes.sh`). No per-version file is committed; see `.agents/RELEASE_QUALITY.md` | | DEV-63 |
 | release_notes_vulns | Release notes list CVE-assigned run-time vulnerabilities fixed | Planned | No vulnerabilities fixed yet; N/A only if none exist at release | | DEV-63 |
 | report_process | Process for submitting bug reports | Planned | No bug-report instructions outside `SECURITY.md` | | Add bug-report guidance and issue templates |
