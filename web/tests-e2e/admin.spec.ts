@@ -372,7 +372,9 @@ test.describe("admin: content access", () => {
       const reason = `Ticket ${run.t} for the test`;
       await page.getByLabel("Reason for access", { exact: true }).fill(reason);
       await expect(view).toBeEnabled();
+      const listed = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/admin/users/${run.user.id}/calls` && r.request().method() === "GET");
       await view.click();
+      expect((await listed).status()).toBe(200);
       await expect(page.getByRole("heading", { level: 2, name: `Calls for ${run.user.username}` })).toBeVisible();
 
       // The audit filter shows the content-access row for the owner, written by this administrator.

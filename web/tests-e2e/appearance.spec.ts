@@ -53,7 +53,9 @@ test.describe("appearance settings", () => {
 
   test("dark theme is applied and persists across reload for the same user", async ({ page }) => {
     await openSettings(page);
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/preferences/appearance") && r.request().method() === "PUT");
     await page.getByRole("button", { name: "Dark", exact: true }).click();
+    await saved;
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
     await page.reload();
@@ -90,9 +92,12 @@ test.describe("appearance settings", () => {
 
   test("harbor preset, teal accent and compact density apply and persist", async ({ page }) => {
     await openSettings(page);
-    await page.getByRole("button", { name: "Harbor" }).click();
-    await page.getByRole("button", { name: "Teal" }).click();
-    await page.getByRole("button", { name: "Compact" }).click();
+    // Each choice is saved by its own PUT. Wait for each one before the next click, so the reload reads all three.
+    for (const name of ["Harbor", "Teal", "Compact"]) {
+      const saved = page.waitForResponse((r) => r.url().endsWith("/api/preferences/appearance") && r.request().method() === "PUT");
+      await page.getByRole("button", { name }).click();
+      await saved;
+    }
 
     await page.reload();
     await page.getByRole("button", { name: "Settings" }).click();
