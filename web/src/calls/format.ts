@@ -36,7 +36,7 @@ export function isTerminal(status: TechnicalStatus): boolean {
 
 /** The technical state of the call. It says nothing about whether the task succeeded. */
 export function technicalStatusLabel(status: TechnicalStatus): string {
-  return ownValue(TECHNICAL_LABELS, status) ?? "Unknown";
+  return ownValue(TECHNICAL_LABELS, status) ?? "Unknown status";
 }
 
 /** The task result. A null outcome means no assessment has been recorded yet. */

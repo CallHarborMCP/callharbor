@@ -155,10 +155,10 @@ describe("successRate", () => {
 describe("status and outcome labels with server-supplied values", () => {
   // The server sends these as strings. An inherited key must not be rendered as a label.
   it.each(["constructor", "__proto__"])("gives a readable label, not a function or object, for the inherited status %s", (value) => {
-    expect(typeof technicalStatusLabel(value as Parameters<typeof technicalStatusLabel>[0])).toBe("string");
+    expect(technicalStatusLabel(value as Parameters<typeof technicalStatusLabel>[0])).toBe("Unknown status");
   });
 
   it.each(["constructor", "__proto__"])("gives a readable label, not a function or object, for the inherited outcome %s", (value) => {
-    expect(typeof taskOutcomeLabel(value as Parameters<typeof taskOutcomeLabel>[0])).toBe("string");
+    expect(taskOutcomeLabel(value as Parameters<typeof taskOutcomeLabel>[0])).toBe("Unknown");
   });
 });

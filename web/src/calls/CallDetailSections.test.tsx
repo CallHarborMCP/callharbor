@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { CallDetailView } from "./CallDetailView";
 import { buildBrief, buildCall, buildEvents, buildRecording, buildTranscript, buildTurn, jsonResponse } from "./detailTestData";
+import type { Fidelity } from "./detailApi";
 import { requestedUrls, stubRoutes, type Routes } from "./detailFetchStub";
 
 const CALL = "/api/v1/calls/call_7Q2K9";
@@ -375,6 +376,16 @@ describe("transcript", () => {
     for (const [, label] of fidelities) {
       expect(await within(transcript).findByText(label, { exact: true, selector: ".ch-fidelity" })).toBeInTheDocument();
     }
+  });
+
+  // The server sends fidelity as a free string so that future values fall back. An inherited key
+  // such as "__proto__" must not reach React as an object, and "constructor" must not render a function.
+  it.each(["constructor", "__proto__"])("falls back to the unavailable explanation for the inherited fidelity %s", async (fidelity) => {
+    stubRoutes(defaults({ [`${CALL}/transcript`]: jsonResponse(200, buildTranscript([buildTurn({ fidelity: fidelity as Fidelity, text: "Odd." })])) }));
+    renderCall();
+    const transcript = await screen.findByRole("region", { name: "Transcript" });
+    expect(await within(transcript).findByText("Provenance unavailable", { exact: true, selector: ".ch-fidelity" })).toBeInTheDocument();
+    expect(within(transcript).getByText(/no record of what was played/)).toBeInTheDocument();
   });
 
   it("says Played for a played turn, with no uncertainty note", async () => {

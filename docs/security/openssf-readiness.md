@@ -85,7 +85,7 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `build_floss_tools` | SHOULD | Met | Go, Node, npm and Docker are FLOSS |
 | `test` | MUST | Met | scripts/verify-local.sh: Go tests with -race, Vitest, Playwright, Compose E2E (full mode) |
 | `test_invocation` | SHOULD | Met | README.md and CONTRIBUTING.md: scripts/verify-local.sh |
-| `test_most` | SUGGESTED | Partial | Go statement coverage 83.2% with #90 (82.2% on main); Go branch coverage not measured; React branch 86.96% (reported, not gated) |
+| `test_most` | SUGGESTED | Partial | Go statement coverage 83.2% with #90 (82.2% on main); Go branch coverage not measured; React branch 87.04% (reported, not gated) |
 | `test_continuous_integration` | SUGGESTED | Met | .github/workflows/required.yml on push and pull_request |
 | `test_policy` | MUST | Met | CONTRIBUTING.md "Testing policy" |
 | `tests_are_added` | MUST | Met | All 28 feature commits on first-parent main since 2026-06-15 changed test files (path-pattern count; for e8c9d93 (#82) the test is scripts/release-notes-test.sh) |
@@ -153,7 +153,7 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `installation_standard_variables` | MUST | N/A | Container-based deployment, not a system installer |
 | `installation_development_quick` | MUST | Met | README.md: mise install and verify-local.sh --quick |
 | `external_dependencies` | MUST | Met | go.mod, web/package-lock.json, .mise.toml, Dockerfile digests; Renovate |
-| `dependency_monitoring` | MUST | Met | Renovate (0-day vulnerability updates), Dependabot alerts, govulncheck and npm audit run in CI. Advisory response: Both advisories are fixed by the otel v1.47.0 bump (#90): GHSA-q7gw-24fr-5p69 / GO-2026-6974 / CVE-2026-128085 (otel/trace, otel/sdk), published 2026-11-13 (GitHub) and 2026-11-23 (Go vulnerability database); and GHSA-rrfc-gjm9-cgrj / GO-2026-6975 / CVE-2026-128086 (otel baggage and propagation, medium 5.3), published 2026-11-13 (GitHub) and 2026-11-23 (Go vulnerability database). No release exists, so no released version is vulnerable. Dependabot alert #1 (GHSA-q7gw-24fr-5p69) is resolved by the otel v1.47.0 bump (#90) |
+| `dependency_monitoring` | MUST | Met | Renovate (0-day vulnerability updates), Dependabot alerts, govulncheck and npm audit run in CI. Both known advisories (GO-2026-6974 and GO-2026-6975) are fixed by the otel v1.47.0 bump (#90); see `vulnerabilities_fixed_60_days`. Dependabot alert #1 (GHSA-q7gw-24fr-5p69) is resolved by that bump |
 | `updateable_reused_components` | MUST | Met | renovate.json covers Go modules, npm, .mise.toml, Docker and GitHub Actions; Dependency Dashboard issue #97 is open |
 | `interfaces_current` | SHOULD | Met | api/openapi.json and api/mcp/tools.json are checked against the served routes and schemas by internal/api/ai_profiles_contract_test.go and internal/mcp/contract_test.go |
 | `automated_integration_testing` | MUST | Met | required.yml runs on push and pull_request to main |
@@ -227,14 +227,14 @@ Open SHOULD and SUGGESTED items are not blockers: `crypto_algorithm_agility` (SH
 
 **(c) Pre-release items (satisfied only by an actual release)**
 
-- Passing and Silver: `version_unique`, `release_notes`, `release_notes_vulns`, `delivery_unsigned`, `signed_releases`, `maintenance_or_update`.
+- Passing and Silver: `version_unique`, `release_notes`, `release_notes_vulns`, `delivery_unsigned`, `signed_releases`.
 - OSPS Level 1: `BR-03.02`, `LE-02.02`, `LE-03.02`.
 
 No tag or GitHub Release exists. `release.yml` (#82) defines the contract, and `scripts/verify-release-artifacts.sh` checks a published release.
 
 ## Verification evidence and how to reproduce
 
-Observed 2026-12-15 unless noted. A full local `mise exec -- bash scripts/verify-local.sh` run exited 0 on 2026-12-15 (133 and 286 Playwright tests, Compose E2E, release-candidate smoke); a later `--quick` run on the final tree passed 633 Vitest tests. The `required` CI job runs full mode on every pull request.
+Observed 2026-12-15 unless noted. A full local `mise exec -- bash scripts/verify-local.sh` run exited 0 on 2026-12-15 (133 and 286 Playwright tests, Compose E2E, release-candidate smoke); a later `--quick` run after the review fixes passed 635 Vitest tests. The `required` CI job runs full mode on every pull request.
 
 ```sh
 # Full local verification (Docker and browser E2E included)
@@ -276,6 +276,6 @@ gh api graphql -f query='query{ securityAdvisory(ghsaId:"GHSA-q7gw-24fr-5p69"){ 
 - **Binary and web reproducibility:** a one-off same-host check, not a scripted CI check. The Go binary was byte-identical across two builds with separate caches. The web bundle has three files (`index.html`, one JS and one CSS asset), identical across three independent builds. The container image digest is not claimed bit-for-bit reproducible (layer metadata).
 - **Advisory dates:** GHSA-q7gw-24fr-5p69 / GO-2026-6974 was published 2026-11-13 (GitHub) and 2026-11-23 (Go vulnerability database). GHSA-rrfc-gjm9-cgrj / GO-2026-6975 was published 2026-11-13 (GitHub) and 2026-11-23 (Go vulnerability database). Both are fixed by the otel v1.47.0 bump (#90), within 60 days. No release exists, so no released version is affected.
 - **Secret history:** the `--log-opts=--all` scan finds one `generic-api-key` hit in `internal/telephony/telnyx/client_test.go` at `2751ed4dad`. It is a synthetic placeholder (`KEY_test_0123456789abcdef`) that exists only on the unmerged `origin/feat/dev-9-telnyx-call-control` branch. It is not reachable from `main`, and the current code uses `"unit-test-placeholder-token" // gitleaks:allow`.
-- **Coverage:** Go statement coverage 82.2% on main CI and 83.2% with #90 (local full verify-local.sh, 2026-12-15; gate 80%); internal/storage 74.0% → 80.4%. React statements 91.7% with #90 (gate 80%); React branches 86.96% reported, not gated. Go branch coverage is not measured.
+- **Coverage:** Go statement coverage 82.2% on main CI and 83.2% with #90 (local full verify-local.sh, 2026-12-15; gate 80%); internal/storage 74.0% → 80.4%. React statements 91.7% with #90 (gate 80%); React branches 87.04% reported, not gated. Go branch coverage is not measured.
 - **Static analysis:** golangci-lint 2.16.0 (0 issues at the last run, with the enabled linters); a one-off run of bodyclose, noctx and contextcheck over the whole module reported 9 findings in production Go code (8 contextcheck, 1 noctx) and about 70 in tests and simulators, not triaged and not enabled; gosec 2.30.0; ESLint `--max-warnings 0` with the `strict`, `stylistic` and `eslint-plugin-security` rule sets; `tsc` strict.
 - **Dependencies:** `npm audit` reports 0 vulnerabilities. GO-2026-5024 does not affect `golang.org/x/sys` v0.51.0.
