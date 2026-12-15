@@ -270,7 +270,7 @@ func (o *oobState) handleOOB(typ string, raw []byte) (sends [][]byte, consumed b
 			ResponseID string `json:"response_id"`
 		}
 		if json.Unmarshal(raw, &m) != nil {
-			return nil, false, nil
+			return nil, false, nil //nolint:nilerr // intentional: an undecodable message is left unconsumed so ParseServerEvent rejects it as ErrProtocol
 		}
 		if o.retired[m.ResponseID] || o.byResponse[m.ResponseID] != nil {
 			return nil, true, nil
@@ -287,7 +287,7 @@ func (o *oobState) handleOOB(typ string, raw []byte) (sends [][]byte, consumed b
 			Transcript string `json:"transcript"`
 		}
 		if json.Unmarshal(raw, &m) != nil {
-			return nil, false, nil
+			return nil, false, nil //nolint:nilerr // intentional: an undecodable message is left unconsumed so ParseServerEvent rejects it as ErrProtocol
 		}
 		if o.retired[m.ResponseID] {
 			return nil, true, nil

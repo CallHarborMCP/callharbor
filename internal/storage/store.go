@@ -76,19 +76,29 @@ func (s *Store) IntegrityCheck(ctx context.Context) error {
 	if result != "ok" {
 		return fmt.Errorf("integrity_check: %s", result)
 	}
-	rows, err := s.db.QueryContext(ctx, "PRAGMA foreign_key_check")
+	dangling, err := s.danglingForeignKeys(ctx)
 	if err != nil {
-		return fmt.Errorf("foreign_key_check: %w", err)
-	}
-	if rows.Next() {
-		_ = rows.Close()
-		return errors.New("foreign_key_check: dangling references present")
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
 		return err
 	}
-	return rows.Close()
+	if dangling {
+		return errors.New("foreign_key_check: dangling references present")
+	}
+	return nil
+}
+
+// danglingForeignKeys reports whether PRAGMA foreign_key_check finds any row.
+// The rows are closed before it returns.
+func (s *Store) danglingForeignKeys(ctx context.Context) (bool, error) {
+	rows, err := s.db.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return false, fmt.Errorf("foreign_key_check: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	dangling := rows.Next()
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	return dangling, nil
 }
 
 // Backup writes a transactionally consistent snapshot to dst, including pages

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -529,7 +530,7 @@ func TestLoadOutcomeFactsGathersEvaluatorInput(t *testing.T) {
 	if !slices.Equal(kinds, []string{CallEventAnswered, CallEventHangup}) {
 		t.Fatalf("call event kinds = %v, want [answered hangup]", kinds)
 	}
-	if _, err := s.LoadOutcomeFacts(ctx, "missing"); err != ErrCallNotFound {
+	if _, err := s.LoadOutcomeFacts(ctx, "missing"); !errors.Is(err, ErrCallNotFound) {
 		t.Fatalf("missing call: err = %v, want ErrCallNotFound", err)
 	}
 }

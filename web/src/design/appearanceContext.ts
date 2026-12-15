@@ -12,7 +12,7 @@ export const AppearanceContext = createContext<AppearanceContextValue | null>(nu
 export function useAppearance(): AppearanceContextValue {
   const value = useContext(AppearanceContext);
   if (value === null) {
-    return { appearance: DEFAULT_APPEARANCE, scheme: "light", update: () => {} };
+    return { appearance: DEFAULT_APPEARANCE, scheme: "light", update: () => undefined };
   }
   return value;
 }

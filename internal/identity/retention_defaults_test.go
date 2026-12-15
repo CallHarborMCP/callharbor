@@ -66,6 +66,9 @@ func TestNewUsersGetConfiguredRetentionAndOptInOff(t *testing.T) {
 			t.Fatalf("%s retention = %d/%d, want 7/14", name, rec, tr)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if seen != 2 {
 		t.Fatalf("users = %d, want 2", seen)
 	}

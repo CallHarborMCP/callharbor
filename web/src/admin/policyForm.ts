@@ -23,10 +23,12 @@ export const LIMIT_RANGES: Readonly<Record<Exclude<LimitField, "max_cost_amount"
   max_duration_seconds: { min: 30, max: 7200 },
 };
 
+// Fixed literals with bounded quantifiers: no catastrophic backtracking is possible.
+// eslint-disable-next-line security/detect-unsafe-regex -- bounded literal pattern, reviewed
 const COST_PATTERN = /^[0-9]{1,12}(\.[0-9]{1,6})?$/;
 const PREFIX_PATTERN = /^\+[1-9][0-9]{0,14}$/;
 
-export type FieldProblem = { readonly field: LimitField | "allow_prefixes" | "deny_prefixes"; readonly message: string };
+export interface FieldProblem { readonly field: LimitField | "allow_prefixes" | "deny_prefixes"; readonly message: string }
 
 /** The state for overrides from the server. Null inherits, so it becomes an empty field. */
 export function formFromOverrides(overrides: CallPolicyOverrides): PolicyFormState {

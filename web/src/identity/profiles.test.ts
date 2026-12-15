@@ -190,3 +190,22 @@ describe("validateEndpoint", () => {
     expect(validateEndpoint("not a url")).toMatch(/valid/);
   });
 });
+
+describe("server-supplied codes never reach inherited keys", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // The server code reaches the message table through a real response, not a hand-built error.
+  it.each(["constructor", "__proto__"])("maps the inherited code %s from a real response to the internal message", async (code) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(400, { error: { code } })));
+
+    const caught = await listAIProfiles().catch((error: unknown) => error);
+
+    expect(describeProfileError(caught)).toBe("Something went wrong. Try again.");
+  });
+
+  it.each(["constructor", "__proto__"])("gives the generic reason for an inherited connectivity reason %s", (reason) => {
+    expect(connectivityReasonMessage(reason)).toBe("The connection check failed.");
+  });
+});

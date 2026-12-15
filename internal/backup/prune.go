@@ -78,11 +78,11 @@ func prune(outDir string, retentionDays int, now time.Time, keep string) (int, e
 func expiredBackup(path string, cutoff time.Time) (bool, error) {
 	m, err := readManifest(path)
 	if err != nil {
-		return false, nil
+		return false, nil //nolint:nilerr // intentional: an unreadable manifest is never pruned, so the error is not a prune failure
 	}
 	created, err := time.Parse(time.RFC3339, m.CreatedAt)
 	if err != nil {
-		return false, nil
+		return false, nil //nolint:nilerr // intentional: an unparseable timestamp is never pruned, so the error is not a prune failure
 	}
 	return created.Before(cutoff), nil
 }

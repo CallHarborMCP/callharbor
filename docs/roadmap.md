@@ -2,6 +2,10 @@
 
 This page is a public index of current evidence and known limits, not a release plan. Work planning and scope live only in the [GitHub issue tracker](https://github.com/CallHarborMCP/callharbor/issues). Use the issues for current status; do not infer completion from a capability being described here.
 
+## Direction
+
+Over the next year the project intends to deliver and maintain the product scope described in the README and `.agents/PRODUCT_SCOPE.md`, and to harden its security and quality evidence. Each concrete planned change is tracked only as a public [GitHub issue](https://github.com/CallHarborMCP/callharbor/issues); this page does not list dates or versions. The [non-goals](#non-goals--not-implemented) below state what the project will not do.
+
 ## Current evidence and boundaries
 
 - **Deployment:** the repository includes a source-build Docker Compose guide for one nonroot application image and one persistent data volume, plus an external TLS reverse proxy. No release has been published, so there is no published container image or version tag yet. Releases will be produced by the release workflow as GHCR multi-architecture images with attestations; see [Docker deployment](operations/docker.md) and [`.agents/RELEASE_QUALITY.md`](../.agents/RELEASE_QUALITY.md).

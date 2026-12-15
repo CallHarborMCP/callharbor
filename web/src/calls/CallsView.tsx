@@ -14,6 +14,7 @@ import { EMPTY_FILTERS, filtersFromSearch, hasFilters, searchFromFilters, type C
 import { AppLink } from "../shell/AppLink";
 import { replaceLocation } from "../shell/navigation";
 import { PHONE_QUERY, useMediaQuery } from "../shell/useMediaQuery";
+import { ownValue } from "../lib/ownKey";
 import { callDetailPath, callsPath } from "../shell/routes";
 
 const PAGE_SIZE = 20;
@@ -39,7 +40,7 @@ const errorMessages: Record<string, string> = {
 
 function describeError(error: unknown): { code: string; message: string } {
   const code = error instanceof CallsApiError ? error.code : "internal";
-  return { code, message: errorMessages[code] ?? errorMessages.internal };
+  return { code, message: ownValue(errorMessages, code) ?? errorMessages.internal };
 }
 
 /** Identifies one filter set, so a response can be matched to the filters it was made for. */

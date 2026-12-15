@@ -151,3 +151,87 @@ func TestMarkCallFailedIsTerminalAndOnlyFromPreDialStates(t *testing.T) {
 		t.Fatalf("claim after failure = %v, want refused", err)
 	}
 }
+
+// TestListQueuedCallsReturnsOnlyUnclaimedOldestFirst: the dial worker reads the
+// queue here. A claimed call must drop out, so it is not offered for a second
+// dial, and a non-positive limit is refused.
+func TestListQueuedCallsReturnsOnlyUnclaimedOldestFirst(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "queue.db"))
+	seedTenants(t, s)
+	for _, id := range []string{"q-1", "q-2"} {
+		if err := s.InsertCall(ctx, newCallInsert(id, "alice", "alice-tel", "alice-ai", "k-"+id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// seedTenants queues alice's call too, so the queue holds three calls.
+	refs, err := s.ListQueuedCalls(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 3 {
+		t.Fatalf("queued calls = %d, want 3", len(refs))
+	}
+	for i := 1; i < len(refs); i++ {
+		if refs[i-1].CreatedAt > refs[i].CreatedAt {
+			t.Fatalf("queue not oldest first: %q before %q", refs[i-1].CreatedAt, refs[i].CreatedAt)
+		}
+	}
+
+	claimed := refs[0].ID
+	if err := s.ClaimQueuedCall(ctx, claimed, mustParse(testTime)); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.ListQueuedCalls(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 2 {
+		t.Fatalf("after claim %d queued, want 2", len(after))
+	}
+	for _, c := range after {
+		if c.ID == claimed {
+			t.Fatalf("claimed call %s still offered for dial", claimed)
+		}
+	}
+	if _, err := s.ListQueuedCalls(ctx, 0); err == nil {
+		t.Fatal("limit 0 accepted")
+	}
+}
+
+// TestCallStatsIsOwnerScopedAndWindowed: stats count only the owner's calls, and
+// a Since window applies to created_at. A call with no outcome counts as pending.
+func TestCallStatsIsOwnerScopedAndWindowed(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "stats.db"))
+	seedTenants(t, s)
+	early := newCallInsert("c-early", "alice", "alice-tel", "alice-ai", "k-early")
+	early.CreatedAt = mustParse("2026-11-01T10:00:00.000Z")
+	if err := s.InsertCall(ctx, early); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertCall(ctx, newCallInsert("c-bob", "bob", "bob-tel", "bob-ai", "k-bob")); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := s.CallStats(ctx, CallStatsFilter{OwnerUserID: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// alice-call (seeded) and c-early; bob's call is excluded.
+	if all.TotalCalls != 2 || all.TechnicalStatus["queued"] != 2 || all.TaskOutcome["pending"] != 2 {
+		t.Fatalf("owner stats = %+v, want 2 queued pending calls", all)
+	}
+
+	windowed, err := s.CallStats(ctx, CallStatsFilter{OwnerUserID: "alice", Since: mustParse("2026-11-20T00:00:00Z")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if windowed.TotalCalls != 1 {
+		t.Fatalf("windowed total = %d, want 1 (only the call created inside the window)", windowed.TotalCalls)
+	}
+
+	if _, err := s.CallStats(ctx, CallStatsFilter{}); err == nil {
+		t.Fatal("stats without an owner were accepted")
+	}
+}

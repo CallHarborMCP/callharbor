@@ -34,7 +34,7 @@ type serverEvent struct {
 func ParseServerEvent(b []byte) (realtime.Event, error) {
 	var e serverEvent
 	if err := json.Unmarshal(b, &e); err != nil {
-		return realtime.Event{}, fmt.Errorf("%w: %v", realtime.ErrProtocol, err)
+		return realtime.Event{}, fmt.Errorf("%w: %v", realtime.ErrProtocol, err) //nolint:errorlint // intentional: the JSON decode error is not exposed as a matchable cause across ParseServerEvent
 	}
 	ev := realtime.Event{RawType: e.Type, EventID: e.EventID}
 	if err := realtime.CheckIDs(e.EventID); err != nil {

@@ -186,7 +186,7 @@ func checkUpdated(raw []byte, f audio.Format) error {
 		} `json:"session"`
 	}
 	if err := json.Unmarshal(raw, &u); err != nil {
-		return fmt.Errorf("%w: session.updated: %v", realtime.ErrProtocol, err)
+		return fmt.Errorf("%w: session.updated: %v", realtime.ErrProtocol, err) //nolint:errorlint // intentional: the JSON decode error is not exposed as a matchable cause
 	}
 	for _, got := range []map[string]any{u.Session.Audio.Input.Format, u.Session.Audio.Output.Format} {
 		if got["type"] != want["type"] {

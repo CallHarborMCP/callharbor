@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -186,7 +187,7 @@ func TestRequestHangupRacesClaimOnce(t *testing.T) {
 			t.Fatalf("iteration %d: hangup error: %v", i, hangupErr)
 		}
 		claimed := claimErr == nil
-		if !claimed && claimErr != ErrCallNotClaimable {
+		if !claimed && !errors.Is(claimErr, ErrCallNotClaimable) {
 			t.Fatalf("iteration %d: claim error = %v", i, claimErr)
 		}
 		switch {

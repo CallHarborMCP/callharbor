@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 )
@@ -73,7 +74,7 @@ func TestRevokeUserSessionsUnknownUserChangesNothing(t *testing.T) {
 		called = true
 		return AuditEvent{}
 	})
-	if err != ErrNotFound {
+	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
 	if called {

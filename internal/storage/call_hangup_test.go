@@ -211,3 +211,40 @@ func TestHangupSeenMarkerSetByRecordHangupSeen(t *testing.T) {
 		t.Fatalf("after RecordHangupSeen: id=%q HangupSeen=%v, want c-hs true", got.ID, got.HangupSeen)
 	}
 }
+
+// TestBindStreamControlIDOnlyBindsEmptyLiveCalls: a stream start frame can bind
+// a control id only to a live call that has none. It never replaces a recorded
+// id and never binds to a terminal call.
+func TestBindStreamControlIDOnlyBindsEmptyLiveCalls(t *testing.T) {
+	ctx := context.Background()
+	s := openMigrated(t, filepath.Join(t.TempDir(), "bind.db"))
+	seedTenants(t, s)
+	now := mustParse(testTime)
+	seedLiveCall(t, s, "c-bind", "queued", "")
+	if err := s.ClaimQueuedCall(ctx, "c-bind", now); err != nil {
+		t.Fatal(err)
+	}
+	seedLiveCall(t, s, "c-has", "active", "v3:original")
+	seedLiveCall(t, s, "c-done", "ended", "")
+
+	bound, err := s.BindStreamControlID(ctx, "c-bind", "v3:stream", now)
+	if err != nil || !bound {
+		t.Fatalf("bind live call without id = %v, err = %v; want true, nil", bound, err)
+	}
+	if got := scalarString(t, s, "SELECT provider_call_control_id FROM calls WHERE id = 'c-bind'"); got != "v3:stream" {
+		t.Fatalf("bound control id = %q, want v3:stream", got)
+	}
+
+	bound, err = s.BindStreamControlID(ctx, "c-has", "v3:other", now)
+	if err != nil || bound {
+		t.Fatalf("rebind of recorded id = %v, err = %v; want false, nil", bound, err)
+	}
+	if got := scalarString(t, s, "SELECT provider_call_control_id FROM calls WHERE id = 'c-has'"); got != "v3:original" {
+		t.Fatalf("recorded control id replaced: %q", got)
+	}
+
+	bound, err = s.BindStreamControlID(ctx, "c-done", "v3:late", now)
+	if err != nil || bound {
+		t.Fatalf("bind to terminal call = %v, err = %v; want false, nil", bound, err)
+	}
+}

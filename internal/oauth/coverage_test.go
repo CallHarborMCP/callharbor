@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -30,19 +31,19 @@ func TestLoadConsentRequestShowsPendingRequestOnly(t *testing.T) {
 	}
 
 	f.consentFor(id, true)
-	if _, err := f.srv.LoadConsentRequest(f.ctx, id); err != ErrRequestNotFound {
+	if _, err := f.srv.LoadConsentRequest(f.ctx, id); !errors.Is(err, ErrRequestNotFound) {
 		t.Fatalf("decided request err = %v, want ErrRequestNotFound", err)
 	}
 }
 
 func TestLoadConsentRequestUnknownAndExpired(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.srv.LoadConsentRequest(f.ctx, "cho_q_missing"); err != ErrRequestNotFound {
+	if _, err := f.srv.LoadConsentRequest(f.ctx, "cho_q_missing"); !errors.Is(err, ErrRequestNotFound) {
 		t.Fatalf("unknown err = %v", err)
 	}
 	id := location(t, get(t, f.authorizeURL(nil))).Query().Get("request")
 	f.clock.Advance(authRequestTTL + time.Second)
-	if _, err := f.srv.LoadConsentRequest(f.ctx, id); err != ErrRequestNotFound {
+	if _, err := f.srv.LoadConsentRequest(f.ctx, id); !errors.Is(err, ErrRequestNotFound) {
 		t.Fatalf("expired err = %v", err)
 	}
 }
@@ -51,7 +52,7 @@ func TestDenyAfterDecisionIsNotFound(t *testing.T) {
 	f := newFixture(t)
 	id := location(t, get(t, f.authorizeURL(nil))).Query().Get("request")
 	f.consentFor(id, true)
-	if _, err := f.srv.Decide(f.ctx, id, f.userID, false); err != ErrRequestNotFound {
+	if _, err := f.srv.Decide(f.ctx, id, f.userID, false); !errors.Is(err, ErrRequestNotFound) {
 		t.Fatalf("deny after approve err = %v, want ErrRequestNotFound", err)
 	}
 }
@@ -60,7 +61,7 @@ func TestDecisionRequiresAnExistingUser(t *testing.T) {
 	f := newFixture(t)
 	id := location(t, get(t, f.authorizeURL(nil))).Query().Get("request")
 	// An unknown user cannot satisfy the active-user lookup.
-	if _, err := f.srv.Decide(f.ctx, id, "usr_nobody", true); err != ErrRequestNotFound {
+	if _, err := f.srv.Decide(f.ctx, id, "usr_nobody", true); !errors.Is(err, ErrRequestNotFound) {
 		t.Fatalf("foreign user err = %v, want ErrRequestNotFound", err)
 	}
 }
@@ -248,11 +249,11 @@ func TestClientViewSatisfiesLibraryInterface(t *testing.T) {
 }
 
 func TestMapDecisionErrTranslatesRaceToNotFound(t *testing.T) {
-	if err := mapDecisionErr(storage.ErrOAuthRequestNotDecidable); err != ErrRequestNotFound {
+	if err := mapDecisionErr(storage.ErrOAuthRequestNotDecidable); !errors.Is(err, ErrRequestNotFound) {
 		t.Fatalf("race err = %v, want ErrRequestNotFound", err)
 	}
 	other := context.Canceled
-	if err := mapDecisionErr(other); err != other {
+	if err := mapDecisionErr(other); !errors.Is(err, other) {
 		t.Fatalf("other err changed: %v", err)
 	}
 }

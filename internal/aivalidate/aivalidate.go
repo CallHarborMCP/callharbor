@@ -90,7 +90,7 @@ func (p *Probe) Check(ctx context.Context, owner, profileID string) (Result, err
 	case errors.Is(err, ErrNoAPIKey):
 		return failed(ReasonNoAPIKey), nil
 	case err != nil:
-		return failed(ReasonSecretsUnavailable), nil
+		return failed(ReasonSecretsUnavailable), nil //nolint:nilerr // documented contract: every failure other than not-found is a failed Result with a fixed reason
 	}
 	return p.dial(ctx, prof), nil
 }

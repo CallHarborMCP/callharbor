@@ -39,10 +39,10 @@ const speechQueue = 8
 // protocol. tolerance and grace configure the playout ledger.
 func New(leg, provider audio.Format, tolerance, grace time.Duration) (*Bridge, error) {
 	if err := leg.Validate(); err != nil {
-		return nil, fmt.Errorf("%w: leg: %v", ErrFormat, err)
+		return nil, fmt.Errorf("%w: leg: %w", ErrFormat, err)
 	}
 	if err := provider.Validate(); err != nil {
-		return nil, fmt.Errorf("%w: provider: %v", ErrFormat, err)
+		return nil, fmt.Errorf("%w: provider: %w", ErrFormat, err)
 	}
 	l, err := audio.NewPlayoutLedger(leg, tolerance, grace)
 	if err != nil {

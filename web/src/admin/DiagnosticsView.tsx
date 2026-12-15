@@ -10,7 +10,7 @@ import { AppLink } from "../shell/AppLink";
 import { adminPath } from "../shell/routes";
 import type { RetentionSweep } from "./policies";
 
-type Loaded = { readonly value: Diagnostics; readonly at: Date };
+interface Loaded { readonly value: Diagnostics; readonly at: Date }
 
 type DiagState =
   | { readonly kind: "loading" }

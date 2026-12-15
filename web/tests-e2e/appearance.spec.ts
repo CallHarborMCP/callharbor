@@ -6,10 +6,10 @@ const admin = { id: "admin-1", username: "root", role: "admin" };
 
 const widths = [320, 360, 390, 768, 1024, 1440];
 
-type Prefs = { theme: string; preset: string; accent: string; density: string };
+interface Prefs { theme: string; preset: string; accent: string; density: string }
 const defaults: Prefs = { theme: "system", preset: "console", accent: "blue", density: "comfortable" };
 
-async function mockApi(page: Page, who: typeof user | typeof admin = user, store: Map<string, Prefs> = new Map()) {
+async function mockApi(page: Page, who: typeof user | typeof admin = user, store = new Map<string, Prefs>()) {
   await page.route("**/api/**", async (route: Route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/setup") {

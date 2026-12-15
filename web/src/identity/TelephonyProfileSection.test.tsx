@@ -133,7 +133,7 @@ describe("telephony profile API client", () => {
 
   // Each row is an exact server invalid-input message from internal/telephonyprofile/service.go,
   // with the "invalid input: " prefix the API adds. The expected copy is the mapped English line.
-  const serverInvalidInput: ReadonlyArray<readonly [string, string]> = [
+  const serverInvalidInput: readonly (readonly [string, string])[] = [
     ["invalid input: name", "Enter a profile name of at most 128 bytes."],
     ["invalid input: caller_number must be E.164", "Enter the caller number in international format, such as +15550001234."],
     ["invalid input: connection_id required, at most 128 bytes", "Enter the Telnyx connection ID, at most 128 bytes."],

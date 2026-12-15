@@ -452,3 +452,260 @@ func seedApprovedGrantFor(t *testing.T, s *Store, clientID string) {
 		t.Fatal(err)
 	}
 }
+
+// issueTokenPair redeems a code for an access token and a refresh token, the
+// production issuance path, so refresh tests start from real rows.
+func issueTokenPair(t *testing.T, s *Store, codeHash, grantID, accessHash, refreshHash string) {
+	t.Helper()
+	access := OAuthToken{TokenHash: accessHash, GrantID: grantID, UserID: "alice", ClientID: "https://client.example/meta.json", Audience: "https://cb.example/mcp", Scopes: "mcp:read", CreatedAt: oauthNow, ExpiresAt: oauthLater}
+	refresh := OAuthToken{TokenHash: refreshHash, GrantID: grantID, UserID: "alice", ClientID: "https://client.example/meta.json", Audience: "https://cb.example/mcp", Scopes: "mcp:read", CreatedAt: oauthNow, ExpiresAt: "2026-12-25T10:00:00.000Z"}
+	if err := s.RedeemOAuthCode(context.Background(), codeHash, oauthNow, access, &refresh); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestOAuthRefreshRotationIsSingleUse: a refresh token rotates once. The
+// successor is issued, and a replay of the old token writes nothing and reports
+// not rotated, so the caller can revoke the family.
+func TestOAuthRefreshRotationIsSingleUse(t *testing.T) {
+	ctx := context.Background()
+	s := openOAuthFixture(t)
+	seedApprovedGrant(t, s, "req-rot", "grant-rot", hex64('r'))
+	issueTokenPair(t, s, hex64('r'), "grant-rot", hex64('1'), hex64('2'))
+
+	next := OAuthToken{TokenHash: hex64('3'), GrantID: "grant-rot", UserID: "alice", ClientID: "https://client.example/meta.json", Audience: "https://cb.example/mcp", Scopes: "mcp:read", CreatedAt: oauthLater, ExpiresAt: oauthLater}
+	nextRefresh := OAuthToken{TokenHash: hex64('4'), GrantID: "grant-rot", UserID: "alice", ClientID: "https://client.example/meta.json", Audience: "https://cb.example/mcp", Scopes: "mcp:read", CreatedAt: oauthLater, ExpiresAt: "2026-12-25T10:05:00.000Z"}
+
+	ok, err := s.RotateOAuthRefreshToken(ctx, hex64('2'), next, nextRefresh, oauthLater)
+	if err != nil || !ok {
+		t.Fatalf("first rotation = %v, err = %v; want true, nil", ok, err)
+	}
+	old, err := s.GetOAuthRefreshToken(ctx, hex64('2'))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.RotatedAt != oauthLater {
+		t.Fatalf("old refresh token rotated_at = %q, want %q", old.RotatedAt, oauthLater)
+	}
+	if _, err := s.GetOAuthAccessToken(ctx, hex64('3')); err != nil {
+		t.Fatalf("successor access token not written: %v", err)
+	}
+	if _, err := s.GetOAuthRefreshToken(ctx, hex64('4')); err != nil {
+		t.Fatalf("successor refresh token not written: %v", err)
+	}
+
+	// Replaying the rotated token must not mint a second successor.
+	replay := OAuthToken{TokenHash: hex64('5'), GrantID: "grant-rot", UserID: "alice", ClientID: "https://client.example/meta.json", Audience: "https://cb.example/mcp", Scopes: "mcp:read", CreatedAt: oauthLater, ExpiresAt: oauthLater}
+	replayRefresh := OAuthToken{TokenHash: hex64('6'), GrantID: "grant-rot", UserID: "alice", ClientID: "https://client.example/meta.json", Audience: "https://cb.example/mcp", Scopes: "mcp:read", CreatedAt: oauthLater, ExpiresAt: oauthLater}
+	ok, err = s.RotateOAuthRefreshToken(ctx, hex64('2'), replay, replayRefresh, oauthLater)
+	if err != nil || ok {
+		t.Fatalf("replay rotation = %v, err = %v; want false, nil", ok, err)
+	}
+	if _, err := s.GetOAuthAccessToken(ctx, hex64('5')); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("replay minted an access token: err = %v", err)
+	}
+	if _, err := s.GetOAuthRefreshToken(ctx, hex64('6')); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("replay minted a refresh token: err = %v", err)
+	}
+}
+
+// TestOAuthRotationRefusesRevokedToken: a revoked refresh token cannot rotate,
+// even if it was never rotated.
+func TestOAuthRotationRefusesRevokedToken(t *testing.T) {
+	ctx := context.Background()
+	s := openOAuthFixture(t)
+	seedApprovedGrant(t, s, "req-rrv", "grant-rrv", hex64('s'))
+	issueTokenPair(t, s, hex64('s'), "grant-rrv", hex64('7'), hex64('8'))
+	if ok, err := s.RevokeOAuthTokenByHash(ctx, hex64('8'), oauthLater); err != nil || !ok {
+		t.Fatalf("revoke refresh = %v, err = %v", ok, err)
+	}
+
+	next := OAuthToken{TokenHash: hex64('9'), GrantID: "grant-rrv", UserID: "alice", ClientID: "https://client.example/meta.json", Audience: "https://cb.example/mcp", Scopes: "mcp:read", CreatedAt: oauthLater, ExpiresAt: oauthLater}
+	nextRefresh := OAuthToken{TokenHash: hex64('a'), GrantID: "grant-rrv", UserID: "alice", ClientID: "https://client.example/meta.json", Audience: "https://cb.example/mcp", Scopes: "mcp:read", CreatedAt: oauthLater, ExpiresAt: oauthLater}
+	ok, err := s.RotateOAuthRefreshToken(ctx, hex64('8'), next, nextRefresh, oauthLater)
+	if err != nil || ok {
+		t.Fatalf("rotation of revoked token = %v, err = %v; want false, nil", ok, err)
+	}
+	if _, err := s.GetOAuthAccessToken(ctx, hex64('9')); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("revoked token minted an access token: err = %v", err)
+	}
+}
+
+// TestRevokeOAuthTokenByHashRevokesWholeFamily: presenting either token kind
+// revokes the grant, so the access and refresh tokens of that grant all stop
+// working. An unknown hash revokes nothing.
+func TestRevokeOAuthTokenByHashRevokesWholeFamily(t *testing.T) {
+	ctx := context.Background()
+	s := openOAuthFixture(t)
+	seedApprovedGrant(t, s, "req-fam", "grant-fam", hex64('u'))
+	issueTokenPair(t, s, hex64('u'), "grant-fam", hex64('b'), hex64('c'))
+	seedApprovedGrant(t, s, "req-other", "grant-other", hex64('v'))
+	issueTokenPair(t, s, hex64('v'), "grant-other", hex64('d'), hex64('e'))
+
+	if ok, err := s.RevokeOAuthTokenByHash(ctx, hex64('c'), oauthLater); err != nil || !ok {
+		t.Fatalf("revoke by refresh hash = %v, err = %v; want true, nil", ok, err)
+	}
+	access, err := s.GetOAuthAccessToken(ctx, hex64('b'))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if access.RevokedAt == "" || access.GrantRevokedAt == "" {
+		t.Fatalf("access token of revoked family still live: revoked=%q grant=%q", access.RevokedAt, access.GrantRevokedAt)
+	}
+	refresh, err := s.GetOAuthRefreshToken(ctx, hex64('c'))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refresh.RevokedAt == "" {
+		t.Fatal("refresh token of revoked family still live")
+	}
+
+	// The other grant is untouched.
+	other, err := s.GetOAuthAccessToken(ctx, hex64('d'))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.RevokedAt != "" || other.GrantRevokedAt != "" {
+		t.Fatalf("unrelated grant revoked: revoked=%q grant=%q", other.RevokedAt, other.GrantRevokedAt)
+	}
+
+	if ok, err := s.RevokeOAuthTokenByHash(ctx, hex64('f'), oauthLater); err != nil || ok {
+		t.Fatalf("revoke unknown hash = %v, err = %v; want false, nil", ok, err)
+	}
+}
+
+// TestRevokeOAuthGrantStopsListingAndRotation: a revoked grant disappears from
+// the owner's list and cannot be looked up for its owner.
+func TestRevokeOAuthGrantStopsListingAndRotation(t *testing.T) {
+	ctx := context.Background()
+	s := openOAuthFixture(t)
+	seedApprovedGrant(t, s, "req-lst", "grant-lst", hex64('w'))
+	issueTokenPair(t, s, hex64('w'), "grant-lst", hex64('x'), hex64('y'))
+
+	grants, err := s.ListOAuthGrants(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(grants) != 1 || grants[0].ID != "grant-lst" || grants[0].ClientName != "C" {
+		t.Fatalf("ListOAuthGrants before revoke = %+v", grants)
+	}
+
+	if err := s.RevokeOAuthGrant(ctx, "grant-lst", oauthLater, AuditEvent{OccurredAt: oauthLater, Action: "oauth.grant.revoke", ResourceType: "oauth_grant", Outcome: "success", DetailJSON: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	grants, err = s.ListOAuthGrants(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(grants) != 0 {
+		t.Fatalf("revoked grant still listed: %+v", grants)
+	}
+	g, err := s.GetOAuthGrantByID(ctx, "grant-lst")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.RevokedAt != oauthLater {
+		t.Fatalf("grant revoked_at = %q, want %q", g.RevokedAt, oauthLater)
+	}
+
+	// A revoked grant must not rotate its refresh token: the attempt reports not
+	// rotated, mints no successor, and leaves the presented token unrotated.
+	next := OAuthToken{TokenHash: hex64('p'), GrantID: "grant-lst", UserID: "alice", ClientID: "https://client.example/meta.json", Audience: "https://cb.example/mcp", Scopes: "mcp:read", CreatedAt: oauthLater, ExpiresAt: oauthLater}
+	nextRefresh := OAuthToken{TokenHash: hex64('q'), GrantID: "grant-lst", UserID: "alice", ClientID: "https://client.example/meta.json", Audience: "https://cb.example/mcp", Scopes: "mcp:read", CreatedAt: oauthLater, ExpiresAt: oauthLater}
+	ok, err := s.RotateOAuthRefreshToken(ctx, hex64('y'), next, nextRefresh, oauthLater)
+	if err != nil || ok {
+		t.Fatalf("rotation after revoke = %v, err = %v; want false, nil", ok, err)
+	}
+	if _, err := s.GetOAuthAccessToken(ctx, hex64('p')); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("revoked grant minted an access token: err = %v", err)
+	}
+	if _, err := s.GetOAuthRefreshToken(ctx, hex64('q')); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("revoked grant minted a refresh token: err = %v", err)
+	}
+	presented, err := s.GetOAuthRefreshToken(ctx, hex64('y'))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if presented.RotatedAt != "" {
+		t.Fatalf("presented refresh token rotated_at = %q after revoke, want empty", presented.RotatedAt)
+	}
+}
+
+// TestGetOAuthGrantForUserIsOwnerScoped: a grant id from another user reads as
+// not found, not as a grant, so a guessed id cannot be used to revoke it.
+func TestGetOAuthGrantForUserIsOwnerScoped(t *testing.T) {
+	ctx := context.Background()
+	s := openOAuthFixture(t)
+	if err := s.CreateUser(ctx, User{ID: "bob", Username: "bob", Role: "user", PasswordHash: "h", Active: true, CreatedAt: oauthNow, UpdatedAt: oauthNow}, AuditEvent{OccurredAt: oauthNow, Action: "test", ResourceType: "user", Outcome: "success", DetailJSON: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	seedApprovedGrant(t, s, "req-own", "grant-own", hex64('z'))
+
+	if _, err := s.GetOAuthGrantForUser(ctx, "bob", "grant-own"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign grant lookup: err = %v, want ErrNotFound", err)
+	}
+	g, err := s.GetOAuthGrantForUser(ctx, "alice", "grant-own")
+	if err != nil {
+		t.Fatalf("owner grant lookup: %v", err)
+	}
+	if g.ID != "grant-own" || g.UserID != "alice" {
+		t.Fatalf("owner grant = %+v", g)
+	}
+}
+
+// TestDenyOAuthRequestIsTerminal: a denied request is consumed, cannot be
+// denied again, and cannot be approved afterwards, so no code can follow a deny.
+func TestDenyOAuthRequestIsTerminal(t *testing.T) {
+	ctx := context.Background()
+	s := openOAuthFixture(t)
+	const reqID = "req-deny"
+	if err := s.InsertOAuthAuthRequest(ctx, OAuthAuthRequest{
+		ID: reqID, ClientID: "https://client.example/meta.json", RedirectURI: "https://client.example/cb", Scopes: "mcp:read",
+		Resource: "https://cb.example/mcp", CodeChallenge: testChallenge, CreatedAt: oauthNow, ExpiresAt: oauthLater,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	audit := AuditEvent{OccurredAt: oauthNow, Action: "oauth.consent", ResourceType: "oauth_grant", Outcome: "denied", DetailJSON: "{}"}
+	if err := s.DenyOAuthRequest(ctx, reqID, "alice", oauthNow, audit); err != nil {
+		t.Fatalf("deny: %v", err)
+	}
+	r, err := s.GetOAuthAuthRequest(ctx, reqID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.UserID != "alice" || r.DecidedAt == "" || r.ConsumedAt == "" {
+		t.Fatalf("denied request state = %+v", r)
+	}
+
+	if err := s.DenyOAuthRequest(ctx, reqID, "alice", oauthLater, audit); !errors.Is(err, ErrOAuthRequestNotDecidable) {
+		t.Fatalf("second deny: err = %v, want ErrOAuthRequestNotDecidable", err)
+	}
+	grant := OAuthGrant{ID: "grant-deny", UserID: "alice", ClientID: "https://client.example/meta.json", Resource: "https://cb.example/mcp", Scopes: "mcp:read", CreatedAt: oauthLater}
+	code := OAuthCode{CodeHash: hex64('q'), GrantID: "grant-deny", AuthRequestID: reqID, ClientID: grant.ClientID, RedirectURI: "https://client.example/cb", CodeChallenge: testChallenge, CreatedAt: oauthLater, ExpiresAt: oauthLater}
+	approve := s.DecideAndApproveOAuthRequest(ctx, reqID, "alice", grant, code, oauthLater, AuditEvent{OccurredAt: oauthLater, Action: "oauth.consent", ResourceType: "oauth_grant", Outcome: "success", DetailJSON: "{}"})
+	if !errors.Is(approve, ErrOAuthRequestNotDecidable) {
+		t.Fatalf("approve after deny: err = %v, want ErrOAuthRequestNotDecidable", approve)
+	}
+	if _, err := s.GetOAuthCode(ctx, hex64('q')); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("code issued after deny: err = %v", err)
+	}
+}
+
+// TestCountMetadataOAuthClientsCountsOnlyMetadataRows: the metadata-document cap
+// counts mirrored metadata rows only, so dynamic registrations do not use up the
+// metadata budget.
+func TestCountMetadataOAuthClientsCountsOnlyMetadataRows(t *testing.T) {
+	ctx := context.Background()
+	s := openOAuthFixture(t)
+	n, err := s.CountMetadataOAuthClients(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("metadata count = %d, err = %v; want 1, nil", n, err)
+	}
+	if err := s.InsertDynamicOAuthClient(ctx, OAuthClient{ClientID: "dyn-count", ClientName: "D", RedirectURIs: `["https://d.example/cb"]`, GrantTypes: `["authorization_code","refresh_token"]`, CreatedAt: oauthNow, UpdatedAt: oauthNow}, AuditEvent{OccurredAt: oauthNow, ActorRole: "system", Action: "oauth.client.register", ResourceType: "oauth_client", ResourceID: "dyn-count", Outcome: "success", DetailJSON: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	n, err = s.CountMetadataOAuthClients(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("metadata count after dynamic insert = %d, err = %v; want 1, nil", n, err)
+	}
+}

@@ -4,6 +4,7 @@ import { unlinkUserOIDC } from "./oidc";
 import { createUser, listUsers, resetPassword, updateUser, UserAdminError, type ManagedUser, type Role } from "./users";
 import { revokeUserSessions } from "../admin/users";
 import { ConfirmGroup } from "../admin/ConfirmGroup";
+import { ownValue } from "../lib/ownKey";
 import { PHONE_QUERY, useMediaQuery } from "../shell/useMediaQuery";
 
 export interface UserAdminProps {
@@ -26,7 +27,7 @@ const SELF_HINT = "You cannot change your own role or status. Another administra
 
 function describe(error: unknown): string {
   const code = error instanceof UserAdminError ? error.code : "internal";
-  return messages[code] ?? messages.internal;
+  return ownValue(messages, code) ?? messages.internal;
 }
 
 function plural(count: number, one: string, many: string): string {

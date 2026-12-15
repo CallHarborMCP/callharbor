@@ -83,7 +83,7 @@ func ParseWebhook(raw []byte) (WebhookEvent, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	var env webhookEnvelope
 	if err := dec.Decode(&env); err != nil {
-		return WebhookEvent{}, fmt.Errorf("%w: %v", ErrInvalidWebhook, err)
+		return WebhookEvent{}, fmt.Errorf("%w: %v", ErrInvalidWebhook, err) //nolint:errorlint // wraps a stdlib decode or parse error as text on purpose; not exposed as a matchable cause
 	}
 	if dec.More() {
 		return WebhookEvent{}, fmt.Errorf("%w: trailing data", ErrInvalidWebhook)
@@ -99,7 +99,7 @@ func ParseWebhook(raw []byte) (WebhookEvent, error) {
 	if d.OccurredAt != "" {
 		t, err := time.Parse(time.RFC3339Nano, d.OccurredAt)
 		if err != nil {
-			return WebhookEvent{}, fmt.Errorf("%w: occurred_at: %v", ErrInvalidWebhook, err)
+			return WebhookEvent{}, fmt.Errorf("%w: occurred_at: %v", ErrInvalidWebhook, err) //nolint:errorlint // wraps a stdlib decode or parse error as text on purpose; not exposed as a matchable cause
 		}
 		ev.OccurredAt = t
 	}

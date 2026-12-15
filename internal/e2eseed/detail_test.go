@@ -108,7 +108,7 @@ func TestDetailManifestNamesEveryCallAndTheRecordedAudio(t *testing.T) {
 	if d.BriefEndMarker != detailBriefMarker || d.TranscriptTurns != 4 {
 		t.Fatalf("marker %q turns %d", d.BriefEndMarker, d.TranscriptTurns)
 	}
-	if d.RecordingDurationMS != int64(detailTalkRecorded.Milliseconds()) {
+	if d.RecordingDurationMS != detailTalkRecorded.Milliseconds() {
 		t.Fatalf("duration = %d", d.RecordingDurationMS)
 	}
 	wantBytes := int64(detailSampleRate) * int64(detailTalkRecorded.Seconds()) * 4

@@ -6,6 +6,7 @@ import type { Fidelity, TranscriptPage, TranscriptTurn } from "./detailApi";
 import { useCallDetailSource } from "./callDetailContext";
 import { clock, fidelityLabel, fidelityNeedsNote, flagLabel } from "./detailFormat";
 import { SectionError } from "./SectionError";
+import { ownValue } from "../lib/ownKey";
 import { sectionErrorMessage, usePagedSection } from "./sectionHooks";
 
 export interface TranscriptPanelProps {
@@ -109,7 +110,7 @@ function TranscriptBody({ pages, nextCursor, loadingMore, moreError, onLoadMore,
 }
 
 function TurnItem({ turn, canSeek, onSeek }: { readonly turn: TranscriptTurn; readonly canSeek: boolean; readonly onSeek: (seconds: number) => void }) {
-  const speaker = SPEAKER_LABELS[turn.speaker] ?? "Speaker";
+  const speaker = ownValue(SPEAKER_LABELS, turn.speaker) ?? "Speaker";
   const start = clock(turn.started_ms);
   const end = turn.ended_ms !== null ? clock(turn.ended_ms) : null;
   const range = end !== null ? `${start}–${end}` : start;
@@ -145,7 +146,7 @@ function TurnNotes({ turn }: { readonly turn: TranscriptTurn }) {
         {uncertain ? (
           <>
             <span className="ch-fidelity">{fidelityLabel(turn.fidelity)}</span>
-            <span className="ch-muted"> — {FIDELITY_EXPLANATION[turn.fidelity as Fidelity] ?? FIDELITY_EXPLANATION.unavailable}</span>
+            <span className="ch-muted"> — {ownValue(FIDELITY_EXPLANATION, turn.fidelity) ?? FIDELITY_EXPLANATION.unavailable}</span>
           </>
         ) : (
           <span className="ch-muted">Played</span>

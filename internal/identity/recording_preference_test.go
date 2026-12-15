@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -39,7 +40,7 @@ func TestRecordingPreferenceDefaultsOff(t *testing.T) {
 func TestRecordingPreferenceOffToOnNeedsAcknowledgement(t *testing.T) {
 	svc, _, _, sess := fixtureWithUsers(t)
 	ctx := context.Background()
-	if _, err := svc.SetRecordingPreference(ctx, sess["alice"].p, true, false); err != ErrInvalidInput {
+	if _, err := svc.SetRecordingPreference(ctx, sess["alice"].p, true, false); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("enable without acknowledgement = %v, want ErrInvalidInput", err)
 	}
 	got, _ := svc.GetRecordingPreference(ctx, sess["alice"].p)

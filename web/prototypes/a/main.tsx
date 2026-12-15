@@ -1,6 +1,6 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { calls, type CallRecord } from "../../src/fixtures/calls";
+import { calls, type CallRecord } from "../fixtures/calls";
 import "./prototype-a.css";
 
 type View = "dashboard" | "calls" | "detail" | "settings" | "admin" | "forbidden";
@@ -225,7 +225,7 @@ function CallTable({
   );
 }
 
-createRoot(document.getElementById("root")!).render(
+createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>
     <App />
   </StrictMode>,

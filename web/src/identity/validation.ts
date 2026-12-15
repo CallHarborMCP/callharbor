@@ -16,6 +16,8 @@ export function validateFirstAdmin(username: string, password: string, confirm: 
   } else if (password.length > MAX_PASSWORD_LENGTH) {
     errors.password = `Password must be at most ${MAX_PASSWORD_LENGTH} characters.`;
   }
+  // Client-side form copy comparison, not a secret or token; timing is not a concern.
+  // eslint-disable-next-line security/detect-possible-timing-attacks -- form field equality, not a secret
   if (confirm !== password) {
     errors.confirm = "Passwords do not match.";
   }

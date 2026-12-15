@@ -119,13 +119,13 @@ Reproduce with:
 mise exec -- go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}' ./cmd/callharbor | sort -u
 ```
 
-At this commit the build graph has 35 third-party modules. Each has a LICENSE file in the module cache. Identification was done by reading each LICENSE header:
+At this commit the build graph has 36 third-party modules (`go list -deps`, excluding the main module). Each has a LICENSE file in the module cache. Identification was done by reading each LICENSE header:
 
 - **MIT:** `bmatcuk/doublestar/v4`, `cespare/xxhash/v2`, `dustin/go-humanize`, `go-chi/chi/v5`, `google/jsonschema-go`, `rs/cors`, `segmentio/asm`, `segmentio/encoding`.
 - **ISC:** `coder/websocket`.
 - **Unlicense (public domain dedication):** `muhlemmer/gu`.
 - **BSD-3-Clause:** `google/uuid`, `gorilla/securecookie`, `muhlemmer/httpforwarded`, `remyoudompheng/bigfft`, `yosida95/uritemplate/v3`, `zitadel/schema`, `golang.org/x/{crypto,oauth2,sync,sys,text,time}`, `modernc.org/{sqlite,libc,mathutil,memory}`.
-- **Apache-2.0:** `go-jose/go-jose/v4`, `go-logr/logr`, `go-logr/stdr`, `zitadel/oidc/v3`, `go.opentelemetry.io/otel`, `.../otel/metric`, `.../otel/trace`, `go.opentelemetry.io/auto/sdk`.
+- **Apache-2.0:** `go-jose/go-jose/v4`, `go-logr/logr`, `go-logr/stdr`, `zitadel/oidc/v3`, `go.opentelemetry.io/otel`, `.../otel/log`, `.../otel/metric`, `.../otel/trace`, `go.opentelemetry.io/auto/sdk`.
 - **Apache-2.0 with transition notice:** `modelcontextprotocol/go-sdk` v1.9.1. Its LICENSE says that code contributed under MIT stays MIT and new code is Apache-2.0. Both are permissive.
 
 No copyleft or non-commercial license was found among these modules.
@@ -145,3 +145,51 @@ The web runtime (`web/`, production dependencies only, from `cd web && npm ls --
 - HSTS guidance for the TLS proxy (F6).
 - Master-key file permission check, or continued documentation as operator responsibility (F3).
 - Telephony-side coupling: `callworker.Dialer` uses Telnyx dial types (see *Architecture boundaries*). A second carrier would need a type change or adapter in `callworker`.
+
+## Assurance case
+
+This section gives the security argument behind the threat model. It is a repository review, not an independent audit. Each row names the code and tests that were checked to exist at this commit.
+
+### Security claims
+
+The claims follow `.agents/SECURITY.md` and [overview.md](overview.md). Trust boundaries are in [Trust boundaries](#trust-boundaries), and each control's tests are in the [per-risk table](#per-risk-table).
+
+1. Only an authenticated, authorized actor can read or change a user's profiles, calls, recordings, transcripts and secrets. Cross-user access is refused as not-found, and cross-user administrator reads need a stated reason and are audited.
+2. Stored provider secrets and recordings are encrypted with AES-256-GCM under a master key kept outside the database and configuration. Secret values are not returned by the telephony or profile APIs.
+3. Inbound provider traffic is accepted only when its signature or handshake verifies, and each provider event is applied at most once.
+4. Outbound requests to user-configured endpoints cannot reach non-public addresses unless the operator explicitly allows them.
+5. A call is not dialed twice for one request: retries reuse the provider command ID (`TestDialRetryReusesCommandIDForTelnyxIdempotency`), and a call whose provider ID was not recorded after a restart is never redialed.
+
+Claims 1–5 are supported by the tests listed in the [per-risk table](#per-risk-table). They are not guarantees for a misconfigured host or proxy, which is out of scope.
+
+### Saltzer and Schroeder principles
+
+| Principle | Implementation | Tests |
+| --- | --- | --- |
+| Least privilege | Audience- and scope-bound bearer tokens; `user` and `admin` roles; the container runs as UID 65532 (`Dockerfile`) | `TestBearerWrongAudienceIsInvalid`, `TestBearerInsufficientScopeIs403WithRequiredScope`, `TestActorRequireEnforcesIdentityAndScope` |
+| Fail-safe defaults | Recording is off until opt-in; private AI endpoints are blocked; trusted proxies are none unless configured; an invalid key stops startup (`internal/secrets`, `internal/clientip`) | `TestLoadMasterKeyFailsClosed`, `TestCreateWithoutMasterKeyFailsClosed`, `TestClientIPWithoutTrustedProxyUsesPeer`, `TestCIMDDefaultPolicyBlocksLoopbackFetch` |
+| Complete mediation | Every request is checked on each access: session or bearer, CSRF for writes, owner scope in the service layer, and the SSRF policy at dial time | `TestRESTPolicyWriteNeedsAdminAndCSRF`, `TestAIProfileRejectsForeignSecret`, `TestCrossUserWritesAreNotFound`, `TestIDORDeniesCrossUserAccess` |
+| Economy of mechanism | REST handlers and MCP tools call one service layer (`internal/service`); AES-GCM from the Go standard library is the one encryption construction for secrets and recordings | `TestInactiveUserBearerIsRejectedWithGrantLive` |
+| Open design | The design and algorithms are public (`.agents/SECURITY.md`, this file); security depends on keys, not on secrecy of the code | Crypto from the Go standard library and `golang.org/x/crypto/argon2` |
+| Separation of privilege | Admin content reads need a reason and are audited; the OAuth consent decision needs the signed-in user and a CSRF token; the master key is supplied separately from the data | `TestAdminContentBodiesMatchOwnerAndAreAudited`, `TestOAuthE2EConsentAPIRequiresSessionAndCSRF` |
+| Least common mechanism | Per-user state is scoped by the actor, not shared globally; each recording has its own file and key context | `TestServiceDetectsRowMovedBetweenOwners`, `TestWriterFilePermissions` |
+| Psychological acceptability | Profile secrets are entered once and never shown again; the operator setup is a documented guided path (`docs/operations/docker.md`) | `TestTelephonyCRUDRoundTripNeverReturnsSecret`, `TestGetProfilesReturnsOnlyNonSecretFieldsForOwner` |
+
+The last row is a judgement, and it is not a usability study. The operator guide and the first-admin wizard are the evidence.
+
+### OWASP Top 10 (2021)
+
+| Category | Countering controls | Tests | Residual risk or open item |
+| --- | --- | --- | --- |
+| A01 Broken access control | Owner scope, admin reason and audit, bearer audience, CSRF on writes | `TestIDORDeniesCrossUserAccess`, `TestAIGranteeCannotMutateOrReadOwnerRoutes`, `TestSecretAPIRequiresCSRFOnWrite` | Admin reads of another user's content are allowed with a reason (by design) |
+| A02 Cryptographic failures | AES-256-GCM with fresh nonces and bound AAD; Argon2id passwords; Ed25519 webhook verification | `TestSealUsesFreshNonce`, `TestOpenRejectsTamperAndBindingChanges`, `TestBadSignatureIsRejectedBeforeAnyWrite` | No in-place master-key rotation (F10); key-file permissions are not checked (F3) |
+| A03 Injection | Parameterized SQL (`?` placeholders in `internal/storage`); strict JSON decoding (`DisallowUnknownFields`) in most request decoders | `TestAIProfileRoundTripIsOwnerScoped`, `TestRegisterRejectsOversizedBody` | Checked by code search and tests, not by a dedicated injection scanner |
+| A04 Insecure design | Threat model with per-risk tests; fail-closed startup; bounded queues and caches | `TestRecorderBackpressureMakesPartialAndKeepsCall`, `TestCIMDMirrorCapRefusesNewDocumentsButKeepsKnownOnes` | Recording storage quota (F2) |
+| A05 Security misconfiguration | Distroless nonroot image; loopback-only binding; security headers on every response; fail-closed master-key loading | `TestSecurityHeadersOnEveryResponse`, `TestHTTPSetupLoginAndSessionCookieFlags` | HSTS is not set by the app (F6); proxy hardening is the operator's responsibility |
+| A06 Vulnerable and outdated components | Renovate with 0-day vulnerability updates, `govulncheck`, `npm audit`, Dependabot alerts | `govulncheck` and `npm audit` run in `scripts/verify-local.sh` | Advisory response depends on upstream fixes; see [dependency monitoring](openssf-readiness.md) |
+| A07 Identification and authentication failures | Argon2id; per-username and per-IP login throttling; PKCE S256; refresh-token rotation with reuse detection | `TestLoginThrottlesPerUsernameAndLocksOut`, `TestLoginThrottlesPerIPAcrossUsernames`, `TestCodeReuseFailsAndRevokesIssuedTokens` | Login lockout can be used for denial of service against a known username |
+| A08 Software and data integrity failures | Telnyx webhook signatures; media handshake; SHA-256 manifest checks on restore; release attestations (pre-release) | `TestIngressAcceptsSignedWebhookOnce`, `TestMediaEndpointHTTPRejectWithoutSignature`, `TestRestoreRefusesPathTraversalInManifest` | Release attestations are not exercised until a release exists |
+| A09 Security logging and monitoring failures | Audit rows for admin reads, grant use and refresh reuse; logs omit secrets and paths | `TestDiagnosticsHasNoSecretOrPath`, `TestAdminContentBodiesMatchOwnerAndAreAudited` | No alerting or log-based intrusion detection is built in |
+| A10 Server-side request forgery | Dial-time address policy on AI endpoints and CIMD fetches; embedded IPv4 ranges refused; redirects not followed | `TestCIMDDefaultPolicyBlocksLoopbackFetch`, `TestCIMDDialPolicyRefusesZonedAddress`, `TestAIValidatePrivatePolicyByOwner` | Operator-allowed private networks (`CALLHARBOR_AI_PRIVATE_NETWORKS`) are an intended exception |
+
+Open items from [Open items](#open-items) apply to this table.

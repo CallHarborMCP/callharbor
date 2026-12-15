@@ -50,8 +50,9 @@ fi
 
 if [[ -f web/package.json ]]; then
   (cd web && npm ci && npm audit && npx playwright install --with-deps chromium && npm run lint && { [[ "$(node ./node_modules/typescript7/bin/tsc --version)" == "Version 7."* ]] || { echo 'TypeScript guard failed: web typecheck/build must run TypeScript 7 (node_modules/typescript7), not the TS6 API package' >&2; exit 1; }; } && npm run typecheck && npm run test:coverage && npm run build && npx playwright test tests-e2e/appearance.spec.ts tests-e2e/oidc.spec.ts tests-e2e/calls.spec.ts tests-e2e/call-detail.spec.ts tests-e2e/profile-bootstrap.spec.ts tests-e2e/profiles.spec.ts tests-e2e/settings.spec.ts tests-e2e/admin.spec.ts tests-e2e/functional-gaps.spec.ts)
-  web_total="$(node -e 'const s=require("./web/coverage/coverage-summary.json").total.statements.pct; process.stdout.write(String(s))')"
-  printf 'React statement coverage: %s%% (minimum 80%%)\n' "$web_total"
+  web_total="$(node -e 'const s=require("./web/coverage/coverage-summary.json").total; process.stdout.write(s.statements.pct + " " + s.branches.pct)')"
+  read -r web_statements web_branches <<<"$web_total"
+  printf 'React statement coverage: %s%% (minimum 80%%), branch coverage: %s%% (not gated)\n' "$web_statements" "$web_branches"
 fi
 
 bash -n scripts/update-telnyx-contract.sh

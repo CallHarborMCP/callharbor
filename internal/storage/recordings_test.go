@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -66,7 +67,7 @@ func TestRecordingNotVisibleToOtherOwner(t *testing.T) {
 	if err := s.InsertRecording(ctx, testRecordingRow("rec-1")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.GetRecordingForCall(ctx, "bob", "alice-call"); err != ErrRecordingNotFound {
+	if _, err := s.GetRecordingForCall(ctx, "bob", "alice-call"); !errors.Is(err, ErrRecordingNotFound) {
 		t.Fatalf("other owner: err = %v, want ErrRecordingNotFound", err)
 	}
 }

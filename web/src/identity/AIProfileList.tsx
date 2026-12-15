@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { ownValue } from "../lib/ownKey";
 import { AIProfileForm } from "./AIProfileForm";
 import { NO_DEFAULT_WARNING, needsDefault } from "./profileForm";
 import {
@@ -265,7 +266,7 @@ function SharedProfileItem({ profile }: { readonly profile: AIProfile }) {
         </p>
         <div className="ch-badges">
           <span className="ch-badge ch-badge--default">Shared by administrator</span>
-          <span className="ch-badge">{PROTOCOL_LABELS[profile.protocol]}</span>
+          <span className="ch-badge">{ownValue(PROTOCOL_LABELS, profile.protocol) ?? "Unknown protocol"}</span>
           {profile.is_installation_default ? <span className="ch-badge">Installation default</span> : null}
         </div>
         <dl className="ch-profile-facts">
@@ -322,7 +323,7 @@ function ProfileItem({
           {profile.name}
         </p>
         <div className="ch-badges">
-          <span className="ch-badge">{PROTOCOL_LABELS[profile.protocol]}</span>
+          <span className="ch-badge">{ownValue(PROTOCOL_LABELS, profile.protocol) ?? "Unknown protocol"}</span>
           {profile.is_default ? <span className="ch-badge ch-badge--default">Default</span> : null}
           <span className={statusBadgeClass(profile.connectivity_status)}>{connectivityBadge(profile.connectivity_status)}</span>
         </div>

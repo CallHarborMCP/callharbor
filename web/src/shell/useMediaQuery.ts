@@ -10,7 +10,7 @@ export const PHONE_QUERY = "(max-width: 768px)";
 export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(
     (onChange) => {
-      if (typeof window.matchMedia !== "function") return () => {};
+      if (typeof window.matchMedia !== "function") return () => undefined;
       const list = window.matchMedia(query);
       list.addEventListener("change", onChange);
       return () => list.removeEventListener("change", onChange);

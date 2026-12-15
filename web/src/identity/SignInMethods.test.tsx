@@ -139,3 +139,26 @@ describe("SignInMethods", () => {
     );
   });
 });
+
+describe("SignInMethods with server-supplied codes", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  // The unlink code comes from the server body. An inherited key must fall back to the
+  // generic message, not render a function or an object.
+  it.each(["constructor", "__proto__"])("shows the generic unlink message for the inherited code %s", async (code) => {
+    vi.stubGlobal("fetch", routeFetch((path, init) => {
+      if (path === "/api/oidc/identity" && init?.method === "DELETE") {
+        return jsonResponse(400, { error: { code } });
+      }
+      return jsonResponse(404, {});
+    }));
+    render(<SignInMethods csrfToken="tok" linked onLinkedChange={() => {}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Unlink identity provider" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The sign-in method could not be removed. Try again.");
+  });
+});

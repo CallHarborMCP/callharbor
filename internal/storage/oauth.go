@@ -550,30 +550,38 @@ func (s *Store) GetOAuthGrantForUser(ctx context.Context, userID, grantID string
 // RevokeUserOAuthGrants revokes every live grant family of a user inside tx.
 // Identity deactivation calls it in the same transaction as the user update.
 func revokeUserOAuthGrants(ctx context.Context, tx *sql.Tx, userID, now string) error {
-	rows, err := tx.QueryContext(ctx, "SELECT id FROM oauth_grants WHERE user_id = ? AND revoked_at IS NULL", userID)
+	ids, err := liveOAuthGrantIDs(ctx, tx, userID)
 	if err != nil {
 		return err
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
 	for _, id := range ids {
 		if err := revokeGrantFamily(ctx, tx, id, now); err != nil {
 			return fmt.Errorf("revoke oauth grant: %w", err)
 		}
 	}
 	return nil
+}
+
+// liveOAuthGrantIDs returns the ids of a user's unrevoked grant families. The
+// rows are closed before it returns, so the caller can use tx again.
+func liveOAuthGrantIDs(ctx context.Context, tx *sql.Tx, userID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id FROM oauth_grants WHERE user_id = ? AND revoked_at IS NULL", userID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 // inTx runs fn in an immediate transaction and commits on success.
