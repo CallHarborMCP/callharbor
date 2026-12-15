@@ -52,7 +52,7 @@ jobs:
   # Native arm64 candidate: build, package and smoke-test without push, GHCR login or secrets.
   arm64-candidate:
     name: arm64-candidate
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 60
     permissions:
       contents: read
