@@ -69,17 +69,17 @@ def canon(s):
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
-generic = {canon(c) for c in (tag, tag[1:], "Release " + tag, "Release " + tag[1:])}
+generic = {canon(c) for c in (tag, tag[1:], "Release " + tag, "Release " + tag[1:],
+                              "CallHarbor " + tag, "CallHarbor " + tag[1:])}
 if canon(body) in generic or canon(rest) in generic:
     fail("tag " + tag + " has notes that are only the tag name or a generic title")
 
-# A line is a placeholder only if, ignoring list markers and trailing punctuation, it is just a
-# placeholder word, or starts with TODO:, TBD: or FIXME:. Other lines may mention these words.
-PLACEHOLDER = re.compile(
-    r"[\s\-*+>#.)\d]*(?:(?:todo|tbd|fixme|placeholder|lorem ipsum)[\W_]*|(?:todo|tbd|fixme):.*)",
-    re.IGNORECASE,
-)
-if any(PLACEHOLDER.fullmatch(line.strip()) for line in body.split("\n")):
+# A line is a placeholder if, after list markers, a placeholder word stands alone (optionally with
+# punctuation) or is followed by ":" or " -", e.g. "- TBD", "TODO: write", "placeholder: notes".
+# Any line containing "lorem ipsum" is also rejected. Other lines may mention these words.
+PLACEHOLDER_LINE = re.compile(r"[\s\-*+>#.)\d]*(?:todo|tbd|fixme|placeholder)(?:[\W_]*$|:|\s-)", re.IGNORECASE)
+if any(PLACEHOLDER_LINE.match(line.strip()) or re.search("lorem ipsum", line, re.IGNORECASE)
+       for line in body.split("\n")):
     fail("tag " + tag + " has placeholder notes")
 
 with open(out_path, "wb") as f:

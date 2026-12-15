@@ -18,7 +18,7 @@ This file is the enduring technical contract for publishing a CallHarbor stable 
 ## Release notes
 
 - Notes are the factual body of the annotated tag message, extracted by `scripts/release-notes.sh`. The message is data and is never executed.
-- Empty, title-only, generic-title and placeholder notes (for example `TODO`, `TBD`, `FIXME`, `placeholder`) are rejected. There are no committed per-version notes files and no generic fallback.
+- Empty, title-only, generic-title and placeholder notes are rejected. A placeholder is a line that is only `TODO`, `TBD`, `FIXME` or `placeholder` (optionally as a list item), a line starting with one of those followed by `:` or ` -`, or any line containing `lorem ipsum`. There are no committed per-version notes files and no generic fallback.
 - The GitHub Release body is the tag notes followed by a generated "Artifacts and verification" section (image digest, source commit, checksum and attestation commands).
 - The tag notes must state the features that actually shipped, the known limitations and the upgrade path from the previous release. They must disclose whether Telnyx behavior was verified by simulation or by a live call.
 - The generated "Artifacts and verification" section provides the checksums, the image digest and registry artifacts, and the source commit, so the tag notes need not repeat them.
