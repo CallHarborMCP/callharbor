@@ -17,7 +17,7 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/identity"
 	"github.com/CallHarborMCP/callharbor/internal/secrets"
 	"github.com/CallHarborMCP/callharbor/internal/service"
-	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx"
 	"github.com/CallHarborMCP/callharbor/internal/telephonyprofile"
 )
@@ -124,16 +124,8 @@ func newTelFixtureUnkeyed(t *testing.T) *telFixture {
 
 func newTelFixtureWith(t *testing.T, keyed bool) *telFixture {
 	t.Helper()
-	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "rest.db")
-	store, err := storage.Open(ctx, path)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := storagetest.OpenMigrated(t, path)
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatalf("raw open: %v", err)

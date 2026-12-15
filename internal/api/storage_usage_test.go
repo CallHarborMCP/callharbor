@@ -14,7 +14,7 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/identity"
 	"github.com/CallHarborMCP/callharbor/internal/retention"
 	"github.com/CallHarborMCP/callharbor/internal/service"
-	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 const storageAdminPassword = "correct horse battery"
@@ -37,14 +37,7 @@ func (c fakeCounts) RecordingStatusCounts(_ context.Context) (map[string]int, er
 func storageFixture(t *testing.T, dataDir string, last func() (retention.Summary, bool)) (*http.ServeMux, *http.Cookie, *http.Cookie) {
 	t.Helper()
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "storage.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := storagetest.OpenMigrated(t, filepath.Join(t.TempDir(), "storage.db"))
 	idSvc, err := identity.NewService(store, time.Now)
 	if err != nil {
 		t.Fatal(err)

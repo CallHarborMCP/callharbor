@@ -13,6 +13,7 @@ import (
 
 	"github.com/CallHarborMCP/callharbor/internal/identity"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 const (
@@ -30,14 +31,7 @@ type apiFixture struct {
 func newAPIFixture(t *testing.T, keyed bool) apiFixture {
 	t.Helper()
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "secrets.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	store := storagetest.OpenMigrated(t, filepath.Join(t.TempDir(), "secrets.db"))
 	now := func() time.Time { return time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC) }
 	idSvc, err := identity.NewService(store, now)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/CallHarborMCP/callharbor/internal/identity"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 const (
@@ -69,14 +70,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "oauth.db")
-	st, err := storage.Open(ctx, dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	if err := st.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	st := storagetest.OpenMigrated(t, dbPath)
 	clk := &fixedClock{now: time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)}
 	ident, err := identity.NewService(st, clk.Now)
 	if err != nil {

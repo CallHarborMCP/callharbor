@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/identity"
-	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 // TestEndpointPolicyReportsAllowedNetworksWithoutChangingAccess proves the
@@ -21,14 +21,7 @@ import (
 // SQLite and real sessions.
 func TestEndpointPolicyReportsAllowedNetworksWithoutChangingAccess(t *testing.T) {
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "profiles.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	store := storagetest.OpenMigrated(t, filepath.Join(t.TempDir(), "profiles.db"))
 	now := func() time.Time { return time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC) }
 	svc, err := identity.NewService(store, now)
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/secrets"
-	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 // TestResolveDecryptsRealSealedKeys runs the service over the real SQLite
@@ -23,14 +23,7 @@ import (
 func TestResolveDecryptsRealSealedKeys(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "roundtrip.db")
-	store, err := storage.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	store := storagetest.OpenMigrated(t, path)
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)

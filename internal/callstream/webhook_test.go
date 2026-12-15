@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx"
 	_ "modernc.org/sqlite"
 )
@@ -27,16 +28,8 @@ const seedTime = "2026-11-25T12:00:00.000Z"
 // uses, and the handle is only for setup and assertions.
 func newWebhookStore(t *testing.T) (*storage.Store, *sql.DB) {
 	t.Helper()
-	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "wh.db")
-	s, err := storage.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := storagetest.OpenMigrated(t, path)
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)

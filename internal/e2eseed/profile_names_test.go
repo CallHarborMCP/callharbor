@@ -8,6 +8,7 @@ import (
 
 	"github.com/CallHarborMCP/callharbor/internal/datadir"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 // The showcase profiles have fixed names, so the visual baseline of the profile list is
@@ -37,14 +38,7 @@ func seedHistoryForNames(t *testing.T, now time.Time) (Manifest, *storage.Store,
 	t.Helper()
 	dir := t.TempDir()
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(dir, datadir.DatabaseFile))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	s := storagetest.OpenMigrated(t, filepath.Join(dir, datadir.DatabaseFile))
 	ts := now.Format(storage.TimeLayout)
 	audit := storage.AuditEvent{OccurredAt: ts, Action: "user.create", ResourceType: "user", Outcome: "success", DetailJSON: "{}"}
 	if err := s.CreateUser(ctx, storage.User{ID: "usr_alice", Username: "alice", Role: "user", PasswordHash: "hash", Active: true, CreatedAt: ts, UpdatedAt: ts}, audit); err != nil {

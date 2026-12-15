@@ -6,24 +6,73 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
 const testTime = "2026-11-23T10:00:00.000Z"
 
+// migratedTemplate holds the bytes of a database with every migration applied,
+// closed cleanly so its WAL is checkpointed. Migrate dominates fixture cost, so
+// it runs once per test binary. Each openMigrated call writes its own copy and
+// opens it through Open, so every test still uses a real file and the pragma
+// checks run.
+var migratedTemplate struct {
+	once sync.Once
+	db   []byte
+	err  error
+}
+
 func openMigrated(t *testing.T, path string) *Store {
 	t.Helper()
+	migratedTemplate.once.Do(func() {
+		migratedTemplate.db, migratedTemplate.err = buildMigratedTemplate()
+	})
+	if migratedTemplate.err != nil {
+		t.Fatalf("build migrated template: %v", migratedTemplate.err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatalf("create migrated copy: %v", err)
+	}
+	if _, err := f.Write(migratedTemplate.db); err != nil {
+		_ = f.Close()
+		t.Fatalf("write migrated copy: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close migrated copy: %v", err)
+	}
 	ctx := context.Background()
 	s, err := Open(ctx, path)
 	if err != nil {
 		t.Fatalf("Open(%s): %v", path, err)
 	}
-	if err := s.Migrate(ctx); err != nil {
-		_ = s.Close()
-		t.Fatalf("Migrate: %v", err)
-	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s
+}
+
+// buildMigratedTemplate migrates a new database through Open and Migrate, closes
+// it, and returns its bytes. The directory is removed before it returns.
+func buildMigratedTemplate() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "callharbor-storage-template-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	path := filepath.Join(dir, "template.db")
+	ctx := context.Background()
+	s, err := Open(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Migrate(ctx); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	if err := s.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
 }
 
 // seedProfiles inserts two users (alice, bob) with their profiles and no calls.

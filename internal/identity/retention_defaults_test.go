@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 	_ "modernc.org/sqlite"
 )
 
@@ -17,14 +17,7 @@ import (
 func TestNewUsersGetConfiguredRetentionAndOptInOff(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "defaults.db")
-	store, err := storage.Open(ctx, dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := storagetest.OpenMigrated(t, dbPath)
 	clk := &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	svc, err := NewService(store, clk.now)
 	if err != nil {
@@ -77,15 +70,7 @@ func TestNewUsersGetConfiguredRetentionAndOptInOff(t *testing.T) {
 // TestRetentionDefaultsOutOfRangeAreIgnored checks that an invalid value
 // cannot write an invalid row: the built-in default applies instead.
 func TestRetentionDefaultsOutOfRangeAreIgnored(t *testing.T) {
-	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "range.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := storagetest.OpenMigrated(t, filepath.Join(t.TempDir(), "range.db"))
 	svc, err := NewService(store, time.Now)
 	if err != nil {
 		t.Fatal(err)

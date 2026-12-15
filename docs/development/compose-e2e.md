@@ -41,7 +41,7 @@ bash scripts/e2e-compose.sh
 
 Support is limited to one run per Docker host at a time. The Compose project name is unique per run, but the subnet `172.30.0.0/24`, the static IPs and the image tags are fixed, so the subnet must be free before a run starts. Reports go to a temporary directory that is removed on exit. On failure it prints the gate summary and the compose logs, then tears the stack down with its volumes.
 
-`scripts/verify-local.sh` runs this script in its default `--full` mode, which is also what required CI runs. The `--quick` mode skips it. Both modes also run these checks on the e2e-tagged code: `bash -n scripts/e2e-compose.sh`, `go vet -tags e2e ./e2e/...`, `golangci-lint run --build-tags e2e ./e2e/...` and `gosec -quiet -tags e2e ./e2e/...`.
+`scripts/verify-local.sh` runs this script in its default `--full` mode, in the `compose-e2e` stage (`--stage compose-e2e`), which is also what required CI runs as the `verify (compose-e2e)` job. The `--quick` mode skips it. Both modes also run these checks on the e2e-tagged code in the `lint` stage: `bash -n scripts/e2e-compose.sh`, `go vet -tags e2e ./e2e/...`, `golangci-lint run --build-tags e2e ./e2e/...` and `gosec -quiet -tags e2e ./e2e/...`.
 
 For local debugging, `E2E_MAIN_RUN` replaces the regular expression used for the main phase:
 

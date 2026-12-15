@@ -11,6 +11,7 @@ import (
 
 	"github.com/CallHarborMCP/callharbor/internal/outcome"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx"
 )
 
@@ -24,14 +25,7 @@ var sqliteNow = time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 func openOutcomeStore(t *testing.T) *storage.Store {
 	t.Helper()
 	ctx := context.Background()
-	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "outcome.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	s := storagetest.OpenMigrated(t, filepath.Join(t.TempDir(), "outcome.db"))
 	ts := sqliteNow.Add(-24 * time.Hour).Format(time.RFC3339Nano)
 	if err := s.CreateUser(ctx, storage.User{ID: "alice", Username: "alice", Role: "user", PasswordHash: "hash", Active: true, CreatedAt: ts, UpdatedAt: ts},
 		storage.AuditEvent{OccurredAt: ts, ActorUserID: "alice", ActorRole: "user", TargetUserID: "alice", Action: "user.create", ResourceType: "user", ResourceID: "alice", Outcome: "success", DetailJSON: "{}"}); err != nil {

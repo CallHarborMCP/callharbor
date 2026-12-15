@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 	_ "modernc.org/sqlite"
 )
 
@@ -21,14 +22,7 @@ func retentionFixture(t *testing.T) (*Service, *storage.Store, map[string]sessio
 	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "retention.db")
-	store, err := storage.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := storagetest.OpenMigrated(t, path)
 	raw, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)

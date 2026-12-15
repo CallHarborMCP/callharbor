@@ -18,6 +18,7 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/secrets"
 	"github.com/CallHarborMCP/callharbor/internal/service"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 	"github.com/CallHarborMCP/callharbor/internal/telephonyprofile"
 	_ "modernc.org/sqlite"
 )
@@ -48,16 +49,8 @@ func newFixture(t *testing.T) *fixture {
 // Only the planned-route mechanism tests use it.
 func newFixtureWithPlanned(t *testing.T, planned ...Route) *fixture {
 	t.Helper()
-	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "db.sqlite")
-	store, err := storage.Open(ctx, path)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := storagetest.OpenMigrated(t, path)
 	// Fixture rows go through a second connection to the same file, so the
 	// production store API stays free of raw-SQL helpers.
 	raw, err := sql.Open("sqlite", "file:"+path)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/storage"
+	"github.com/CallHarborMCP/callharbor/internal/storage/storagetest"
 )
 
 const (
@@ -45,15 +46,7 @@ type session struct {
 
 func newFixture(t *testing.T) (*Service, *clock, *storage.Store) {
 	t.Helper()
-	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "identity.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := storagetest.OpenMigrated(t, filepath.Join(t.TempDir(), "identity.db"))
 	clk := &clock{t: time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)}
 	svc, err := NewService(store, clk.now)
 	if err != nil {

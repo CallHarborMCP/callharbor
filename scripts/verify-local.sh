@@ -1,12 +1,58 @@
 #!/usr/bin/env bash
-# Canonical project verification: full current-build E2E by default, fast --quick opt-in.
+# Canonical project verification. Stages run in order; --stage <name> runs exactly one.
+#   bash scripts/verify-local.sh [--quick|--full] [--stage <name>]
+# The default is --full with every full-mode stage. --quick runs the stages that need no Docker.
+# required.yml runs each full-mode stage as its own `verify` matrix job. The lint stage fails when
+# that matrix and FULL_STAGES differ (check_ci_matrix), so change both together.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 
-MODE="${1:---full}"
-if (( $# > 1 )) || [[ "$MODE" != --quick && "$MODE" != --full ]]; then
-  echo "Usage: bash scripts/verify-local.sh [--quick|--full]" >&2
+QUICK_STAGES=(lint go-test web)
+FULL_STAGES=(lint go-test web compose-e2e browser-e2e candidate)
+
+usage() {
+  echo "Usage: bash scripts/verify-local.sh [--quick|--full] [--stage <name>]" >&2
+  echo "Stages: ${FULL_STAGES[*]} (--quick runs: ${QUICK_STAGES[*]})" >&2
   exit 2
+}
+
+contains() {
+  local needle="$1" item
+  shift
+  for item in "$@"; do
+    [[ "$item" == "$needle" ]] && return 0
+  done
+  return 1
+}
+
+MODE="--full"
+MODE_GIVEN=0
+STAGE=""
+STAGE_GIVEN=0
+while (( $# )); do
+  case "$1" in
+    --quick | --full)
+      (( MODE_GIVEN == 0 )) || usage
+      MODE="$1"
+      MODE_GIVEN=1
+      shift
+      ;;
+    --stage)
+      (( $# >= 2 && STAGE_GIVEN == 0 )) || usage
+      STAGE="$2"
+      STAGE_GIVEN=1
+      shift 2
+      ;;
+    *) usage ;;
+  esac
+done
+
+if (( STAGE_GIVEN )); then
+  contains "$STAGE" "${FULL_STAGES[@]}" || usage
+  if [[ "$MODE" == --quick ]] && ! contains "$STAGE" "${QUICK_STAGES[@]}"; then
+    echo "[callharbor] stage $STAGE runs only in --full mode" >&2
+    exit 2
+  fi
 fi
 
 # Quick mode runs without Docker. It sets CALLHARBOR_E2E_SKIP_BROWSER_SERVER, which
@@ -18,70 +64,174 @@ else
   unset CALLHARBOR_E2E_SKIP_BROWSER_SERVER
 fi
 
-shellcheck scripts/verify-release-artifacts.sh scripts/release-notes.sh scripts/release-notes-test.sh \
-  scripts/release-package.sh scripts/release-smoke.sh
-bash scripts/release-notes-test.sh
-actionlint .github/workflows/*.yml
-sha256sum -c .agents/LOCKED_SHA256SUMS
+# Fails unless the required.yml verify matrix lists exactly the full-mode stages, each once.
+check_ci_matrix() {
+  local lines matrix want
+  lines="$(grep -c '^[[:space:]]*stage: \[' .github/workflows/required.yml || true)"
+  [[ "$lines" == 1 ]] || { echo "required.yml must contain exactly one 'stage: [...]' line (found $lines)" >&2; exit 1; }
+  matrix="$(sed -n 's/^[[:space:]]*stage: \[\(.*\)\][[:space:]]*$/\1/p' .github/workflows/required.yml | tr -d ' ' | tr ',' '\n' | sort)"
+  want="$(printf '%s\n' "${FULL_STAGES[@]}" | sort)"
+  # The matrix is what CI runs. A repeat there, with the same repeat in FULL_STAGES, passes the
+  # sorted comparison below, so the duplicate check belongs on the matrix.
+  [[ -z "$(printf '%s\n' "$matrix" | uniq -d)" ]] || { echo 'required.yml verify matrix repeats a stage' >&2; exit 1; }
+  if [[ "$matrix" != "$want" ]]; then
+    printf 'required.yml verify matrix differs from FULL_STAGES in verify-local.sh.\nEdit both together. Matrix stages in required.yml, then script stages:\n--- matrix\n%s\n--- script\n%s\n' "$matrix" "$want" >&2
+    exit 1
+  fi
+}
 
-gitleaks git --no-banner --exit-code 1 --log-opts=HEAD .
-gitleaks dir --no-banner --exit-code 1 .
+# Builds web/static once per invocation. lint, go-test and browser-e2e each need it, and a single
+# quick invocation runs lint and go-test together. A single-stage CI leg runs it once as well.
+BUILT_WEB=0
+build_web_once() {
+  if (( BUILT_WEB == 0 )); then
+    bash scripts/build-web.sh
+    BUILT_WEB=1
+  fi
+}
 
-if [[ -f web/package.json ]]; then
-  bash scripts/build-web.sh
-fi
+# Stage lint: static checks, secret scanning, vulnerability checks and compile-time checks.
+# build-web runs first because the Go embed of web/static needs it for go vet and go build.
+stage_lint() {
+  shellcheck scripts/verify-release-artifacts.sh scripts/release-notes.sh scripts/release-notes-test.sh \
+    scripts/release-package.sh scripts/release-smoke.sh
+  bash scripts/release-notes-test.sh
+  actionlint .github/workflows/*.yml
+  sha256sum -c .agents/LOCKED_SHA256SUMS
 
-if [[ -f go.mod ]]; then
-  gofiles="$(find . -type f -name '*.go' -not -path './vendor/*' -not -path './web/node_modules/*' -print0 | xargs -0 -r gofmt -l)"
-  [[ -z "$gofiles" ]] || { printf 'Go formatting errors:\n%s\n' "$gofiles" >&2; exit 1; }
-  go_pkgs="$(go list ./... | grep -v '/web/node_modules/')"
-  go vet $go_pkgs
-  golangci-lint run ./...
-  gosec -quiet ./...
-  govulncheck ./...
-  go build $go_pkgs
-  COVERAGE_MIN=80
-  go test -race -count=1 -covermode=atomic -coverprofile=coverage-go.out $go_pkgs
-  go_total="$(go tool cover -func=coverage-go.out | awk '/^total:/ {sub("%", "", $NF); print $NF}')"
-  printf 'Go statement coverage: %s%% (minimum %s%%)\n' "$go_total" "$COVERAGE_MIN"
-  awk -v got="$go_total" -v min="$COVERAGE_MIN" 'BEGIN { exit !(got + 0 >= min + 0) }' \
-    || { echo "Go coverage below ${COVERAGE_MIN}%" >&2; exit 1; }
-fi
+  gitleaks git --no-banner --exit-code 1 --log-opts=HEAD .
+  gitleaks dir --no-banner --exit-code 1 .
 
-if [[ -f web/package.json ]]; then
-  (cd web && npm ci && npm audit && npx playwright install --with-deps chromium && npm run lint && { [[ "$(node ./node_modules/typescript7/bin/tsc --version)" == "Version 7."* ]] || { echo 'TypeScript guard failed: web typecheck/build must run TypeScript 7 (node_modules/typescript7), not the TS6 API package' >&2; exit 1; }; } && npm run typecheck && npm run test:coverage && npm run build && npx playwright test tests-e2e/appearance.spec.ts tests-e2e/oidc.spec.ts tests-e2e/calls.spec.ts tests-e2e/call-detail.spec.ts tests-e2e/profile-bootstrap.spec.ts tests-e2e/profiles.spec.ts tests-e2e/settings.spec.ts tests-e2e/admin.spec.ts tests-e2e/functional-gaps.spec.ts)
-  web_total="$(node -e 'const s=require("./web/coverage/coverage-summary.json").total; process.stdout.write(s.statements.pct + " " + s.branches.pct)')"
-  read -r web_statements web_branches <<<"$web_total"
-  printf 'React statement coverage: %s%% (minimum 80%%), branch coverage: %s%% (not gated)\n' "$web_statements" "$web_branches"
-fi
+  if [[ -f web/package.json ]]; then
+    build_web_once
+  fi
 
-bash -n scripts/update-telnyx-contract.sh
-bash -n scripts/e2e-compose.sh
-bash -n scripts/perf-compose.sh
-go vet -tags e2e ./e2e/...
-golangci-lint run --build-tags e2e ./e2e/...
-gosec -quiet -tags e2e ./e2e/...
+  if [[ -f go.mod ]]; then
+    gofiles="$(find . -type f -name '*.go' -not -path './vendor/*' -not -path './web/node_modules/*' -print0 | xargs -0 -r gofmt -l)"
+    [[ -z "$gofiles" ]] || { printf 'Go formatting errors:\n%s\n' "$gofiles" >&2; exit 1; }
+    go_pkgs="$(go list ./... | grep -v '/web/node_modules/')"
+    go vet $go_pkgs
+    golangci-lint run ./...
+    gosec -quiet ./...
+    govulncheck ./...
+    go build $go_pkgs
+  fi
 
-if [[ "$MODE" == --full ]]; then
-  # The committed Telnyx contract must be the mechanical extract of the pinned upstream spec.
-  bash scripts/update-telnyx-contract.sh --check
+  bash -n scripts/update-telnyx-contract.sh
+  bash -n scripts/e2e-compose.sh
+  bash -n scripts/perf-compose.sh
+  go vet -tags e2e ./e2e/...
+  golangci-lint run --build-tags e2e ./e2e/...
+  gosec -quiet -tags e2e ./e2e/...
+
+  if [[ "$MODE" == --full ]]; then
+    # The committed Telnyx contract must be the mechanical extract of the pinned upstream spec.
+    bash scripts/update-telnyx-contract.sh --check
+  fi
+}
+
+# Stage go-test: race-enabled Go tests with the statement coverage gate.
+stage_go_test() {
+  if [[ -f web/package.json ]]; then
+    build_web_once
+  fi
+
+  if [[ -f go.mod ]]; then
+    go_pkgs="$(go list ./... | grep -v '/web/node_modules/')"
+    COVERAGE_MIN=80
+    go test -race -count=1 -covermode=atomic -coverprofile=coverage-go.out $go_pkgs
+    go_total="$(go tool cover -func=coverage-go.out | awk '/^total:/ {sub("%", "", $NF); print $NF}')"
+    printf 'Go statement coverage: %s%% (minimum %s%%)\n' "$go_total" "$COVERAGE_MIN"
+    awk -v got="$go_total" -v min="$COVERAGE_MIN" 'BEGIN { exit !(got + 0 >= min + 0) }' \
+      || { echo "Go coverage below ${COVERAGE_MIN}%" >&2; exit 1; }
+  fi
+}
+
+# Stage web: frontend checks and React unit coverage.
+# Quick mode also runs the browser subset here. Full mode does not: browser-e2e runs the full
+# Playwright suite, which contains every test of this subset (a strict superset), so running
+# the subset here too would only repeat them.
+stage_web() {
+  if [[ -f web/package.json ]]; then
+    (
+      cd web
+      npm ci
+      npm audit
+      npm run lint
+      { [[ "$(node ./node_modules/typescript7/bin/tsc --version)" == "Version 7."* ]] || { echo 'TypeScript guard failed: web typecheck/build must run TypeScript 7 (node_modules/typescript7), not the TS6 API package' >&2; exit 1; }; }
+      npm run typecheck
+      npm run test:coverage
+      npm run build
+      if [[ "$MODE" == --quick ]]; then
+        npx playwright install --with-deps chromium
+        npx playwright test tests-e2e/appearance.spec.ts tests-e2e/oidc.spec.ts tests-e2e/calls.spec.ts tests-e2e/call-detail.spec.ts tests-e2e/profile-bootstrap.spec.ts tests-e2e/profiles.spec.ts tests-e2e/settings.spec.ts tests-e2e/admin.spec.ts tests-e2e/functional-gaps.spec.ts
+      fi
+    )
+    web_total="$(node -e 'const s=require("./web/coverage/coverage-summary.json").total; process.stdout.write(s.statements.pct + " " + s.branches.pct)')"
+    read -r web_statements web_branches <<<"$web_total"
+    printf 'React statement coverage: %s%% (minimum 80%%), branch coverage: %s%% (not gated)\n' "$web_statements" "$web_branches"
+  fi
+}
+
+# Stage compose-e2e (full only): the production image in Docker Compose with independent simulators.
+stage_compose_e2e() {
   # Full E2E must test CURRENT production code, not a stale application image.
   bash scripts/e2e-compose.sh
+}
+
+# Stage browser-e2e (full only): every Playwright project, including the visual and container browser ones.
+stage_browser_e2e() {
   if [[ -f web/playwright.config.ts ]]; then
+    # This stage runs on its own runner, so the web dependencies are not installed yet. build_web_once
+    # runs npm ci and syncs web/static, which the Playwright web servers need, before Playwright starts.
+    build_web_once
     (cd web && npx playwright install --with-deps chromium && npx playwright test)
   fi
-  # Release-candidate exercise: a native candidate from this tree, packaged and smoke-tested
-  # without any push or login. --previous is the same image, so this checks the upgrade and
-  # rollback mechanics only, not a version-to-version upgrade.
+}
+
+# Stage candidate (full only): release-candidate exercise. A native candidate from this tree,
+# packaged and smoke-tested without any push or login. --previous is the same image, so this checks
+# the upgrade and rollback mechanics only, not a version-to-version upgrade.
+# These are globals, not locals: the EXIT trap reads them after this function has returned.
+stage_candidate() {
   CANDIDATE_TAG="callharbor:verify-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
   CANDIDATE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/callharbor-candidate.XXXXXX")"
   trap 'docker image rm -f "$CANDIDATE_TAG" >/dev/null 2>&1 || true; rm -rf "$CANDIDATE_DIR"' EXIT
   docker build -t "$CANDIDATE_TAG" .
   bash scripts/release-package.sh "$CANDIDATE_TAG" "$CANDIDATE_DIR/package"
   bash scripts/release-smoke.sh "$CANDIDATE_TAG" "$CANDIDATE_DIR/package" --previous "$CANDIDATE_TAG"
+}
+
+run_stage() {
+  printf '[callharbor] stage %s\n' "$1"
+  case "$1" in
+    lint) stage_lint ;;
+    go-test) stage_go_test ;;
+    web) stage_web ;;
+    compose-e2e) stage_compose_e2e ;;
+    browser-e2e) stage_browser_e2e ;;
+    candidate) stage_candidate ;;
+  esac
+}
+
+check_ci_matrix
+
+if (( STAGE_GIVEN )); then
+  stages=("$STAGE")
+elif [[ "$MODE" == --quick ]]; then
+  stages=("${QUICK_STAGES[@]}")
+else
+  stages=("${FULL_STAGES[@]}")
 fi
+for stage in "${stages[@]}"; do
+  run_stage "$stage"
+done
 
 if [[ ! -f go.mod || ! -f web/package.json ]]; then
   echo '[callharbor] NOTE: application source is incomplete; checks do not prove product functionality'
 fi
-printf '[callharbor] %s verification completed\n' "$MODE"
+if (( STAGE_GIVEN )); then
+  printf '[callharbor] %s verification completed (stage %s)\n' "$MODE" "$STAGE"
+else
+  printf '[callharbor] %s verification completed\n' "$MODE"
+fi

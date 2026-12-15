@@ -48,7 +48,7 @@ The script checks that the image tag matches the installed `@playwright/test` ve
 
 `mise exec -- bash scripts/verify-local.sh --quick` runs without Docker. It sets `CALLHARBOR_E2E_SKIP_BROWSER_SERVER=1`, which removes the browser and prototype servers and skips the visual, README and prototype projects. The functional projects still run on local Chromium.
 
-Full verification and CI unset that variable, so every project runs.
+Full verification and CI unset that variable, so every project runs. In full mode, the `web` stage runs only the Vitest and build checks, and the `browser-e2e` stage runs the complete `npx playwright test` suite. That suite contains every test of the quick-mode subset, so the subset is not run a second time.
 
 ## Visual baselines
 
