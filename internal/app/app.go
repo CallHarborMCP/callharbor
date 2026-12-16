@@ -244,7 +244,11 @@ func newCallIngress(store *storage.Store, sec *secrets.Service, tokens *callstre
 		Hangup: func(ctx context.Context, leg storage.LiveCallLeg) error {
 			return callworker.HangupLegRecorded(ctx, legs, store, leg, opts.Now())
 		},
+		Grace: opts.StreamLossGrace,
 	}
+	// A committed streaming.stopped or streaming.failed schedules the same
+	// grace check as a stream the provider closed.
+	webhooks.MediaEnded = media.OnStreamEnded
 	return []func(*http.ServeMux){func(mux *http.ServeMux) {
 		mux.Handle("POST /telnyx/calls/{call_id}/webhook", webhooks.Handler(lookup))
 		mux.Handle("GET /telnyx/calls/{call_id}/media/{token}", media.Handler())
@@ -316,6 +320,9 @@ type runOptions struct {
 	// OutcomeGrace overrides the outcome grace period. Zero keeps the production
 	// value (callworker.OutcomeGrace). Tests shorten it.
 	OutcomeGrace time.Duration
+	// StreamLossGrace overrides callstream.StreamLossGrace. Zero keeps the
+	// production value. Tests shorten it.
+	StreamLossGrace time.Duration
 }
 
 // Run serves the application until ctx is cancelled.

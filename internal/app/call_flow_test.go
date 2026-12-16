@@ -116,6 +116,13 @@ func startCallAppTuned(t *testing.T, tel *fakeTelnyx, aiDialers realtime.Dialers
 // link-local addresses are refused unless the config's allowlist lists them.
 func startCallAppPolicy(t *testing.T, tel *fakeTelnyx, aiDialers realtime.Dialers, adjust func(*config.Config), logger *slog.Logger, poll, grace time.Duration, policy realtime.EndpointPolicy) *callTestEnv {
 	t.Helper()
+	return startCallAppFull(t, tel, aiDialers, adjust, logger, poll, grace, policy, 0)
+}
+
+// startCallAppFull is startCallAppPolicy with the stream-loss grace as a
+// parameter. A zero value keeps the production StreamLossGrace.
+func startCallAppFull(t *testing.T, tel *fakeTelnyx, aiDialers realtime.Dialers, adjust func(*config.Config), logger *slog.Logger, poll, grace time.Duration, policy realtime.EndpointPolicy, streamGrace time.Duration) *callTestEnv {
+	t.Helper()
 	t.Setenv(secrets.EnvKey, validKeyB64())
 	ln, roots := newTLSListener(t)
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -131,11 +138,12 @@ func startCallAppPolicy(t *testing.T, tel *fakeTelnyx, aiDialers realtime.Dialer
 	// Tests that set DataDir themselves keep their own directory.
 	copyTemplateInto(t, cfg.DataDir)
 	opts := runOptions{
-		TelnyxBaseURL:  tel.baseURL(),
-		EndpointPolicy: policy,
-		AIDialers:      aiDialers,
-		WorkerPoll:     poll,
-		OutcomeGrace:   grace,
+		TelnyxBaseURL:   tel.baseURL(),
+		EndpointPolicy:  policy,
+		AIDialers:       aiDialers,
+		WorkerPoll:      poll,
+		OutcomeGrace:    grace,
+		StreamLossGrace: streamGrace,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

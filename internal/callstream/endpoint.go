@@ -58,6 +58,8 @@ type Media struct {
 	// Hangup ends the Telnyx leg when CallHarbor ends a call. It is best-effort:
 	// a failure is logged and the call stays in ending.
 	Hangup LegHangup
+	// Grace overrides StreamLossGrace. Zero keeps the default. Tests shorten it.
+	Grace time.Duration
 	// Webhooks is the webhook set sharing this media service. Its orphan
 	// hangups are stopped with the media sessions, so none starts after shutdown.
 	Webhooks *Webhooks
@@ -142,10 +144,12 @@ func (m *Media) sinkFactory(upgrade storage.MediaCall) telnyx.SinkFactory {
 			return nil, ErrCallUnavailable
 		}
 		if err := BindControlID(st.ID, st.ControlID, start.CallControlID, start.ClientState); err != nil {
-			// A stream that cannot bind is refused, and the live call is ended
-			// visibly: a leg that dialed but cannot be bound is never left up.
-			// During shutdown the local end is skipped, as for the run's end:
-			// shutdown's hangup pass covers every live leg.
+			// A stream that cannot bind is refused. Only a call with no recorded
+			// leg is ended here: a stream whose start names a different control id
+			// than the recorded leg is not this leg's stream, so it must not end
+			// the call (TestMediaRejectsForeignControlIDAndFailsCall). During
+			// shutdown the local end is skipped, as for the run's end: shutdown's
+			// hangup pass covers every live leg.
 			if st.ControlID == "" && isLive(st.Status) && !m.sessions.stopping() {
 				m.endLocally(ctx, st.ID, ReasonMediaFailed)
 			}
@@ -278,6 +282,14 @@ func (m *Media) attach(sess realtime.Session, st storage.MediaCall, leg, provide
 	// One clock for the call: the recorder stamps frames with m.Now, so the sink
 	// must read the same clock for its own timing and taps to agree.
 	bridgeSink.SetClock(m.Now)
+	// Every Telnyx error frame is logged with its code and title only. The
+	// detail is provider text and is not logged.
+	bridgeSink.OnError = func(f telnyx.Frame) {
+		if m.Logger != nil {
+			m.Logger.Warn("telnyx stream error frame", "call_id", st.ID,
+				"code", f.ErrCode, "title", bounded(f.ErrTitle, maxLoggedTitle), "fatal", telnyx.FatalStreamError(f.ErrCode))
+		}
+	}
 	ab, err := voicecall.NewAudioBridge(bridgeSink)
 	if err != nil {
 		_ = sess.Close()
@@ -365,20 +377,84 @@ func (m *Media) attach(sess realtime.Session, st storage.MediaCall, leg, provide
 			m.Logger.Info("call media ended", "call_id", st.ID, "error", runErr.Error())
 		}
 
+		// Shutdown cancels the run, so its end is not a call end, and shutdown's
+		// HangupLive ends every live leg. The run must not record a reason that
+		// is not true.
+		if m.sessions.stopping() {
+			return
+		}
 		if stream.streamClosed.Load() {
+			// The stream closed first, so Telnyx or the caller ended the media. The
+			// leg may still be up: a stream the provider closed is not a call end.
+			// After the grace the leg is ended unless its webhook has ended it.
+			m.scheduleStreamLossEnd(st.ID)
 			return
 		}
 		// Telnyx does not know the AI session ended, so the leg stays up unless
 		// CallHarbor hangs it up. Every run end that is not a stream close does.
-		// During shutdown the run is cancelled, not ended by the call. Shutdown's
-		// HangupLive ends every live leg, so this run must not record a reason
-		// that is not true.
-		if m.sessions.stopping() {
-			return
-		}
 		m.endLocally(context.WithoutCancel(runCtx), st.ID, endReason(capped, runErr))
 	}()
 	return stream, nil
+}
+
+// maxLoggedTitle bounds the provider error title written to the log.
+const maxLoggedTitle = 64
+
+// bounded returns s cut to at most n bytes, so provider free text cannot grow a
+// log line.
+func bounded(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
+// StreamLossGrace is how long a live leg may stay up after its media stream is
+// gone before CallHarbor ends it. Telnyx's own signed events arrive within it:
+// call.hangup for a normal end, which then keeps its real outcome. Only a leg
+// still live after the grace is ended, with ReasonMediaFailed.
+const StreamLossGrace = 3 * time.Second
+
+// graceOrDefault returns the configured grace, or StreamLossGrace when unset.
+func (m *Media) graceOrDefault() time.Duration {
+	if m.Grace > 0 {
+		return m.Grace
+	}
+	return StreamLossGrace
+}
+
+// scheduleStreamLossEnd schedules one delayed local end for callID. It runs in
+// its own goroutine, tracked so shutdown waits for it, and it is cancelled by
+// shutdown without a hangup, because HangupLive covers the live leg then. The
+// delayed check acts only on a call that is still live, so duplicate triggers
+// and a late call.hangup make it a no-op.
+func (m *Media) scheduleStreamLossEnd(callID string) {
+	done, ok := m.sessions.trackTimer()
+	if !ok {
+		return
+	}
+	go func() {
+		defer done()
+		t := time.NewTimer(m.graceOrDefault())
+		defer t.Stop()
+		select {
+		case <-t.C:
+		case <-m.sessions.shutdownSignal():
+			return
+		}
+		if m.sessions.stopping() {
+			return
+		}
+		m.endLocally(context.Background(), callID, ReasonMediaFailed)
+	}()
+}
+
+// OnStreamEnded is called by the webhook path after a committed streaming.stopped
+// or streaming.failed. Telnyx still reports the leg's state, so the media loss
+// starts the same grace as a stream the provider closed. It is a no-op for a
+// call that is no longer live, through endLocally's conditional move.
+func (m *Media) OnStreamEnded(callID string) {
+	m.scheduleStreamLossEnd(callID)
 }
 
 // stoppingSink is the bridge sink with two extra duties. When the stream closes,

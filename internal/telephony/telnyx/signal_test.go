@@ -144,3 +144,27 @@ func TestSignalCarriesEventIDForDedupe(t *testing.T) {
 		t.Fatalf("signal %+v", s)
 	}
 }
+
+// streaming.stopped and streaming.failed reach the lifecycle as media-ended
+// signals (#201). They are not call state changes, so they map to KindMediaEnded.
+func TestStreamingEventsMapToMediaEnded(t *testing.T) {
+	for _, typ := range []string{EventStreamingStopped, EventStreamingFailed} {
+		sig, ok := WebhookEvent{Type: typ, ID: "e1", Known: true, CallControlID: "v3:x"}.Signal()
+		if !ok {
+			t.Fatalf("%s did not map to a signal", typ)
+		}
+		if sig.Kind != call.KindMediaEnded {
+			t.Fatalf("%s kind = %q, want media_ended", typ, sig.Kind)
+		}
+		if sig.ProviderCallControlID != "v3:x" {
+			t.Fatalf("%s control id = %q", typ, sig.ProviderCallControlID)
+		}
+	}
+}
+
+// streaming.started does not end anything, so it stays unmapped.
+func TestStreamingStartedIsUnmapped(t *testing.T) {
+	if _, ok := (WebhookEvent{Type: EventStreamingStarted, ID: "e1", Known: true}).Signal(); ok {
+		t.Fatal("streaming.started mapped to a lifecycle signal")
+	}
+}

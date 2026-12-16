@@ -15,7 +15,7 @@ bash scripts/update-telnyx-contract.sh --check   # requires network; part of ver
 
 | ID | Source | Pin | License |
 |---|---|---|---|
-| T-API | https://github.com/team-telnyx/openapi `openapi/spec3.json` | commit `bf2eb8ed5b816213987fecae8fe33329e98cdd84`, sha256 `fc59cb60…eca18` | **No LICENSE file in the repo** (GitHub API `license: null`). We commit only a mechanical subset as an interface contract, with attribution. See risk R1. |
+| T-API | https://github.com/team-telnyx/openapi `openapi/spec3.json` | commit `875428ee331503fe563110997bcfa095cc147276`, sha256 `750c74832748d331080b2a53ce96c55e992ab937b1cdd4734ef4b93b21d39c8a` | **No LICENSE file in the repo** (GitHub API `license: null`). We commit only a mechanical subset as an interface contract, with attribution. See risk R1. |
 | T-MS | https://developers.telnyx.com/docs/voice/programmable-voice/media-streaming | retrieved 2026-11-23, no version on the page | docs |
 | T-WH | https://developers.telnyx.com/docs/development/api-fundamentals/webhooks/receiving-webhooks | same | docs |
 | T-GO | https://github.com/team-telnyx/telnyx-go `lib/webhook_verification.go` | `1eadc27ad02db074efeabe6640f622c830fdf36c` | MIT |
@@ -152,7 +152,7 @@ Source: `internal/realtime/voice.go`, tested in `TestCapabilityMatrix`.
 | R6 | Whether `outbound_track` includes injected audio | T-MS, T-API | Not used. |
 | R7 | `target_legs` for single-leg outbound (`self` in T-DEMO vs `both` in T-CLAW) | T-DEMO `src/telnyx/api.ts` l.46-48 | `self`. Unverified against real Telnyx; optional external validation. |
 | R8 | Valid codec × rate combinations: spec enum 8000/16000/22050/24000/48000 vs doc table 8k/16k | T-API `StreamBidirectionalSamplingRate` vs T-MS l.266-273 | Only 8k G.711 and 16k L16 are allowed. |
-| R9 | `enable_reconnect` absent from T-API; `AnswerRequest` lacks some stream fields | T-API | Not sent. Reconnect defaults to on (T-MS). |
+| R9 | `enable_reconnect` default is on; `AnswerRequest` lacks some stream fields. Upstream T-API at the bumped pin defines `enable_reconnect` (default `true`). | T-API | Sent explicitly as `false` on every dial (#201), so a dropped stream ends at once and CallHarbor ends the still-live call after the grace. Telnyx's live behaviour with `false` is unverified. |
 | R10 | Realtime truncate deletes "unplayed portion" (guide) vs "server-side text transcript" (reference) | O-RT | CallHarbor never relies on server text after a truncate. |
 | R11 | Realtime GA G.711 sample rate not stated in the schema | O-RT, O-PY `realtime_audio_formats.py` | 8 kHz assumed, and verified by `session.updated` echo at runtime. |
 | R12 | Live `session.output_audio.delta` example has `start_ms`/`end_ms`, but the schema says they are omitted on the primary WS | O-LIVE | Timing is ignored on audio. |

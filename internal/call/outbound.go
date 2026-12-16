@@ -37,6 +37,10 @@ const (
 	KindRinging      Kind = "ringing"
 	KindAnswered     Kind = "answered"
 	KindHangup       Kind = "hangup"
+	// KindMediaEnded is a media stream that ended or failed at the provider.
+	// It never changes call state: the leg is still live, and only CallHarbor's
+	// local end or Telnyx's hangup moves the call on.
+	KindMediaEnded Kind = "media_ended"
 )
 
 var (
@@ -102,6 +106,9 @@ func (o *Outbound) BeginHangup() error {
 func (o *Outbound) Apply(s Signal) (bool, error) {
 	switch s.Kind {
 	case KindDialAccepted, KindRinging, KindAnswered, KindHangup:
+	case KindMediaEnded:
+		// Recorded for dedupe and binding only. It moves no state, and a
+		// duplicate or foreign control id is still refused by the checks below.
 	default:
 		return false, fmt.Errorf("call: unknown signal kind %q", s.Kind)
 	}

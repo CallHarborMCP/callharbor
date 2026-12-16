@@ -92,7 +92,7 @@ These are the current observed behaviours. The suite asserts them so that a chan
 
 - A replayed signed webhook returns 200 and changes nothing. The receipt deduplicates on `(provider, provider_event_id)`, so the second delivery is accepted and silently dropped. Unsigned and bad-signature webhooks return 401 and change nothing.
 - `make_call` checks telephony readiness but not AI profile connectivity. An unverified AI profile can still place a call. The call goes `ending`, then `ended`, with reason `ai_dial_failed`. It does not fall back to the other protocol. This is current behaviour pinned for change detection; it is not a product decision.
-- A provider-side media drop ends the call with reason `media_failed`.
+- A provider-side media drop ends a still-live call with reason `media_failed`, after the 3 s `StreamLossGrace` (or at once when a `call.hangup` does not arrive in it). The hangup is sent once.
 - After a restart with a live call, the call stays `ending` until the carrier's `call.hangup` arrives. Recovery moves the call to `ending` with `restart_reconciled` and sends the REST hangup at once. The reconcile sweep that would complete the call without a carrier event is not part of this run.
 
 ## Not verified

@@ -8,12 +8,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dlclark/regexp2"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/CallHarborMCP/callharbor/internal/audio"
 )
 
 const contractPath = "../../../api/upstream/telnyx/callcontrol.openapi.json"
+
+// schemaRegexp is the ECMA-262 regular expression engine JSON Schema patterns
+// are defined against. Upstream Telnyx patterns use lookaheads, which Go's RE2
+// regexp cannot compile, so the standard engine rejects the pinned schema.
+type schemaRegexp regexp2.Regexp
+
+func (re *schemaRegexp) MatchString(s string) bool {
+	matched, err := (*regexp2.Regexp)(re).MatchString(s)
+	return err == nil && matched
+}
+
+func (re *schemaRegexp) String() string {
+	return (*regexp2.Regexp)(re).String()
+}
+
+func compileECMARegexp(s string) (jsonschema.Regexp, error) {
+	re, err := regexp2.Compile(s, regexp2.ECMAScript)
+	if err != nil {
+		return nil, err
+	}
+	return (*schemaRegexp)(re), nil
+}
 
 // compileSchema compiles a component of the pinned official Telnyx OpenAPI
 // extract. OpenAPI 3.1 component schemas are JSON Schema 2020-12.
@@ -30,6 +53,7 @@ func compileSchema(t *testing.T, pointer string) *jsonschema.Schema {
 	}
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
+	c.UseRegexpEngine(compileECMARegexp)
 	if err := c.AddResource("file:///telnyx.json", doc); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +92,7 @@ func TestContractPinnedSource(t *testing.T) {
 	if err := json.Unmarshal(b, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Info.Source.Commit != "bf2eb8ed5b816213987fecae8fe33329e98cdd84" || len(doc.Info.Source.SHA256) != 64 {
+	if doc.Info.Source.Commit != "875428ee331503fe563110997bcfa095cc147276" || len(doc.Info.Source.SHA256) != 64 {
 		t.Fatalf("extract is not pinned: %+v", doc.Info.Source)
 	}
 	for _, p := range []string{"/calls", "/calls/{call_control_id}/actions/hangup", "/calls/{call_control_id}/actions/streaming_start"} {
@@ -144,7 +168,7 @@ func TestOfficialSchemaRejectsCorruptedDial(t *testing.T) {
 		"bad rate":               func(m map[string]any) { m["stream_bidirectional_sampling_rate"] = 11025 },
 		"bad track":              func(m map[string]any) { m["stream_track"] = "inbound" },
 		"bad target legs":        func(m map[string]any) { m["stream_bidirectional_target_legs"] = "callee" },
-		"time limit too high":    func(m map[string]any) { m["time_limit_secs"] = 14401 },
+		"time limit too high":    func(m map[string]any) { m["time_limit_secs"] = 43201 },
 	}
 	for name, mut := range cases {
 		t.Run(name, func(t *testing.T) {

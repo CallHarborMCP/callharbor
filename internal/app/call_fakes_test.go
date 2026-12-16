@@ -49,6 +49,9 @@ type fakeTelnyx struct {
 	unexpected []string
 	// statusReads holds "control_id|key" for each GET /v2/calls/{id}, in order.
 	statusReads []string
+	// failHangup makes every hangup answer 500 after it is recorded, so a test
+	// can prove a failed local end leaves the call in ending with one attempt.
+	failHangup bool
 	// alive scripts is_alive per control id. An unscripted id reports alive.
 	alive map[string]bool
 	// gone marks control ids whose status read answers 404.
@@ -163,6 +166,14 @@ func (f *fakeTelnyx) holdDials() func() {
 }
 
 // hangupsSeen returns a copy of every hangup the fake received.
+// setHangupFailure makes every later hangup answer 500. It is set under the
+// lock, because the hangup handler reads it on its own goroutine.
+func (f *fakeTelnyx) setHangupFailure(v bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failHangup = v
+}
+
 func (f *fakeTelnyx) hangupsSeen() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -256,7 +267,12 @@ func newFakeTelnyx(t *testing.T, controlID string, opts ...fakeOption) *fakeTeln
 		f.mu.Lock()
 		f.hangups = append(f.hangups, r.PathValue("id")+"|"+fmt.Sprint(body["command_id"]))
 		f.hangupKeys = append(f.hangupKeys, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		fail := f.failHangup
 		f.mu.Unlock()
+		if fail {
+			http.Error(w, `{"errors":[{"code":"10000","title":"Unknown error"}]}`, http.StatusInternalServerError)
+			return
+		}
 		writeFakeJSON(w, map[string]any{"data": map[string]any{}})
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

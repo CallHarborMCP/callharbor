@@ -33,6 +33,9 @@ type sessions struct {
 	nextID uint64
 	wg     sync.WaitGroup
 	closed bool
+	// shutdown is closed by cancelAll. A pending local end waits on it, so it
+	// returns without a hangup once shutdown has begun.
+	shutdown chan struct{}
 	// stopped marks calls whose session must end on bind: an explicit hangup
 	// arrived before the session bound its cancel. An entry is removed when
 	// the claim is released.
@@ -66,6 +69,35 @@ func (s *sessions) track(parent context.Context) (context.Context, func(), error
 			s.wg.Done()
 		})
 	}, nil
+}
+
+// trackTimer registers one delayed local end. It counts toward the wait, so
+// shutdown waits for it, and it refuses once shutdown has begun. The returned
+// func must run exactly once when the timer finishes. A timer that is refused
+// simply never runs; shutdown's HangupLive covers the live leg instead.
+func (s *sessions) trackTimer() (func(), bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, false
+	}
+	s.wg.Add(1)
+	var once sync.Once
+	return func() { once.Do(s.wg.Done) }, true
+}
+
+// shutdownSignal returns the channel closed when shutdown begins. It is created
+// on first use, so the zero sessions value works.
+func (s *sessions) shutdownSignal() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shutdown == nil {
+		s.shutdown = make(chan struct{})
+		if s.closed {
+			close(s.shutdown)
+		}
+	}
+	return s.shutdown
 }
 
 // enter registers one in-flight stream setup. It refuses once shutdown has
@@ -157,6 +189,14 @@ func (s *sessions) cancelCall(callID string) {
 func (s *sessions) cancelAll() {
 	s.mu.Lock()
 	s.closed = true
+	if s.shutdown == nil {
+		s.shutdown = make(chan struct{})
+	}
+	select {
+	case <-s.shutdown:
+	default:
+		close(s.shutdown)
+	}
 	cancels := make([]context.CancelFunc, 0, len(s.active)+len(s.conns))
 	for _, c := range s.active {
 		cancels = append(cancels, c)
