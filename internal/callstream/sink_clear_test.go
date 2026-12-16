@@ -29,6 +29,10 @@ func (s *clearStore) LoadCallForMedia(context.Context, string) (storage.MediaCal
 	return s.call, nil
 }
 
+func (s *clearStore) LoadLiveLeg(context.Context, string) (storage.LiveCallLeg, bool, error) {
+	return storage.LiveCallLeg{}, false, nil
+}
+
 func (s *clearStore) BeginLocalHangup(context.Context, string, string, time.Time) (storage.LiveCallLeg, bool, error) {
 	return storage.LiveCallLeg{}, false, nil
 }

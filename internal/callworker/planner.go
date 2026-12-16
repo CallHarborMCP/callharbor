@@ -115,7 +115,8 @@ func (p ProductionPlanner) Plan(ctx context.Context, c storage.QueuedCallRef) (P
 	}, "", nil
 }
 
-// Telnyx accepts time_limit_secs only in 30..14400. A call's own cap can be
+// CallHarbor caps the dial's time_limit_secs at 14400, although the pinned
+// upstream contract allows up to 43200. A call's own cap can be
 // shorter (1..7200). The media path still enforces that cap locally, so
 // raising the dial's Telnyx limit to 30 never lets a call exceed its cap. A
 // cap under 30 seconds is therefore sent as 30, not refused at dial.

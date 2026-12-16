@@ -186,18 +186,19 @@ func TestOfficialSchemaRejectsCorruptedDial(t *testing.T) {
 
 func TestBuildDialRequestRejectsInvalid(t *testing.T) {
 	cases := map[string]func(p *DialParams){
-		"no connection":     func(p *DialParams) { p.ConnectionID = "" },
-		"to not e164":       func(p *DialParams) { p.To = "00420601234567" },
-		"from not e164":     func(p *DialParams) { p.From = "+0123" },
-		"http webhook":      func(p *DialParams) { p.WebhookURL = "http://callharbor.example/hook" },
-		"ws stream":         func(p *DialParams) { p.StreamURL = "ws://callharbor.example/media" },
-		"stream userinfo":   func(p *DialParams) { p.StreamURL = "wss://u:p@callharbor.example/media" },
-		"unsupported codec": func(p *DialParams) { p.Codec = audio.Format{Encoding: "OPUS", SampleRate: 16000} },
-		"l16 big endian":    func(p *DialParams) { p.Codec = audio.Format{Encoding: audio.L16, SampleRate: 16000} },
-		"pcmu 16k":          func(p *DialParams) { p.Codec = audio.Format{Encoding: audio.PCMU, SampleRate: 16000} },
-		"no command id":     func(p *DialParams) { p.CommandID = "" },
-		"time limit":        func(p *DialParams) { p.TimeLimit = 10 },
-		"auth token size":   func(p *DialParams) { p.StreamAuthToken = strings.Repeat("a", 4001) },
+		"no connection":             func(p *DialParams) { p.ConnectionID = "" },
+		"to not e164":               func(p *DialParams) { p.To = "00420601234567" },
+		"from not e164":             func(p *DialParams) { p.From = "+0123" },
+		"http webhook":              func(p *DialParams) { p.WebhookURL = "http://callharbor.example/hook" },
+		"ws stream":                 func(p *DialParams) { p.StreamURL = "ws://callharbor.example/media" },
+		"stream userinfo":           func(p *DialParams) { p.StreamURL = "wss://u:p@callharbor.example/media" },
+		"unsupported codec":         func(p *DialParams) { p.Codec = audio.Format{Encoding: "OPUS", SampleRate: 16000} },
+		"l16 big endian":            func(p *DialParams) { p.Codec = audio.Format{Encoding: audio.L16, SampleRate: 16000} },
+		"pcmu 16k":                  func(p *DialParams) { p.Codec = audio.Format{Encoding: audio.PCMU, SampleRate: 16000} },
+		"no command id":             func(p *DialParams) { p.CommandID = "" },
+		"time limit":                func(p *DialParams) { p.TimeLimit = 10 },
+		"time limit above dial cap": func(p *DialParams) { p.TimeLimit = 14401 },
+		"auth token size":           func(p *DialParams) { p.StreamAuthToken = strings.Repeat("a", 4001) },
 	}
 	for name, mut := range cases {
 		t.Run(name, func(t *testing.T) {

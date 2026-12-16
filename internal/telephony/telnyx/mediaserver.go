@@ -81,25 +81,24 @@ func (e *MediaEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if typ != websocket.MessageText {
+			releaseSink(&sink)
 			_ = c.Close(websocket.StatusUnsupportedData, "binary frames are not part of the Telnyx media contract")
 			return
 		}
 		f, err := ParseFrame(b)
 		if err != nil {
+			releaseSink(&sink)
 			_ = c.Close(websocket.StatusPolicyViolation, "invalid media frame")
 			return
 		}
 		if err := dispatch(ctx, &sink, f, send, e.newSink); err != nil {
+			// The sink is released before any close handshake. The handshake
+			// waits for the peer's close reply, and a stopped or fatal stream
+			// must end the leg at once, not after that wait.
+			releaseSink(&sink)
 			if errors.Is(err, errStop) {
 				_ = c.Close(websocket.StatusNormalClosure, "stream stopped")
 				return
-			}
-			// Release the sink before the close handshake. The handshake waits
-			// for the peer's close reply, and a fatal stream must end the leg
-			// at once, not after that wait. Close is idempotent for the defer.
-			if sink != nil {
-				_ = sink.Close()
-				sink = nil
 			}
 			_ = c.Close(websocket.StatusPolicyViolation, err.Error())
 			return
@@ -108,6 +107,15 @@ func (e *MediaEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 var errStop = errors.New("telnyx: stream stopped")
+
+// releaseSink closes the sink once and clears it, so the deferred cleanup and
+// any early path cannot close it twice.
+func releaseSink(sink *MediaSink) {
+	if *sink != nil {
+		_ = (*sink).Close()
+		*sink = nil
+	}
+}
 
 func dispatch(ctx context.Context, sink *MediaSink, f Frame, send Send, newSink SinkFactory) error {
 	switch f.Event {

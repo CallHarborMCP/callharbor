@@ -97,8 +97,10 @@ func BuildDialRequest(p DialParams) (DialRequest, error) {
 	if len(p.StreamAuthToken) > 4000 {
 		return DialRequest{}, fmt.Errorf("%w: stream_auth_token exceeds 4000 chars", ErrInvalidDial)
 	}
+	// The upstream contract allows up to 43200. CallHarbor caps its own dial at
+	// 14400, so anything above that is refused here.
 	if p.TimeLimit != 0 && (p.TimeLimit < 30 || p.TimeLimit > 14400) {
-		return DialRequest{}, fmt.Errorf("%w: time_limit_secs must be 30..14400", ErrInvalidDial)
+		return DialRequest{}, fmt.Errorf("%w: time_limit_secs must be 30..14400 (upstream maximum 43200)", ErrInvalidDial)
 	}
 	if p.TimeoutSecs < 0 {
 		return DialRequest{}, fmt.Errorf("%w: timeout_secs negative", ErrInvalidDial)

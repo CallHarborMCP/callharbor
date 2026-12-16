@@ -8,6 +8,25 @@ import (
 	"time"
 )
 
+// LoadLiveLeg reads the leg of one call that is still live (initiating, ringing
+// or active) without changing state. ok is false when the call is not live. It
+// lets a caller ask Telnyx about the leg before it decides to end the call.
+func (s *Store) LoadLiveLeg(ctx context.Context, callID string) (leg LiveCallLeg, ok bool, err error) {
+	var control sql.NullString
+	err = s.db.QueryRowContext(ctx, `SELECT c.id, c.owner_user_id, c.telephony_profile_id, tp.owner_user_id, c.provider_call_control_id
+		FROM calls c JOIN telephony_profiles tp ON tp.id = c.telephony_profile_id
+		WHERE c.id = ? AND c.status IN ('initiating', 'ringing', 'active') AND c.ended_at IS NULL`, callID).
+		Scan(&leg.ID, &leg.OwnerUserID, &leg.TelephonyProfileID, &leg.TelephonyOwnerUserID, &control)
+	if errors.Is(err, sql.ErrNoRows) {
+		return LiveCallLeg{}, false, nil
+	}
+	if err != nil {
+		return LiveCallLeg{}, false, fmt.Errorf("load live leg: %w", err)
+	}
+	leg.ControlID = control.String
+	return leg, true, nil
+}
+
 // BeginLocalHangup moves a live call to ending because CallHarbor ends it:
 // the max_duration cap expired, or the media or AI session failed while the
 // callee was connected. It is the storage half of call.Outbound.BeginHangup,

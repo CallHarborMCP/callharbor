@@ -182,7 +182,7 @@ from the call id, so a retry is the same command and Telnyx treats it as one.
 The call is `ended` only when Telnyx's signed `call.hangup` webhook arrives. If
 the hangup request fails, the failure is logged without the key, and the call
 stays in `ending`. The Telnyx `time_limit_secs` of the dial is the outer backstop:
-it is sent as the cap clamped to Telnyx's accepted range (30 to 14400 seconds),
+it is sent as the cap clamped to CallHarbor's dial range (30 to 14400 seconds; the upstream contract allows up to 43200),
 so Telnyx ends the leg even if CallHarbor's hangup never reaches it. Because the
 clamp can be larger than the per-call cap, the per-call cap is enforced by
 CallHarbor, and the Telnyx limit is the outer bound.

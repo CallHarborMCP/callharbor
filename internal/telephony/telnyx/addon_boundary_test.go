@@ -43,6 +43,7 @@ var dialAllowlist = map[string]bool{
 var forbiddenAddonFields = []string{
 	"answering_machine_detection",
 	"answering_machine_detection_config",
+	"record_redaction",
 	"assistant",
 	"transcription",
 	"transcription_config",

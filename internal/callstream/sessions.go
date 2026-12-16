@@ -20,9 +20,10 @@ var ErrShuttingDown = errors.New("callstream: media is shutting down")
 // work, cancel the running sessions and wait for them to finish before the
 // store closes (M2).
 //
-// The wait group counts two things: each in-flight stream setup (enter) and
-// each running session (claim). claim is only called while an enter hold is
-// active, so the counter is never zero when a session is added.
+// The wait group counts four things: each open media connection (track), each
+// in-flight stream setup (enter), each running session (claim), and each
+// pending grace check (trackTimer). claim is only called while an enter hold
+// is active, so the counter is never zero when a session is added.
 type sessions struct {
 	mu     sync.Mutex
 	active map[string]context.CancelFunc

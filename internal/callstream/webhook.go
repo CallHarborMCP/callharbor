@@ -184,8 +184,12 @@ func (w *Webhooks) Handler(lookup KeyLookup) http.Handler {
 		if out.orphan != nil {
 			w.hangupOrphan(r, *out.orphan)
 		}
-		if out.mediaEnded && w.MediaEnded != nil {
-			w.MediaEnded(callID)
+		if out.mediaEnded {
+			w.logger.Info("telnyx media stream ended", "call_id", callID,
+				"event", out.mediaType, "failure_class", out.mediaClass)
+			if w.MediaEnded != nil {
+				w.MediaEnded(callID)
+			}
 		}
 	})
 }
@@ -195,6 +199,10 @@ func (w *Webhooks) Handler(lookup KeyLookup) http.Handler {
 type dispatchOut struct {
 	orphan     *storage.LiveCallLeg
 	mediaEnded bool
+	// mediaType and mediaClass are logged after commit: the event type and a
+	// fixed failure class, never the provider's free text.
+	mediaType  string
+	mediaClass string
 }
 
 // statusRecorder remembers the status the ingress wrote, so the handler can
@@ -266,11 +274,10 @@ func (w *Webhooks) dispatch(callID string, out *dispatchOut) telnyx.Dispatch {
 	inner := w.apply(callID, out)
 	return func(ctx context.Context, tx *sql.Tx, ev telnyx.WebhookEvent, sig call.Signal) error {
 		err := inner(ctx, tx, ev, sig)
-		if sig.Kind == call.KindMediaEnded && err == nil {
-			// The event type and a known failure class only. The provider's
-			// failure text is free text and is not logged.
-			w.logger.Info("telnyx media stream ended", "call_id", callID,
-				"event", ev.Type, "failure_class", failureClass(ev.FailureReason))
+		if err != nil {
+			// A failed or rejected write schedules nothing: no orphan hangup and
+			// no grace check come from a signal that did not commit.
+			*out = dispatchOut{}
 		}
 		if errors.Is(err, telnyx.ErrRejectedEvent) {
 			// Permanent: Telnyx gets 200 and stops retrying. Logged here, with the
@@ -356,6 +363,8 @@ func (w *Webhooks) apply(callID string, out *dispatchOut) telnyx.Dispatch {
 		// like any non-hangup event on a terminal call.
 		if sig.Kind == call.KindMediaEnded {
 			out.mediaEnded = true
+			out.mediaType = ev.Type
+			out.mediaClass = failureClass(ev.FailureReason)
 		}
 		// An orphan is a leg Telnyx may still carry: its call is terminal, it has
 		// a control id, and no call.hangup for it has been seen. A non-hangup
