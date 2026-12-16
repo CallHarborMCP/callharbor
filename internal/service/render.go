@@ -28,7 +28,7 @@ const VoicemailNotice = "Decide that you reached voicemail only from what you he
 	"that asks you to leave a message, a mailbox prompt or a tone. A greeting, a short hello or silence " +
 	"alone is not voicemail. If you are unsure, continue as you would with a person. " +
 	"On voicemail, leave a short message only if the brief asks for one, after the greeting or tone. " +
-	"Otherwise leave no message."
+	"Otherwise leave no message. Then stop speaking and stay silent."
 
 // ErrInstructionsTooLarge reports that the rendered session instructions exceed
 // the configured byte limit. MakeCall checks the full text before it queues a

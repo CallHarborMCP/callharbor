@@ -93,7 +93,7 @@ Cross-compiled multi-platform `buildx` output is also checked only in `release.y
 ## Disclosed limitations
 
 - **Live GPT-Live outcome.** The task outcome on `live_ws` is `unknown` with `assessment_unsupported`. GPT-Live gives the model no client-owned report channel without a backend delegation, which the product scope prohibits (FEASIBILITY R20).
-- **Voicemail on `live_ws`.** `live_ws` has no voicemail end. The release blocker is FEASIBILITY release blocker 4, which stays open pending owner acceptance under [issue #165](https://github.com/CallHarborMCP/callharbor/issues/165). On `realtime_ws` the voice model may report voicemail, but real-model recognition is unverified (FEASIBILITY R21).
+- **Voicemail on `live_ws`.** `live_ws` has no voicemail end. A voicemail call on `live_ws` ends on `caller_silence` after the model follows the brief's voicemail instruction and stays silent. FEASIBILITY release blocker 4 is closed as an owner-approved limitation under [issue #165](https://github.com/CallHarborMCP/callharbor/issues/165). On `realtime_ws` the voice model may report voicemail, but real-model recognition is unverified (FEASIBILITY R21).
 - **Live provider behavior.** Realtime and GPT-Live behavior is verified against CallHarbor's own independent emulators. Real-endpoint acceptance, real Telnyx media behavior, and real `clear` and interruption latency are unverified. [FEASIBILITY.md](../protocol/FEASIBILITY.md) lists each one.
 - **Simulator scope.** Emulators are not provider certification, and their results are not capacity or network measurements. [performance.md](performance.md) states what the perf numbers exclude.
 - **Key-file permissions** are not checked by the application (threat model F3).
