@@ -55,9 +55,33 @@ The backup and restore commands, and the procedure for them, are in [backup-rest
 
 ## Rotation
 
-The stored format records a key version for every secret, and the server can decrypt rows under more than one version. However, **this release has no command that re-encrypts existing rows under a new key.** Do not change or replace the master key on a server with stored secrets until a rotation procedure ships; doing so makes the existing secrets unreadable.
+`callharbor rotate-key --new-key-file <path>` re-encrypts every stored secret and every complete or partial recording under a new master key. It runs offline. Replacing the key file without running it makes the stored secrets and recordings unreadable, so never swap the key file first.
 
-When a rotation procedure is available, this section will be updated with the exact steps.
+The procedure uses the Compose topology from [docker.md](docker.md): the service `callharbor`, the master key mounted as a Compose secret at `/run/secrets/master.key` from `CALLHARBOR_MASTER_KEY_PATH`, and the image running as UID/GID 65532.
+
+1. Create the new key as a base64-encoded 32-byte value in a file, for example with `openssl rand -base64 32 > /abs/new-master.key`. Restrict it as you did the current key and make it readable by UID 65532, the same way the current key file is.
+2. Stop the service: `docker compose stop callharbor`.
+3. Take a backup while the data is at rest, and keep it: `docker compose run --rm --no-deps callharbor backup --out /backups`. See [backup and restore](backup-restore.md). Store a copy of the current key off-host with it.
+4. Rotate. The new key file is mounted read-only for this one command only:
+
+   ```bash
+   docker compose run --rm --no-deps -v /abs/new-master.key:/run/secrets/new-master.key:ro callharbor rotate-key --new-key-file /run/secrets/new-master.key
+   ```
+
+   The command prints a JSON summary with counts only and exits 0 on success. It refuses to run while the server is up, while any call is not finished, or while any recording is still in progress.
+5. Point `CALLHARBOR_MASTER_KEY_PATH` in `.env` at the new key file, then start the service: `docker compose up -d`.
+6. Check readiness at `/readyz`, and confirm an existing secret still resolves, for example by opening an AI or telephony profile that has a key in the admin UI.
+7. Take a fresh backup. A backup taken before the rotation needs the **old** key to restore, and a backup taken after needs the new key.
+8. Keep the old key until every backup made before the rotation has expired. Then remove it from the host.
+
+**If the rotation is interrupted,** the data directory holds a marker file, `.key-rotation-in-progress`. The server and `backup` refuse to run while it exists. To finish, stop the service and run step 4 again with the **same** old and new keys. The command resumes from the marker and refuses a different new key. Do not start the server, and do not restore over the directory, until the rotation has finished.
+
+What the rotation does not touch:
+
+- Failed recordings that still have a file, and `.damaged` copies left by recovery, stay encrypted under the old key. The summary reports both counts (`failed_recording_files_left`, `damaged_copies_left`). The server never serves them, and restore does not verify them. Keep the old key until the retention purge removes them. A deleted recording has no file, so it has nothing to rotate and is not counted.
+- The stream tokens are derived from the master key, so they change with it. Calls that are not finished block the rotation for this reason.
+
+The exact behavior is tested in `internal/keyrotate` (`TestRotateMovesSecretsAndRecordingsToNewKey`, `TestRotateCrashPointsConverge`, `TestRotateRefusesResumeWithDifferentKeys`, `TestRotateRefusesUnsafeStates`).
 
 ## AI profile fields
 

@@ -13,7 +13,7 @@ import (
 // oauthView exposes the TLS origin to the OAuth helpers, which read base,
 // client and admin. The MCP resource and callback are derived from base.
 func (e *callTestEnv) oauthView() *e2eEnv {
-	return &e2eEnv{t: e.t, base: e.base, client: e.client, admin: e.admin}
+	return &e2eEnv{t: e.t, base: e.base, client: e.client, admin: e.admin, stop: e.stop}
 }
 
 // makeCallArgs is a valid make_call body for the fixture profile.

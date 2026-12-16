@@ -26,6 +26,18 @@ const StagingPrefix = ".restore-"
 // While it exists, the server refuses to start.
 const RestoreMarker = ".restore-in-progress"
 
+// LockFile is the advisory lock that serializes the server with offline
+// maintenance. The server holds it for its lifetime; rotate-key takes it before
+// doing anything else. The lock is an flock on an open file, so the kernel
+// releases it if the holder dies.
+const LockFile = ".callharbor.lock"
+
+// RotationMarker is written by rotate-key before any secret or recording is
+// re-encrypted, and removed only after the database records the new key
+// version. While it exists, the server and backup refuse to run, and a resumed
+// rotation must match the keys recorded in it.
+const RotationMarker = ".key-rotation-in-progress"
+
 // RemoveStaleStaging removes every directory in dir whose name starts with
 // StagingPrefix. Such a directory is left only by a restore that was killed
 // before it could clean up. Entries are checked with Lstat: only real

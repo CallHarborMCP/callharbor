@@ -118,9 +118,9 @@ func TestOAuthE2EDeactivationStopsMCP(t *testing.T) {
 	}
 }
 
-// TestOAuthE2EAudienceMismatchRejected starts a second instance on the same
-// data with a different origin. Instance A's token names A's /mcp, so B must
-// reject it.
+// TestOAuthE2EAudienceMismatchRejected restarts the server on the same data
+// with a different origin. Instance A's token names A's /mcp, so B must reject
+// it. Two live instances may not share a data directory, so A is stopped first.
 func TestOAuthE2EAudienceMismatchRejected(t *testing.T) {
 	dir := t.TempDir()
 	a := startE2E(t, dir)
@@ -128,6 +128,7 @@ func TestOAuthE2EAudienceMismatchRejected(t *testing.T) {
 	redirect := callbackURL(t)
 	cid := a.register(redirect)
 	tok := a.grant(alice, cid, redirect, "mcp:read", "mcp:call")
+	a.stop()
 
 	lnB := listen(t)
 	baseB := "http://" + lnB.Addr().String()

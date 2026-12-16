@@ -108,16 +108,23 @@ func (k *Keyring) Current() int { return k.current }
 // appears in any error.
 func LoadMasterKey(getenv func(string) string) ([]byte, error) {
 	if path := strings.TrimSpace(getenv(EnvKeyFile)); path != "" {
-		raw, err := readKeyFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("secrets: read %s: %w", EnvKeyFile, sanitizeIO(err))
-		}
-		return decodeKey(bytes.TrimSpace(raw))
+		return ReadMasterKeyFile(path)
 	}
 	if v := strings.TrimSpace(getenv(EnvKey)); v != "" {
 		return decodeKey([]byte(v))
 	}
 	return nil, ErrNoMasterKey
+}
+
+// ReadMasterKeyFile reads a base64-encoded 32-byte master key from path, with
+// the same rules as CALLHARBOR_MASTER_KEY_FILE. Key material never appears in
+// any error.
+func ReadMasterKeyFile(path string) ([]byte, error) {
+	raw, err := readKeyFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("secrets: read master key file: %w", sanitizeIO(err))
+	}
+	return decodeKey(bytes.TrimSpace(raw))
 }
 
 // readKeyFile opens the key file through os.Root so the read is confined to the

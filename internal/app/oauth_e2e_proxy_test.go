@@ -41,9 +41,9 @@ func startE2EWithProxies(t *testing.T, dataDir string, trusted []netip.Prefix) *
 	t.Helper()
 	ln := listen(t)
 	base := "http://" + ln.Addr().String()
-	startInstanceWithProxies(t, dataDir, ln, base, trusted)
+	stop := startInstanceWithProxies(t, dataDir, ln, base, trusted)
 	c := newE2EClient()
-	return &e2eEnv{t: t, base: base, client: c, admin: setupAdmin(t, c, base)}
+	return &e2eEnv{t: t, base: base, client: c, admin: setupAdmin(t, c, base), stop: stop}
 }
 
 // registerFrom posts one minimal public-client registration with

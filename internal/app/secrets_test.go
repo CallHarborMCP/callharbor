@@ -94,7 +94,7 @@ func TestOpenSecretsFailsClosedWhenRowsExistWithoutKey(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
 	seedSecretRow(t, store)
-	_, err := openSecrets(ctx, store, envOf(nil))
+	_, err := openSecrets(ctx, store, envOf(nil), storage.MasterKeyState{Version: 1})
 	if err == nil {
 		t.Fatal("startup must fail when secrets exist and no master key is set")
 	}
@@ -108,7 +108,7 @@ func TestOpenSecretsFailsClosedWhenRowsExistWithoutKey(t *testing.T) {
 func TestOpenSecretsStartsWithoutKeyWhenEmpty(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
-	svc, err := openSecrets(ctx, store, envOf(nil))
+	svc, err := openSecrets(ctx, store, envOf(nil), storage.MasterKeyState{Version: 1})
 	if err != nil {
 		t.Fatalf("empty install must start: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestOpenSecretsWithKeyRoundTrips(t *testing.T) {
 	store := openTestStore(t)
 	seedSecretRow(t, store)
 	owner := ownerID(t, store)
-	svc, err := openSecrets(ctx, store, envOf(map[string]string{secrets.EnvKey: validKeyB64()}))
+	svc, err := openSecrets(ctx, store, envOf(map[string]string{secrets.EnvKey: validKeyB64()}), storage.MasterKeyState{Version: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestOpenSecretsRejectsMalformedKey(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
 	short := base64.StdEncoding.EncodeToString(make([]byte, 16))
-	if _, err := openSecrets(ctx, store, envOf(map[string]string{secrets.EnvKey: short})); !errors.Is(err, secrets.ErrInvalidMasterKey) {
+	if _, err := openSecrets(ctx, store, envOf(map[string]string{secrets.EnvKey: short}), storage.MasterKeyState{Version: 1}); !errors.Is(err, secrets.ErrInvalidMasterKey) {
 		t.Fatalf("short key must be rejected, got %v", err)
 	}
 }
@@ -152,7 +152,7 @@ func TestOpenSecretsKeyFromFile(t *testing.T) {
 	if err := writeFile(path, validKeyB64()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openSecrets(ctx, store, envOf(map[string]string{secrets.EnvKeyFile: path})); err != nil {
+	if _, err := openSecrets(ctx, store, envOf(map[string]string{secrets.EnvKeyFile: path}), storage.MasterKeyState{Version: 1}); err != nil {
 		t.Fatalf("file key: %v", err)
 	}
 }

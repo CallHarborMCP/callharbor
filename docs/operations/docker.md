@@ -143,12 +143,13 @@ To upgrade to a published release, follow the [Upgrades](backup-restore.md#upgra
 
 ## Subcommands
 
-The same binary has two subcommands for data management. Use `docker compose exec callharbor` for an online backup, or stop the service and use `docker compose run --rm --no-deps callharbor` for offline backup or restore. See [backup and restore](backup-restore.md) for the required volume and recovery procedures.
+The same binary has three subcommands for data management and key rotation. Use `docker compose exec callharbor` for an online backup, or stop the service and use `docker compose run --rm --no-deps callharbor` for offline backup or restore. See [backup and restore](backup-restore.md) for the required volume and recovery procedures.
 
 - `callharbor backup --out <dir>` writes a verified backup into `<dir>`. The directory must be outside `CALLHARBOR_DATA_DIR`.
 - `callharbor restore --from <dir>` restores a backup into an empty data directory.
+- `callharbor rotate-key --new-key-file <path>` re-encrypts secrets and recordings under a new master key. It runs offline and only while the service is stopped.
 
-They are described in [backup-restore.md](backup-restore.md). Without arguments, the server runs as before.
+They are described in [backup-restore.md](backup-restore.md), and rotation in [secrets.md](secrets.md#rotation). Without arguments, the server runs as before.
 
 ## Health checks
 

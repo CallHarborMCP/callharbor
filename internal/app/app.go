@@ -53,7 +53,7 @@ const (
 // when no key is configured and any secret rows exist, startup refuses, so
 // stored credentials are never silently left unreadable or written in clear.
 // With no key and no rows, the API is available but writes return an error.
-func openSecrets(ctx context.Context, store *storage.Store, getenv func(string) string) (*secrets.Service, error) {
+func openSecrets(ctx context.Context, store *storage.Store, getenv func(string) string, state storage.MasterKeyState) (*secrets.Service, error) {
 	key, err := secrets.LoadMasterKey(getenv)
 	if errors.Is(err, secrets.ErrNoMasterKey) {
 		existing, cerr := store.CountSecrets(ctx)
@@ -68,7 +68,7 @@ func openSecrets(ctx context.Context, store *storage.Store, getenv func(string) 
 	if err != nil {
 		return nil, err
 	}
-	ring, err := secrets.NewKeyring(1, map[int][]byte{1: key})
+	ring, err := secrets.NewKeyring(state.Version, map[int][]byte{state.Version: key})
 	if err != nil {
 		return nil, err
 	}
@@ -139,13 +139,14 @@ func newTelephonyProfileID() string {
 
 // recordingRing builds the keyring recordings derive their keys from. It uses the
 // same master key as the stream tokens and is nil when no key is configured, so
-// a missing key disables recording while the rest of the app runs.
-func recordingRing(getenv func(string) string) *secrets.Keyring {
+// a missing key disables recording while the rest of the app runs. The keyring
+// holds the persisted key version, so files written under it authenticate.
+func recordingRing(getenv func(string) string, state storage.MasterKeyState) *secrets.Keyring {
 	key, err := secrets.LoadMasterKey(getenv)
 	if err != nil {
 		return nil
 	}
-	ring, err := secrets.NewKeyring(1, map[int][]byte{1: key})
+	ring, err := secrets.NewKeyring(state.Version, map[int][]byte{state.Version: key})
 	if err != nil {
 		return nil
 	}
@@ -177,7 +178,7 @@ var errNoWebhookKey = errors.New("calls: telephony profile has no webhook public
 // newCallIngress builds the per-call webhook and media routes. Each webhook is
 // verified with the owning telephony profile's key, read per request. Each media
 // stream is authenticated by its path token and the Telnyx handshake.
-func newCallIngress(store *storage.Store, sec *secrets.Service, tokens *callstream.Tokens, legs callworker.LegResolver, cfg config.Config, opts runOptions, logger *slog.Logger) ([]func(*http.ServeMux), *callstream.Media, error) {
+func newCallIngress(store *storage.Store, sec *secrets.Service, tokens *callstream.Tokens, ring *secrets.Keyring, legs callworker.LegResolver, cfg config.Config, opts runOptions, logger *slog.Logger) ([]func(*http.ServeMux), *callstream.Media, error) {
 	// The public origin must map to a WebSocket origin. Checking it here means
 	// StreamURL cannot fail later for the configured origin.
 	if _, err := callworker.StreamURL(cfg.PublicURL, "probe", "probe"); err != nil {
@@ -238,7 +239,7 @@ func newCallIngress(store *storage.Store, sec *secrets.Service, tokens *callstre
 		// run with one configured, so recording is available whenever calls are.
 		Recording: &callstream.Recording{
 			Store:   store,
-			Ring:    recordingRing(os.Getenv),
+			Ring:    ring,
 			DataDir: cfg.DataDir,
 			Now:     opts.Now,
 			MaxDays: cfg.Retention.RecordingMaxDays,
@@ -395,6 +396,20 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 		return fmt.Errorf("embedded assets: %w", err)
 	}
 
+	// The data directory lock keeps offline maintenance (rotate-key) out for the
+	// server's lifetime. It is taken before the database is opened.
+	lock, err := datadir.AcquireLock(cfg.DataDir)
+	if errors.Is(err, datadir.ErrLocked) {
+		return fmt.Errorf("data directory %s is in use by another process (offline maintenance such as rotate-key holds it); stop it first", cfg.DataDir)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	if err := refuseRotationMarker(cfg.DataDir); err != nil {
+		return err
+	}
+
 	store, err := storage.Open(ctx, filepath.Join(cfg.DataDir, databaseFileName))
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
@@ -403,9 +418,17 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	if err := store.Migrate(ctx); err != nil {
 		return fmt.Errorf("migrate database: %w", err)
 	}
+	// The persisted key version is read once, after migration, and every keyring
+	// the server builds uses it. A configured key that is not the rotated one
+	// stops startup here, before any secret or recording is read.
+	keyState, err := checkKeyState(ctx, store, os.Getenv)
+	if err != nil {
+		return err
+	}
+	ring := recordingRing(os.Getenv, keyState)
 	// Settle recordings a previous process left in 'recording'. This runs after
 	// migration and before any listener, so no live recorder can race it.
-	if settled, err := callstream.RecoverInterruptedWithMax(ctx, store, recordingRing(os.Getenv), cfg.DataDir, time.Now, logger, cfg.Retention.RecordingMaxDays); err != nil {
+	if settled, err := callstream.RecoverInterruptedWithMax(ctx, store, ring, cfg.DataDir, time.Now, logger, cfg.Retention.RecordingMaxDays); err != nil {
 		return fmt.Errorf("recover interrupted recordings: %w", err)
 	} else if settled > 0 {
 		logger.Info("recovered interrupted recordings", "count", settled)
@@ -428,7 +451,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 		WithRetentionLimits(cfg.Retention.RecordingMaxDays, cfg.Retention.TranscriptMaxDays, cfg.Retention.AuditDays).
 		WithTrustedProxies(cfg.TrustedProxies)
 
-	secretSvc, err := openSecrets(ctx, store, os.Getenv)
+	secretSvc, err := openSecrets(ctx, store, os.Getenv, keyState)
 	if err != nil {
 		return err
 	}
@@ -467,7 +490,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	// Recording reads need the same master key as the recorder. Without it the
 	// audio path is unavailable, and metadata still answers from the row.
 	svc := service.New(store).WithTranscripts(store).WithCallDetails(store).WithCallPolicy(store, cfg.CallPolicy).
-		WithRecordings(store, recordingRing(os.Getenv), cfg.DataDir).WithUserSessions(store).WithAuditEvents(store).
+		WithRecordings(store, ring, cfg.DataDir).WithUserSessions(store).WithAuditEvents(store).
 		WithAdminContent(store).WithDiagnostics(store)
 	var worker *callworker.Worker
 	var legResolver callworker.LegResolver
@@ -513,7 +536,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 			return fmt.Errorf("call service: %w", err)
 		}
 		svc.WithCalls(callOp)
-		callRoutes, mediaSvc, err = newCallIngress(store, secretSvc, tokens, legResolver, cfg, opts, logger)
+		callRoutes, mediaSvc, err = newCallIngress(store, secretSvc, tokens, ring, legResolver, cfg, opts, logger)
 		if err != nil {
 			return err
 		}

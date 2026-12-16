@@ -41,7 +41,7 @@ Release-conditional rule: a control is **Met** when the repository already provi
 | Set | Items | Met | Partial | Unmet | Owner | N/A | Pre-release |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Passing | 67 | 53 | 2 | 1 | 2 | 3 | 6 |
-| Silver | 55 | 39 | 1 | 3 | 3 | 8 | 1 |
+| Silver | 55 | 40 | 0 | 3 | 3 | 8 | 1 |
 | OSPS Baseline L1 | 24 | 18 | 0 | 0 | 2 | 1 | 3 |
 
 Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SHOULD, 1 SUGGESTED.
@@ -165,7 +165,7 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `implement_secure_design` | MUST | Met | Implementation, not an attestation: threat-model control-to-test mapping and the Saltzer and Schroeder table in docs/security/threat-model.md. know_secure_design remains Owner |
 | `crypto_weaknesses` | MUST | Met | No weak default algorithms in production Go code |
 | `crypto_algorithm_agility` | SHOULD | Unmet | Algorithms are fixed; the secrets format is versioned (key version) but there is no algorithm-selection mechanism |
-| `crypto_credential_agility` | MUST | Partial | Master key is read from the file named by CALLHARBOR_MASTER_KEY_FILE, or from CALLHARBOR_MASTER_KEY as a fallback, outside config and code. Provider and other secrets are entered through POST /api/secrets and stored encrypted in the database (secrets table), not in separate files. The only file-based secret inputs are the master-key file and the OIDC client secret file (client_secret_file in the document named by CALLHARBOR_OIDC_CONFIG_FILE). The master key cannot be replaced: docs/operations/secrets.md says not to change or replace it until a rotation procedure ships (threat model F10). Recordings derive their keys from the same master key (HKDF), so replacing it also makes stored recordings unreadable. Gap: see Release blockers (a) |
+| `crypto_credential_agility` | MUST | Met | Master key is read from the file named by CALLHARBOR_MASTER_KEY_FILE, or from CALLHARBOR_MASTER_KEY as a fallback, outside config and code. Provider and other secrets are entered through POST /api/secrets and stored encrypted in the database (secrets table), not in separate files. The only file-based secret inputs are the master-key file and the OIDC client secret file (client_secret_file in the document named by CALLHARBOR_OIDC_CONFIG_FILE). The master key is rotated offline by `callharbor rotate-key --new-key-file`, which re-encrypts secrets and complete/partial recordings under the next key version and is resumable (docs/operations/secrets.md#rotation, threat model F10). Tests: `TestRotateMovesSecretsAndRecordingsToNewKey`, `TestRotateCrashPointsConverge`, `TestRotateRefusesResumeWithDifferentKeys`, `TestRotateRefusesUnsafeStates`, `TestRestoreAfterRotationNeedsNewKey`, `TestRunRefusesRotationMarker`, `TestRotateKeyRequiresNewKeyFile` |
 | `crypto_used_network` | SHOULD | Met | Outbound endpoints are HTTPS/WSS; inbound TLS is terminated by the operator's proxy |
 | `crypto_tls12` | SHOULD | Met | Outbound clients set MinVersion TLS 1.2 (internal/oauth/cimd.go); inbound TLS is the operator proxy's responsibility, documented in docs/operations/docker.md |
 | `crypto_certificate_verification` | MUST | Met | Outbound Go TLS verifies certificates; no InsecureSkipVerify in production code |
@@ -213,7 +213,7 @@ Every MUST or Level 1 item that is not Met, N/A or Pre-release is listed below, 
 
 **(a) Engineering gaps (closable in the repository):**
 
-- `crypto_credential_agility` (Silver MUST, Partial) is the one remaining Silver MUST engineering gap. There is no in-place master-key rotation (threat model F10). `docs/operations/secrets.md` says not to change or replace the master key on a server with stored secrets until a rotation procedure ships, because replacing it makes the stored secrets unreadable. Recordings derive their keys from the same master key, so replacing it also makes stored recordings unreadable.
+- None. `crypto_credential_agility` (Silver MUST) is Met by the offline master-key rotation (threat model F10). Open SHOULD and SUGGESTED items below remain.
 
 Open SHOULD and SUGGESTED items are not blockers: `crypto_algorithm_agility` (SHOULD, Unmet), `version_tags_signed` and `dynamic_analysis_enable_assertions` (SUGGESTED, Unmet), and `test_most` and `dynamic_analysis` (SUGGESTED, Partial).
 
