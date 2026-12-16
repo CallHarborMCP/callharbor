@@ -76,7 +76,7 @@ Test names are functions in this repository. Packages are given where a name is 
 | F3 | The master-key file's permissions are not checked. A key readable by other host users is accepted. | Medium (host level). | **Accepted, operator responsibility.** Mounted secrets often use modes other than 0400, so a check would reject some valid deployments. `docs/operations/secrets.md` tells operators to use `chmod 0400`. |
 | F4 | A locked username is denied even with the correct password for up to 15 minutes. This allows targeted lockout. | Low. | **Accepted, deliberate.** It is the brute-force control. Behaviour is unchanged. Covered by `TestLoginThrottlesPerUsernameAndLocksOut`. |
 | F5 | Consent requests are not bound to the browser that created them. | Low. See *Consent analysis*. | **Accepted, documented.** No code change. |
-| F6 | The application sets no `Strict-Transport-Security` header, and the docs give no HSTS guidance. | Low, depends on the proxy. | **Accepted, open item.** Operators should set HSTS at the TLS proxy. Docs update is listed under *Open items*. |
+| F6 | The application sets no `Strict-Transport-Security` header, and the docs give no HSTS guidance. | Low, depends on the proxy. | **Accepted.** Operators set HSTS at the TLS proxy; guidance is in [docker.md](../operations/docker.md#public-https-and-wss). The app still sets no header. |
 | F7 | The recording Range path could return an amplified or unbounded body, or a 500. | Informational. | **No defect found.** Coverage added: `TestV1RecordingAudioAdversarialRangeHeaders` (passes on the current code). It checks that multi-range requests whose total exceeds the file are served as a full 200, that out-of-range or malformed values return 416, and that each request is audited. |
 | F8 | The manifest path validator's rejection branches (backslash, NUL, absolute, `.`, empty segment) were tested only for `..`. | Informational. | **No defect found.** Coverage added: `TestValidManifestPathRejectsUnsafeForms` (passes on the current code). |
 | F9 | Recording path IDs had no direct tests for traversal forms. | Informational. | **No defect found.** Coverage added: `TestPathRejectsUnsafeIDs` and `TestPathAcceptsIDAlphabetInsideDataDir` (pass on the current code). |
@@ -141,7 +141,6 @@ The web runtime (`web/`, production dependencies only, from `cd web && npm ls --
 ## Open items
 
 - Recording storage quota or per-user limit (F2).
-- HSTS guidance for the TLS proxy (F6).
 - Master-key file permission check, or continued documentation as operator responsibility (F3).
 - Telephony-side coupling: `callworker.Dialer` uses Telnyx dial types (see *Architecture boundaries*). A second carrier would need a type change or adapter in `callworker`.
 

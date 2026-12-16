@@ -12,12 +12,12 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/aiprofile"
 	"github.com/CallHarborMCP/callharbor/internal/api"
 	"github.com/CallHarborMCP/callharbor/internal/audio"
+	"github.com/CallHarborMCP/callharbor/internal/buildinfo"
 	"github.com/CallHarborMCP/callharbor/internal/callstream"
 	"github.com/CallHarborMCP/callharbor/internal/callworker"
 	"github.com/CallHarborMCP/callharbor/internal/config"
@@ -109,16 +109,6 @@ func aiPrivateNetworkStrings(prefixes []netip.Prefix) []string {
 		out = append(out, p.String())
 	}
 	return out
-}
-
-// buildVersion reports the module version from build info, or "dev" when the
-// binary was built without version metadata.
-func buildVersion() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
-		return "dev"
-	}
-	return info.Main.Version
 }
 
 func newSecretID() string {
@@ -552,7 +542,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	}
 	restV1 := api.NewHandler(identityHandler, svc, telSvc, logger).WithAIProfiles(profiles.V1Handlers()).WithStorage(storageDeps).
 		WithDiagnostics(api.DiagnosticsDeps{
-			Version:           buildVersion(),
+			Version:           buildinfo.Version(),
 			StartedAt:         startedAt,
 			Now:               opts.Now,
 			SchemaVersion:     store.ReadSchemaVersion,
@@ -568,7 +558,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	if cfg.PublicURL != "" {
 		authz := oauth.NewServer(oauth.Config{PublicURL: cfg.PublicURL, TrustedProxies: cfg.TrustedProxies}, store,
 			oauth.NewClientResolver(store, time.Now), time.Now, logger)
-		mcpHandler := mcp.New(svc, buildVersion(), logger)
+		mcpHandler := mcp.New(svc, buildinfo.Version(), logger)
 		routes = append(routes, authz.Register, func(mux *http.ServeMux) {
 			authz.RegisterConsentAPI(mux, sessionUser(identityHandler.Authenticate), sessionUser(identityHandler.AuthenticateMutating))
 			authz.RegisterMCP(mux, mcpHandler.Wrap)

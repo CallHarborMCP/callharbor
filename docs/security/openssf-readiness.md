@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | OpenSSF Best Practices criteria | Upstream `criteria/criteria.yml` on `coreinfrastructure/best-practices-badge` main: Passing (`0`) 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver (`1`) 44 MUST, 10 SHOULD, 1 SUGGESTED | Read 2026-12-15 |
 | OSPS Baseline | v2026.08.28, Level 1 (24 controls; BR-01.02 retired) — https://baseline.openssf.org/versions/2026-08-28 | Read 2026-12-15 |
-| Repository state | `main` at `617615a`, plus branch `feat/90-openssf-readiness` (issue [#90](https://github.com/CallHarborMCP/callharbor/issues/90)) | 2026-12-15 |
+| Repository state | `main` at `c3f0872` (the base of branch `feat/78-integrated-qualification`, issue [#78](https://github.com/CallHarborMCP/callharbor/issues/78)); earlier readiness work landed through PR [#90](https://github.com/CallHarborMCP/callharbor/issues/90) | 2026-12-16 |
 
 Scope: Best Practices Passing and Silver criteria at every category, and OSPS Baseline Level 1. Gold and OSPS Levels 2–3 are out of scope.
 
@@ -34,7 +34,7 @@ Release-conditional rule: a control is **Met** when the repository already provi
 - Fork pull-request approval policy: `first_time_contributors`. Default workflow token permission: `read`.
 - Dependabot vulnerability alerts enabled (alerts only; Renovate performs updates). At the time of the check, alert #1 (GHSA-q7gw-24fr-5p69 / CVE-2026-128085, medium, `go.opentelemetry.io/otel/trace` below 1.47.0) was open. The otel v1.47.0 bump (#90) resolves it.
 - Releases: none. Tags: none.
-- Best Practices project: none registered. Scorecard runs (`.github/workflows/scorecard.yml`); the README Scorecard badge is the only external score (6.1 at `617615a`, from api.scorecard.dev). It is not a Best Practices badge.
+- Best Practices project: none registered. Scorecard runs (`.github/workflows/scorecard.yml`); the README Scorecard badge is the only external score (6.1, measured at `617615a`, from api.scorecard.dev; not re-measured at the current main). It is not a Best Practices badge.
 
 ## Summary (computed from the tables below)
 
@@ -62,7 +62,7 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `sites_https` | MUST | Met | https://github.com/CallHarborMCP/callharbor |
 | `discussion` | MUST | Met | GitHub Issues enabled (has_issues true) |
 | `english` | SHOULD | Met | Public docs are English (.agents/DOCUMENTATION.md) |
-| `maintained` | MUST | Met | Commits through 2026-12-15 (617615a); one maintainer |
+| `maintained` | MUST | Met | Commits through 2026-12-16 (main at c3f0872); one maintainer |
 | `repo_public` | MUST | Met | Anonymous HTTPS access to the repository |
 | `repo_track` | MUST | Met | Git history with author and timestamp |
 | `repo_interim` | MUST | Met | Feature branches and pull request history on origin |

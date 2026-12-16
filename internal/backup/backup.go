@@ -9,11 +9,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/CallHarborMCP/callharbor/internal/buildinfo"
 	"github.com/CallHarborMCP/callharbor/internal/datadir"
 	"github.com/CallHarborMCP/callharbor/internal/recording"
 	"github.com/CallHarborMCP/callharbor/internal/secrets"
@@ -319,7 +319,7 @@ func stage(ctx context.Context, opts Options, dir string, now time.Time) (Manife
 		Format:          formatName,
 		FormatVersion:   formatVersion,
 		CreatedAt:       now.Format(time.RFC3339),
-		AppVersion:      appVersion(),
+		AppVersion:      buildinfo.Version(),
 		SchemaVersion:   schema,
 		Files:           files,
 		SecretsCount:    secretsN,
@@ -452,13 +452,4 @@ func sealFile(dir, name string) (ManifestFile, error) {
 		return ManifestFile{}, fmt.Errorf("backup: sync %s: %w", name, err)
 	}
 	return ManifestFile{Path: name, Size: n, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
-}
-
-// appVersion reports the module version, as the server does, or "dev".
-func appVersion() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
-		return "dev"
-	}
-	return info.Main.Version
 }

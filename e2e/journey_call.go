@@ -12,7 +12,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// briefContext is a rendered brief over 20 KB, so the test covers the
+// briefContext is 19000 runes, just under the 20000-rune limit on the context
+// field, so the rendered brief is over 20 KB and the test covers the
 // context-size path the design requires.
 var briefContext = strings.Repeat("c", 19000)
 
@@ -24,7 +25,8 @@ var briefInstructions = strings.Repeat("i", 8000)
 const callTimeout = 60 * time.Second
 
 // makeCall queues one call through the MCP go-sdk client with record:true, a
-// >20 KB context, constraints and a language. It returns the call id.
+// 19000-rune context (the rendered brief is over 20 KB), constraints and a
+// language. It returns the call id.
 func makeCall(t *testing.T, sess *mcp.ClientSession, profileID, idemKey string) string {
 	t.Helper()
 	return makeCallTo(t, sess, profileID, calleeNumber, idemKey, "Confirm the appointment", briefContext)

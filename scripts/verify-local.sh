@@ -197,7 +197,8 @@ stage_candidate() {
   CANDIDATE_TAG="callharbor:verify-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
   CANDIDATE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/callharbor-candidate.XXXXXX")"
   trap 'docker image rm -f "$CANDIDATE_TAG" >/dev/null 2>&1 || true; rm -rf "$CANDIDATE_DIR"' EXIT
-  docker build -t "$CANDIDATE_TAG" .
+  # Candidates report their source commit as the version. .git is not in the build context.
+  docker build --build-arg "VERSION=candidate-$(git rev-parse --short=12 HEAD)" -t "$CANDIDATE_TAG" .
   bash scripts/release-package.sh "$CANDIDATE_TAG" "$CANDIDATE_DIR/package"
   bash scripts/release-smoke.sh "$CANDIDATE_TAG" "$CANDIDATE_DIR/package" --previous "$CANDIDATE_TAG"
 }

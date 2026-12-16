@@ -23,6 +23,8 @@ if (( $# > 0 )); then
   PREV="$2"
 fi
 [[ -f "$PKG/compose.yaml" && -f "$PKG/example.env" ]] || { echo "release-smoke: $PKG is not a packaged directory" >&2; exit 1; }
+# First content check: the package must match its own SHA256SUMS, as INSTALL.txt tells users to verify.
+(cd "$PKG" && sha256sum -c SHA256SUMS) || { echo "release-smoke: $PKG fails SHA256SUMS" >&2; exit 1; }
 for cmd in docker curl openssl; do
   command -v "$cmd" >/dev/null || { echo "release-smoke: missing $cmd" >&2; exit 1; }
 done
