@@ -130,7 +130,7 @@ func TestRenderVoicemailNoticeCountsTowardMaxBytes(t *testing.T) {
 	}
 	// The notice alone is a fixed cost on every call, so it is measured here.
 	if n := len(service.VoicemailNotice); n < 300 || n > 460 {
-		t.Fatalf("voicemail notice is %d bytes, expected roughly 417", n)
+		t.Fatalf("voicemail notice is %d bytes, expected roughly 439", n)
 	}
 }
 

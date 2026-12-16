@@ -98,22 +98,24 @@ func TestDuplexLiveCallerSilenceEnds(t *testing.T) {
 	}
 }
 
-// TestDuplexLiveVoicemailThenSilenceEnds checks the Live voicemail path end to
-// end on the emulator. The greeting is the caller's tone turn. SIMULATED: the
-// scripted provider stands in for the model's decision. Its reply is the
-// requested message, or none. The model would hear the greeting and follow the
-// brief; this test does not show that.
+// TestDuplexLiveVoicemailThenSilenceEnds is SIMULATED, emulator-only evidence for
+// live_ws voicemail. The scripted provider stands in for the model: the greeting
+// is the caller's tone turn, and its reply is a requested message (2.5 s, longer
+// than the 2 s timeout) or nothing. It does not show that a model recognises a
+// voicemail or stops speaking as instructed.
 //
-// In both cases the run ends on the existing caller-silence watchdog, not on a
-// voicemail end. With a message, the watchdog must not start before the message
-// has fully played out, and must not fire before playout end plus the timeout.
+// What it proves about the existing watchdog: the run stays open while the
+// message is audible past the timeout, the full message reaches Telnyx
+// byte-exact, and the run then ends with voice.ErrCallerSilence, not before
+// playout end plus the timeout. The session is closed, and session.start carries
+// the rendered voicemail notice.
 func TestDuplexLiveVoicemailThenSilenceEnds(t *testing.T) {
 	cases := []struct {
 		name         string
 		instructions string
 		reply        [][]byte
 	}{
-		{name: "requested message", instructions: "If the call reaches voicemail, leave a short message asking for a callback.", reply: dxChunks(10, 3)},
+		{name: "requested message", instructions: "If the call reaches voicemail, leave a short message asking for a callback.", reply: dxChunks(125, 3)},
 		{name: "no message", instructions: "If the call reaches voicemail, leave no message."},
 	}
 	for _, tc := range cases {
@@ -207,19 +209,32 @@ func dxLiveVoicemailSilence(t *testing.T, instructions string, reply [][]byte) {
 		}
 	}
 
+	// settle gives the watchdog's wall-clock ticker (SilenceTimeout/4) at least
+	// one poll after the test moved the clock, then asserts the run has not ended.
+	settle := func(when string) {
+		t.Helper()
+		time.Sleep(dxSilenceTimeout/4 + 200*time.Millisecond)
+		select {
+		case err := <-errs:
+			t.Fatalf("run ended with %v %s", err, when)
+		default:
+		}
+	}
+	if len(reply) > 0 {
+		// The message is still audible, and the caller's last speech was more than
+		// the timeout ago. The watchdog must hold the run open.
+		advanceTo(t0.Add(dxSilenceTimeout + 200*time.Millisecond))
+		settle("while the message was still playing past the silence timeout")
+	}
+
 	advanceTo(playEnd)
 	if !bytes.Equal(pl.Played(), want) {
 		t.Fatalf("played %d bytes at playout end, want the full %d-byte reply", len(pl.Played()), len(want))
 	}
 
-	// 100 ms before the silence deadline, the run must still be going. The
-	// deadline is measured from playout end, not from the reply's start.
+	// 100 ms short of playout end plus the timeout, the run must still be going.
 	advanceTo(playEnd.Add(dxSilenceTimeout - 100*time.Millisecond))
-	select {
-	case err := <-errs:
-		t.Fatalf("run ended with %v before playout end plus the silence timeout", err)
-	default:
-	}
+	settle("before playout end plus the silence timeout")
 
 	err = awaitSilenceRun(t, clk, errs, ctx)
 	feed.stop()
