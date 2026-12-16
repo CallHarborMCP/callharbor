@@ -25,9 +25,16 @@ const streamLossCapSeconds = 60
 // is live. The caller owns the returned stream.
 func startStreamLossApp(t *testing.T, ctl string, protocol realtime.Protocol, key string) (*callTestEnv, *fakeTelnyx, *fakeAI, string, http.Header, *telnyxfake.Stream) {
 	t.Helper()
+	return startStreamLossAppGrace(t, ctl, protocol, key, streamLossGrace)
+}
+
+// startStreamLossAppGrace is startStreamLossApp with the stream-loss grace as a
+// parameter, so a test can hold a grace check pending for longer.
+func startStreamLossAppGrace(t *testing.T, ctl string, protocol realtime.Protocol, key string, grace time.Duration) (*callTestEnv, *fakeTelnyx, *fakeAI, string, http.Header, *telnyxfake.Stream) {
+	t.Helper()
 	tel := newFakeTelnyx(t, ctl)
 	ai := newFakeAI(t, protocol)
-	env := startCallAppFull(t, tel, nil, nil, quietLogger(), 0, 0, realtime.EndpointPolicy{AllowPrivate: true}, streamLossGrace)
+	env := startCallAppFull(t, tel, nil, nil, quietLogger(), 0, 0, realtime.EndpointPolicy{AllowPrivate: true}, grace)
 	h := env.admin.headers(true)
 	tpID := createTelephonyFixture(t, env, h)
 	createAIFixture(t, env, h, protocol, ai.endpoint())
@@ -73,21 +80,38 @@ func (e *callTestEnv) streamingEvent(callID, eventType, eventID, controlID, reas
 	}
 }
 
+// sendErrorFrame sends a Telnyx stream error frame with the given code.
+func sendErrorFrame(t *testing.T, s *telnyxfake.Stream, code int) {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{
+		"event": "error", "stream_id": "s1",
+		"payload": map[string]any{"code": code, "title": "test_error"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Send(context.Background(), b); err != nil {
+		t.Fatalf("send error frame %d: %v", code, err)
+	}
+}
+
 // waitCallStatus waits until the call reaches want. It fails after five seconds.
 func waitCallStatus(t *testing.T, env *callTestEnv, h http.Header, callID, want string) {
 	t.Helper()
 	waitTechnicalStatus(t, env, h, callID, want)
 }
 
-// assertNoFurtherHangup confirms that no hangup is sent during d beyond the
-// ones already seen. It runs after the grace has passed, so a second end
-// triggered by the stream loss would show up here.
-func assertNoFurtherHangup(t *testing.T, tel *fakeTelnyx, d time.Duration) {
+// assertHangupCountAfterGrace waits until the grace has elapsed, measured from
+// trigger (the instant the stream loss was caused), with a margin of two more
+// graces. Then it requires exactly want CallHarbor hangups. Measuring from the
+// trigger means a grace check that runs late is still inside the window.
+func assertHangupCountAfterGrace(t *testing.T, tel *fakeTelnyx, trigger time.Time, grace time.Duration, want int) {
 	t.Helper()
-	before := len(tel.hangupsSeen())
-	time.Sleep(d)
-	if got := tel.hangupsSeen(); len(got) != before {
-		t.Fatalf("hangups = %v, want %d (no further hangup)", got, before)
+	if d := time.Until(trigger.Add(3 * grace)); d > 0 {
+		time.Sleep(d)
+	}
+	if got := tel.hangupsSeen(); len(got) != want {
+		t.Fatalf("hangups = %v, want %d after the grace window", got, want)
 	}
 }
 
@@ -111,6 +135,83 @@ func TestStreamDropEndsLiveCallAfterGrace(t *testing.T) {
 	}
 }
 
+// TestStreamFailedBeforeMediaEndsLiveCallOnce covers the pre-start failure
+// case (#201). The dial records a control id, call.initiated and call.answered
+// arrive, and no media WebSocket is ever opened. Telnyx then reports
+// streaming.failed with connection_failed. The live leg is ended once with
+// media_failed.
+func TestStreamFailedBeforeMediaEndsLiveCallOnce(t *testing.T) {
+	const ctl = "v3:ctl-prestream"
+	tel := newFakeTelnyx(t, ctl)
+	ai := newFakeAI(t, realtime.ProtocolLive)
+	env := startCallAppFull(t, tel, nil, nil, quietLogger(), 0, 0, realtime.EndpointPolicy{AllowPrivate: true}, streamLossGrace)
+	h := env.admin.headers(true)
+	tpID := createTelephonyFixture(t, env, h)
+	createAIFixture(t, env, h, realtime.ProtocolLive, ai.endpoint())
+	callID := createCallWithCap(t, env, h, tpID, "prestream-1", streamLossCapSeconds)
+	tel.waitDials(t, 1)
+	env.signedWebhook(callID, "call.initiated", "prestream-ini", ctl)
+	env.signedWebhook(callID, "call.answered", "prestream-ans", ctl)
+	waitCallStatus(t, env, h, callID, "active")
+
+	trigger := time.Now()
+	env.streamingEvent(callID, "streaming.failed", "prestream-f", ctl, "connection_failed")
+
+	waitTechnicalStatus(t, env, h, callID, "ending")
+	waitHangups(t, tel, 1)
+	if got := tel.hangupsSeen(); len(got) != 1 || got[0] != ctl+"|"+legHangupCommandID(callID) {
+		t.Fatalf("hangups = %v, want one for %s", got, ctl)
+	}
+	if reason := callReason(t, env, h, callID); reason != "media_failed" {
+		t.Fatalf("outcome_reason_code = %q, want media_failed", reason)
+	}
+	assertHangupCountAfterGrace(t, tel, trigger, streamLossGrace, 1)
+}
+
+// TestFatalStreamErrorFrameEndsCallAfterGrace covers a fatal error frame (#201).
+// Code 100002 closes the active stream. The stream-closed path then ends the
+// still-live leg after the grace, with one hangup and media_failed.
+func TestFatalStreamErrorFrameEndsCallAfterGrace(t *testing.T) {
+	const ctl = "v3:ctl-fatal"
+	env, tel, _, callID, h, mediaConn := startStreamLossApp(t, ctl, realtime.ProtocolLive, "fatal-1")
+	defer func() { _ = mediaConn.Close() }()
+
+	trigger := time.Now()
+	sendErrorFrame(t, mediaConn, 100002)
+
+	waitTechnicalStatus(t, env, h, callID, "ending")
+	waitHangups(t, tel, 1)
+	if got := tel.hangupsSeen(); len(got) != 1 || got[0] != ctl+"|"+legHangupCommandID(callID) {
+		t.Fatalf("hangups = %v, want one for %s", got, ctl)
+	}
+	if reason := callReason(t, env, h, callID); reason != "media_failed" {
+		t.Fatalf("outcome_reason_code = %q, want media_failed", reason)
+	}
+	assertHangupCountAfterGrace(t, tel, trigger, streamLossGrace, 1)
+}
+
+// TestRateLimitErrorFrameKeepsCallLive covers a non-fatal error frame (#201).
+// Code 100005 is a rate limit, so the stream continues. The call stays active,
+// no hangup is sent through the grace window, and caller audio still reaches
+// the provider afterwards.
+func TestRateLimitErrorFrameKeepsCallLive(t *testing.T) {
+	const ctl = "v3:ctl-rate"
+	env, tel, ai, callID, h, mediaConn := startStreamLossApp(t, ctl, realtime.ProtocolLive, "rate-1")
+	defer func() { _ = mediaConn.Close() }()
+
+	trigger := time.Now()
+	sendErrorFrame(t, mediaConn, 100005)
+	sendMedia(t, mediaConn, "AAAAAAAAAAA=")
+	if got := waitEvents(t, ai, 3); got[2] != aiEventAudio {
+		t.Fatalf("third provider event = %q, want caller audio after the error frame", got[2])
+	}
+
+	assertHangupCountAfterGrace(t, tel, trigger, streamLossGrace, 0)
+	if status := waitStatusNow(t, env, h, callID); status != "active" {
+		t.Fatalf("technical_status = %q after a non-fatal error frame, want active", status)
+	}
+}
+
 // TestStopThenHangupKeepsRemoteOutcome covers normal stop/hangup ordering
 // (#201). A stop frame arrives and Telnyx's call.hangup follows inside the
 // grace. The call ends with the hangup's own outcome and nothing sends a
@@ -123,15 +224,15 @@ func TestStopThenHangupKeepsRemoteOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trigger := time.Now()
 	if err := mediaConn.Send(context.Background(), stop); err != nil {
 		t.Fatalf("send stop: %v", err)
 	}
 	env.signedWebhook(callID, "call.hangup", "stop-hup", ctl)
 
 	waitCallStatus(t, env, h, callID, "ended")
-	// The grace has to pass before the check is ruled out. A remote hangup
-	// already ended the leg, so the grace check must send nothing.
-	assertNoFurtherHangup(t, tel, 3*streamLossGrace)
+	// A remote hangup already ended the leg, so the grace check must send nothing.
+	assertHangupCountAfterGrace(t, tel, trigger, streamLossGrace, 0)
 	if reason := callReason(t, env, h, callID); reason == "media_failed" {
 		t.Fatalf("outcome_reason_code = %q, a remote hangup must keep its own outcome", reason)
 	}
@@ -144,15 +245,14 @@ func TestDuplicateStreamEventsHangUpOnce(t *testing.T) {
 	const ctl = "v3:ctl-dup"
 	env, tel, _, callID, h, mediaConn := startStreamLossApp(t, ctl, realtime.ProtocolLive, "dup-1")
 	defer func() { _ = mediaConn.Close() }()
+
+	trigger := time.Now()
 	env.streamingEvent(callID, "streaming.failed", "dup-f", ctl, "connection_failed")
 	env.streamingEvent(callID, "streaming.failed", "dup-f", ctl, "connection_failed")
 
 	waitTechnicalStatus(t, env, h, callID, "ending")
 	waitHangups(t, tel, 1)
-	assertNoFurtherHangup(t, tel, 3*streamLossGrace)
-	if got := tel.hangupsSeen(); len(got) != 1 {
-		t.Fatalf("hangups = %v, want exactly one", got)
-	}
+	assertHangupCountAfterGrace(t, tel, trigger, streamLossGrace, 1)
 }
 
 // TestStreamFailedWithoutDropEndsAfterGrace covers streaming.failed on a leg
@@ -179,26 +279,24 @@ func TestStreamLossHangupFailureStaysEnding(t *testing.T) {
 	env, tel, _, callID, h, mediaConn := startStreamLossApp(t, ctl, realtime.ProtocolLive, "hfail-1")
 	defer func() { _ = mediaConn.Close() }()
 	tel.setHangupFailure(true)
+
+	trigger := time.Now()
 	_ = mediaConn.Close()
 
 	waitTechnicalStatus(t, env, h, callID, "ending")
 	waitHangups(t, tel, 1)
-	assertNoFurtherHangup(t, tel, 3*streamLossGrace)
-	if got := tel.hangupsSeen(); len(got) != 1 {
-		t.Fatalf("hangups = %v, want one attempt", got)
-	}
+	assertHangupCountAfterGrace(t, tel, trigger, streamLossGrace, 1)
 	if reason := callReason(t, env, h, callID); reason != "media_failed" {
 		t.Fatalf("outcome_reason_code = %q, want media_failed", reason)
 	}
 }
 
-// TestPreStartFailureWithoutLegEndsCallWithoutHangup covers a pre-start failure
-// (#201). Telnyx accepts the dial but its response carries no control id, so
-// no leg is recorded. The stream's start frame therefore cannot bind, and the
-// refusal ends the live call. Nothing is hung up: no leg was
-// ever recorded for this call. A call that never connected ends as failed, not
-// ended, the same as a hangup before answer.
-func TestPreStartFailureWithoutLegEndsCallWithoutHangup(t *testing.T) {
+// TestStreamOnFailedUnboundCallChangesNothing covers a stream that arrives for a
+// call Telnyx's dial never confirmed (#201). The dial response carries no
+// control id, so the call is already failed with dial_unconfirmed. The stream
+// is refused, and it must neither change that outcome nor send a hangup. The
+// call is not ended by the stream, since it was already terminal.
+func TestStreamOnFailedUnboundCallChangesNothing(t *testing.T) {
 	const ctl = "v3:ctl-pre"
 	tel := newFakeTelnyx(t, ctl)
 	tel.setBadDialBody(true)
@@ -209,22 +307,48 @@ func TestPreStartFailureWithoutLegEndsCallWithoutHangup(t *testing.T) {
 	createAIFixture(t, env, h, realtime.ProtocolLive, ai.endpoint())
 	callID := createCallWithCap(t, env, h, tpID, "pre-1", streamLossCapSeconds)
 	tel.waitDials(t, 1)
+	waitForCallReason(t, env, h, callID, "dial_unconfirmed")
 	mediaConn, err := env.signedMediaDial(env.dialedStreamURL())
 	if err != nil {
 		t.Fatalf("media dial: %v", err)
 	}
 	defer func() { _ = mediaConn.Close() }()
+
+	trigger := time.Now()
 	sendStart(t, mediaConn, ctl)
 
 	waitTechnicalStatus(t, env, h, callID, "failed")
-	// The dial response cannot confirm a leg, so the existing dial_unconfirmed
-	// outcome is kept rather than replaced by media_failed. The stream still
-	// ends the call and sends no hangup.
 	if reason := callReason(t, env, h, callID); reason != "dial_unconfirmed" {
 		t.Fatalf("outcome_reason_code = %q, want dial_unconfirmed", reason)
 	}
-	assertNoFurtherHangup(t, tel, 3*streamLossGrace)
-	if got := tel.hangupsSeen(); len(got) != 0 {
-		t.Fatalf("hangups = %v, want none: no leg was ever recorded", got)
+	assertHangupCountAfterGrace(t, tel, trigger, streamLossGrace, 0)
+}
+
+// TestShutdownDuringGraceSendsOnlyShutdownHangup covers shutdown with a grace
+// check pending (#201). A streaming.failed webhook registers the grace check,
+// which is set to a long 30 s. The webhook returns 200 only after the check is
+// registered, so shutdown starts with it pending. Shutdown must return well
+// before the grace would fire. It sends exactly one hangup, the shutdown
+// hangup for the live leg, and the grace check sends none.
+func TestShutdownDuringGraceSendsOnlyShutdownHangup(t *testing.T) {
+	const ctl = "v3:ctl-sgrace"
+	const longGrace = 30 * time.Second
+	env, tel, _, callID, _, mediaConn := startStreamLossAppGrace(t, ctl, realtime.ProtocolLive, "sgrace-1", longGrace)
+	defer func() { _ = mediaConn.Close() }()
+	env.streamingEvent(callID, "streaming.failed", "sgrace-f", ctl, "connection_failed")
+
+	started := time.Now()
+	env.stop()
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("shutdown took %s with a pending %s grace; it must not wait for the grace", elapsed, longGrace)
+	}
+	// run returns only after the grace goroutine has exited, so no late hangup
+	// can follow this check.
+	got := tel.hangupsSeen()
+	if len(got) != 1 {
+		t.Fatalf("hangups = %v, want exactly the shutdown hangup for the live leg", got)
+	}
+	if want := ctl + "|" + legHangupCommandID(callID); got[0] != want {
+		t.Fatalf("hangup = %q, want %q", got[0], want)
 	}
 }

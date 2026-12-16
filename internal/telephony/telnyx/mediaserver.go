@@ -94,6 +94,13 @@ func (e *MediaEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				_ = c.Close(websocket.StatusNormalClosure, "stream stopped")
 				return
 			}
+			// Release the sink before the close handshake. The handshake waits
+			// for the peer's close reply, and a fatal stream must end the leg
+			// at once, not after that wait. Close is idempotent for the defer.
+			if sink != nil {
+				_ = sink.Close()
+				sink = nil
+			}
 			_ = c.Close(websocket.StatusPolicyViolation, err.Error())
 			return
 		}
