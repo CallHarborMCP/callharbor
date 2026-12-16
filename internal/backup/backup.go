@@ -9,13 +9,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/CallHarborMCP/callharbor/internal/buildinfo"
 	"github.com/CallHarborMCP/callharbor/internal/datadir"
 	"github.com/CallHarborMCP/callharbor/internal/recording"
+	"github.com/CallHarborMCP/callharbor/internal/secrets"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
 
@@ -81,6 +82,11 @@ func Create(ctx context.Context, opts Options) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
+	// Backup takes no lock, so a rotation may have started while staging ran.
+	// Check again before the backup is published.
+	if err := refuseRotationInProgress(opts.DataDir); err != nil {
+		return Summary{}, err
+	}
 	// Restore refuses a backup that holds secrets or recordings and has no key
 	// check. Refuse here, before publish and prune, so no unrestorable backup
 	// is written and no older good backup is pruned on its account.
@@ -142,6 +148,9 @@ func checkOptions(opts Options) error {
 	if !dbInfo.Mode().IsRegular() {
 		return errors.New("backup: database is not a regular file")
 	}
+	if err := refuseRotationInProgress(opts.DataDir); err != nil {
+		return err
+	}
 	// The output directory must sit outside the data directory, or a backup
 	// would copy its own output and prune could touch live data. A relative path
 	// that starts with ".." is outside; "..name" is an ordinary inside name.
@@ -166,6 +175,18 @@ func checkOptions(opts Options) error {
 	}
 	if err := os.MkdirAll(opts.OutDir, 0o700); err != nil {
 		return fmt.Errorf("backup: create output directory: %w", err)
+	}
+	return nil
+}
+
+// refuseRotationInProgress refuses a backup while a master key rotation is
+// running or interrupted. A backup taken then would mix key versions, and its
+// manifest key check would name one key while rows use another.
+func refuseRotationInProgress(dataDir string) error {
+	if _, err := os.Lstat(filepath.Join(dataDir, datadir.RotationMarker)); err == nil {
+		return fmt.Errorf("backup: a master key rotation is in progress in %s; finish it before backing up", dataDir)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("backup: check rotation marker: %w", err)
 	}
 	return nil
 }
@@ -238,6 +259,22 @@ func stage(ctx context.Context, opts Options, dir string, now time.Time) (Manife
 	if err != nil {
 		return Manifest{}, err
 	}
+	// A database rotated to another key would be backed up under the supplied
+	// key's check, and restore would then accept a backup its rows cannot open.
+	// Refuse a supplied key that does not match the persisted one.
+	keyState, err := snap.GetMasterKeyState(ctx)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if keyState.Check != "" && len(opts.Master) > 0 {
+		match, err := secrets.KeyCheckMatches(keyState.Check, opts.Master)
+		if err != nil {
+			return Manifest{}, err
+		}
+		if !match {
+			return Manifest{}, fmt.Errorf("backup: the master key does not match this database (key version %d); supply the current key", keyState.Version)
+		}
+	}
 
 	var files []ManifestFile
 	recordings := 0
@@ -282,14 +319,14 @@ func stage(ctx context.Context, opts Options, dir string, now time.Time) (Manife
 		Format:          formatName,
 		FormatVersion:   formatVersion,
 		CreatedAt:       now.Format(time.RFC3339),
-		AppVersion:      appVersion(),
+		AppVersion:      buildinfo.Version(),
 		SchemaVersion:   schema,
 		Files:           files,
 		SecretsCount:    secretsN,
 		RecordingsCount: recordings,
 	}
 	if len(opts.Master) > 0 {
-		kc, err := keyCheck(opts.Master)
+		kc, err := secrets.KeyCheck(opts.Master)
 		if err != nil {
 			return Manifest{}, err
 		}
@@ -415,13 +452,4 @@ func sealFile(dir, name string) (ManifestFile, error) {
 		return ManifestFile{}, fmt.Errorf("backup: sync %s: %w", name, err)
 	}
 	return ManifestFile{Path: name, Size: n, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
-}
-
-// appVersion reports the module version, as the server does, or "dev".
-func appVersion() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
-		return "dev"
-	}
-	return info.Main.Version
 }

@@ -32,16 +32,18 @@ func newE2EClient() *http.Client {
 }
 
 // startInstance runs the real app on ln with the given public origin and waits
-// until it is ready. Shutdown is registered with t.Cleanup.
-func startInstance(t *testing.T, dataDir string, ln net.Listener, publicURL string) {
+// until it is ready. Shutdown is registered with t.Cleanup. The returned
+// function stops the instance early and waits for it to exit, so a test can
+// start another instance on the same data directory afterwards.
+func startInstance(t *testing.T, dataDir string, ln net.Listener, publicURL string) func() {
 	t.Helper()
-	startInstanceWithProxies(t, dataDir, ln, publicURL, nil)
+	return startInstanceWithProxies(t, dataDir, ln, publicURL, nil)
 }
 
 // startInstanceWithProxies is startInstance with CALLHARBOR_TRUSTED_PROXIES
 // already parsed into trusted, so a test can prove that the list reaches the
 // OAuth server through Run.
-func startInstanceWithProxies(t *testing.T, dataDir string, ln net.Listener, publicURL string, trusted []netip.Prefix) {
+func startInstanceWithProxies(t *testing.T, dataDir string, ln net.Listener, publicURL string, trusted []netip.Prefix) func() {
 	t.Helper()
 	cfg := testConfig(t)
 	cfg.DataDir = dataDir
@@ -52,7 +54,12 @@ func startInstanceWithProxies(t *testing.T, dataDir string, ln net.Listener, pub
 	go func() {
 		done <- Run(ctx, cfg, observability.NewLogger(io.Discard, slog.LevelError), ln)
 	}()
-	t.Cleanup(func() {
+	var stopped bool
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
 		cancel()
 		select {
 		case err := <-done:
@@ -62,8 +69,10 @@ func startInstanceWithProxies(t *testing.T, dataDir string, ln net.Listener, pub
 		case <-time.After(10 * time.Second):
 			t.Error("Run() did not return after cancellation")
 		}
-	})
+	}
+	t.Cleanup(stop)
 	waitForStatus(t, newE2EClient(), "http://"+ln.Addr().String()+"/readyz", http.StatusOK)
+	return stop
 }
 
 // send performs one request and returns status, headers and the full body.

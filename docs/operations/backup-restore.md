@@ -22,7 +22,7 @@ Backups are written in a staging directory, `.callharbor-backup-<timestamp>.part
 
 ## Creating a backup
 
-The CLI has two subcommands, `backup` and `restore`. Each prints a one-line JSON summary on success. Exit codes are `0` for success, `1` for a failure and `2` for a usage error.
+The CLI has three data subcommands, `backup`, `restore` and `rotate-key` (see [secrets.md](secrets.md#rotation)). `backup` and `restore` each print a one-line JSON summary on success. Exit codes are `0` for success, `1` for a failure and `2` for a usage error.
 
 ### Online, from the running container
 
@@ -188,4 +188,6 @@ A backup contains data that was live when it was taken, including data that has 
 
 If the master key is lost, every stored secret and every recording is unrecoverable. A backup without its key cannot be decrypted. Keep the key in a separate, access-controlled location from the backups.
 
-Master key rotation is not automated in this release. See the rotation sections of [secrets.md](secrets.md#rotation) and [recording-encryption.md](../security/recording-encryption.md#rotation).
+Master key rotation is offline and explicit: `callharbor rotate-key --new-key-file <path>`. A backup taken before a rotation restores only with the **old** key, and a backup taken after it restores only with the **new** key. Keep the old key for as long as any pre-rotation backup is kept. See the rotation sections of [secrets.md](secrets.md#rotation) and [recording-encryption.md](../security/recording-encryption.md#rotation).
+
+`rotate-key` requires the server to be stopped, and you must not run `backup` during a rotation. `backup` refuses to start while a rotation marker exists, and it checks the marker again after staging. It also refuses a supplied key that does not match the database's key check. Backup takes no lock, so a snapshot that still mixed key versions would be possible if a rotation began mid-run. Restore's version and authentication checks refuse such a backup, so do not rely on it. A refused backup publishes nothing; a backup killed mid-run leaves only a `.callharbor-backup-*.partial` staging directory, which a later backup's prune removes once it is old enough.

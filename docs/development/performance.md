@@ -4,6 +4,8 @@ This page records what was measured for both voice WebSocket modes, `realtime_ws
 
 These are not provider, network, telephony, or capacity figures. Read "Not measured" before quoting any number.
 
+Provenance: the measured branch commit `cebda26` (PR #76 branch) landed on `main` as the squash commit `bec6a92` (PR #169), which `main` contains. The evidence directory keeps the branch commit name.
+
 Raw evidence: [`perf/2026-12-12-cebda26/`](perf/2026-12-12-cebda26/). Every number below can be traced to a file there. The evidence comes from one run of three repetitions (`R=3`). No run with fewer repetitions is used. Earlier runs are superseded and are not compared with this one.
 
 ## Method and rerun

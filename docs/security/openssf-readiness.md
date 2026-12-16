@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | OpenSSF Best Practices criteria | Upstream `criteria/criteria.yml` on `coreinfrastructure/best-practices-badge` main: Passing (`0`) 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver (`1`) 44 MUST, 10 SHOULD, 1 SUGGESTED | Read 2026-12-15 |
 | OSPS Baseline | v2026.08.28, Level 1 (24 controls; BR-01.02 retired) — https://baseline.openssf.org/versions/2026-08-28 | Read 2026-12-15 |
-| Repository state | `main` at `617615a`, plus branch `feat/90-openssf-readiness` (issue [#90](https://github.com/CallHarborMCP/callharbor/issues/90)) | 2026-12-15 |
+| Repository state | `main` at `c3f0872` (the base of branch `feat/78-integrated-qualification`, issue [#78](https://github.com/CallHarborMCP/callharbor/issues/78)); earlier readiness work landed through PR [#90](https://github.com/CallHarborMCP/callharbor/issues/90) | 2026-12-16 |
 
 Scope: Best Practices Passing and Silver criteria at every category, and OSPS Baseline Level 1. Gold and OSPS Levels 2–3 are out of scope.
 
@@ -34,14 +34,14 @@ Release-conditional rule: a control is **Met** when the repository already provi
 - Fork pull-request approval policy: `first_time_contributors`. Default workflow token permission: `read`.
 - Dependabot vulnerability alerts enabled (alerts only; Renovate performs updates). At the time of the check, alert #1 (GHSA-q7gw-24fr-5p69 / CVE-2026-128085, medium, `go.opentelemetry.io/otel/trace` below 1.47.0) was open. The otel v1.47.0 bump (#90) resolves it.
 - Releases: none. Tags: none.
-- Best Practices project: none registered. Scorecard runs (`.github/workflows/scorecard.yml`); the README Scorecard badge is the only external score (6.1 at `617615a`, from api.scorecard.dev). It is not a Best Practices badge.
+- Best Practices project: none registered. Scorecard runs (`.github/workflows/scorecard.yml`); the README Scorecard badge is the only external score (6.1, measured at `617615a`, from api.scorecard.dev; not re-measured at the current main). It is not a Best Practices badge.
 
 ## Summary (computed from the tables below)
 
 | Set | Items | Met | Partial | Unmet | Owner | N/A | Pre-release |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Passing | 67 | 53 | 2 | 1 | 2 | 3 | 6 |
-| Silver | 55 | 39 | 1 | 3 | 3 | 8 | 1 |
+| Silver | 55 | 40 | 0 | 3 | 3 | 8 | 1 |
 | OSPS Baseline L1 | 24 | 18 | 0 | 0 | 2 | 1 | 3 |
 
 Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SHOULD, 1 SUGGESTED.
@@ -62,7 +62,7 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `sites_https` | MUST | Met | https://github.com/CallHarborMCP/callharbor |
 | `discussion` | MUST | Met | GitHub Issues enabled (has_issues true) |
 | `english` | SHOULD | Met | Public docs are English (.agents/DOCUMENTATION.md) |
-| `maintained` | MUST | Met | Commits through 2026-12-15 (617615a); one maintainer |
+| `maintained` | MUST | Met | Commits through 2026-12-16 (main at c3f0872); one maintainer |
 | `repo_public` | MUST | Met | Anonymous HTTPS access to the repository |
 | `repo_track` | MUST | Met | Git history with author and timestamp |
 | `repo_interim` | MUST | Met | Feature branches and pull request history on origin |
@@ -165,7 +165,7 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `implement_secure_design` | MUST | Met | Implementation, not an attestation: threat-model control-to-test mapping and the Saltzer and Schroeder table in docs/security/threat-model.md. know_secure_design remains Owner |
 | `crypto_weaknesses` | MUST | Met | No weak default algorithms in production Go code |
 | `crypto_algorithm_agility` | SHOULD | Unmet | Algorithms are fixed; the secrets format is versioned (key version) but there is no algorithm-selection mechanism |
-| `crypto_credential_agility` | MUST | Partial | Master key is read from the file named by CALLHARBOR_MASTER_KEY_FILE, or from CALLHARBOR_MASTER_KEY as a fallback, outside config and code. Provider and other secrets are entered through POST /api/secrets and stored encrypted in the database (secrets table), not in separate files. The only file-based secret inputs are the master-key file and the OIDC client secret file (client_secret_file in the document named by CALLHARBOR_OIDC_CONFIG_FILE). The master key cannot be replaced: docs/operations/secrets.md says not to change or replace it until a rotation procedure ships (threat model F10). Recordings derive their keys from the same master key (HKDF), so replacing it also makes stored recordings unreadable. Gap: see Release blockers (a) |
+| `crypto_credential_agility` | MUST | Met | Master key is read from the file named by CALLHARBOR_MASTER_KEY_FILE, or from CALLHARBOR_MASTER_KEY as a fallback, outside config and code. Provider and other secrets are entered through POST /api/secrets and stored encrypted in the database (secrets table), not in separate files. The only file-based secret inputs are the master-key file and the OIDC client secret file (client_secret_file in the document named by CALLHARBOR_OIDC_CONFIG_FILE). The master key is rotated offline by `callharbor rotate-key --new-key-file`, which re-encrypts secrets and complete/partial recordings under the next key version and is resumable (docs/operations/secrets.md#rotation, threat model F10). Tests: `TestRotateMovesSecretsAndRecordingsToNewKey`, `TestRotateCrashPointsConverge`, `TestRotateRefusesResumeWithDifferentKeys`, `TestRotateRefusesUnsafeStates`, `TestRestoreAfterRotationNeedsNewKey`, `TestRunRefusesRotationMarker`, `TestRotateKeyRequiresNewKeyFile` |
 | `crypto_used_network` | SHOULD | Met | Outbound endpoints are HTTPS/WSS; inbound TLS is terminated by the operator's proxy |
 | `crypto_tls12` | SHOULD | Met | Outbound clients set MinVersion TLS 1.2 (internal/oauth/cimd.go); inbound TLS is the operator proxy's responsibility, documented in docs/operations/docker.md |
 | `crypto_certificate_verification` | MUST | Met | Outbound Go TLS verifies certificates; no InsecureSkipVerify in production code |
@@ -213,7 +213,7 @@ Every MUST or Level 1 item that is not Met, N/A or Pre-release is listed below, 
 
 **(a) Engineering gaps (closable in the repository):**
 
-- `crypto_credential_agility` (Silver MUST, Partial) is the one remaining Silver MUST engineering gap. There is no in-place master-key rotation (threat model F10). `docs/operations/secrets.md` says not to change or replace the master key on a server with stored secrets until a rotation procedure ships, because replacing it makes the stored secrets unreadable. Recordings derive their keys from the same master key, so replacing it also makes stored recordings unreadable.
+- None. `crypto_credential_agility` (Silver MUST) is Met by the offline master-key rotation (threat model F10). Open SHOULD and SUGGESTED items below remain.
 
 Open SHOULD and SUGGESTED items are not blockers: `crypto_algorithm_agility` (SHOULD, Unmet), `version_tags_signed` and `dynamic_analysis_enable_assertions` (SUGGESTED, Unmet), and `test_most` and `dynamic_analysis` (SUGGESTED, Partial).
 

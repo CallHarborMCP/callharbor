@@ -3,6 +3,7 @@ package e2eseed
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -265,15 +266,50 @@ func TestRunUsageAndFailureExitCodes(t *testing.T) {
 	}
 }
 
-func TestSeedDataDirRefusesUnmigratedDatabase(t *testing.T) {
-	dir := t.TempDir()
-	s, err := storage.Open(context.Background(), filepath.Join(dir, datadir.DatabaseFile))
-	if err != nil {
-		t.Fatal(err)
+// TestSeedDataDirRefusesDatabaseSeedingCannotServe checks the databases the
+// seeder must refuse before it writes anything: one with no schema, and one whose
+// master key was rotated, since its recordings would be at a version the seeder
+// does not write.
+func TestSeedDataDirRefusesDatabaseSeedingCannotServe(t *testing.T) {
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, dir string)
+		wantErr string
+	}{
+		{
+			name: "unmigrated",
+			prepare: func(t *testing.T, dir string) {
+				s, err := storage.Open(context.Background(), filepath.Join(dir, datadir.DatabaseFile))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = s.Close()
+			},
+			wantErr: "no schema",
+		},
+		{
+			name: "rotated master key",
+			prepare: func(t *testing.T, dir string) {
+				s := storagetest.OpenMigrated(t, filepath.Join(dir, datadir.DatabaseFile))
+				if err := s.RunInTx(context.Background(), func(tx *sql.Tx) error {
+					return storage.SetMasterKeyState(context.Background(), tx,
+						storage.MasterKeyState{Version: 2, Check: "rotated"}, testNow)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				_ = s.Close()
+			},
+			wantErr: "rotated to master key version 2",
+		},
 	}
-	_ = s.Close()
-	_, err = SeedDataDir(context.Background(), dir, []string{"alice"}, "t", testNow)
-	if err == nil || !strings.Contains(err.Error(), "no schema") {
-		t.Fatalf("err = %v, want refusal for an unmigrated database", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tt.prepare(t, dir)
+			_, err := SeedDataDir(context.Background(), dir, []string{"alice"}, "t", testNow)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("err = %v, want refusal containing %q", err, tt.wantErr)
+			}
+		})
 	}
 }

@@ -51,7 +51,7 @@ E2E_MAIN_RUN='^TestErrors$' bash scripts/e2e-compose.sh
 
 A subset run fails the gate by design. The gate requires every line in `required-scenarios.txt`, so any scenario the subset omits is reported as missing, and the later phases depend on the main phase's handoff. Use a subset run to iterate on one scenario, then run the full suite before relying on the result.
 
-Opt-in performance measurement runs on the same stack with `scripts/perf-compose.sh`. It is not part of the gate. See [performance.md](performance.md).
+Opt-in performance measurement runs on the same stack with `scripts/perf-compose.sh`. It is not part of the gate. See [performance.md](performance.md). For how this stage fits the wider qualification ladder, see [product-qualification.md](product-qualification.md).
 
 ## Phases
 
@@ -75,7 +75,7 @@ Adding a test means adding its line to `required-scenarios.txt` and including it
 
 ## Scenarios
 
-- **Journey** (`TestJourney`): profile setup, OAuth grant, `make_call`, signed call flow, transcript, recording, and a successful outcome, for the realtime and live protocols.
+- **Journey** (`TestJourney`): profile setup, OAuth grant, `make_call`, signed call flow, transcript and recording, for the realtime and live protocols. The task outcome is checked per protocol: realtime must record `success`; live records `unknown` with the `assessment_unsupported` reason, because the live protocol has no outcome assessment.
 - **Errors** (`TestErrors`): dial rejection, no answer, media drop on each protocol, and incompatible protocol combinations.
 - **Boundaries** (`TestBoundaries`): unsigned and bad-signature webhooks, a replayed webhook, MCP without a token, a revoked token, unauthenticated REST, and a media stream with a bad signature.
 - **Concurrency and isolation** (`TestConcurrencyIsolation`): two users, three concurrent calls across both protocols. Each call gets its own transcript and recording, its agent audio appears only on its own stream, and the other user gets `not_found`.

@@ -169,6 +169,9 @@ func SeedDataDirWith(ctx context.Context, dir string, owners []string, token str
 	if err := requireSchema(ctx, store); err != nil {
 		return Manifest{}, err
 	}
+	if err := requireUnrotated(ctx, store); err != nil {
+		return Manifest{}, err
+	}
 	return Seed(ctx, store, Options{
 		Usernames: owners, Token: token, Now: now,
 		Scenario: sc.Name, Ring: sc.Ring, DataDir: dir,
@@ -184,6 +187,21 @@ func requireSchema(ctx context.Context, store *storage.Store) error {
 	}
 	if v == 0 {
 		return errors.New("database has no schema; start the server once to migrate it")
+	}
+	return nil
+}
+
+// requireUnrotated refuses a database whose master key has been rotated. The
+// seeder builds its recording keyring at version 1 from the configured key, so a
+// recording it wrote would not open under the rotated version the server serves.
+// The check reads only; it never writes.
+func requireUnrotated(ctx context.Context, store *storage.Store) error {
+	state, err := store.GetMasterKeyState(ctx)
+	if err != nil {
+		return fmt.Errorf("read master key state: %w", err)
+	}
+	if state.Version != 1 || state.Check != "" {
+		return fmt.Errorf("database was rotated to master key version %d; the seeder supports only unrotated databases, so seed before rotating or use a fresh data directory", state.Version)
 	}
 	return nil
 }

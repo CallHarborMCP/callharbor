@@ -255,7 +255,7 @@ func checkKey(m Manifest, master []byte) error {
 	if len(master) == 0 || m.KeyCheck == "" {
 		return nil
 	}
-	ok, err := keyCheckMatches(m.KeyCheck, master)
+	ok, err := secrets.KeyCheckMatches(m.KeyCheck, master)
 	if err != nil {
 		return err
 	}
@@ -354,10 +354,14 @@ func verifyStaged(ctx context.Context, staging string, m Manifest, master []byte
 		return fmt.Errorf("restore: database schema %d does not match manifest %d", schema, m.SchemaVersion)
 	}
 
-	if err := verifySecrets(ctx, st, m, master); err != nil {
+	state, err := st.GetMasterKeyState(ctx)
+	if err != nil {
+		return fmt.Errorf("restore: read master key version: %w", err)
+	}
+	if err := verifySecrets(ctx, st, m, master, state.Version); err != nil {
 		return err
 	}
-	if err := verifyRecordings(ctx, st, staging, m, master); err != nil {
+	if err := verifyRecordings(ctx, st, staging, m, master, state.Version); err != nil {
 		return err
 	}
 
@@ -376,7 +380,7 @@ func verifyStaged(ctx context.Context, staging string, m Manifest, master []byte
 // verifySecrets opens every secret row with the master key. A row that does not
 // decrypt, or a row count that differs from the manifest, fails the restore.
 // Messages name the row, never the key or the plaintext.
-func verifySecrets(ctx context.Context, st *storage.Store, m Manifest, master []byte) error {
+func verifySecrets(ctx context.Context, st *storage.Store, m Manifest, master []byte, version int) error {
 	rows, err := st.ListAllSecretRows(ctx)
 	if err != nil {
 		return err
@@ -387,10 +391,7 @@ func verifySecrets(ctx context.Context, st *storage.Store, m Manifest, master []
 	if len(rows) == 0 {
 		return nil
 	}
-	// Only key version 1 exists: rotation is not implemented. Restore holds a
-	// keyring with only version 1, so refuse any other version with a clear
-	// error rather than a decrypt failure.
-	ring, err := secrets.NewKeyring(1, map[int][]byte{1: master})
+	ring, err := secrets.NewKeyring(version, map[int][]byte{version: master})
 	if err != nil {
 		return err
 	}
@@ -399,7 +400,7 @@ func verifySecrets(ctx context.Context, st *storage.Store, m Manifest, master []
 		return err
 	}
 	for _, r := range rows {
-		if err := requireKeyVersionOne(r.KeyVersion, "secret "+r.ID); err != nil {
+		if err := requireKeyVersion(r.KeyVersion, version, "secret "+r.ID); err != nil {
 			return err
 		}
 		_, err := box.Open(r.ID, r.OwnerUserID, r.Purpose, secrets.Sealed{
@@ -415,7 +416,7 @@ func verifySecrets(ctx context.Context, st *storage.Store, m Manifest, master []
 // verifyRecordings checks that every file in the manifest is one a live row
 // names, that every complete or partial row has its file, and that those files
 // authenticate. The count of rows with files must match the manifest.
-func verifyRecordings(ctx context.Context, st *storage.Store, staging string, m Manifest, master []byte) error {
+func verifyRecordings(ctx context.Context, st *storage.Store, staging string, m Manifest, master []byte, version int) error {
 	rows, err := st.ListRecordingFileRows(ctx)
 	if err != nil {
 		return err
@@ -456,8 +457,7 @@ func verifyRecordings(ctx context.Context, st *storage.Store, staging string, m 
 	if len(master) == 0 {
 		return errors.New("restore: recordings need the master key to authenticate")
 	}
-	// Only key version 1 exists: rotation is not implemented. See verifySecrets.
-	ring, err := secrets.NewKeyring(1, map[int][]byte{1: master})
+	ring, err := secrets.NewKeyring(version, map[int][]byte{version: master})
 	if err != nil {
 		return err
 	}
@@ -465,7 +465,7 @@ func verifyRecordings(ctx context.Context, st *storage.Store, staging string, m 
 		if r.Status != storage.RecordingStatusComplete && r.Status != storage.RecordingStatusPartial {
 			continue
 		}
-		if err := requireKeyVersionOne(r.KeyVersion, "recording "+r.ID); err != nil {
+		if err := requireKeyVersion(r.KeyVersion, version, "recording "+r.ID); err != nil {
 			return err
 		}
 		if _, err := recording.Authenticate(recording.RecoverInput{
@@ -478,12 +478,13 @@ func verifyRecordings(ctx context.Context, st *storage.Store, staging string, m 
 	return nil
 }
 
-// requireKeyVersionOne refuses a secret or recording encrypted under any key
-// version other than 1. Key rotation is not implemented, so restore holds only
-// version 1. The refusal names the item and the version.
-func requireKeyVersionOne(version int, what string) error {
-	if version != 1 {
-		return fmt.Errorf("restore: %s uses key version %d; only key version 1 is supported (key rotation is not implemented)", what, version)
+// requireKeyVersion refuses a secret or recording whose key version is not the
+// database's persisted version. Restore holds a keyring at that version only,
+// so a row at any other version could not be opened. The refusal names the
+// item, its version and the persisted version.
+func requireKeyVersion(rowVersion, persisted int, what string) error {
+	if rowVersion != persisted {
+		return fmt.Errorf("restore: %s uses key version %d, but the database is at key version %d", what, rowVersion, persisted)
 	}
 	return nil
 }

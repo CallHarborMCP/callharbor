@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/config"
+	"github.com/CallHarborMCP/callharbor/internal/secrets"
 	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
 
@@ -205,5 +207,45 @@ func TestBackupRejectsInvalidRetentionEnvironment(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), config.EnvBackupRetentionDays) {
 		t.Fatalf("stderr = %q, want the variable named", stderr.String())
+	}
+}
+
+func TestRotateKeyRequiresNewKeyFile(t *testing.T) {
+	var stderr bytes.Buffer
+	if code := run([]string{"rotate-key"}, envOf(nil), &bytes.Buffer{}, &stderr); code != exitUsage {
+		t.Fatalf("exit = %d, want %d", code, exitUsage)
+	}
+	if !strings.Contains(stderr.String(), "--new-key-file") {
+		t.Fatalf("stderr = %q, want a --new-key-file message", stderr.String())
+	}
+}
+
+func TestRotateKeyRejectsPositionalArguments(t *testing.T) {
+	var stderr bytes.Buffer
+	code := run([]string{"rotate-key", "--new-key-file", "k", "stray"}, envOf(nil), &bytes.Buffer{}, &stderr)
+	if code != exitUsage {
+		t.Fatalf("exit = %d, want %d", code, exitUsage)
+	}
+}
+
+// A missing or malformed new key stops the rotation before the data directory
+// is opened, so the directory is never touched by a bad key file.
+func TestRotateKeyFailsOnUnreadableNewKeyWithoutTouchingData(t *testing.T) {
+	dataDir := t.TempDir()
+	var stderr bytes.Buffer
+	env := map[string]string{
+		config.EnvDataDir: dataDir,
+		secrets.EnvKey:    base64.StdEncoding.EncodeToString(make([]byte, secrets.KeySize)),
+	}
+	code := run([]string{"rotate-key", "--new-key-file", filepath.Join(dataDir, "absent.key")}, envOf(env), &bytes.Buffer{}, &stderr)
+	if code != exitFail {
+		t.Fatalf("exit = %d, want %d", code, exitFail)
+	}
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("data directory changed by a bad key file: %d entries", len(entries))
 	}
 }

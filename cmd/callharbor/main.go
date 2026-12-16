@@ -17,6 +17,7 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/app"
 	"github.com/CallHarborMCP/callharbor/internal/backup"
 	"github.com/CallHarborMCP/callharbor/internal/config"
+	"github.com/CallHarborMCP/callharbor/internal/keyrotate"
 	"github.com/CallHarborMCP/callharbor/internal/observability"
 	"github.com/CallHarborMCP/callharbor/internal/secrets"
 )
@@ -26,6 +27,8 @@ const usage = `usage:
   callharbor backup --out <dir> [--retention-days N]
                                      write a verified backup into <dir>
   callharbor restore --from <dir>    restore a backup into an empty data directory
+  callharbor rotate-key --new-key-file <path>
+                                     re-encrypt secrets and recordings under a new master key
 `
 
 // Exit codes. Usage errors exit 2, so scripts can tell a bad command from a
@@ -57,6 +60,8 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		return runBackup(args[1:], getenv, stdout, stderr)
 	case "restore":
 		return runRestore(args[1:], getenv, stdout, stderr)
+	case "rotate-key":
+		return runRotateKey(args[1:], getenv, stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "callharbor: unknown command %q\n%s", args[0], usage)
 		return exitUsage
@@ -197,6 +202,59 @@ func runRestore(args []string, getenv func(string) string, stdout, stderr io.Wri
 		return exitFail
 	}
 	printSummary(stdout, sum)
+	return exitOK
+}
+
+// runRotateKey re-encrypts the data directory under the key in --new-key-file.
+// The current key comes from the same environment the server reads. The command
+// refuses while the server runs, so it must be stopped first.
+func runRotateKey(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("rotate-key", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	newKeyFile := fs.String("new-key-file", "", "file holding the new base64-encoded 32-byte master key")
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	if fs.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "callharbor: rotate-key takes no positional arguments\n")
+		return exitUsage
+	}
+	if *newKeyFile == "" {
+		_, _ = fmt.Fprintf(stderr, "callharbor: rotate-key requires --new-key-file <path>\n")
+		return exitUsage
+	}
+
+	cfg, err := config.Load(getenv)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		return exitFail
+	}
+	oldKey, err := secrets.LoadMasterKey(getenv)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "callharbor: current master key: %v\n", err)
+		return exitFail
+	}
+	newKey, err := secrets.ReadMasterKeyFile(absPath(*newKeyFile))
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "callharbor: new master key: %v\n", err)
+		return exitFail
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	sum, err := keyrotate.Rotate(ctx, keyrotate.Options{
+		DataDir: cfg.DataDir,
+		OldKey:  oldKey,
+		NewKey:  newKey,
+		Now:     time.Now,
+	})
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "callharbor: %v\n", err)
+		_, _ = fmt.Fprintln(stderr, "callharbor: the rotation did not finish. Run rotate-key again with the same two keys to resume.")
+		return exitFail
+	}
+	printSummary(stdout, sum)
+	_, _ = fmt.Fprintln(stdout, "Rotation complete. Next: replace the master key file with the new key, keep the old key until every pre-rotation backup has expired, take a fresh backup, then start the server.")
 	return exitOK
 }
 

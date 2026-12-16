@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -465,6 +466,22 @@ func TestCreateRefusesMissingDatabase(t *testing.T) {
 	}
 }
 
+// A backup of a data directory with a rotation marker is refused before any
+// staging, so a mid-rotation snapshot is never published.
+func TestCreateRefusesDuringKeyRotation(t *testing.T) {
+	f := newFixture(t)
+	if err := os.WriteFile(filepath.Join(f.dataDir, datadir.RotationMarker), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	if _, err := Create(context.Background(), f.opts(t, out, fixedNow)); err == nil {
+		t.Fatal("backup during a key rotation was accepted")
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused backup created the output directory: %v", err)
+	}
+}
+
 // A restore killed mid-run leaves a .restore-* staging directory. The next
 // restore into the same empty target removes it and succeeds.
 func TestRestoreRemovesStaleStagingBeforeRunning(t *testing.T) {
@@ -619,41 +636,41 @@ func TestBadBackupDoesNotClearInterruptedCommit(t *testing.T) {
 	}
 }
 
-// Key rotation is not implemented, so a secret under another key version is
-// refused with a clear error, not a decrypt failure.
-func TestRestoreRefusesSecretWithUnsupportedKeyVersion(t *testing.T) {
-	f, backupDir := makeBackup(t)
-	// Re-point the stored secret at key version 2 and refresh the backup.
-	backupRaw := openRaw(t, filepath.Join(backupDir, dbFileName))
-	mustExec(t, backupRaw, `UPDATE secrets SET key_version = 2`)
-	if err := backupRaw.Close(); err != nil {
-		t.Fatal(err)
+// Restore holds a keyring at the database's persisted key version, so a row at
+// any other version is refused with a clear error, not a decrypt failure. Both
+// cases use the same table: a version-1 database with a row at version 2, and a
+// database rotated to version 2 that still has rows at version 1.
+func TestRestoreRefusesRowAtVersionOtherThanPersisted(t *testing.T) {
+	cases := []struct {
+		name     string
+		edit     string
+		wantRow  string
+		wantText string
+	}{
+		{"secret at version 2 in a version-1 database", `UPDATE secrets SET key_version = 2`, "secret", "key version 2, but the database is at key version 1"},
+		{"recording at version 2 in a version-1 database", `UPDATE recordings SET key_version = 2`, "recording", "key version 2, but the database is at key version 1"},
+		{"secret at version 1 in a version-2 database", `UPDATE secrets SET key_version = 1`, "secret", "key version 1, but the database is at key version 2"},
 	}
-	refreshEntry(t, backupDir, dbFileName)
-	_, err := Restore(context.Background(), restoreOpts(backupDir, t.TempDir(), f.master))
-	if err == nil {
-		t.Fatal("restore accepted a secret under key version 2")
-	}
-	if !strings.Contains(err.Error(), "key version 2") || !strings.Contains(err.Error(), "rotation") {
-		t.Fatalf("error %q does not name the unsupported key version", err)
-	}
-}
-
-// A recording under another key version is refused the same way.
-func TestRestoreRefusesRecordingWithUnsupportedKeyVersion(t *testing.T) {
-	f, backupDir := makeBackup(t)
-	backupRaw := openRaw(t, filepath.Join(backupDir, dbFileName))
-	mustExec(t, backupRaw, `UPDATE recordings SET key_version = 2`)
-	if err := backupRaw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	refreshEntry(t, backupDir, dbFileName)
-	_, err := Restore(context.Background(), restoreOpts(backupDir, t.TempDir(), f.master))
-	if err == nil {
-		t.Fatal("restore accepted a recording under key version 2")
-	}
-	if !strings.Contains(err.Error(), "key version 2") {
-		t.Fatalf("error %q does not name the unsupported key version", err)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f, backupDir := makeBackup(t)
+			backupRaw := openRaw(t, filepath.Join(backupDir, dbFileName))
+			mustExec(t, backupRaw, c.edit)
+			if strings.Contains(c.name, "version-2 database") {
+				mustExec(t, backupRaw, `INSERT INTO settings (key, value, updated_at) VALUES ('master_key_version', '2', ?)`, fxTime)
+			}
+			if err := backupRaw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			refreshEntry(t, backupDir, dbFileName)
+			_, err := Restore(context.Background(), restoreOpts(backupDir, t.TempDir(), f.master))
+			if err == nil {
+				t.Fatalf("restore accepted a %s", c.wantRow)
+			}
+			if !strings.Contains(err.Error(), c.wantText) {
+				t.Fatalf("error %q does not name the key versions (want %q)", err, c.wantText)
+			}
+		})
 	}
 }
 

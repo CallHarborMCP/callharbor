@@ -25,6 +25,7 @@ type e2eEnv struct {
 	base   string
 	client *http.Client
 	admin  *session
+	stop   func()
 }
 
 // startE2E runs the app on a fresh listener whose origin is PublicURL, then
@@ -33,9 +34,9 @@ func startE2E(t *testing.T, dataDir string) *e2eEnv {
 	t.Helper()
 	ln := listen(t)
 	base := "http://" + ln.Addr().String()
-	startInstance(t, dataDir, ln, base)
+	stop := startInstance(t, dataDir, ln, base)
 	c := newE2EClient()
-	return &e2eEnv{t: t, base: base, client: c, admin: setupAdmin(t, c, base)}
+	return &e2eEnv{t: t, base: base, client: c, admin: setupAdmin(t, c, base), stop: stop}
 }
 
 func (e *e2eEnv) resource() string { return e.base + e2eMCPPath }

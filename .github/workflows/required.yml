@@ -70,7 +70,7 @@ jobs:
       - name: Build native arm64 candidate
         env:
           CANDIDATE_TAG: callharbor:ci-arm64-${{ github.run_id }}
-        run: docker build -t "$CANDIDATE_TAG" .
+        run: docker build --build-arg "VERSION=candidate-$(git rev-parse --short=12 HEAD)" -t "$CANDIDATE_TAG" .
       - name: Package and smoke-test candidate
         env:
           CANDIDATE_TAG: callharbor:ci-arm64-${{ github.run_id }}

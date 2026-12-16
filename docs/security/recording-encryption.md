@@ -59,9 +59,18 @@ If no master key is configured, recovery cannot authenticate anything. It leaves
 
 ## Rotation
 
-Master key rotation is not available in this release. The server builds its keyring with one version, `1`, from the single configured master key (`app.go` calls `NewKeyring(1, ...)`), so no second key version can be configured. Each recording stores its `key_version`, and the file format and key derivation already support several versions, but no command re-encrypts existing recordings under a new key.
+`callharbor rotate-key --new-key-file <path>` moves every complete and partial recording to the next key version, offline. The procedure is in [secrets.md](../operations/secrets.md#rotation).
 
-Replacing or removing the master key makes every existing recording unreadable. A recording that does not authenticate under the configured key is left in `recording` by the startup sweep, and its file is not modified, so the original key can restore access. Do not change the master key on a server with recordings until a rotation procedure ships. The secret-rotation rule in [secrets.md](../operations/secrets.md#rotation) applies to recordings too.
+For each recording the rotation authenticates the file under the key its header names, then:
+
+- if the file is still at the old version, streams its plaintext through the old reader into a new file under the new key: a fresh random salt, the same sample rate and channel layout, and the same segment structure. The new file is written and fsynced in the same directory, renamed over the original, and the directory is fsynced;
+- sets the row's `key_version` to the new version. Byte count, duration and status do not change.
+
+The file header is the source of truth, so a crash between the rename and the row update is resumed without a second rewrite. Recordings in `recording` block the rotation until the startup sweep settles them.
+
+Failed recordings that still have a file, and `.chrec.damaged` copies, are left under the old key. The server does not serve them and restore does not verify them. The retention purge removes them. A deleted row has no file, so there is nothing to rotate or leave behind.
+
+Replacing the master key file without running the rotation makes every existing recording unreadable. A recording that does not authenticate under the configured key is left in `recording` by the startup sweep, and its file is not modified, so the original key can restore access. The server refuses to start while a rotation marker exists, and refuses a configured key that does not match the rotated database.
 
 ## Retention and deletion
 
