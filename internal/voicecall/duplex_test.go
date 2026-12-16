@@ -723,6 +723,7 @@ type dxLive struct {
 	sentinel bool
 	recvd    []string         // client event types, in order
 	notes    []map[string]any // session.thinking.append events, in order
+	instr    string           // session.start session.instructions, as received
 	closeEv  chan struct{}
 	turnEnd  chan int // one value per caller turn that ends, with the turn index
 	speech   chan time.Time
@@ -771,6 +772,13 @@ func (p *dxLive) events() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]string(nil), p.recvd...)
+}
+
+// startInstructions returns the instructions the client sent in session.start.
+func (p *dxLive) startInstructions() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.instr
 }
 
 // thinkingAppends returns the session.thinking.append events received so far.
@@ -851,6 +859,9 @@ func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch typ {
 		case "session.start":
 			s, _ := m["session"].(map[string]any)
+			p.mu.Lock()
+			p.instr, _ = s["instructions"].(string)
+			p.mu.Unlock()
 			s["id"], s["status"] = "live_dx", "active"
 			sess, _ := json.Marshal(s)
 			_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"session.started","event_id":"evt_started","client_event_id":"ch_session_start","session":`+string(sess)+`}`))
