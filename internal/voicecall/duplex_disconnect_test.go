@@ -80,7 +80,7 @@ func TestDuplexLiveProviderDropEndsRunAsDisconnect(t *testing.T) {
 			}
 			if strings.Contains(string(raw), `"session.start"`) {
 				// Confirm the session, then drop the socket with no session.closed.
-				_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"session.started","event_id":"evt_started","client_event_id":"ch_session_start","session":{"id":"live_drop","status":"active"}}`))
+				_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"session.started","event_id":"evt_started","client_event_id":"ch_session_start","session":{"id":"live_drop","model":"gpt-live-1.1","status":"active","audio":{"format":{"type":"audio/pcmu","rate":8000}}}}`))
 				_ = c.CloseNow()
 				return
 			}

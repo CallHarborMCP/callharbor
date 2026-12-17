@@ -331,6 +331,56 @@ func TestSessionFailsClosed(t *testing.T) {
 			t.Fatalf("got %v", err)
 		}
 	})
+	// echo returns a fresh copy of the conformant resolved session, so each
+	// negative case changes one field of an otherwise valid echo.
+	echo := func() map[string]any {
+		var m map[string]any
+		_ = json.Unmarshal([]byte(resolvedSession), &m)
+		return m
+	}
+	input := func(s map[string]any) map[string]any {
+		return s["audio"].(map[string]any)["input"].(map[string]any)
+	}
+	negative := map[string]struct {
+		edit func(s map[string]any)
+		want error
+	}{
+		"transcription session":    {func(s map[string]any) { s["type"] = "transcription" }, realtime.ErrProtocol},
+		"session type missing":     {func(s map[string]any) { delete(s, "type") }, realtime.ErrProtocol},
+		"text output only":         {func(s map[string]any) { s["output_modalities"] = []string{"text"} }, realtime.ErrCapability},
+		"vad disabled":             {func(s map[string]any) { input(s)["turn_detection"] = nil }, realtime.ErrCapability},
+		"semantic vad":             {func(s map[string]any) { input(s)["turn_detection"] = map[string]any{"type": "semantic_vad"} }, realtime.ErrCapability},
+		"create_response false":    {func(s map[string]any) { input(s)["turn_detection"].(map[string]any)["create_response"] = false }, realtime.ErrCapability},
+		"interrupt_response false": {func(s map[string]any) { input(s)["turn_detection"].(map[string]any)["interrupt_response"] = false }, realtime.ErrCapability},
+		"report tool missing":      {func(s map[string]any) { s["tools"] = []any{} }, realtime.ErrCapability},
+		"tool_choice none":         {func(s map[string]any) { s["tool_choice"] = "none" }, realtime.ErrCapability},
+		"tool_choice required":     {func(s map[string]any) { s["tool_choice"] = "required" }, realtime.ErrCapability},
+	}
+	for name, tc := range negative {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeRealtime{updated: func(map[string]any) map[string]any {
+				s := echo()
+				tc.edit(s)
+				return s
+			}}
+			if _, err := Connect(ctx, cfg(startFake(t, f))); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+	t.Run("pcm rate mismatch", func(t *testing.T) {
+		c := cfg(startFake(t, &fakeRealtime{updated: func(map[string]any) map[string]any {
+			s := echo()
+			for _, dir := range []string{"input", "output"} {
+				s["audio"].(map[string]any)[dir].(map[string]any)["format"] = map[string]any{"type": "audio/pcm", "rate": 16000}
+			}
+			return s
+		}}))
+		c.Format = audio.Format{Encoding: audio.L16, SampleRate: 24000, LittleEndian: true}
+		if _, err := Connect(ctx, c); !errors.Is(err, realtime.ErrCapability) {
+			t.Fatalf("got %v", err)
+		}
+	})
 	t.Run("unsupported format", func(t *testing.T) {
 		c := cfg("ws://127.0.0.1:1/v1/realtime")
 		c.Format = audio.Format{Encoding: audio.L16, SampleRate: 16000, LittleEndian: true}
@@ -375,6 +425,58 @@ func TestSessionFailsClosed(t *testing.T) {
 				t.Errorf("accepted %s", ep)
 			}
 		}
+	})
+}
+
+// resolvedSession is a hand-written session.updated echo that conforms to the
+// GA RealtimeSessionCreateResponse schema, modelled on the official example. It
+// resolves the model alias to a snapshot and echoes every negotiated setting.
+const resolvedSession = `{"type":"realtime","object":"realtime.session","id":"sess_resolved","model":"gpt-realtime-2026-06-01",
+"output_modalities":["audio"],"instructions":"Book a table.",
+"tools":[{"type":"function","name":"report_task_outcome","description":"Report the outcome.","parameters":{"type":"object","properties":{}}}],
+"tool_choice":"auto","max_output_tokens":"inf","tracing":null,"prompt":null,"expires_at":1756324832,
+"audio":{"input":{"format":{"type":"audio/pcmu"},"transcription":null,"noise_reduction":null,
+"turn_detection":{"type":"server_vad","threshold":0.5,"prefix_padding_ms":300,"silence_duration_ms":200,"idle_timeout_ms":null,"create_response":true,"interrupt_response":true}},
+"output":{"format":{"type":"audio/pcmu"},"voice":"marin","speed":1}},"include":null}`
+
+// TestSessionAcceptsConformantEcho checks that schema-conformant echoes are
+// accepted: a full resolved session with a snapshot model, and a minimal one
+// with only the required type and formats (every optional echo absent).
+func TestSessionAcceptsConformantEcho(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	minimal := `{"type":"realtime","audio":{"input":{"format":{"type":"audio/pcmu"}},"output":{"format":{"type":"audio/pcmu"}}}}`
+	cases := map[string]string{"full resolved session": resolvedSession, "minimal required fields": minimal}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeRealtime{updated: func(map[string]any) map[string]any {
+				var m map[string]any
+				_ = json.Unmarshal([]byte(body), &m) // a bad literal fails the type check below
+				return m
+			}}
+			s, err := Connect(ctx, cfg(startFake(t, f)))
+			if err != nil {
+				t.Fatalf("conformant echo rejected: %v", err)
+			}
+			_ = s.Close()
+		})
+	}
+	// The rate is optional for pcm: an echo that omits it is conformant at 24 kHz.
+	t.Run("pcm without echoed rate", func(t *testing.T) {
+		pcm := `{"type":"realtime","audio":{"input":{"format":{"type":"audio/pcm"}},"output":{"format":{"type":"audio/pcm"}}}}`
+		f := &fakeRealtime{updated: func(map[string]any) map[string]any {
+			var m map[string]any
+			_ = json.Unmarshal([]byte(pcm), &m)
+			return m
+		}}
+		// The pcm literal above has no rate; the request format is L16 24 kHz.
+		c := cfg(startFake(t, f))
+		c.Format = audio.Format{Encoding: audio.L16, SampleRate: 24000, LittleEndian: true}
+		s, err := Connect(ctx, c)
+		if err != nil {
+			t.Fatalf("pcm echo without rate rejected: %v", err)
+		}
+		_ = s.Close()
 	})
 }
 

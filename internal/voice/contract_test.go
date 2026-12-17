@@ -73,7 +73,7 @@ func fakeRealtimeProvider(t *testing.T, events ...string) string {
 		if _, _, err := c.Read(ctx); err != nil {
 			return
 		}
-		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"session.updated","session":{"audio":{"input":{"format":{"type":"audio/pcmu"}},"output":{"format":{"type":"audio/pcmu"}}}}}`))
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"session.updated","session":{"type":"realtime","audio":{"input":{"format":{"type":"audio/pcmu"}},"output":{"format":{"type":"audio/pcmu"}}}}}`))
 		for _, ev := range events {
 			_ = c.Write(ctx, websocket.MessageText, []byte(ev))
 		}
@@ -103,6 +103,9 @@ func fakeLiveProvider(t *testing.T, events ...string) string {
 		var start struct {
 			Session struct {
 				Model string `json:"model"`
+				Audio struct {
+					Format any `json:"format"`
+				} `json:"audio"`
 			} `json:"session"`
 		}
 		if err := json.Unmarshal(b, &start); err != nil {
@@ -111,7 +114,7 @@ func fakeLiveProvider(t *testing.T, events ...string) string {
 		started, _ := json.Marshal(map[string]any{
 			"type":     "session.started",
 			"event_id": "evt_started",
-			"session":  map[string]any{"id": "live_1", "model": start.Session.Model, "status": "active"},
+			"session":  map[string]any{"id": "live_1", "model": start.Session.Model, "status": "active", "audio": map[string]any{"format": start.Session.Audio.Format}},
 		})
 		_ = c.Write(ctx, websocket.MessageText, started)
 		for _, ev := range events {
@@ -137,7 +140,7 @@ func fakeLiveHoldProvider(t *testing.T, closeSeen chan<- struct{}) string {
 		if _, _, err := c.Read(ctx); err != nil {
 			return
 		}
-		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"session.started","event_id":"evt_started","session":{"id":"live_1","model":"model-1","status":"active"}}`))
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"session.started","event_id":"evt_started","session":{"id":"live_1","model":"model-1","status":"active","audio":{"format":{"type":"audio/pcmu","rate":8000}}}}`))
 		for {
 			_, b, err := c.Read(ctx)
 			if err != nil {
