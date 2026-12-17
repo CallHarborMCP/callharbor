@@ -594,20 +594,25 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-timeline-detail dd { margin: 0; overflow-wrap: anywhere; }
 
 /* Transcript. Speaker, time and seek control sit on one row; text keeps its line breaks. */
-.ch-turns { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-3); }
+/* Each turn is a compact row. The speaker label names the speaker; the rule on the left is a second cue. */
+.ch-turns { list-style: none; padding: 0; margin: 0; display: grid; gap: 0; }
 .ch-turn {
   display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  gap: 0.2rem;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--line);
+  border-top: 1px solid var(--line);
   min-width: 0;
 }
-.ch-turn:focus { outline: none; box-shadow: inset 3px 0 0 var(--focus); background: var(--accent-soft); }
+.ch-turns > li:first-child { border-top: none; }
+.ch-turn--assistant { border-left-color: var(--accent); }
+.ch-turn--recipient { border-left-color: var(--muted); }
+.ch-turn--system { border-left-style: dashed; }
+.ch-turn:focus { outline: none; background: var(--accent-soft); }
 .ch-turn:focus-visible { outline: var(--focus-ring-width) solid var(--focus); outline-offset: 2px; }
 .ch-turn-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-variant-numeric: tabular-nums; }
 .ch-turn-speaker { font-weight: 600; }
-.ch-turn-time { font-size: 0.88rem; }
+.ch-turn-time { font-size: 0.88rem; color: var(--muted); }
 .ch-seek {
   min-height: var(--control-min);
   min-width: var(--control-min);
@@ -632,6 +637,37 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-audio { width: 100%; min-width: 0; min-height: var(--control-min); }
 .ch-recording-download { margin: 0; }
 .ch-recording-download a { color: var(--accent); font-weight: 600; text-underline-offset: 3px; display: inline-flex; align-items: center; min-height: var(--control-min); }
+
+/* The conversation section: compact turn rows, so it can take the full main column. */
+.ch-transcript { min-width: 0; }
+
+/* Summary header: recipient as the title, then number, badges and facts. */
+.ch-call-header { display: grid; gap: var(--space-2); min-width: 0; }
+.ch-call-recipient { margin: 0; font-size: 1.25rem; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+.ch-call-number { margin: 0; font-size: 0.92rem; }
+.ch-call-header .ch-badges { margin: 0; }
+.ch-call-facts { margin-top: var(--space-1); }
+.ch-call-header .ch-hint { margin: 0; }
+
+/* Secondary sections (brief, timeline, technical details) are collapsed by default. */
+.ch-detail-section.ch-disclosure details > summary { list-style: none; }
+.ch-detail-section.ch-disclosure details > summary::-webkit-details-marker { display: none; }
+/* The Show/Hide cue sits on the summary, not the heading, so the region's accessible name stays the heading text. */
+.ch-detail-section.ch-disclosure details > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: var(--control-min); cursor: pointer; }
+.ch-detail-section.ch-disclosure details > summary::after { content: "Show"; font-size: 0.85rem; font-weight: 600; color: var(--accent-ink); }
+.ch-detail-section.ch-disclosure details[open] > summary::after { content: "Hide"; }
+.ch-detail-section.ch-disclosure details[open] > summary { margin-bottom: var(--space-3); }
+
+/* Technical details: raw codes, labelled. Monospace codes wrap inside their column. */
+.ch-technical-facts { gap: var(--space-2) var(--space-3); }
+.ch-technical-block { display: grid; gap: var(--space-1); padding-top: var(--space-3); margin-top: var(--space-3); border-top: 1px solid var(--line); min-width: 0; }
+.ch-technical-block h3 { font-size: 0.9rem; font-weight: 600; margin: 0; }
+.ch-code-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-1); overflow-wrap: anywhere; font-size: 0.88rem; }
+.ch-event-technical { margin-top: var(--space-1); }
+.ch-event-technical > summary { min-height: var(--control-min); display: inline-flex; align-items: center; cursor: pointer; color: var(--accent-ink); font-weight: 600; font-size: 0.88rem; }
+.ch-event-technical > summary:focus-visible { outline: var(--focus-ring-width) solid var(--focus); outline-offset: 2px; }
+.ch-event-facts { margin-top: var(--space-2); font-size: 0.88rem; }
+.ch-timeline-time { font-variant-numeric: tabular-nums; font-size: 0.88rem; color: var(--muted); }
 
 @media (min-width: 960px) {
   .ch-detail-layout { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }

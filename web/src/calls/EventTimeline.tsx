@@ -20,34 +20,38 @@ export function EventTimeline({ callId }: { readonly callId: string }) {
   const { state } = paged;
 
   return (
-    <section aria-labelledby="timeline-heading" className="ch-panel ch-detail-section">
-      <h2 id="timeline-heading">Timeline</h2>
-      {state.kind === "loading" ? <p className="ch-muted" role="status">Loading timeline…</p> : null}
-      {state.kind === "error" ? <SectionError message={sectionErrorMessage(state.code)} onRetry={paged.retry} /> : null}
-      {state.kind === "ready" ? (
-        <>
-          {state.pages.flatMap((page) => page.events).length === 0 ? (
-            <p className="ch-muted">No events were recorded for this call.</p>
-          ) : (
-            <ol className="ch-timeline">
-              {state.pages.flatMap((page) => page.events).map((event) => (
-                <TimelineItem key={event.seq} event={event} />
-              ))}
-            </ol>
-          )}
-          {state.moreError !== null ? <SectionError message={sectionErrorMessage(state.moreError)} onRetry={paged.loadMore} /> : null}
-          {state.nextCursor !== "" ? (
-            <div className="ch-load-more">
-              <button type="button" onClick={paged.loadMore} disabled={state.loadingMore} aria-describedby="timeline-more-status">
-                {state.loadingMore ? "Loading…" : "Load more events"}
-              </button>
-              <span id="timeline-more-status" className="sr-only" role="status">
-                {state.loadingMore ? "Loading more events" : ""}
-              </span>
-            </div>
-          ) : null}
-        </>
-      ) : null}
+    <section aria-labelledby="timeline-heading" className="ch-panel ch-detail-section ch-disclosure">
+      <details>
+        <summary>
+          <h2 id="timeline-heading">Timeline</h2>
+        </summary>
+        {state.kind === "loading" ? <p className="ch-muted" role="status">Loading timeline…</p> : null}
+        {state.kind === "error" ? <SectionError message={sectionErrorMessage(state.code)} onRetry={paged.retry} /> : null}
+        {state.kind === "ready" ? (
+          <>
+            {state.pages.flatMap((page) => page.events).length === 0 ? (
+              <p className="ch-muted">No events were recorded for this call.</p>
+            ) : (
+              <ol className="ch-timeline">
+                {state.pages.flatMap((page) => page.events).map((event) => (
+                  <TimelineItem key={event.seq} event={event} />
+                ))}
+              </ol>
+            )}
+            {state.moreError !== null ? <SectionError message={sectionErrorMessage(state.moreError)} onRetry={paged.loadMore} /> : null}
+            {state.nextCursor !== "" ? (
+              <div className="ch-load-more">
+                <button type="button" onClick={paged.loadMore} disabled={state.loadingMore} aria-describedby="timeline-more-status">
+                  {state.loadingMore ? "Loading…" : "Load more events"}
+                </button>
+                <span id="timeline-more-status" className="sr-only" role="status">
+                  {state.loadingMore ? "Loading more events" : ""}
+                </span>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+      </details>
     </section>
   );
 }
@@ -63,25 +67,44 @@ function TimelineItem({ event }: { readonly event: CallEvent }) {
           {problem ? <span className="ch-problem-mark">Problem: </span> : null}
           {eventLabel(event.kind)}
         </span>
-        <code className="ch-timeline-kind">{event.kind}</code>
+        {when ? <time dateTime={when.iso} className="ch-timeline-time">{when.text}</time> : <span>Unknown time</span>}
       </div>
-      <div className="ch-timeline-meta">
-        {when ? <time dateTime={when.iso}>{when.text}</time> : <span>Unknown time</span>}
-        <span className="ch-muted">seq {event.seq}</span>
-        {event.state !== null ? (
-          <span>
-            State: {isTechnicalStatus(event.state) ? technicalStatusLabel(event.state) : event.state} <code>{event.state}</code>
-          </span>
-        ) : null}
-        {event.provider !== null ? <span className="ch-muted">Provider: {event.provider}</span> : null}
-      </div>
-      {event.reason_code !== null && event.reason_code !== "" ? (
-        <p className="ch-timeline-reason">
-          Reason: {reasonLabel(event.reason_code)} <code>{event.reason_code}</code>
-        </p>
+      {event.state !== null ? (
+        <p className="ch-timeline-reason">State: {isTechnicalStatus(event.state) ? technicalStatusLabel(event.state) : event.state}</p>
       ) : null}
-      {details.length > 0 ? (
-        <dl className="ch-timeline-detail">
+      {event.reason_code !== null && event.reason_code !== "" ? (
+        <p className="ch-timeline-reason">Reason: {reasonLabel(event.reason_code)}</p>
+      ) : null}
+      {event.provider !== null ? <p className="ch-muted ch-timeline-reason">Provider: {event.provider}</p> : null}
+      <details className="ch-event-technical">
+        <summary>Technical</summary>
+        <dl className="ch-facts ch-event-facts">
+          <div>
+            <dt>Event kind</dt>
+            <dd>
+              <code>{event.kind}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>Sequence</dt>
+            <dd>{event.seq}</dd>
+          </div>
+          {event.state !== null ? (
+            <div>
+              <dt>State code</dt>
+              <dd>
+                <code>{event.state}</code>
+              </dd>
+            </div>
+          ) : null}
+          {event.reason_code !== null && event.reason_code !== "" ? (
+            <div>
+              <dt>Reason code</dt>
+              <dd>
+                <code>{event.reason_code}</code>
+              </dd>
+            </div>
+          ) : null}
           {details.map(([key, value]) => (
             <div key={key}>
               <dt>{key}</dt>
@@ -89,7 +112,7 @@ function TimelineItem({ event }: { readonly event: CallEvent }) {
             </div>
           ))}
         </dl>
-      ) : null}
+      </details>
     </li>
   );
 }

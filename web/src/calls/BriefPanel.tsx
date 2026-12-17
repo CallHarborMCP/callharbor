@@ -13,11 +13,15 @@ export interface BriefPanelProps {
 
 export function BriefPanel({ state, onRetry }: BriefPanelProps) {
   return (
-    <section aria-labelledby="brief-heading" className="ch-panel ch-detail-section">
-      <h2 id="brief-heading">Brief</h2>
-      {state.kind === "loading" ? <p className="ch-muted" role="status">Loading brief…</p> : null}
-      {state.kind === "error" ? <SectionError message={sectionErrorMessage(state.code)} onRetry={onRetry} /> : null}
-      {state.kind === "ready" ? <BriefBody brief={state.value} /> : null}
+    <section aria-labelledby="brief-heading" className="ch-panel ch-detail-section ch-disclosure">
+      <details>
+        <summary>
+          <h2 id="brief-heading">Brief</h2>
+        </summary>
+        {state.kind === "loading" ? <p className="ch-muted" role="status">Loading brief…</p> : null}
+        {state.kind === "error" ? <SectionError message={sectionErrorMessage(state.code)} onRetry={onRetry} /> : null}
+        {state.kind === "ready" ? <BriefBody brief={state.value} /> : null}
+      </details>
     </section>
   );
 }
@@ -45,7 +49,6 @@ function BriefBody({ brief }: { readonly brief: CallBrief }) {
       <BriefList label="Constraints" items={content.constraints} />
       <BriefList label="Fallbacks" items={content.fallbacks} />
       <BriefCriteria items={content.success_criteria} />
-      <ImmutableRecord brief={brief} />
     </div>
   );
 }
@@ -89,22 +92,6 @@ function BriefCriteria({ items }: { readonly items: readonly string[] }) {
         ))}
       </ol>
     </div>
-  );
-}
-
-function ImmutableRecord({ brief }: { readonly brief: CallBrief }) {
-  if (brief.version === null && brief.sha256 === null) return null;
-  return (
-    <p className="ch-muted ch-immutable">
-      Immutable record
-      {brief.version !== null ? ` · version ${brief.version}` : ""}
-      {brief.sha256 !== null ? (
-        <>
-          {" · sha256 "}
-          <code className="ch-hash">{brief.sha256}</code>
-        </>
-      ) : null}
-    </p>
   );
 }
 

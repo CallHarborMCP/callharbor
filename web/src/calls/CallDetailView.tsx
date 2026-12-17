@@ -10,6 +10,7 @@ import { OutcomePanel } from "./OutcomePanel";
 import { EventTimeline } from "./EventTimeline";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { RecordingPlayer } from "./RecordingPlayer";
+import { TechnicalDetails } from "./TechnicalDetails";
 import type { CallBrief } from "./detailApi";
 import { CallDetailSourceProvider } from "./CallDetailSource";
 import { useCallDetailSource } from "./callDetailContext";
@@ -113,22 +114,25 @@ function CallBody({ call }: { readonly call: Call }) {
 
   const criteria = briefState.kind === "ready" && briefState.value.brief !== null ? briefState.value.brief.success_criteria : null;
 
+  // Primary reading order: who and what, the outcome, then the recording beside the conversation.
+  // Brief, timeline and technical details are secondary and collapsed, so the page stays short.
   return (
     <div className="ch-detail-layout">
       <div className="ch-detail-main">
         <CallFacts call={call} brief={briefState} />
         <OutcomePanel call={call} criteria={criteria} />
-        <TranscriptPanel callId={call.call_id} canSeek={playable} onSeek={seek} />
-      </div>
-      <aside className="ch-detail-side" aria-label="Call record">
-        <BriefPanel state={briefState} onRetry={brief.retry} />
         <RecordingPlayer
           callId={call.call_id}
           recordEffective={call.details.record_effective}
           onPlayableChange={onPlayableChange}
           audioRef={audioRef}
         />
+        <TranscriptPanel callId={call.call_id} canSeek={playable} onSeek={seek} />
+      </div>
+      <aside className="ch-detail-side" aria-label="More about this call">
+        <BriefPanel state={briefState} onRetry={brief.retry} />
         <EventTimeline callId={call.call_id} />
+        <TechnicalDetails call={call} brief={briefState} />
       </aside>
     </div>
   );

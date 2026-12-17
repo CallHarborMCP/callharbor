@@ -1,6 +1,7 @@
-// Timed transcript. Turns keep their server text in full, with uncertainty shown
-// as text (fidelity notes, estimated times, partial badges) and not by colour
-// alone. When a recording can play, a turn's start time seeks the player.
+// Timed transcript. Turns keep their server text in full, with uncertainty shown as text (fidelity
+// notes, estimated times, partial badges) and not by colour alone. Each turn is a compact row: a
+// speaker label with an accent rule, its time, then the text. When a recording can play, a turn's
+// start time seeks the player. The panel is always rendered, so evidence links can focus a turn.
 
 import type { Fidelity, TranscriptPage, TranscriptTurn } from "./detailApi";
 import { useCallDetailSource } from "./callDetailContext";
@@ -28,7 +29,7 @@ export function TranscriptPanel({ callId, canSeek, onSeek }: TranscriptPanelProp
   const { state } = paged;
 
   return (
-    <section aria-labelledby="transcript-heading" className="ch-panel ch-detail-section">
+    <section aria-labelledby="transcript-heading" className="ch-panel ch-detail-section ch-transcript">
       <h2 id="transcript-heading">Transcript</h2>
       {state.kind === "loading" ? <p className="ch-muted" role="status">Loading transcript…</p> : null}
       {state.kind === "error" ? <SectionError message={sectionErrorMessage(state.code)} onRetry={paged.retry} /> : null}
@@ -76,11 +77,19 @@ function TranscriptBody({ pages, nextCursor, loadingMore, moreError, onLoadMore,
           <p>Transcript notes for this call:</p>
           <ul>
             {flags.map((flag) => (
-              <li key={flag}>
-                {flagLabel(flag)} <code>{flag}</code>
-              </li>
+              <li key={flag}>{flagLabel(flag)}</li>
             ))}
           </ul>
+          <details className="ch-event-technical">
+            <summary>Technical codes</summary>
+            <ul className="ch-code-list">
+              {flags.map((flag) => (
+                <li key={flag}>
+                  <code>{flag}</code>
+                </li>
+              ))}
+            </ul>
+          </details>
         </div>
       ) : null}
 
@@ -109,6 +118,17 @@ function TranscriptBody({ pages, nextCursor, loadingMore, moreError, onLoadMore,
   );
 }
 
+function speakerClass(speaker: string): string {
+  switch (speaker) {
+    case "assistant":
+      return "ch-turn--assistant";
+    case "callee":
+      return "ch-turn--recipient";
+    default:
+      return "ch-turn--system";
+  }
+}
+
 function TurnItem({ turn, canSeek, onSeek }: { readonly turn: TranscriptTurn; readonly canSeek: boolean; readonly onSeek: (seconds: number) => void }) {
   const speaker = ownValue(SPEAKER_LABELS, turn.speaker) ?? "Speaker";
   const start = clock(turn.started_ms);
@@ -116,7 +136,7 @@ function TurnItem({ turn, canSeek, onSeek }: { readonly turn: TranscriptTurn; re
   const range = end !== null ? `${start}–${end}` : start;
   const id = `turn-${turn.seq}`;
   return (
-    <li id={id} tabIndex={-1} className="ch-turn">
+    <li id={id} tabIndex={-1} className={`ch-turn ${speakerClass(turn.speaker)}`}>
       <div className="ch-turn-head">
         <span className="ch-turn-speaker">{speaker}</span>
         {canSeek ? (
@@ -133,34 +153,32 @@ function TurnItem({ turn, canSeek, onSeek }: { readonly turn: TranscriptTurn; re
         {turn.finality === "partial" ? <span className="ch-badge ch-badge--partial">Partial</span> : null}
       </div>
       <p className="ch-turn-text">{turn.text}</p>
-      <TurnNotes turn={turn} />
+      <TurnNote turn={turn} />
     </li>
   );
 }
 
-function TurnNotes({ turn }: { readonly turn: TranscriptTurn }) {
+/**
+ * One muted line per turn. It appears only when it adds something the text does not: a fidelity
+ * caveat, an exact or estimated played time, or a quality flag. A plain played turn has no line.
+ */
+function TurnNote({ turn }: { readonly turn: TranscriptTurn }) {
   const uncertain = fidelityNeedsNote(turn.fidelity);
+  const played = turn.played_ms !== null ? clock(turn.played_ms) : null;
+  if (!uncertain && played === null && turn.quality_flags.length === 0) return null;
+  const detail: string[] = [];
+  if (played !== null) detail.push(turn.played_is_estimate ? `Played time estimated: ${played}` : `Played to ${played}`);
+  detail.push(...turn.quality_flags.map(flagLabel));
   return (
-    <div className="ch-turn-notes">
-      <p className="ch-turn-note">
-        {uncertain ? (
-          <>
-            <span className="ch-fidelity">{fidelityLabel(turn.fidelity)}</span>
-            <span className="ch-muted"> — {ownValue(FIDELITY_EXPLANATION, turn.fidelity) ?? FIDELITY_EXPLANATION.unavailable}</span>
-          </>
-        ) : (
-          <span className="ch-muted">Played</span>
-        )}
-      </p>
-      {turn.played_ms !== null ? <PlayedTime ms={turn.played_ms} estimate={turn.played_is_estimate} /> : null}
-      {turn.quality_flags.length > 0 ? (
-        <ul className="ch-turn-flags" aria-label="Turn notes">
-          {turn.quality_flags.map((flag) => (
-            <li key={flag}>{flagLabel(flag)}</li>
-          ))}
-        </ul>
+    <p className="ch-turn-note">
+      {uncertain ? (
+        <>
+          <span className="ch-fidelity">{fidelityLabel(turn.fidelity)}</span>
+          <span className="ch-muted"> — {ownValue(FIDELITY_EXPLANATION, turn.fidelity) ?? FIDELITY_EXPLANATION.unavailable}</span>
+        </>
       ) : null}
-    </div>
+      {detail.length > 0 ? <span className="ch-muted">{uncertain ? ". " : ""}{detail.join(" · ")}</span> : null}
+    </p>
   );
 }
 
@@ -173,13 +191,3 @@ const FIDELITY_EXPLANATION: Readonly<Record<Fidelity, string>> = {
   provider_asr_approximate: "the words were recognised automatically and may not be exact",
   unavailable: "no record of what was played",
 };
-
-function PlayedTime({ ms, estimate }: { readonly ms: number; readonly estimate: boolean }) {
-  return estimate ? (
-    <p className="ch-turn-note ch-muted">
-      Played time estimated: {clock(ms)}
-    </p>
-  ) : (
-    <p className="ch-turn-note ch-muted">Played to {clock(ms)}</p>
-  );
-}

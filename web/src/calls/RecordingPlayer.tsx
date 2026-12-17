@@ -108,13 +108,23 @@ function RecordingBody({
             <strong>Partial recording.</strong> Parts of the call may be missing, or may differ from what was heard.
           </p>
           {recording.quality_flags.length > 0 ? (
-            <ul>
-              {recording.quality_flags.map((flag) => (
-                <li key={flag}>
-                  {flagLabel(flag)} <code>{flag}</code>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul>
+                {recording.quality_flags.map((flag) => (
+                  <li key={flag}>{flagLabel(flag)}</li>
+                ))}
+              </ul>
+              <details className="ch-event-technical">
+                <summary>Technical codes</summary>
+                <ul className="ch-code-list">
+                  {recording.quality_flags.map((flag) => (
+                    <li key={flag}>
+                      <code>{flag}</code>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </>
           ) : null}
         </div>
       ) : null}

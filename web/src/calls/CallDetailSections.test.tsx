@@ -76,14 +76,31 @@ describe("CallDetailView page", () => {
     expect(await screen.findByRole("region", { name: "Call facts" })).toBeInTheDocument();
   });
 
-  it("names each section with an h2 and labels the two columns", async () => {
+  it("names each section with an h2 and puts the secondary sections in the side column", async () => {
     stubRoutes(defaults());
     renderCall();
     await screen.findByRole("region", { name: "Call facts" });
-    for (const name of ["Brief", "Task outcome", "Transcript", "Recording", "Timeline"]) {
+    for (const name of ["Outcome", "Transcript", "Recording", "Brief", "Timeline", "Technical details"]) {
       expect(screen.getByRole("heading", { level: 2, name })).toBeInTheDocument();
     }
-    expect(screen.getByRole("complementary", { name: "Call record" })).toBeInTheDocument();
+    const side = screen.getByRole("complementary", { name: "More about this call" });
+    expect(within(side).getByRole("region", { name: "Brief" })).toBeInTheDocument();
+    expect(within(side).getByRole("region", { name: "Timeline" })).toBeInTheDocument();
+    expect(within(side).getByRole("region", { name: "Technical details" })).toBeInTheDocument();
+  });
+
+  it("keeps the brief, timeline and technical details collapsed until they are opened", async () => {
+    stubRoutes(defaults());
+    renderCall();
+    await screen.findByRole("region", { name: "Call facts" });
+    for (const name of ["Brief", "Timeline", "Technical details"]) {
+      const details = screen.getByRole("region", { name }).querySelector("details");
+      expect(details, name).not.toBeNull();
+      expect(details).not.toHaveAttribute("open");
+    }
+    // The transcript and the outcome are the primary content, so they are never inside a disclosure.
+    expect(screen.getByRole("region", { name: "Transcript" }).closest("details")).toBeNull();
+    expect(screen.getByRole("region", { name: "Outcome" }).closest("details")).toBeNull();
   });
 
   it("loads each section on its own, so a failed section does not block the others", async () => {
@@ -123,12 +140,12 @@ describe("brief", () => {
     ]);
   });
 
-  it("shows the version and sha256 as an immutable record", async () => {
+  it("shows the version and sha256 as an immutable record, in Technical details", async () => {
     stubRoutes(defaults());
     renderCall();
-    const brief = await screen.findByRole("region", { name: "Brief" });
-    expect(await within(brief).findByText(/Immutable record/)).toHaveTextContent(`version 1`);
-    expect(within(brief).getByText("a".repeat(64))).toBeInTheDocument();
+    const technical = await screen.findByRole("region", { name: "Technical details" });
+    expect(await within(technical).findByText(/Immutable record/)).toHaveTextContent(`version 1`);
+    expect(within(technical).getByText("a".repeat(64))).toBeInTheDocument();
   });
 
   it("says the brief was removed by retention when it is unavailable", async () => {
@@ -167,46 +184,49 @@ describe("task outcome", () => {
     ],
   };
 
-  it("shows the outcome, reason labels with raw codes, the source and the assessed time", async () => {
+  it("shows the outcome, the human reason, the source and the assessed time, with raw codes in Technical details", async () => {
     stubRoutes(defaults({ [CALL]: jsonResponse(200, buildCall({ details: { ...buildCall().details, task_assessment: assessment } })) }));
     renderCall();
-    const outcome = await screen.findByRole("region", { name: "Task outcome" });
+    const outcome = await screen.findByRole("region", { name: "Outcome" });
     expect(within(outcome).getByText("Partial success")).toBeInTheDocument();
-    expect(within(outcome).getByText("Voice session report")).toBeInTheDocument();
+    expect(within(outcome).getByText(/Reported by the voice session/)).toBeInTheDocument();
     expect(within(outcome).getByText("An alternative was accepted")).toBeInTheDocument();
-    expect(within(outcome).getByText("alternative_accepted")).toBeInTheDocument();
+    // The raw reason code is not in the outcome panel; it is in Technical details.
+    expect(within(outcome).queryByText("alternative_accepted")).toBeNull();
     const assessed = outcome.querySelector("time");
     expect(assessed).toHaveAttribute("dateTime", "2026-11-30T14:07:50.000Z");
+    const technical = screen.getByRole("region", { name: "Technical details" });
+    expect(within(technical).getByText("alternative_accepted")).toBeInTheDocument();
+    expect(within(technical).getByText("hangup_requested")).toBeInTheDocument();
   });
 
   it("names the criterion with its text from the brief, and marks met and not met", async () => {
     stubRoutes(defaults({ [CALL]: jsonResponse(200, buildCall({ details: { ...buildCall().details, task_assessment: assessment } })) }));
     renderCall();
-    const outcome = await screen.findByRole("region", { name: "Task outcome" });
+    const outcome = await screen.findByRole("region", { name: "Outcome" });
     expect(await within(outcome).findByText("Appointment booked for next week.", { exact: false })).toBeInTheDocument();
     expect(within(outcome).getByText("Met")).toBeInTheDocument();
     expect(within(outcome).getByText("Not met")).toBeInTheDocument();
-    expect(within(outcome).getByText("hangup_requested")).toBeInTheDocument();
   });
 
   it("says not assessed yet when there is no outcome", async () => {
     stubRoutes(defaults({ [CALL]: jsonResponse(200, buildCall({ task_outcome: null, details: { ...buildCall().details, task_assessment: null } })) }));
     renderCall();
-    const outcome = await screen.findByRole("region", { name: "Task outcome" });
+    const outcome = await screen.findByRole("region", { name: "Outcome" });
     expect(within(outcome).getByText(/Not assessed yet/)).toBeInTheDocument();
   });
 
   it("explains a failed outcome and an unknown outcome in plain words", async () => {
     stubRoutes(defaults({ [CALL]: jsonResponse(200, buildCall({ task_outcome: "failed" })) }));
     renderCall();
-    const outcome = await screen.findByRole("region", { name: "Task outcome" });
+    const outcome = await screen.findByRole("region", { name: "Outcome" });
     expect(within(outcome).getByText(/did not meet its success criteria/)).toBeInTheDocument();
   });
 
   it("explains an unknown outcome", async () => {
     stubRoutes(defaults({ [CALL]: jsonResponse(200, buildCall({ task_outcome: "unknown" })) }));
     renderCall();
-    const outcome = await screen.findByRole("region", { name: "Task outcome" });
+    const outcome = await screen.findByRole("region", { name: "Outcome" });
     expect(within(outcome).getByText(/not enough evidence/)).toBeInTheDocument();
   });
 
@@ -221,7 +241,7 @@ describe("task outcome", () => {
       }),
     );
     renderCall();
-    const outcome = await screen.findByRole("region", { name: "Task outcome" });
+    const outcome = await screen.findByRole("region", { name: "Outcome" });
     const link = await within(outcome).findByRole("link", { name: "Transcript turn 4" });
     expect(link).toHaveAttribute("href", "#turn-4");
 
@@ -231,6 +251,22 @@ describe("task outcome", () => {
     fireEvent.click(link);
     expect(li).toHaveFocus();
     expect(window.location.hash).toBe("");
+  });
+
+  it("moves focus to a transcript turn even while the brief and timeline are collapsed", async () => {
+    stubRoutes(
+      defaults({
+        [CALL]: jsonResponse(200, buildCall({ details: { ...buildCall().details, task_assessment: assessment } })),
+        [`${CALL}/transcript`]: jsonResponse(200, buildTranscript([buildTurn({ seq: 4, text: "Still in the DOM." })])),
+      }),
+    );
+    renderCall();
+    const outcome = await screen.findByRole("region", { name: "Outcome" });
+    fireEvent.click(await within(outcome).findByRole("link", { name: "Transcript turn 4" }));
+    const li = (await screen.findByText("Still in the DOM.")).closest("li");
+    expect(li).toHaveFocus();
+    // The collapsed disclosures stay closed: the evidence link does not open them.
+    expect(screen.getByRole("region", { name: "Brief" }).querySelector("details")).not.toHaveAttribute("open");
   });
 });
 
@@ -388,11 +424,12 @@ describe("transcript", () => {
     expect(within(transcript).getByText(/no record of what was played/)).toBeInTheDocument();
   });
 
-  it("says Played for a played turn, with no uncertainty note", async () => {
-    stubRoutes(defaults({ [`${CALL}/transcript`]: jsonResponse(200, buildTranscript([buildTurn({ text: "Clear." })])) }));
+  it("adds no note for a plain played turn, so its text is the whole row", async () => {
+    stubRoutes(defaults({ [`${CALL}/transcript`]: jsonResponse(200, buildTranscript([buildTurn({ seq: 1, text: "Clear." })])) }));
     renderCall();
     const transcript = await screen.findByRole("region", { name: "Transcript" });
-    expect(await within(transcript).findByText("Played")).toBeInTheDocument();
+    const turn = await within(transcript).findByText("Clear.");
+    expect(turn.closest("li")?.querySelector(".ch-turn-note")).toBeNull();
     expect(within(transcript).queryByText(/Playout unconfirmed/)).not.toBeInTheDocument();
   });
 

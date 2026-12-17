@@ -1,5 +1,5 @@
-// The task outcome, separate from the technical status. A connected or ended call
-// can still have failed its task, and a pending call has no outcome yet.
+// The task outcome, in human words. Raw reason and event codes are in TechnicalDetails, so this
+// panel never repeats the technical status. A pending call has no outcome yet.
 
 import type { MouseEvent } from "react";
 import type { Call, TaskEvidence } from "./api";
@@ -17,35 +17,25 @@ export function OutcomePanel({ call, criteria }: OutcomePanelProps) {
   const assessment = call.details.task_assessment;
   return (
     <section aria-labelledby="outcome-heading" className="ch-panel ch-detail-section">
-      <h2 id="outcome-heading">Task outcome</h2>
+      <h2 id="outcome-heading">Outcome</h2>
       <p className="ch-outcome-summary">
         <OutcomeBadge outcome={call.task_outcome} /> <span>{outcomeSentence(call.task_outcome)}</span>
       </p>
-      <p className="ch-muted ch-hint">The technical status only says how the call ran. It does not say whether the task was done.</p>
 
       {assessment === null ? null : (
         <>
-          <dl className="ch-facts ch-outcome-facts">
-            <div>
-              <dt>Source</dt>
-              <dd>{assessment.source === "voice_session" ? "Voice session report" : "Technical"}</dd>
-            </div>
-            <div>
-              <dt>Assessed</dt>
-              <dd>
-                <AssessedTime value={assessment.assessed_at} />
-              </dd>
-            </div>
-          </dl>
+          <p className="ch-muted ch-hint">
+            Reported by {assessment.source === "voice_session" ? "the voice session" : "the technical record"}
+            {" · "}
+            <AssessedTime value={assessment.assessed_at} />
+          </p>
 
           {assessment.reason_codes.length > 0 ? (
             <div className="ch-outcome-block">
-              <h3>Reasons</h3>
+              <h3>Why</h3>
               <ul className="ch-reason-list">
                 {assessment.reason_codes.map((code) => (
-                  <li key={code}>
-                    <span>{reasonLabel(code)}</span> <code>{code}</code>
-                  </li>
+                  <li key={code}>{reasonLabel(code)}</li>
                 ))}
               </ul>
             </div>
@@ -79,14 +69,16 @@ function AssessedTime({ value }: { readonly value: string }) {
 }
 
 function EvidenceList({ evidence, criteria }: { readonly evidence: readonly TaskEvidence[]; readonly criteria: readonly string[] | null }) {
-  if (evidence.length === 0) {
-    return <p className="ch-muted">No evidence was recorded for this outcome.</p>;
+  // Call events are not transcript evidence; their codes are in Technical details.
+  const turns = evidence.filter((item) => item.kind !== "call_event");
+  if (turns.length === 0) {
+    return <p className="ch-muted">No transcript evidence was recorded for this outcome.</p>;
   }
   return (
     <div className="ch-outcome-block">
       <h3>Evidence</h3>
       <ul className="ch-evidence-list">
-        {evidence.map((item) => (
+        {turns.map((item) => (
           <li key={`${item.kind}-${item.seq}-${item.criterion ?? ""}`} className="ch-evidence-item">
             <EvidenceLine item={item} criteria={criteria} />
           </li>
@@ -97,13 +89,6 @@ function EvidenceList({ evidence, criteria }: { readonly evidence: readonly Task
 }
 
 function EvidenceLine({ item, criteria }: { readonly item: TaskEvidence; readonly criteria: readonly string[] | null }) {
-  if (item.kind === "call_event") {
-    return (
-      <>
-        <span>Call event</span> <code>{item.code ?? "no code"}</code> <span className="ch-muted">at event {item.seq}</span>
-      </>
-    );
-  }
   const criterionText = item.criterion !== undefined ? criteria?.[item.criterion - 1] : undefined;
   return (
     <>
@@ -125,7 +110,8 @@ function MetBadge({ met }: { readonly met: boolean | null | undefined }) {
 
 /**
  * Scrolls to and focuses the transcript turn with this seq. The hash is not
- * written to the URL, so Back and Forward keep the call page as it was.
+ * written to the URL, so Back and Forward keep the call page as it was. The
+ * transcript is always rendered, so the target exists whichever disclosure is open.
  */
 function TurnLink({ seq }: { readonly seq: number }) {
   function jump(event: MouseEvent<HTMLAnchorElement>) {
