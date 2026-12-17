@@ -83,6 +83,11 @@ func ParseServerEvent(b []byte) (realtime.Event, error) {
 		if e.Delegation == nil || e.Delegation.ID == "" {
 			return ev, bad("delegation.id")
 		}
+		// Only client-owned work may reach the engine. A responses or decisions
+		// target would be a server-side backend this session never authorized.
+		if e.Delegation.Target != "client" {
+			return ev, fmt.Errorf("%w: %s target %q, want client", realtime.ErrProtocol, e.Type, e.Delegation.Target)
+		}
 		if err := realtime.CheckIDs(e.Delegation.ID); err != nil {
 			return ev, err
 		}

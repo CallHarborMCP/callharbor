@@ -100,6 +100,15 @@ type TaskAcker interface {
 	AckTaskReport(ctx context.Context, callID, status string) error
 }
 
+// DelegationDecliner is implemented by sessions whose protocol delegates
+// client-owned work to the caller's application. The decline tells the model the
+// action is unavailable. It never runs the work or reports a result. The
+// acknowledgement is not awaited by the engine, and a session without this
+// interface sends nothing.
+type DelegationDecliner interface {
+	DeclineDelegation(ctx context.Context, delegationID string) error
+}
+
 // Task report acknowledgement statuses, sent as the function output.
 const (
 	TaskAckRecorded = "recorded"
@@ -643,6 +652,7 @@ func (f *firstError) get() error {
 }
 
 func pumpDownlink(ctx context.Context, sess realtime.Session, bridge AudioBridge, sink EventSink, vm *voicemailHangup) (Result, error) {
+	declined := map[string]bool{}
 	for {
 		ev, err := sess.Next(ctx)
 		if err != nil {
@@ -650,6 +660,10 @@ func pumpDownlink(ctx context.Context, sess realtime.Session, bridge AudioBridge
 		}
 		sink(ev)
 		switch ev.Kind {
+		case realtime.EventDelegation:
+			if err := declineOnce(ctx, sess, ev.DelegationID, declined); err != nil {
+				return Result{}, err
+			}
 		case realtime.EventAudio:
 			vm.audio(vm.now())
 			if err := bridge.Play(ctx, ev.Audio); err != nil {
@@ -673,6 +687,21 @@ func pumpDownlink(ctx context.Context, sess realtime.Session, bridge AudioBridge
 			vm.reportSeen(ev)
 		}
 	}
+}
+
+// declineOnce answers a client delegation once per delegation ID, so a repeated
+// session.delegation.created does not make the model speak the decline twice. A
+// session without DelegationDecliner sends nothing. A failed write is a
+// transport failure: the provider connection is unusable, so the run ends.
+func declineOnce(ctx context.Context, sess realtime.Session, delegationID string, declined map[string]bool) error {
+	decliner, ok := sess.(DelegationDecliner)
+	if !ok || declined[delegationID] {
+		return nil
+	}
+	declined[delegationID] = true
+	wctx, cancel := context.WithTimeout(ctx, uplinkWriteTimeout)
+	defer cancel()
+	return realtime.Transport(decliner.DeclineDelegation(wctx, delegationID))
 }
 
 // ackTaskReport acknowledges a task report on sessions that support it. A

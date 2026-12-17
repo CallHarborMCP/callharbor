@@ -138,16 +138,37 @@ func TestVoicemailHumanAnswerIsNotEnded(t *testing.T) {
 	assertOutcome(t, m, "success", "ended")
 }
 
-// SIMULATED: live_ws delegation. The pinned session.delegation.created shape
-// arrives on a live call. It is never read as a voicemail report, so the call
-// is not ended by CallHarbor and the outcome stays the live self-report
-// limitation.
-func TestVoicemailLiveDelegationDoesNotEnd(t *testing.T) {
+// SIMULATED: live_ws delegation (#212). The pinned session.delegation.created
+// shape arrives on a live call, twice with the same id. The engine declines it
+// once with a session.commentary.append correlated by delegation_id, and does
+// not ask the model to respond or change the session. The call continues, and
+// the outcome stays the live self-report limitation: a delegation is never read
+// as a voicemail report or as a result.
+func TestLiveDelegationDeclinedOnceAndCallContinues(t *testing.T) {
 	c := startOutcomeCall(t, realtime.ProtocolLive, "vm-del", observability.NewLogger(io.Discard, slog.LevelError),
 		[]string{"A table for two is booked"}, nil)
-	c.ai.sendRaw(c.t, map[string]any{"type": "session.delegation.created", "event_id": "evt_delegation_001",
-		"offset_ms": 3600, "delegation": map[string]any{"id": "del_abc123", "type": "delegation", "target": "client"}})
+	delegation := map[string]any{"type": "session.delegation.created", "event_id": "evt_delegation_001",
+		"offset_ms": 3600, "delegation": map[string]any{"id": "del_abc123", "type": "delegation", "target": "client"}}
+	c.ai.sendRaw(c.t, delegation)
+	c.ai.sendRaw(c.t, delegation)
 	quietFor(t, c, voicemailQuietWindow)
+
+	commentaries := c.ai.commentariesSeen()
+	if len(commentaries) != 1 {
+		t.Fatalf("commentaries = %d, want exactly one decline for the duplicate delegation", len(commentaries))
+	}
+	if commentaries[0]["delegation_id"] != "del_abc123" {
+		t.Fatalf("decline delegation_id = %v, want del_abc123", commentaries[0]["delegation_id"])
+	}
+	if s, _ := commentaries[0]["content"].(string); s == "" {
+		t.Fatal("decline has no content")
+	}
+	if n := c.ai.plainResponseCount(); n != 0 {
+		t.Fatalf("plain response.create sent %d times, want none", n)
+	}
+	if n := len(c.ai.outOfBandRequests()); n != 0 {
+		t.Fatalf("out-of-band response.create sent %d times, want none", n)
+	}
 	m := c.finish("ended")
 	assertOutcome(t, m, "unknown", "ended", "assessment_unsupported")
 }
