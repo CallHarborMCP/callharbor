@@ -75,7 +75,7 @@ func BenchmarkAgentAudio(b *testing.B) {
 				if err != nil {
 					b.Fatal(err)
 				}
-				if _, err := br.Send(src, len(out), now); err != nil {
+				if _, err := br.Send(src, len(out), len(out), now); err != nil {
 					b.Fatal(err)
 				}
 				// Clear the ledger's pending marks every 512 sends so memory stays

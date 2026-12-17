@@ -144,7 +144,7 @@ func TestBargeInDoesNotCountUnechoedAudio(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := b.Send(src, len(out), t0); err != nil {
+		if _, err := b.Send(src, len(out), len(out), t0); err != nil {
 			t.Fatal(err)
 		}
 	}

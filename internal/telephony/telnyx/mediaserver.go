@@ -368,12 +368,6 @@ type BridgeSink struct {
 	// cut or Close.
 	tail    []byte
 	tailSrc audio.SourceRef
-	// modelDur is the converted model audio per source, before any silence
-	// padding. The ledger counts padded wire time in Sent, so cuts and the
-	// playout view report modelDur instead, and padding is never claimed as
-	// model audio. Entries are kept for every source the ledger holds, as the
-	// ledger's own item map already is, so this adds no unbounded state.
-	modelDur map[audio.SourceRef]time.Duration
 	// turn counts caller turns; inTurn is true from a Start edge to its End.
 	// InterruptTurn cuts only while the caller is still in the turn it names.
 	// turnStart is when the open turn began; a turn that stays open past
@@ -484,7 +478,7 @@ func NewBridgeSink(b *voicebridge.Bridge, send Send) (*BridgeSink, error) {
 	if b == nil || send == nil {
 		return nil, errors.New("telnyx: bridge sink requires a bridge and sender")
 	}
-	return &BridgeSink{bridge: b, send: send, cut: make(map[string]bool), modelDur: make(map[audio.SourceRef]time.Duration), now: time.Now}, nil
+	return &BridgeSink{bridge: b, send: send, cut: make(map[string]bool), now: time.Now}, nil
 }
 
 // SetClock replaces the wall clock. Tests use it to make timing deterministic.
@@ -784,8 +778,12 @@ func (s *BridgeSink) AgentAudio(ctx context.Context, src audio.SourceRef, provid
 // wireChunk is one outbound media chunk: its payload in leg bytes, and, once
 // committed, its mark and the time it starts playing.
 type wireChunk struct {
-	src       audio.SourceRef
-	payload   []byte
+	src audio.SourceRef
+	// payload is the chunk as sent, in leg bytes, including any silence padding.
+	payload []byte
+	// model is the length in leg bytes of the provider audio at the start of
+	// payload. The rest of payload is padding. It is len(payload) when unpadded.
+	model     int
 	mark      string
 	playStart time.Time
 }
@@ -812,11 +810,6 @@ func (s *BridgeSink) frameLocked(src audio.SourceRef, provider []byte, now time.
 	if err != nil {
 		return nil, err
 	}
-	// The converted audio is model audio. Padding added below is not counted.
-	model, err := s.bridge.LegFormat().Duration(len(leg))
-	if err != nil {
-		return nil, err
-	}
 	minB, maxB := s.chunkBytes(MinOutboundChunk), s.chunkBytes(MaxOutboundChunk)
 	var plan []wireChunk
 	buf := s.tail
@@ -825,13 +818,13 @@ func (s *BridgeSink) frameLocked(src audio.SourceRef, provider []byte, now time.
 		if err != nil {
 			return nil, err
 		}
-		plan = append(plan, wireChunk{src: s.tailSrc, payload: p})
+		plan = append(plan, wireChunk{src: s.tailSrc, payload: p, model: len(buf)})
 		buf = nil
 	}
 	buf = append(append([]byte(nil), buf...), leg...)
 	for len(buf) >= minB {
 		n := min(len(buf), maxB)
-		plan = append(plan, wireChunk{src: src, payload: buf[:n]})
+		plan = append(plan, wireChunk{src: src, payload: buf[:n], model: n})
 		buf = buf[n:]
 	}
 	if len(buf) > 0 && !s.bridge.PlayoutEnd().After(now.Add(MinOutboundChunk)) {
@@ -839,7 +832,7 @@ func (s *BridgeSink) frameLocked(src audio.SourceRef, provider []byte, now time.
 		if err != nil {
 			return nil, err
 		}
-		plan = append(plan, wireChunk{src: src, payload: p})
+		plan = append(plan, wireChunk{src: src, payload: p, model: len(buf)})
 		buf = nil
 	}
 	if s.bridge.PendingLive()+len(plan) > MaxPendingMarks {
@@ -855,7 +848,6 @@ func (s *BridgeSink) frameLocked(src audio.SourceRef, provider []byte, now time.
 		}
 		out = append(out, committed)
 	}
-	s.modelDur[src] += model
 	s.tail, s.tailSrc = buf, src
 	if len(buf) == 0 {
 		s.tail, s.tailSrc = nil, audio.SourceRef{}
@@ -889,7 +881,7 @@ func (s *BridgeSink) commitLocked(c wireChunk, now time.Time) (wireChunk, error)
 	if playStart.Before(now) {
 		playStart = now
 	}
-	mark, err := s.bridge.Send(c.src, len(c.payload), now)
+	mark, err := s.bridge.Send(c.src, len(c.payload), c.model, now)
 	if err != nil {
 		return wireChunk{}, err
 	}
@@ -909,7 +901,7 @@ func (s *BridgeSink) flushTailLocked(now time.Time) ([]wireChunk, error) {
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.commitLocked(wireChunk{src: s.tailSrc, payload: p}, now)
+	c, err := s.commitLocked(wireChunk{src: s.tailSrc, payload: p, model: len(s.tail)}, now)
 	if err != nil {
 		return nil, err
 	}
@@ -989,8 +981,11 @@ func (s *BridgeSink) releaseHeld() error {
 // flushHeld releases held anonymous audio in arrival order while the gate is
 // open. Each chunk is accounted under the source HeldSource gives at release, so
 // a reply that began before the caller's end edge is booked to the utterance
-// that edge opened. A chunk the ledger cannot take stays held and
-// ErrPlayoutBackpressure is returned. flushHeld is called with wmu held and mu
+// that edge opened. Backpressure is checked before conversion: if the ledger
+// cannot take another chunk, the chunk stays held and ErrPlayoutBackpressure is
+// returned. Once a chunk has been converted it leaves the held queue whatever
+// the outcome. A framing failure after conversion drops it with the error, so a
+// retry never converts it twice. flushHeld is called with wmu held and mu
 // released. fromMedia is true only for the end-edge release from Media; the agent
 // path passes false and leaves a pending release to Media.
 func (s *BridgeSink) flushHeld(ctx context.Context, fromMedia bool) error {
@@ -1112,11 +1107,7 @@ func (s *BridgeSink) cutLocked() Cut {
 	// item's estimate, which is the value truncate must report.
 	if cut.ItemID != "" {
 		if it, ok := s.bridge.Item(s.last); ok {
-			it = s.modelCapLocked(it)
-			// Played is capped at the model duration too: a cut inside the
-			// padding reports the model audio heard, never silence.
-			cut.Played = min(s.bridge.Position(s.last, s.now()), it.Sent)
-			cut.Sent = it.Sent
+			cut.Played, cut.Sent = s.bridge.Position(s.last, s.now()), it.Sent
 		}
 	}
 	return cut
@@ -1144,36 +1135,12 @@ func (s *BridgeSink) AnyUnconfirmed() bool {
 }
 
 // Playout returns the playout accounting for one source. It takes the sink
-// lock, so it is safe to call from any goroutine while the stream runs.
-// Padding is not model audio, so the result reports at most the model duration
-// (see modelCapLocked).
+// lock, so it is safe to call from any goroutine while the stream runs. The
+// ledger counts model audio only, so padding is never reported as played.
 func (s *BridgeSink) Playout(src audio.SourceRef) (audio.ItemPlayout, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	it, ok := s.bridge.Item(src)
-	if !ok {
-		return it, false
-	}
-	return s.modelCapLocked(it), true
-}
-
-// modelCapLocked returns it with Sent capped at the source's model duration.
-// The ledger counts padded wire time, so Sent can exceed the model audio by the
-// padding of the source's final chunk. Padding is codec silence at the end of
-// a source, so the model audio is a prefix of the padded timeline. Estimated,
-// Confirmed, Discarded and Unconfirmed are capped at the same value so the
-// ledger's sums still close. The caller holds mu.
-func (s *BridgeSink) modelCapLocked(it audio.ItemPlayout) audio.ItemPlayout {
-	model, ok := s.modelDur[it.Source]
-	if !ok || it.Sent <= model {
-		return it
-	}
-	it.Sent = model
-	it.Confirmed = min(it.Confirmed, model)
-	it.Estimated = min(it.Estimated, model)
-	it.Discarded = min(it.Discarded, model)
-	it.Unconfirmed = min(it.Unconfirmed, model)
-	return it
+	return s.bridge.Item(src)
 }
 
 // ReopenTurn opens the anonymous turn after the caller has finished speaking,

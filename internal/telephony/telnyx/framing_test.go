@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/audio"
+	"github.com/CallHarborMCP/callharbor/internal/recording"
 	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx"
 	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx/telnyxfake"
 	"github.com/CallHarborMCP/callharbor/internal/voicebridge"
@@ -453,6 +454,100 @@ func TestCutInsidePaddingReportsOnlyModelAudio(t *testing.T) {
 	if it.Sent > realMS*time.Millisecond {
 		t.Fatalf("recording Playout Sent = %v, want at most the real %v", it.Sent, realMS*time.Millisecond)
 	}
+}
+
+// TestPaddingInsideItemIsNotPlayedEvidence mirrors the mid-source repro. Two 5 ms
+// deltas on an idle leg are each padded to a 20 ms wire chunk, and 20 ms of real
+// audio of the same item follows. Only the two padded marks echo. Their 40 ms of
+// wire time is 10 ms of model audio, and the real chunk never echoes, so the
+// item must stay unsettled and must not be recorded as played. A cut inside the
+// real chunk must report no more model audio than was heard.
+func TestPaddingInsideItemIsNotPlayedEvidence(t *testing.T) {
+	var c outCapture
+	t0 := time.Unix(1_800_000_000, 0)
+	clock := &lateClock{now: t0}
+	s := newCapturedSink(t, &c, clock)
+	ctx := context.Background()
+	src := audio.SourceRef{ItemID: "item_mid"}
+
+	// Two 5 ms deltas on an idle leg: each is padded to 20 ms and sent at once.
+	if err := s.AgentAudio(ctx, src, patternBytes(40, 0x10)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AgentAudio(ctx, src, patternBytes(40, 0x20)); err != nil {
+		t.Fatal(err)
+	}
+	// Then 20 ms of real audio of the same item, sent once the padded chunks
+	// have finished so the leg is idle again.
+	clock.Set(t0.Add(40 * time.Millisecond))
+	if err := s.AgentAudio(ctx, src, patternBytes(160, 0x30)); err != nil {
+		t.Fatal(err)
+	}
+	var marks []string
+	for _, f := range c.frames() {
+		if f.event == "mark" {
+			marks = append(marks, f.mark)
+		}
+	}
+	if len(marks) != 3 {
+		t.Fatalf("sent %d marks, want 3 (two padded, one real)", len(marks))
+	}
+	// Echo only the two padded marks, each once its 20 ms has played.
+	clock.Set(t0.Add(20 * time.Millisecond))
+	if err := s.Mark(marks[0]); err != nil {
+		t.Fatal(err)
+	}
+	clock.Set(t0.Add(40 * time.Millisecond))
+	if err := s.Mark(marks[1]); err != nil {
+		t.Fatal(err)
+	}
+
+	it, ok := s.Playout(src)
+	if !ok {
+		t.Fatal("source has no playout entry")
+	}
+	const modelConfirmed = 10 * time.Millisecond // 5 ms + 5 ms of the two padded chunks
+	if it.Confirmed != modelConfirmed {
+		t.Fatalf("confirmed = %v, want the model audio of the echoed chunks %v", it.Confirmed, modelConfirmed)
+	}
+	// The real 20 ms chunk never echoed, so the item must not look settled.
+	if playoutSettledForTest(it) {
+		t.Fatalf("item settled with the real chunk unechoed: %+v", it)
+	}
+	ag, err := recording.AgentEntry("hello", nil, it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ag.Fidelity == recording.FidelityPlayed {
+		t.Fatalf("unechoed real audio recorded as played: %+v", ag)
+	}
+
+	// A cut inside the real chunk, 10 ms into it (its playout begins at 40 ms).
+	clock.Set(t0.Add(50 * time.Millisecond))
+	cut, err := s.Interrupt(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const heardModel = 10*time.Millisecond + 10*time.Millisecond // padded chunks' model + 10 ms of real
+	if cut.Played > heardModel {
+		t.Fatalf("cut Played = %v, want at most the model audio heard %v", cut.Played, heardModel)
+	}
+	if cut.Played > cut.Sent {
+		t.Fatalf("cut Played %v exceeds Sent %v", cut.Played, cut.Sent)
+	}
+	after, ok := s.Playout(src)
+	if !ok {
+		t.Fatal("source has no playout entry after the cut")
+	}
+	if after.Estimated > heardModel {
+		t.Fatalf("estimated played = %v, want at most the model audio heard %v", after.Estimated, heardModel)
+	}
+}
+
+// playoutSettledForTest mirrors the transcript recorder's settled rule:
+// every sent byte is estimated, discarded or unconfirmed.
+func playoutSettledForTest(p audio.ItemPlayout) bool {
+	return p.Estimated+p.Discarded+p.Unconfirmed >= p.Sent
 }
 
 // TestInterruptDiscardsBufferedAgentTail checks barge-in with buffered agent

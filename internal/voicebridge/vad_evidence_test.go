@@ -229,7 +229,7 @@ func runLeg(t *testing.T, caller, agent []int16) (starts, ends []int) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := b.Send(audio.SourceRef{ItemID: "agent"}, len(out), now); err != nil {
+			if _, err := b.Send(audio.SourceRef{ItemID: "agent"}, len(out), len(out), now); err != nil {
 				t.Fatal(err)
 			}
 			next++

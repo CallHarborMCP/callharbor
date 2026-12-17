@@ -538,7 +538,7 @@ func (s *MediaSession) sendChunk(ctx context.Context, conn *websocket.Conn, it o
 		s.stats.OutboundDiscarded++
 		return nil
 	}
-	name, err := s.ledger.Send(it.src, len(it.payload), s.cfg.Now())
+	name, err := s.ledger.Send(it.src, len(it.payload), len(it.payload), s.cfg.Now())
 	if err != nil {
 		return err
 	}

@@ -136,10 +136,13 @@ func (b *Bridge) ConvertAgent(providerBytes []byte) ([]byte, error) {
 	return audio.Encode(nil, b.leg, s)
 }
 
-// Send records n leg bytes handed to the telephony leg at now and returns the
-// mark name the caller must send immediately after the media.
-func (b *Bridge) Send(src audio.SourceRef, n int, now time.Time) (string, error) {
-	return b.ledger.Send(src, n, now)
+// Send records one chunk handed to the telephony leg at now and returns the mark
+// name the caller must send immediately after the media. wireN is the leg bytes
+// sent, including any silence padding. modelN is the provider audio at the start
+// of those bytes; the rest is padding. Accounting counts modelN only (see
+// audio.PlayoutLedger.Send).
+func (b *Bridge) Send(src audio.SourceRef, wireN, modelN int, now time.Time) (string, error) {
+	return b.ledger.Send(src, wireN, modelN, now)
 }
 
 // Echo classifies a mark echoed by the telephony leg.
