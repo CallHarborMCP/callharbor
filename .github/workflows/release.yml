@@ -339,7 +339,7 @@ jobs:
           [[ "$HIGHEST" == true ]] && refs+=("$IMAGE:latest")
           for ref in "${refs[@]}"; do
             if ! docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then
-              echo "::error::$ref is not anonymously readable. Make the GHCR package public and link it to $GH_REPO (package settings), then re-run this workflow; the draft release is kept." >&2
+              echo "::error::$ref is not anonymously readable. One-time owner action on the first release: set the package public at https://github.com/orgs/CallHarborMCP/packages/container/callharbor/settings (Danger Zone → Change visibility → Public). Then use 'Re-run failed jobs' on this same workflow run; do not re-tag or create a new release. The draft release is kept." >&2
               exit 1
             fi
           done

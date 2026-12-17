@@ -90,6 +90,14 @@ The `--previous` option of `release-smoke.sh` is a limitation. CI and the candid
 
 Cross-compiled multi-platform `buildx` output is also checked only in `release.yml`. CI builds each architecture natively.
 
+### First publication (one-time owner setup)
+
+The first release run's `build` job creates the GHCR package `ghcr.io/callharbormcp/callharbor`. A package first published this way is private by default. Its `org.opencontainers.image.source` label links it to this repository, so Actions can access it, but it is not public.
+
+The run then stops at the "Check anonymous GHCR readability before publication" gate and keeps the draft release. An organization owner or package admin then sets the package to Public at <https://github.com/orgs/CallHarborMCP/packages/container/callharbor/settings> (Danger Zone → Change visibility → Public). This change is irreversible, and the organization's Packages settings must allow public packages. Then use "Re-run failed jobs" on that same workflow run. Do not create a new tag. Later releases need no action.
+
+`scripts/verify-release-artifacts.sh` checks anonymous pull with a pull-only token and no credentials. It also checks that the index annotations `org.opencontainers.image.version`, `org.opencontainers.image.revision` and `org.opencontainers.image.source` match the tag, the tagged commit and this repository.
+
 ## Disclosed limitations
 
 - **Live GPT-Live outcome.** The task outcome on `live_ws` is `unknown` with `assessment_unsupported`. GPT-Live gives the model no client-owned report channel without a backend delegation, which the product scope prohibits (FEASIBILITY R20).
