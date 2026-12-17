@@ -1,6 +1,7 @@
 package telnyx
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -88,6 +89,11 @@ func TestDialSendsDocumentedRequestAndReturnsIDs(t *testing.T) {
 	}
 	if sent["stream_bidirectional_mode"] != "rtp" || sent["stream_establish_before_call_originate"] != true {
 		t.Fatalf("media stream not configured before answer: %s", calls[0].body)
+	}
+	// Telnyx's default is reconnect on. Reconnect is off so a dropped stream
+	// ends at once; the key must be on the wire, not left to the default.
+	if !bytes.Contains(calls[0].body, []byte(`"enable_reconnect":false`)) {
+		t.Fatalf("dial body does not disable stream reconnect: %s", calls[0].body)
 	}
 }
 

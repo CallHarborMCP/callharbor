@@ -10,6 +10,10 @@ import "github.com/CallHarborMCP/callharbor/internal/call"
 // that confirms the outbound leg has been placed and is alerting the callee.
 // This is an assumption until verified against a live call (see
 // docs/protocol/FEASIBILITY.md).
+//
+// streaming.stopped and streaming.failed map to call.KindMediaEnded. They
+// change no state; the webhook path only uses them to schedule a local end if
+// the leg stays live (see callstream.Media).
 func (ev WebhookEvent) Signal() (call.Signal, bool) {
 	s := call.Signal{EventID: ev.Type + "|" + ev.ID, ProviderCallControlID: ev.CallControlID}
 	switch ev.Type {
@@ -20,6 +24,8 @@ func (ev WebhookEvent) Signal() (call.Signal, bool) {
 	case EventCallHangup:
 		s.Kind = call.KindHangup
 		s.Reason = hangupReason(ev.HangupCause)
+	case EventStreamingStopped, EventStreamingFailed:
+		s.Kind = call.KindMediaEnded
 	default:
 		return call.Signal{}, false
 	}

@@ -8,12 +8,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dlclark/regexp2"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/CallHarborMCP/callharbor/internal/audio"
 )
 
 const contractPath = "../../../api/upstream/telnyx/callcontrol.openapi.json"
+
+// schemaRegexp is the ECMA-262 regular expression engine JSON Schema patterns
+// are defined against. Upstream Telnyx patterns use lookaheads, which Go's RE2
+// regexp cannot compile, so the standard engine rejects the pinned schema.
+type schemaRegexp regexp2.Regexp
+
+func (re *schemaRegexp) MatchString(s string) bool {
+	matched, err := (*regexp2.Regexp)(re).MatchString(s)
+	return err == nil && matched
+}
+
+func (re *schemaRegexp) String() string {
+	return (*regexp2.Regexp)(re).String()
+}
+
+func compileECMARegexp(s string) (jsonschema.Regexp, error) {
+	re, err := regexp2.Compile(s, regexp2.ECMAScript)
+	if err != nil {
+		return nil, err
+	}
+	return (*schemaRegexp)(re), nil
+}
 
 // compileSchema compiles a component of the pinned official Telnyx OpenAPI
 // extract. OpenAPI 3.1 component schemas are JSON Schema 2020-12.
@@ -30,6 +53,7 @@ func compileSchema(t *testing.T, pointer string) *jsonschema.Schema {
 	}
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
+	c.UseRegexpEngine(compileECMARegexp)
 	if err := c.AddResource("file:///telnyx.json", doc); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +92,7 @@ func TestContractPinnedSource(t *testing.T) {
 	if err := json.Unmarshal(b, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Info.Source.Commit != "bf2eb8ed5b816213987fecae8fe33329e98cdd84" || len(doc.Info.Source.SHA256) != 64 {
+	if doc.Info.Source.Commit != "875428ee331503fe563110997bcfa095cc147276" || len(doc.Info.Source.SHA256) != 64 {
 		t.Fatalf("extract is not pinned: %+v", doc.Info.Source)
 	}
 	for _, p := range []string{"/calls", "/calls/{call_control_id}/actions/hangup", "/calls/{call_control_id}/actions/streaming_start"} {
@@ -144,7 +168,7 @@ func TestOfficialSchemaRejectsCorruptedDial(t *testing.T) {
 		"bad rate":               func(m map[string]any) { m["stream_bidirectional_sampling_rate"] = 11025 },
 		"bad track":              func(m map[string]any) { m["stream_track"] = "inbound" },
 		"bad target legs":        func(m map[string]any) { m["stream_bidirectional_target_legs"] = "callee" },
-		"time limit too high":    func(m map[string]any) { m["time_limit_secs"] = 14401 },
+		"time limit too high":    func(m map[string]any) { m["time_limit_secs"] = 43201 },
 	}
 	for name, mut := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -162,18 +186,19 @@ func TestOfficialSchemaRejectsCorruptedDial(t *testing.T) {
 
 func TestBuildDialRequestRejectsInvalid(t *testing.T) {
 	cases := map[string]func(p *DialParams){
-		"no connection":     func(p *DialParams) { p.ConnectionID = "" },
-		"to not e164":       func(p *DialParams) { p.To = "00420601234567" },
-		"from not e164":     func(p *DialParams) { p.From = "+0123" },
-		"http webhook":      func(p *DialParams) { p.WebhookURL = "http://callharbor.example/hook" },
-		"ws stream":         func(p *DialParams) { p.StreamURL = "ws://callharbor.example/media" },
-		"stream userinfo":   func(p *DialParams) { p.StreamURL = "wss://u:p@callharbor.example/media" },
-		"unsupported codec": func(p *DialParams) { p.Codec = audio.Format{Encoding: "OPUS", SampleRate: 16000} },
-		"l16 big endian":    func(p *DialParams) { p.Codec = audio.Format{Encoding: audio.L16, SampleRate: 16000} },
-		"pcmu 16k":          func(p *DialParams) { p.Codec = audio.Format{Encoding: audio.PCMU, SampleRate: 16000} },
-		"no command id":     func(p *DialParams) { p.CommandID = "" },
-		"time limit":        func(p *DialParams) { p.TimeLimit = 10 },
-		"auth token size":   func(p *DialParams) { p.StreamAuthToken = strings.Repeat("a", 4001) },
+		"no connection":             func(p *DialParams) { p.ConnectionID = "" },
+		"to not e164":               func(p *DialParams) { p.To = "00420601234567" },
+		"from not e164":             func(p *DialParams) { p.From = "+0123" },
+		"http webhook":              func(p *DialParams) { p.WebhookURL = "http://callharbor.example/hook" },
+		"ws stream":                 func(p *DialParams) { p.StreamURL = "ws://callharbor.example/media" },
+		"stream userinfo":           func(p *DialParams) { p.StreamURL = "wss://u:p@callharbor.example/media" },
+		"unsupported codec":         func(p *DialParams) { p.Codec = audio.Format{Encoding: "OPUS", SampleRate: 16000} },
+		"l16 big endian":            func(p *DialParams) { p.Codec = audio.Format{Encoding: audio.L16, SampleRate: 16000} },
+		"pcmu 16k":                  func(p *DialParams) { p.Codec = audio.Format{Encoding: audio.PCMU, SampleRate: 16000} },
+		"no command id":             func(p *DialParams) { p.CommandID = "" },
+		"time limit":                func(p *DialParams) { p.TimeLimit = 10 },
+		"time limit above dial cap": func(p *DialParams) { p.TimeLimit = 14401 },
+		"auth token size":           func(p *DialParams) { p.StreamAuthToken = strings.Repeat("a", 4001) },
 	}
 	for name, mut := range cases {
 		t.Run(name, func(t *testing.T) {

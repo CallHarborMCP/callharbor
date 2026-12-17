@@ -6,8 +6,8 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 
 # Public upstream git commit and content digest pins, not credentials.
-TELNYX_OPENAPI_SHA="bf2eb8ed5b816213987fecae8fe33329e98cdd84" # gitleaks:allow
-TELNYX_OPENAPI_SHA256="fc59cb60a25c5091e73889842c808f1db7b4c0bb36bbb0228ee9ed2f629eca18" # gitleaks:allow
+TELNYX_OPENAPI_SHA="875428ee331503fe563110997bcfa095cc147276" # gitleaks:allow
+TELNYX_OPENAPI_SHA256="750c74832748d331080b2a53ce96c55e992ab937b1cdd4734ef4b93b21d39c8a" # gitleaks:allow
 SOURCE_URL="https://raw.githubusercontent.com/team-telnyx/openapi/${TELNYX_OPENAPI_SHA}/openapi/spec3.json"
 OUT="api/upstream/telnyx/callcontrol.openapi.json"
 

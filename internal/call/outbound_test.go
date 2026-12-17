@@ -237,3 +237,40 @@ func TestHangupOnTerminalCallIsNoop(t *testing.T) {
 		t.Fatalf("state %s", o.State)
 	}
 }
+
+// A media-ended signal never moves a live leg. Only a local end or Telnyx's
+// hangup does (#201): the stream can fail while the caller is still on the line.
+func TestMediaEndedNeverChangesLiveState(t *testing.T) {
+	o := NewOutbound("c1")
+	mustApply(t, o, Signal{Kind: KindDialAccepted, EventID: "d"})
+	mustApply(t, o, Signal{Kind: KindRinging, EventID: "r"})
+	mustApply(t, o, Signal{Kind: KindAnswered, EventID: "a"})
+	if o.State != Active {
+		t.Fatalf("state %s before media event, want active", o.State)
+	}
+	if changed := mustApply(t, o, Signal{Kind: KindMediaEnded, EventID: "s1", ProviderCallControlID: "v3:x"}); changed {
+		t.Fatal("media-ended reported a state change on a live call")
+	}
+	if o.State != Active {
+		t.Fatalf("state %s after media-ended, want still active", o.State)
+	}
+}
+
+// A duplicate media-ended event is refused by dedup like any other event.
+func TestMediaEndedDuplicateIsNoop(t *testing.T) {
+	o := NewOutbound("c1")
+	mustApply(t, o, Signal{Kind: KindDialAccepted, EventID: "d"})
+	mustApply(t, o, Signal{Kind: KindMediaEnded, EventID: "s1"})
+	if changed := mustApply(t, o, Signal{Kind: KindMediaEnded, EventID: "s1"}); changed {
+		t.Fatal("duplicate media-ended event changed state")
+	}
+}
+
+// A media-ended event cannot move a call to a state of its own, so an unknown
+// kind still fails loudly.
+func TestUnknownKindStillRejected(t *testing.T) {
+	o := NewOutbound("c1")
+	if _, err := o.Apply(Signal{Kind: Kind("bogus"), EventID: "x"}); err == nil {
+		t.Fatal("unknown signal kind was accepted")
+	}
+}

@@ -169,7 +169,7 @@ CallHarbor ends a live call itself in five cases:
 | Reason (`outcome_reason_code`) | When |
 | --- | --- |
 | `max_duration` | The call's `max_duration_seconds` expired. |
-| `media_failed` | The AI session failed mid-call (a provider error or a dropped connection). |
+| `media_failed` | The AI session failed mid-call (a provider error), or the Telnyx media stream was lost while the call was still live (a stream drop, a `streaming.failed` or `streaming.stopped` webhook, a failed or unbindable stream, or a fatal stream error frame). |
 | `ai_session_closed` | The AI session closed cleanly while the caller was still connected. |
 | `voicemail_reported` | The voice model reported voicemail on `realtime_ws` through a completed response, after any message it was asked to leave had played. The hangup comes after the audio has been quiet for 2 s, or after the 20 s drain cap, whichever comes first, and the cap can cut a longer message. This is the model's own report, not a verified voicemail: CallHarbor does not check it against the audio. CallHarbor ends the call through the same graceful stop as `caller_silence`. A later usable report with another reason cancels the pending hangup, and so does a caller speech onset that does not overlap agent audio. Speech that starts while agent audio is audible does not cancel, because it may be echo of the agent's own message. The model's own replies do not cancel it. A false cancel leaves the call to `caller_silence` or `max_duration`, which is safe. A person who answers after a confirmed report is hung up on unless the model corrects its report or the caller speaks without overlapping agent audio. Silence takes precedence: a `caller_silence` stop is recorded instead. `live_ws` never uses this reason; a voicemail call on `live_ws` ends as `caller_silence`, if the model is instructed to stop speaking and does (live-unverified). |
 | `caller_silence` | No caller speech and no agent audio for `callstream.SilenceTimeout` (30 s). The window starts when the caller's last speech ended or when the agent's last queued audio finished, whichever is later, so a long agent reply does not count toward it, and a pause after a reply is measured from the reply's end. CallHarbor closes the AI session and hangs up the leg. On `live_ws` a voicemail greeting followed by silence also ends here, since there is no voicemail end; the reason records silence, not a voicemail. If the model or the mailbox keeps producing audio, each burst restarts the window and the call can run until `max_duration`. Caller speech is detected by a local energy detector. Line noise that stays above the detector's gate reads as caller speech. A caller turn that stays open longer than 15 s (`MaxCallerTurn`) is force-ended and the detector is reset. Noise that falls below the gate does not count as speech, so once it is quiet the silence window runs and this reason can fire. A steady line that stays above the gate keeps the turn open, so `caller_silence` does not fire while the turn is open. When the 15 s bound force-ends the turn, the detector is reset and can re-arm on that same line, which holds the call active again. The detector is live-unverified. |
@@ -182,13 +182,48 @@ from the call id, so a retry is the same command and Telnyx treats it as one.
 The call is `ended` only when Telnyx's signed `call.hangup` webhook arrives. If
 the hangup request fails, the failure is logged without the key, and the call
 stays in `ending`. The Telnyx `time_limit_secs` of the dial is the outer backstop:
-it is sent as the cap clamped to Telnyx's accepted range (30 to 14400 seconds),
+it is sent as the cap clamped to CallHarbor's dial range (30 to 14400 seconds; the upstream contract allows up to 43200),
 so Telnyx ends the leg even if CallHarbor's hangup never reaches it. Because the
 clamp can be larger than the per-call cap, the per-call cap is enforced by
 CallHarbor, and the Telnyx limit is the outer bound.
 
 A call whose AI session fails before the stream starts is ended the same way.
-A stream closed by Telnyx, or a caller who has left, is not hung up again.
+
+Telnyx media streams are dialed with `enable_reconnect=false`, so the first
+disconnect ends the stream instead of Telnyx retrying it. A stream that ends
+while the leg is still live (a stop frame, an abrupt WebSocket close, a fatal
+error frame, or a `streaming.stopped` or `streaming.failed` webhook) does not
+end the call at once. CallHarbor waits `StreamLossGrace` (a 3 second timer,
+not measured against live Telnyx) for Telnyx's signed `call.hangup`. When the
+grace ends and the call is still live, CallHarbor first asks Telnyx for the
+leg's state with the owner's key:
+
+- If Telnyx reports the leg gone (`is_alive` false, or not found), CallHarbor
+  does not end the call locally and sends no hangup. The call is left to the
+  signed `call.hangup`. If none arrives, the call is left for the overdue sweep
+  at its watchdog deadline, which ends it with its own reason (`max_duration`,
+  or `reconcile_timeout` for an initiating call), not with `media_failed`.
+- If the leg is alive, or the status read fails for any other reason (including
+  a 422, a timeout, or a transport error), CallHarbor ends the call with
+  `media_failed` and sends one hangup, as above. A failed read ends the call,
+  so a live leg is never left up on an uncertain answer.
+
+The status read is bounded by a short timeout and is cancelled by shutdown. A
+`call.hangup` that arrives in the grace keeps its own outcome, and CallHarbor
+sends no further hangup for it. A stream that ends during shutdown is ended by
+the shutdown hangup pass, not by this grace.
+
+A stream event alone never marks a call `ended`. Only Telnyx's signed
+`call.hangup` does that. A caller who has left, and a leg Telnyx has already
+ended, are not hung up again.
+
+Error frames are logged with the call id, code and title only. Codes 100003,
+100004 and 100005 (malformed frame, invalid media, rate limit) are logged and
+the stream continues. Code 100002 and any unrecognized code are fatal: the
+stream closes and the grace above applies.
+
+The behaviour above is verified by tests against the local fake Telnyx. It is
+not yet verified against live Telnyx traffic.
 
 ### Emergency hangup
 

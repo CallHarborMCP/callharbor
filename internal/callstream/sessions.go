@@ -20,9 +20,10 @@ var ErrShuttingDown = errors.New("callstream: media is shutting down")
 // work, cancel the running sessions and wait for them to finish before the
 // store closes (M2).
 //
-// The wait group counts two things: each in-flight stream setup (enter) and
-// each running session (claim). claim is only called while an enter hold is
-// active, so the counter is never zero when a session is added.
+// The wait group counts four things: each open media connection (track), each
+// in-flight stream setup (enter), each running session (claim), and each
+// pending grace check (trackTimer). claim is only called while an enter hold
+// is active, so the counter is never zero when a session is added.
 type sessions struct {
 	mu     sync.Mutex
 	active map[string]context.CancelFunc
@@ -33,10 +34,17 @@ type sessions struct {
 	nextID uint64
 	wg     sync.WaitGroup
 	closed bool
+	// shutdown is closed by cancelAll. A pending local end waits on it, so it
+	// returns without a hangup once shutdown has begun.
+	shutdown chan struct{}
 	// stopped marks calls whose session must end on bind: an explicit hangup
 	// arrived before the session bound its cancel. An entry is removed when
 	// the claim is released.
 	stopped map[string]struct{}
+	// gone marks calls whose leg the grace check found gone at Telnyx. The
+	// run's end is then remote: it records no reason and sends no hangup. An
+	// entry is removed when the claim is released.
+	gone map[string]struct{}
 }
 
 // track registers one media connection for its whole life. The returned
@@ -66,6 +74,35 @@ func (s *sessions) track(parent context.Context) (context.Context, func(), error
 			s.wg.Done()
 		})
 	}, nil
+}
+
+// trackTimer registers one delayed local end. It counts toward the wait, so
+// shutdown waits for it, and it refuses once shutdown has begun. The returned
+// func must run exactly once when the timer finishes. A timer that is refused
+// simply never runs; shutdown's HangupLive covers the live leg instead.
+func (s *sessions) trackTimer() (func(), bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, false
+	}
+	s.wg.Add(1)
+	var once sync.Once
+	return func() { once.Do(s.wg.Done) }, true
+}
+
+// shutdownSignal returns the channel closed when shutdown begins. It is created
+// on first use, so the zero sessions value works.
+func (s *sessions) shutdownSignal() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shutdown == nil {
+		s.shutdown = make(chan struct{})
+		if s.closed {
+			close(s.shutdown)
+		}
+	}
+	return s.shutdown
 }
 
 // enter registers one in-flight stream setup. It refuses once shutdown has
@@ -106,6 +143,7 @@ func (s *sessions) claim(callID string) (func(), error) {
 			s.mu.Lock()
 			delete(s.active, callID)
 			delete(s.stopped, callID)
+			delete(s.gone, callID)
 			s.mu.Unlock()
 			s.wg.Done()
 		})
@@ -152,11 +190,45 @@ func (s *sessions) cancelCall(callID string) {
 	// bindCancel cancel the real session when it binds.
 }
 
+// cancelLegGone cancels the session for callID after the grace check found the
+// leg gone at Telnyx. It records the leg as remotely ended first, so the run's
+// end is not treated as a CallHarbor-side end: no reason is written and no
+// hangup is sent for a leg Telnyx already reports gone. The mark is set only
+// while the call's claim is held, and release clears it. The run goroutine
+// reads it with legGone.
+func (s *sessions) cancelLegGone(callID string) {
+	s.mu.Lock()
+	if s.gone == nil {
+		s.gone = map[string]struct{}{}
+	}
+	if _, ok := s.active[callID]; ok {
+		s.gone[callID] = struct{}{}
+	}
+	s.mu.Unlock()
+	s.cancelCall(callID)
+}
+
+// legGone reports whether the grace check marked callID's leg gone at Telnyx.
+func (s *sessions) legGone(callID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.gone[callID]
+	return ok
+}
+
 // cancelAll refuses new work and cancels every running session. It returns at
 // once; use wait to see the work finish.
 func (s *sessions) cancelAll() {
 	s.mu.Lock()
 	s.closed = true
+	if s.shutdown == nil {
+		s.shutdown = make(chan struct{})
+	}
+	select {
+	case <-s.shutdown:
+	default:
+		close(s.shutdown)
+	}
 	cancels := make([]context.CancelFunc, 0, len(s.active)+len(s.conns))
 	for _, c := range s.active {
 		cancels = append(cancels, c)

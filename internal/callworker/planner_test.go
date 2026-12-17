@@ -167,8 +167,9 @@ func TestPlanDoesNotLeakKeyInReasonOrError(t *testing.T) {
 	}
 }
 
-// telnyxTimeLimit keeps a call's cap inside Telnyx's accepted 30..14400 range
-// and leaves an in-range cap unchanged.
+// telnyxTimeLimit keeps a call's cap inside CallHarbor's 30..14400 dial range,
+// which is below the upstream maximum of 43200, and leaves an in-range cap
+// unchanged.
 func TestTelnyxTimeLimitClampsToAcceptedRange(t *testing.T) {
 	cases := map[int]int{1: 30, 29: 30, 30: 30, 600: 600, 14400: 14400, 14401: 14400, 7200: 7200}
 	for in, want := range cases {

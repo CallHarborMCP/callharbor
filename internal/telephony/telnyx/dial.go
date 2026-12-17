@@ -53,6 +53,12 @@ type DialRequest struct {
 	StreamBidirectionalTargetLegs   string `json:"stream_bidirectional_target_legs"`
 	StreamAuthToken                 string `json:"stream_auth_token,omitempty"`
 	StreamEstablishBeforeOriginate  bool   `json:"stream_establish_before_call_originate"`
+	// EnableReconnect is always false. With reconnect on, Telnyx retries a
+	// dropped stream for several seconds and then sends streaming.failed, so
+	// the call stays live through the drop. With it off, the first disconnect
+	// ends the stream and CallHarbor ends the call (see #201). The field is
+	// sent explicitly, not left to Telnyx's default of true.
+	EnableReconnect bool `json:"enable_reconnect"`
 }
 
 var e164 = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
@@ -91,8 +97,10 @@ func BuildDialRequest(p DialParams) (DialRequest, error) {
 	if len(p.StreamAuthToken) > 4000 {
 		return DialRequest{}, fmt.Errorf("%w: stream_auth_token exceeds 4000 chars", ErrInvalidDial)
 	}
+	// The upstream contract allows up to 43200. CallHarbor caps its own dial at
+	// 14400, so anything above that is refused here.
 	if p.TimeLimit != 0 && (p.TimeLimit < 30 || p.TimeLimit > 14400) {
-		return DialRequest{}, fmt.Errorf("%w: time_limit_secs must be 30..14400", ErrInvalidDial)
+		return DialRequest{}, fmt.Errorf("%w: time_limit_secs must be 30..14400 (upstream maximum 43200)", ErrInvalidDial)
 	}
 	if p.TimeoutSecs < 0 {
 		return DialRequest{}, fmt.Errorf("%w: timeout_secs negative", ErrInvalidDial)
@@ -120,6 +128,7 @@ func BuildDialRequest(p DialParams) (DialRequest, error) {
 		StreamBidirectionalTargetLegs:  "self",
 		StreamAuthToken:                p.StreamAuthToken,
 		StreamEstablishBeforeOriginate: true,
+		EnableReconnect:                false,
 	}
 	if len(p.ClientState) > 0 {
 		r.ClientState = base64.StdEncoding.EncodeToString(p.ClientState)

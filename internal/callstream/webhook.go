@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +38,12 @@ type Webhooks struct {
 	mu        sync.Mutex
 	verifiers map[string]*telnyx.Verifier
 	order     []string
+
+	// MediaEnded is called after a committed streaming.stopped or
+	// streaming.failed for callID. It runs outside the transaction and must not
+	// block. Media sets it to schedule the grace check that ends a leg whose
+	// stream is gone. Nil means no check is scheduled.
+	MediaEnded func(callID string)
 
 	// hangupMu guards stopped and inflight. Once stopped, no orphan hangup
 	// starts; inflight counts the ones already running.
@@ -158,8 +165,8 @@ func (w *Webhooks) Handler(lookup KeyLookup) http.Handler {
 			http.Error(rw, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		var orphan *storage.LiveCallLeg
-		ingress, err := telnyx.NewWebhookIngress(v, w.receipts, w.dispatch(callID, &orphan))
+		var out dispatchOut
+		ingress, err := telnyx.NewWebhookIngress(v, w.receipts, w.dispatch(callID, &out))
 		if err != nil {
 			http.Error(rw, "unavailable", http.StatusServiceUnavailable)
 			return
@@ -171,10 +178,31 @@ func (w *Webhooks) Handler(lookup KeyLookup) http.Handler {
 		ingress.ServeHTTP(sr, r)
 		// A 200 means the receipt committed. A 500 means it rolled back, and
 		// Telnyx will retry, so no hangup is sent for a write that did not happen.
-		if orphan != nil && sr.status == http.StatusOK {
-			w.hangupOrphan(r, *orphan)
+		if sr.status != http.StatusOK {
+			return
+		}
+		if out.orphan != nil {
+			w.hangupOrphan(r, *out.orphan)
+		}
+		if out.mediaEnded {
+			w.logger.Info("telnyx media stream ended", "call_id", callID,
+				"event", out.mediaType, "failure_class", out.mediaClass)
+			if w.MediaEnded != nil {
+				w.MediaEnded(callID)
+			}
 		}
 	})
+}
+
+// dispatchOut carries what one committed webhook asks for after its transaction.
+// Both fields are decided inside the transaction and acted on only after a 200.
+type dispatchOut struct {
+	orphan     *storage.LiveCallLeg
+	mediaEnded bool
+	// mediaType and mediaClass are logged after commit: the event type and a
+	// fixed failure class, never the provider's free text.
+	mediaType  string
+	mediaClass string
 }
 
 // statusRecorder remembers the status the ingress wrote, so the handler can
@@ -242,10 +270,15 @@ func (w *Webhooks) hangupOrphan(r *http.Request, leg storage.LiveCallLeg) {
 //     traceable.
 //   - A non-hangup event for a call already ended or failed names a leg that
 //     is still alive at Telnyx. It is recorded in *orphan for one hangup.
-func (w *Webhooks) dispatch(callID string, orphan **storage.LiveCallLeg) telnyx.Dispatch {
-	inner := w.apply(callID, orphan)
+func (w *Webhooks) dispatch(callID string, out *dispatchOut) telnyx.Dispatch {
+	inner := w.apply(callID, out)
 	return func(ctx context.Context, tx *sql.Tx, ev telnyx.WebhookEvent, sig call.Signal) error {
 		err := inner(ctx, tx, ev, sig)
+		if err != nil {
+			// A failed or rejected write schedules nothing: no orphan hangup and
+			// no grace check come from a signal that did not commit.
+			*out = dispatchOut{}
+		}
 		if errors.Is(err, telnyx.ErrRejectedEvent) {
 			// Permanent: Telnyx gets 200 and stops retrying. Logged here, with the
 			// class only. The message holds no secrets, tokens or brief content.
@@ -257,11 +290,32 @@ func (w *Webhooks) dispatch(callID string, orphan **storage.LiveCallLeg) telnyx.
 	}
 }
 
+// failureClass maps a Telnyx streaming failure reason to a fixed class for the
+// log. Unknown and empty reasons map to "other": the provider text itself is
+// never logged, because it is free text. Reasons with a parameter, such as
+// rtp_streaming_create_failed:..., are matched on their prefix.
+func failureClass(reason string) string {
+	switch {
+	case reason == "":
+		return "none"
+	case reason == "connection_failed":
+		return "connection_failed"
+	case reason == "disconnected":
+		return "disconnected"
+	case reason == "disconnected_no_reconnect":
+		return "disconnected_no_reconnect"
+	case strings.HasPrefix(reason, "rtp_streaming_create_failed"):
+		return "rtp_streaming_create_failed"
+	default:
+		return "other"
+	}
+}
+
 // apply is the state change for one verified signal. dispatch wraps it for
 // logging.
-func (w *Webhooks) apply(callID string, orphan **storage.LiveCallLeg) telnyx.Dispatch {
+func (w *Webhooks) apply(callID string, out *dispatchOut) telnyx.Dispatch {
 	return func(ctx context.Context, tx *sql.Tx, ev telnyx.WebhookEvent, sig call.Signal) error {
-		*orphan = nil
+		*out = dispatchOut{}
 		cur, err := storage.ReadCallForSignal(ctx, tx, callID)
 		if errors.Is(err, storage.ErrCallNotFound) {
 			return rejectClass(classUnknownCall, "unknown call")
@@ -303,6 +357,15 @@ func (w *Webhooks) apply(callID string, orphan **storage.LiveCallLeg) telnyx.Dis
 				return err
 			}
 		}
+		// A media-ended event moves no state. Once it passes dedup and binding it
+		// is accepted, and after commit the media service decides whether a
+		// still-live leg needs a local end. The orphan rule below applies to it
+		// like any non-hangup event on a terminal call.
+		if sig.Kind == call.KindMediaEnded {
+			out.mediaEnded = true
+			out.mediaType = ev.Type
+			out.mediaClass = failureClass(ev.FailureReason)
+		}
 		// An orphan is a leg Telnyx may still carry: its call is terminal, it has
 		// a control id, and no call.hangup for it has been seen. A non-hangup
 		// event for such a call sends the hangup, so a failed request is retried
@@ -317,7 +380,7 @@ func (w *Webhooks) apply(callID string, orphan **storage.LiveCallLeg) telnyx.Dis
 			}
 		}
 		if terminal && cid != "" && sig.Kind != call.KindHangup && !cur.HangupSeen {
-			*orphan = &storage.LiveCallLeg{ID: cur.ID, OwnerUserID: cur.OwnerUserID,
+			out.orphan = &storage.LiveCallLeg{ID: cur.ID, OwnerUserID: cur.OwnerUserID,
 				TelephonyProfileID: cur.TelephonyProfileID, TelephonyOwnerUserID: cur.TelephonyOwnerUserID,
 				ControlID: cid}
 		}

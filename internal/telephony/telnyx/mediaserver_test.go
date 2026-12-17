@@ -224,3 +224,19 @@ func TestMediaEndpointHTTPRejectWithoutSignature(t *testing.T) {
 		t.Fatalf("unsigned request status %d", resp.StatusCode)
 	}
 }
+
+// Telnyx error frames 100003, 100004 and 100005 are logged and the stream
+// continues. Every other code, including the unknown error 100002, is fatal
+// (#201), so the stream closes and the call's stream-loss path runs.
+func TestFatalStreamErrorClassification(t *testing.T) {
+	for _, code := range []int64{100003, 100004, 100005} {
+		if telnyx.FatalStreamError(code) {
+			t.Fatalf("code %d is fatal, want non-fatal", code)
+		}
+	}
+	for _, code := range []int64{100002, 100001, 999999, 0} {
+		if !telnyx.FatalStreamError(code) {
+			t.Fatalf("code %d is non-fatal, want fatal", code)
+		}
+	}
+}

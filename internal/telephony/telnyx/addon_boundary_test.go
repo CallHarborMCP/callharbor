@@ -35,6 +35,7 @@ var dialAllowlist = map[string]bool{
 	"stream_bidirectional_target_legs":       true,
 	"stream_auth_token":                      true, // only when set
 	"stream_establish_before_call_originate": true,
+	"enable_reconnect":                       true,
 }
 
 // forbiddenAddonFields are pinned CallRequest properties for Telnyx paid
@@ -42,6 +43,7 @@ var dialAllowlist = map[string]bool{
 var forbiddenAddonFields = []string{
 	"answering_machine_detection",
 	"answering_machine_detection_config",
+	"record_redaction",
 	"assistant",
 	"transcription",
 	"transcription_config",

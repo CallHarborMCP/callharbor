@@ -49,10 +49,15 @@ type fakeTelnyx struct {
 	unexpected []string
 	// statusReads holds "control_id|key" for each GET /v2/calls/{id}, in order.
 	statusReads []string
+	// failHangup makes every hangup answer 500 after it is recorded, so a test
+	// can prove a failed local end leaves the call in ending with one attempt.
+	failHangup bool
 	// alive scripts is_alive per control id. An unscripted id reports alive.
 	alive map[string]bool
 	// gone marks control ids whose status read answers 404.
 	gone map[string]bool
+	// unprocessable marks control ids whose status read answers 422.
+	unprocessable map[string]bool
 	// uniqueControlIDs, when set, gives each dial its own control id, the
 	// base controlID plus "-<n>" for the n-th dial. The control id is then
 	// tied to the call id the dial carried in client_state, so the media and
@@ -121,6 +126,16 @@ func (f *fakeTelnyx) setCallAlive(controlID string, alive bool) {
 }
 
 // setCallGone makes the status read for one control id answer 404.
+// setStatusUnprocessable makes the status read for one control id answer 422.
+func (f *fakeTelnyx) setStatusUnprocessable(controlID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unprocessable == nil {
+		f.unprocessable = map[string]bool{}
+	}
+	f.unprocessable[controlID] = true
+}
+
 func (f *fakeTelnyx) setCallGone(controlID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -163,6 +178,14 @@ func (f *fakeTelnyx) holdDials() func() {
 }
 
 // hangupsSeen returns a copy of every hangup the fake received.
+// setHangupFailure makes every later hangup answer 500. It is set under the
+// lock, because the hangup handler reads it on its own goroutine.
+func (f *fakeTelnyx) setHangupFailure(v bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failHangup = v
+}
+
 func (f *fakeTelnyx) hangupsSeen() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -239,10 +262,15 @@ func newFakeTelnyx(t *testing.T, controlID string, opts ...fakeOption) *fakeTeln
 		f.mu.Lock()
 		f.statusReads = append(f.statusReads, id+"|"+strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		gone := f.gone[id]
+		unprocessable := f.unprocessable[id]
 		alive, scripted := f.alive[id]
 		f.mu.Unlock()
 		if gone {
 			http.Error(w, `{"errors":[{"code":"10005","title":"Resource not found"}]}`, http.StatusNotFound)
+			return
+		}
+		if unprocessable {
+			http.Error(w, `{"errors":[{"code":"10015","title":"Unprocessable"}]}`, http.StatusUnprocessableEntity)
 			return
 		}
 		if !scripted {
@@ -256,7 +284,12 @@ func newFakeTelnyx(t *testing.T, controlID string, opts ...fakeOption) *fakeTeln
 		f.mu.Lock()
 		f.hangups = append(f.hangups, r.PathValue("id")+"|"+fmt.Sprint(body["command_id"]))
 		f.hangupKeys = append(f.hangupKeys, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		fail := f.failHangup
 		f.mu.Unlock()
+		if fail {
+			http.Error(w, `{"errors":[{"code":"10000","title":"Unknown error"}]}`, http.StatusInternalServerError)
+			return
+		}
 		writeFakeJSON(w, map[string]any{"data": map[string]any{}})
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

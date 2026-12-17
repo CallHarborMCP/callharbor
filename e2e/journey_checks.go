@@ -18,7 +18,7 @@ var dialBodyAllowlist = map[string]bool{
 	"stream_track": true, "stream_codec": true, "stream_bidirectional_mode": true,
 	"stream_bidirectional_codec": true, "stream_bidirectional_sampling_rate": true,
 	"stream_bidirectional_target_legs": true, "stream_auth_token": true,
-	"stream_establish_before_call_originate": true,
+	"stream_establish_before_call_originate": true, "enable_reconnect": true,
 }
 
 // assertDialBodyTelephonyOnly fails when a dial body has a key outside the

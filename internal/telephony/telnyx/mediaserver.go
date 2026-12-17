@@ -81,15 +81,21 @@ func (e *MediaEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if typ != websocket.MessageText {
+			releaseSink(&sink)
 			_ = c.Close(websocket.StatusUnsupportedData, "binary frames are not part of the Telnyx media contract")
 			return
 		}
 		f, err := ParseFrame(b)
 		if err != nil {
+			releaseSink(&sink)
 			_ = c.Close(websocket.StatusPolicyViolation, "invalid media frame")
 			return
 		}
 		if err := dispatch(ctx, &sink, f, send, e.newSink); err != nil {
+			// The sink is released before any close handshake. The handshake
+			// waits for the peer's close reply, and a stopped or fatal stream
+			// must end the leg at once, not after that wait.
+			releaseSink(&sink)
 			if errors.Is(err, errStop) {
 				_ = c.Close(websocket.StatusNormalClosure, "stream stopped")
 				return
@@ -101,6 +107,15 @@ func (e *MediaEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 var errStop = errors.New("telnyx: stream stopped")
+
+// releaseSink closes the sink once and clears it, so the deferred cleanup and
+// any early path cannot close it twice.
+func releaseSink(sink *MediaSink) {
+	if *sink != nil {
+		_ = (*sink).Close()
+		*sink = nil
+	}
+}
 
 func dispatch(ctx context.Context, sink *MediaSink, f Frame, send Send, newSink SinkFactory) error {
 	switch f.Event {
@@ -477,12 +492,43 @@ func (s *BridgeSink) DTMF(digit string) error {
 	return nil
 }
 
-// Error forwards a Telnyx stream error to the call layer.
+// Error reports a Telnyx stream error frame. OnError, when set, sees every error
+// frame. The frame is fatal when its code is fatal (see FatalStreamError), and
+// then Error returns ErrStreamFatal, so the stream closes. The rest are logged
+// and the stream continues.
 func (s *BridgeSink) Error(f Frame) error {
 	if s.OnError != nil {
 		s.OnError(f)
 	}
+	if FatalStreamError(f.ErrCode) {
+		return fmt.Errorf("%w: telnyx error %d", ErrStreamFatal, f.ErrCode)
+	}
 	return nil
+}
+
+// ErrStreamFatal reports a Telnyx error frame that ends the media stream.
+var ErrStreamFatal = errors.New("telnyx: fatal stream error frame")
+
+// Telnyx stream error codes, from the media-streaming error frame documentation.
+// 100003, 100004 and 100005 reject a frame CallHarbor sent or report a rate
+// limit: the stream can continue. Any other code, including the unknown error
+// 100002, is treated as fatal.
+const (
+	streamErrMalformedFrame = 100003
+	streamErrInvalidMedia   = 100004
+	streamErrRateLimit      = 100005
+)
+
+// FatalStreamError reports whether an error frame with code ends the stream.
+// Codes CallHarbor knows as non-fatal are the frame rejections and rate limit.
+// Every other code is fatal, so an unrecognized code cannot leave a stream
+// running with unknown state.
+func FatalStreamError(code int64) bool {
+	switch code {
+	case streamErrMalformedFrame, streamErrInvalidMedia, streamErrRateLimit:
+		return false
+	}
+	return true
 }
 
 // Close releases the stream. The bridge owns no network resources. Held audio is
