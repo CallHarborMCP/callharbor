@@ -692,11 +692,6 @@ func (o *oobState) complete(raw []byte) bool {
 			base.Kind, base.ErrCode = realtime.EventCallerTranscriptFailed, "output_text_limit"
 		case ok:
 			base.Kind, base.Text = realtime.EventCallerTranscriptFinal, text
-		case outputHasNonText(m.Response.Output):
-			// A function call or any other non-message output item
-			// is not text, so the request fails rather than reading
-			// as an empty transcription.
-			base.Kind, base.ErrCode = realtime.EventCallerTranscriptFailed, "missing_text"
 		default:
 			// Completed, no text and no other output: nothing was said.
 			base.Kind, base.Text = realtime.EventCallerTranscriptFinal, ""
