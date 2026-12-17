@@ -108,7 +108,7 @@ func TestSessionStartMatchesUpstreamShape(t *testing.T) {
 func TestProviderIDBoundPerField(t *testing.T) {
 	fields := map[string]string{
 		"event_id":      `{"type":"session.usage.updated","event_id":%q,"usage":{"seconds":1}}`,
-		"delegation.id": `{"type":"session.delegation.created","event_id":"e","delegation":{"id":%q}}`,
+		"delegation.id": `{"type":"session.delegation.created","event_id":"e","delegation":{"id":%q,"type":"delegation","target":"client"}}`,
 	}
 	for name, tmpl := range fields {
 		t.Run(name, func(t *testing.T) {
@@ -134,6 +134,9 @@ func TestServerEventsNegative(t *testing.T) {
 		"reversed timing":       `{"type":"session.input_transcript.delta","event_id":"e","delta":"hi","start_ms":5,"end_ms":2}`,
 		"usage missing":         `{"type":"session.usage.updated","event_id":"e"}`,
 		"delegation no id":      `{"type":"session.delegation.created","event_id":"e","delegation":{}}`,
+		"delegation no target":  `{"type":"session.delegation.created","event_id":"e","delegation":{"id":"d"}}`,
+		"delegation responses":  `{"type":"session.delegation.created","event_id":"e","delegation":{"id":"d","type":"delegation","target":"responses"}}`,
+		"delegation decisions":  `{"type":"session.delegation.created","event_id":"e","delegation":{"id":"d","type":"delegation","target":"decisions"}}`,
 		"realtime audio":        `{"type":"response.output_audio.delta","response_id":"r","item_id":"i","delta":"AAA="}`,
 		"realtime created":      `{"type":"session.created","session":{"id":"s"}}`,
 		"realtime truncated":    `{"type":"conversation.item.truncated","item_id":"i","audio_end_ms":1}`,

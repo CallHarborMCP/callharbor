@@ -354,6 +354,9 @@ type fakeAI struct {
 	// toolOutputs holds every function_call_output item the app sent back for
 	// a task report, in arrival order (the ack, #64).
 	toolOutputs []map[string]any
+	// commentaries holds every session.commentary.append the app sent, in
+	// arrival order (the live_ws delegation decline, #212).
+	commentaries []map[string]any
 	// plainResponses counts response.create messages that are not out-of-band.
 	// A task report must never make the model speak, so this stays zero for
 	// report cases.
@@ -372,6 +375,14 @@ func (f *fakeAI) toolOutputsSeen() []map[string]any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]map[string]any(nil), f.toolOutputs...)
+}
+
+// commentariesSeen returns the session.commentary.append messages the app sent,
+// in order.
+func (f *fakeAI) commentariesSeen() []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]map[string]any(nil), f.commentaries...)
 }
 
 // plainResponseCount returns how many non-out-of-band response.create messages
@@ -532,6 +543,12 @@ func (f *fakeAI) handle(ctx context.Context, c *websocket.Conn, m map[string]any
 		_ = c.Write(ctx, websocket.MessageText, out)
 	case "input_audio_buffer.append", "session.input_audio.append":
 		f.record(aiEventAudio)
+	case "session.commentary.append": // live_ws delegation decline: recorded, then acknowledged
+		f.mu.Lock()
+		f.commentaries = append(f.commentaries, m)
+		f.mu.Unlock()
+		out, _ := json.Marshal(map[string]any{"type": "session.commentary.appended", "event_id": "evt_commentary", "client_event_id": m["event_id"], "start_ms": 1, "end_ms": 2})
+		_ = c.Write(ctx, websocket.MessageText, out)
 	case "session.close": // live_ws close handshake: acknowledge, then the caller drops
 		// The app sends session.close on a cap or a stop and waits for this
 		// acknowledgement before dropping the socket. A fake that never answers
