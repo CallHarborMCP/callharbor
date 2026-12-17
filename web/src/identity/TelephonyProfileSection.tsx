@@ -5,6 +5,7 @@ import {
   deleteTelephonyProfile,
   describeTelephonyError,
   listTelephonyProfiles,
+  telephonyReasonMessage,
   telephonyStatusLabel,
   TELEPHONY_MAX_CONNECTION_ID,
   TELEPHONY_MAX_NAME,
@@ -78,7 +79,7 @@ export function TelephonyProfileSection({ csrfToken }: TelephonyProfileSectionPr
       setNotice(
         result.connectivity_status === "verified"
           ? `${profile.name} is verified.`
-          : `${profile.name} could not be verified. Check the connection ID, caller number and API key.`,
+          : `${profile.name} could not be verified. ${telephonyReasonMessage(result.connectivity_reason)}`,
       );
     } catch (caught) {
       // conflict on validate means the profile changed during the check; the stored result was not saved.
@@ -240,7 +241,7 @@ function TelephonyItem({
           )}
         </dl>
         {profile.connectivity_status === "failed" ? (
-          <p className="ch-alert ch-profile-reason">Check the connection ID, caller number and API key, then validate again.</p>
+          <p className="ch-alert ch-profile-reason">{telephonyReasonMessage(profile.connectivity_reason)}</p>
         ) : null}
       </div>
 

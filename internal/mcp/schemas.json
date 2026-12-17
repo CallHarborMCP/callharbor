@@ -369,6 +369,7 @@
                   "invalid_credentials",
                   "application_not_found",
                   "application_inactive",
+                  "webhook_api_version_unsupported",
                   "number_not_found",
                   "number_inactive",
                   "number_not_on_application",

@@ -209,7 +209,7 @@ func newFakeTelnyx(t *testing.T, controlID string, opts ...fakeOption) *fakeTeln
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v2/call_control_applications/{id}", func(w http.ResponseWriter, r *http.Request) {
-		writeFakeJSON(w, map[string]any{"data": map[string]any{"id": r.PathValue("id"), "active": true}})
+		writeFakeJSON(w, map[string]any{"data": map[string]any{"id": r.PathValue("id"), "active": true, "webhook_api_version": "2"}})
 	})
 	mux.HandleFunc("GET /v2/phone_numbers", func(w http.ResponseWriter, _ *http.Request) {
 		writeFakeJSON(w, map[string]any{"data": []map[string]any{{

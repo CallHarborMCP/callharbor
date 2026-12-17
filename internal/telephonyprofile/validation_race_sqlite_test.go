@@ -35,7 +35,7 @@ func (p *editingProvider) GetCallControlApplication(ctx context.Context, _ strin
 			return telnyx.CallControlApplication{}, err
 		}
 	}
-	return telnyx.CallControlApplication{ID: testAppID, Active: true}, nil
+	return telnyx.CallControlApplication{ID: testAppID, Active: true, WebhookAPIVersion: telnyx.WebhookAPIVersionV2}, nil
 }
 
 func (p *editingProvider) FindPhoneNumber(context.Context, string) (telnyx.PhoneNumber, error) {

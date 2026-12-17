@@ -18,6 +18,7 @@ func TestTelephonyReasonEnumsMatchServiceCodes(t *testing.T) {
 		telephonyprofile.ReasonInvalidCredentials,
 		telephonyprofile.ReasonApplicationNotFound,
 		telephonyprofile.ReasonApplicationInactive,
+		telephonyprofile.ReasonWebhookAPIVersion,
 		telephonyprofile.ReasonNumberNotFound,
 		telephonyprofile.ReasonNumberInactive,
 		telephonyprofile.ReasonNumberNotOnApp,

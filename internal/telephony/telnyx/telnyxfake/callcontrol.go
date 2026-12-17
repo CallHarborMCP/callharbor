@@ -171,7 +171,7 @@ func (c *CallControl) getApplication(w http.ResponseWriter, r *http.Request) {
 		writeTelnyxError(w, http.StatusNotFound, "10005", "Resource not found")
 		return
 	}
-	writeData(w, map[string]any{"id": r.PathValue("id"), "active": c.acct.AppActive})
+	writeData(w, map[string]any{"id": r.PathValue("id"), "active": c.acct.AppActive, "webhook_api_version": "2"})
 }
 
 func (c *CallControl) listPhoneNumbers(w http.ResponseWriter, r *http.Request) {

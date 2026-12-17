@@ -208,11 +208,18 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]by
 	return raw, nil
 }
 
+// WebhookAPIVersionV2 is the Telnyx webhook format CallHarbor parses: the v2
+// envelope with data.event_type and data.payload. An application must be set
+// to it for CallHarbor's webhooks to be readable.
+const WebhookAPIVersionV2 = "2"
+
 // CallControlApplication is the subset of a Telnyx Call Control application
-// that validation reads.
+// that validation reads. WebhookAPIVersion is the pinned contract's
+// webhook_api_version; it is "1" when Telnyx omits it, as documented.
 type CallControlApplication struct {
-	ID     string
-	Active bool
+	ID                string
+	Active            bool
+	WebhookAPIVersion string
 }
 
 // PhoneNumber is the subset of a Telnyx phone number record that validation
@@ -226,8 +233,9 @@ type PhoneNumber struct {
 
 type applicationResponse struct {
 	Data *struct {
-		ID     string `json:"id"`
-		Active *bool  `json:"active"`
+		ID                string  `json:"id"`
+		Active            *bool   `json:"active"`
+		WebhookAPIVersion *string `json:"webhook_api_version"`
 	} `json:"data"`
 }
 
@@ -250,7 +258,11 @@ func (c *Client) GetCallControlApplication(ctx context.Context, id string) (Call
 	if resp.Data.Active != nil {
 		active = *resp.Data.Active
 	}
-	return CallControlApplication{ID: resp.Data.ID, Active: active}, nil
+	webhookVersion := "1"
+	if resp.Data.WebhookAPIVersion != nil {
+		webhookVersion = *resp.Data.WebhookAPIVersion
+	}
+	return CallControlApplication{ID: resp.Data.ID, Active: active, WebhookAPIVersion: webhookVersion}, nil
 }
 
 type phoneNumbersResponse struct {

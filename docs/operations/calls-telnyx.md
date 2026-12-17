@@ -94,6 +94,8 @@ Before configuring CallHarbor, have a Telnyx account with an outbound-enabled ph
 
 In CallHarbor, sign in as the user who will own the calls and open **AI profiles**. In the **Telnyx profiles** section, create a profile with its name, Telnyx API key, connection ID, webhook public key and caller number, save it, and run **Validate connection**. Also create/select an outbound voice profile in the AI profiles section and choose its protocol explicitly. Keep the API key private; CallHarbor does not show saved secrets again. The profile's `connection_id` and webhook key are required for calls. A user can use an administrator-shared profile only after an administrator explicitly grants it.
 
+The Call Control application must use webhook API version v2: in the Telnyx portal, set **Webhook API Version** to **API v2** (API field `webhook_api_version: "2"`). CallHarbor parses only the v2 webhook format. Telnyx's default is v1, so an application that was never changed fails validation with `webhook_api_version_unsupported`. Validation reads this setting and never changes it; set it in Telnyx, then validate again. Legacy v1 webhooks are not supported.
+
 The validation action contacts the configured Telnyx API to check the connection/application and sends no call/dial request. Use it only when you intend to contact the configured provider; automated tests use a simulator, not the live Telnyx API. Validation is not a test call. Keep the profile `verified` before attempting a call.
 
 ## Telnyx URLs

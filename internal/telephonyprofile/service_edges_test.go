@@ -304,19 +304,25 @@ func TestClassifyAPIErrorBranches(t *testing.T) {
 }
 
 // statusProvider answers each lookup with a canned result, so every validation
-// branch can be driven without the HTTP fake.
+// branch can be driven without the HTTP fake. An empty webhookVersion means
+// the supported "2".
 type statusProvider struct {
-	appErr  error
-	numErr  error
-	number  telnyx.PhoneNumber
-	appLive bool
+	appErr         error
+	numErr         error
+	number         telnyx.PhoneNumber
+	appLive        bool
+	webhookVersion string
 }
 
 func (p statusProvider) GetCallControlApplication(context.Context, string) (telnyx.CallControlApplication, error) {
 	if p.appErr != nil {
 		return telnyx.CallControlApplication{}, p.appErr
 	}
-	return telnyx.CallControlApplication{ID: testAppID, Active: p.appLive}, nil
+	version := p.webhookVersion
+	if version == "" {
+		version = telnyx.WebhookAPIVersionV2
+	}
+	return telnyx.CallControlApplication{ID: testAppID, Active: p.appLive, WebhookAPIVersion: version}, nil
 }
 
 func (p statusProvider) FindPhoneNumber(context.Context, string) (telnyx.PhoneNumber, error) {
@@ -332,14 +338,17 @@ func TestValidateProviderErrorBranches(t *testing.T) {
 		prov   statusProvider
 		reason string
 	}{
-		"application 401":       {statusProvider{appErr: &telnyx.APIError{Status: 401}}, ReasonInvalidCredentials},
-		"application 404":       {statusProvider{appErr: telnyx.ErrNotFound}, ReasonApplicationNotFound},
-		"application transport": {statusProvider{appErr: errors.New("down")}, ReasonProviderUnreachable},
-		"number 403":            {statusProvider{appLive: true, numErr: &telnyx.APIError{Status: 403}}, ReasonInvalidCredentials},
-		"number 500":            {statusProvider{appLive: true, numErr: &telnyx.APIError{Status: 500}}, ReasonProviderUnreachable},
-		"number transport":      {statusProvider{appLive: true, numErr: errors.New("down")}, ReasonProviderUnreachable},
-		"number not found":      {statusProvider{appLive: true, numErr: telnyx.ErrNotFound}, ReasonNumberNotFound},
-		"number on other app":   {statusProvider{appLive: true, number: telnyx.PhoneNumber{ID: "num-1", PhoneNumber: testNumber, Status: "active", ConnectionID: otherAppID}}, ReasonNumberNotOnApp},
+		"application 401":                              {statusProvider{appErr: &telnyx.APIError{Status: 401}}, ReasonInvalidCredentials},
+		"application 404":                              {statusProvider{appErr: telnyx.ErrNotFound}, ReasonApplicationNotFound},
+		"application transport":                        {statusProvider{appErr: errors.New("down")}, ReasonProviderUnreachable},
+		"inactive app reported before webhook version": {statusProvider{appLive: false, webhookVersion: "1"}, ReasonApplicationInactive},
+		"webhook version 1":                            {statusProvider{appLive: true, webhookVersion: "1"}, ReasonWebhookAPIVersion},
+		"webhook version unknown":                      {statusProvider{appLive: true, webhookVersion: "3"}, ReasonWebhookAPIVersion},
+		"number 403":                                   {statusProvider{appLive: true, numErr: &telnyx.APIError{Status: 403}}, ReasonInvalidCredentials},
+		"number 500":                                   {statusProvider{appLive: true, numErr: &telnyx.APIError{Status: 500}}, ReasonProviderUnreachable},
+		"number transport":                             {statusProvider{appLive: true, numErr: errors.New("down")}, ReasonProviderUnreachable},
+		"number not found":                             {statusProvider{appLive: true, numErr: telnyx.ErrNotFound}, ReasonNumberNotFound},
+		"number on other app":                          {statusProvider{appLive: true, number: telnyx.PhoneNumber{ID: "num-1", PhoneNumber: testNumber, Status: "active", ConnectionID: otherAppID}}, ReasonNumberNotOnApp},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -361,7 +370,7 @@ func TestValidateProviderErrorBranches(t *testing.T) {
 		h := newHarness(t)
 		v := h.create(adminAlice, validInput())
 		h.svc.provider = func(string) (Provider, error) {
-			return statusProvider{appLive: true, number: good}, nil
+			return statusProvider{appLive: true, webhookVersion: telnyx.WebhookAPIVersionV2, number: good}, nil
 		}
 		res, err := h.svc.Validate(context.Background(), adminAlice, v.ID)
 		if err != nil || res.ConnectivityStatus != storage.ConnectivityVerified {

@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const applicationBody = `{"data":{"id":"1293384261075731499","application_name":"call-router","active":true,"record_type":"call_control_application"}}`
+const applicationBody = `{"data":{"id":"1293384261075731499","application_name":"call-router","active":true,"webhook_api_version":"2","record_type":"call_control_application"}}`
 
 const numberBody = `{"data":[{"id":"num-1","phone_number":"+13125550100","status":"active","connection_id":"1293384261075731499","record_type":"phone_number"}],"meta":{"total_results":1}}`
 
@@ -22,7 +22,7 @@ func TestGetCallControlApplicationReadsOnlyAndMatchesSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if app.ID != "1293384261075731499" || !app.Active {
+	if app.ID != "1293384261075731499" || !app.Active || app.WebhookAPIVersion != WebhookAPIVersionV2 {
 		t.Fatalf("app = %+v", app)
 	}
 	calls := f.recorded()
@@ -35,7 +35,7 @@ func TestGetCallControlApplicationReadsOnlyAndMatchesSchema(t *testing.T) {
 	if len(calls[0].body) != 0 {
 		t.Fatalf("GET carried a body: %s", calls[0].body)
 	}
-	if err := compileSchema(t, "/components/schemas/CallControlApplication").Validate(instance(t, []byte(`{"id":"1293384261075731499","application_name":"call-router","active":true}`))); err != nil {
+	if err := compileSchema(t, "/components/schemas/CallControlApplication").Validate(instance(t, []byte(`{"id":"1293384261075731499","application_name":"call-router","active":true,"webhook_api_version":"2"}`))); err != nil {
 		t.Fatalf("fixture violates CallControlApplication: %v", err)
 	}
 }
@@ -53,11 +53,43 @@ func TestGetCallControlApplicationInactiveAndNotFound(t *testing.T) {
 	}
 }
 
+// The pinned contract defaults webhook_api_version to "1". An absent or null
+// value means "1", so validation refuses it instead of treating it as v2.
+func TestGetCallControlApplicationWebhookAPIVersion(t *testing.T) {
+	cases := map[string]struct {
+		field string
+		want  string
+	}{
+		"v2":     {`"webhook_api_version":"2"`, "2"},
+		"v1":     {`"webhook_api_version":"1"`, "1"},
+		"absent": {``, "1"},
+		"null":   {`"webhook_api_version":null`, "1"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			body := `{"data":{"id":"app-1","active":true`
+			if c.field != "" {
+				body += "," + c.field
+			}
+			body += "}}"
+			_, client := newFake(t, http.StatusOK, body)
+			app, err := client.GetCallControlApplication(context.Background(), "app-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if app.WebhookAPIVersion != c.want {
+				t.Fatalf("WebhookAPIVersion = %q, want %q", app.WebhookAPIVersion, c.want)
+			}
+		})
+	}
+}
+
 func TestGetCallControlApplicationRejectsMalformed(t *testing.T) {
 	for name, body := range map[string]string{
-		"not json": `{"data":`,
-		"no data":  `{"meta":{}}`,
-		"no id":    `{"data":{"active":true}}`,
+		"not json":             `{"data":`,
+		"no data":              `{"meta":{}}`,
+		"no id":                `{"data":{"active":true}}`,
+		"non-string webhook v": `{"data":{"id":"app","active":true,"webhook_api_version":2}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, c := newFake(t, http.StatusOK, body)

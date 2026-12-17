@@ -110,6 +110,27 @@ export function describeTelephonyError(error: unknown): string {
   return ownValue(ERROR_MESSAGES, error.code) ?? ERROR_MESSAGES.internal;
 }
 
+const GENERIC_REASON_MESSAGE = "Check the connection ID, caller number and API key, then validate again.";
+
+/** English explanations for the server's fixed connectivity_reason codes (internal/telephonyprofile). */
+const REASON_MESSAGES: Readonly<Record<string, string>> = {
+  secrets_unavailable: "The server cannot open stored keys. Ask the administrator to check the master key.",
+  invalid_credentials: "Telnyx refused the API key. Check the key, then validate again.",
+  application_not_found: "Telnyx has no Call Control application with this connection ID. Check the connection ID, then validate again.",
+  application_inactive: "The Call Control application is inactive in Telnyx. Activate it there, then validate again.",
+  webhook_api_version_unsupported:
+    "The Call Control application's webhook API version must be v2. In the Telnyx portal, set Webhook API Version to API v2 for this application, then validate again.",
+  number_not_found: "Telnyx has no owned number matching the caller number. Check the caller number, then validate again.",
+  number_inactive: "The caller number is not active in Telnyx. Check the number there, then validate again.",
+  number_not_on_application: "The caller number is not assigned to this Call Control application. Assign it in Telnyx, then validate again.",
+  provider_unreachable: "Telnyx could not be reached or did not complete the check. Try again later.",
+};
+
+/** The English explanation for a failed validation. Unknown or empty codes get the generic guidance. */
+export function telephonyReasonMessage(reason: string): string {
+  return ownValue(REASON_MESSAGES, reason) ?? GENERIC_REASON_MESSAGE;
+}
+
 /** Mirrors the server name limit (maxName, 128 bytes) and connection ID limit (maxConnectionID, 128 bytes). */
 export const TELEPHONY_MAX_NAME = 128;
 export const TELEPHONY_MAX_CONNECTION_ID = 128;
