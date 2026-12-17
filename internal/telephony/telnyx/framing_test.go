@@ -64,7 +64,15 @@ func (c *outCapture) frames() []outFrame {
 // leg) whose outbound messages go to c and whose clock is clock.
 func newCapturedSink(t *testing.T, c *outCapture, clock *lateClock) *telnyx.BridgeSink {
 	t.Helper()
-	b, err := voicebridge.New(g711, g711, time.Millisecond, time.Second)
+	return newCapturedSinkFor(t, c, clock, g711)
+}
+
+// newCapturedSinkFor is newCapturedSink for any supported leg format. The
+// provider uses the same format, so conversion is exact and wire bytes are
+// checkable.
+func newCapturedSinkFor(t *testing.T, c *outCapture, clock *lateClock, leg audio.Format) *telnyx.BridgeSink {
+	t.Helper()
+	b, err := voicebridge.New(leg, leg, time.Millisecond, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,32 +205,73 @@ func TestInboundReorderedAndDuplicateFramesReachProviderInOrder(t *testing.T) {
 // TestShortAgentDeltaIsPaddedToOneWireFrame checks that a provider delta under
 // 20 ms is not dropped. It goes out as one full 20 ms frame: its own bytes
 // followed by PCMU silence, then one mark for the chunk.
-func TestShortAgentDeltaIsPaddedToOneWireFrame(t *testing.T) {
-	var c outCapture
-	clock := &lateClock{now: time.Unix(1_800_000_000, 0)}
-	s := newCapturedSink(t, &c, clock)
-	ctx := context.Background()
+// supportedLegs are the bidirectional leg formats the production dial accepts
+// (supportedStreamFormats). Each row names the silence byte the wire uses.
+var supportedLegs = []struct {
+	name    string
+	format  audio.Format
+	silence func(n int) []byte // n bytes of silence for this codec
+}{
+	{"PCMU_8k", g711, fillByte(0xFF)},
+	{"PCMA_8k", audio.Format{Encoding: audio.PCMA, SampleRate: 8000}, fillByte(0xD5)},
+	{"L16_16k", audio.Format{Encoding: audio.L16, SampleRate: 16000, LittleEndian: true}, fillByte(0x00)},
+}
 
-	short := pcmuPattern(40, 0x20) // 5 ms of PCMU
-	if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "short"}, short); err != nil {
-		t.Fatalf("short delta refused: %v", err)
-	}
-	frames := c.frames()
-	var media []outFrame
-	for _, f := range frames {
-		if f.event == "media" {
-			media = append(media, f)
+// fillByte returns a silence function that fills n bytes with b.
+func fillByte(b byte) func(n int) []byte {
+	return func(n int) []byte {
+		out := make([]byte, n)
+		for i := range out {
+			out[i] = b
 		}
+		return out
 	}
-	if len(media) != 1 {
-		t.Fatalf("short delta produced %d media frames, want 1 padded frame", len(media))
-	}
-	want := append(append([]byte(nil), short...), pcmuSilence(160-len(short))...)
-	if !bytes.Equal(media[0].bytes, want) {
-		t.Fatalf("short delta payload is not its bytes padded with silence to 20 ms")
-	}
-	if len(frames) == 0 || frames[len(frames)-1].event != "mark" {
-		t.Fatalf("short delta has no trailing mark: %+v", frames)
+}
+
+// wireDuration is the play time of one media payload of leg format f.
+func wireDuration(f audio.Format, payload []byte) time.Duration {
+	samples := len(payload) / f.BytesPerSample()
+	return time.Duration(samples) * time.Second / time.Duration(f.SampleRate)
+}
+
+// TestShortAgentDeltaIsPaddedToOneWireFrame checks that a provider delta under
+// 20 ms is not dropped. For every supported leg it goes out as one full 20 ms
+// frame: its own bytes followed by that codec's silence, then one mark.
+func TestShortAgentDeltaIsPaddedToOneWireFrame(t *testing.T) {
+	for _, leg := range supportedLegs {
+		t.Run(leg.name, func(t *testing.T) {
+			var c outCapture
+			clock := &lateClock{now: time.Unix(1_800_000_000, 0)}
+			s := newCapturedSinkFor(t, &c, clock, leg.format)
+			ctx := context.Background()
+
+			shortSamples := leg.format.Samples(5 * time.Millisecond)
+			short := pcmuPattern(shortSamples*leg.format.BytesPerSample(), 0x20) // 5 ms
+			if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "short"}, short); err != nil {
+				t.Fatalf("short delta refused: %v", err)
+			}
+			frames := c.frames()
+			var media []outFrame
+			for _, f := range frames {
+				if f.event == "media" {
+					media = append(media, f)
+				}
+			}
+			if len(media) != 1 {
+				t.Fatalf("short delta produced %d media frames, want 1 padded frame", len(media))
+			}
+			padBytes := (leg.format.Samples(telnyx.MinOutboundChunk) - shortSamples) * leg.format.BytesPerSample()
+			want := append(append([]byte(nil), short...), leg.silence(padBytes)...)
+			if !bytes.Equal(media[0].bytes, want) {
+				t.Fatalf("short delta payload is not its bytes padded with silence to 20 ms")
+			}
+			if d := wireDuration(leg.format, media[0].bytes); d != 20*time.Millisecond {
+				t.Fatalf("padded frame plays %v, want exactly 20 ms", d)
+			}
+			if len(frames) == 0 || frames[len(frames)-1].event != "mark" {
+				t.Fatalf("short delta has no trailing mark: %+v", frames)
+			}
+		})
 	}
 }
 
@@ -230,39 +279,39 @@ func TestShortAgentDeltaIsPaddedToOneWireFrame(t *testing.T) {
 // 30 s Telnyx limit is sent as several chunks. Each chunk is at most 30 s, and
 // each has its own mark, in order. The total equals the converted audio.
 func TestOversizedAgentDeltaIsSplitUnder30s(t *testing.T) {
-	var c outCapture
-	clock := &lateClock{now: time.Unix(1_800_000_000, 0)}
-	s := newCapturedSink(t, &c, clock)
-	ctx := context.Background()
+	for _, leg := range supportedLegs {
+		t.Run(leg.name, func(t *testing.T) {
+			var c outCapture
+			clock := &lateClock{now: time.Unix(1_800_000_000, 0)}
+			s := newCapturedSinkFor(t, &c, clock, leg.format)
+			ctx := context.Background()
 
-	const seconds = 31
-	big := make([]byte, seconds*8000) // PCMU 8 kHz: one byte per sample
-	for i := range big {
-		big[i] = byte(i)
-	}
-	if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "big"}, big); err != nil {
-		t.Fatalf("oversized delta refused: %v", err)
-	}
-	maxBytes := 30 * 8000
-	var total int
-	var media, marks int
-	for _, f := range c.frames() {
-		switch f.event {
-		case "media":
-			if len(f.bytes) > maxBytes {
-				t.Fatalf("media chunk is %d bytes, longer than 30 s (%d)", len(f.bytes), maxBytes)
+			const seconds = 31
+			big := pcmuPattern(leg.format.Samples(seconds*time.Second)*leg.format.BytesPerSample(), 0x00)
+			if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "big"}, big); err != nil {
+				t.Fatalf("oversized delta refused: %v", err)
 			}
-			total += len(f.bytes)
-			media++
-		case "mark":
-			marks++
-		}
-	}
-	if total != len(big) {
-		t.Fatalf("oversized delta sent %d bytes, want %d", total, len(big))
-	}
-	if media < 2 || marks != media {
-		t.Fatalf("oversized delta: %d media and %d marks, want at least two and one mark per chunk", media, marks)
+			var total int
+			var media, marks int
+			for _, f := range c.frames() {
+				switch f.event {
+				case "media":
+					if d := wireDuration(leg.format, f.bytes); d < telnyx.MinOutboundChunk || d > telnyx.MaxOutboundChunk {
+						t.Fatalf("media chunk plays %v, want within [%v, %v]", d, telnyx.MinOutboundChunk, telnyx.MaxOutboundChunk)
+					}
+					total += len(f.bytes)
+					media++
+				case "mark":
+					marks++
+				}
+			}
+			if total != len(big) {
+				t.Fatalf("oversized delta sent %d bytes, want %d", total, len(big))
+			}
+			if media < 2 || marks != media {
+				t.Fatalf("oversized delta: %d media and %d marks, want at least two and one mark per chunk", media, marks)
+			}
+		})
 	}
 }
 

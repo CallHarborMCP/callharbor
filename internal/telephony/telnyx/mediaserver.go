@@ -176,6 +176,13 @@ func newInboundReorder(format audio.Format) *inboundReorder {
 	return &inboundReorder{bps: format.BytesPerSample()}
 }
 
+// frameSamples is the RTP timestamp advance of a frame of n payload bytes, in
+// samples. n is bounded by MaxMediaFrame (2 MiB) because the media message is
+// read under that limit, so the sample count fits comfortably in uint32.
+func (r *inboundReorder) frameSamples(n int) uint32 {
+	return uint32(n / r.bps) // #nosec G115 -- n <= MaxMediaFrame, far below 2^32 samples
+}
+
 // push returns the frames to dispatch now, in order. f must be an inbound media
 // frame, and its payload is whole samples of the stream format.
 func (r *inboundReorder) push(f Frame) []Frame {
@@ -190,13 +197,22 @@ func (r *inboundReorder) push(f Frame) []Frame {
 		// duplicate, so it is dropped. Only MaxInboundReorder consecutive
 		// far-behind frames that are contiguous with each other count as a
 		// timeline reset. Then the buffer is emitted in order and the timeline
-		// resyncs to this frame.
+		// resyncs to the last frame of the run.
+		//
+		// Trade-off, decided: a contiguous replay of MaxInboundReorder stale
+		// frames more than inboundResyncSamples behind is indistinguishable from
+		// a genuine RTP timestamp reset, so it resyncs. The cost is bounded: at
+		// most one stale frame is forwarded, and the real audio that follows is
+		// ahead of the resynced timeline, so it is held for at most
+		// MaxInboundReorder frames before the gap is released as loss. Never
+		// resyncing would mute the caller for the rest of the call, which is the
+		// worse outcome. A new connection starts with fresh reorder state.
 		if r.farRun > 0 && f.Timestamp == r.farNext {
 			r.farRun++
 		} else {
 			r.farRun = 1
 		}
-		r.farNext = f.Timestamp + uint32(len(f.Payload)/r.bps)
+		r.farNext = f.Timestamp + r.frameSamples(len(f.Payload))
 		if r.farRun < MaxInboundReorder {
 			return nil
 		}
@@ -230,7 +246,7 @@ func (r *inboundReorder) push(f Frame) []Frame {
 	}
 	for len(r.buf) > 0 {
 		head := r.buf[0]
-		if d := int32(head.Timestamp - r.next); d < 0 {
+		if d := int32(head.Timestamp - r.next); d < 0 { // #nosec G115 -- RFC 3550 serial-number wraparound is intended
 			// Buffered behind the timeline (a gap was released past it): late.
 			r.buf = r.buf[1:]
 			continue
@@ -241,7 +257,7 @@ func (r *inboundReorder) push(f Frame) []Frame {
 		// Contiguous, or the gap is treated as loss once the bound is exceeded.
 		r.buf = r.buf[1:]
 		out = append(out, head)
-		r.next = head.Timestamp + uint32(len(head.Payload)/r.bps)
+		r.next = head.Timestamp + r.frameSamples(len(head.Payload))
 	}
 	return out
 }

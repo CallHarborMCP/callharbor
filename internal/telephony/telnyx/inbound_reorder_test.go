@@ -6,6 +6,44 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/audio"
 )
 
+// TestInboundReorderGapIsHeldExactlyToTheBoundThenLoss checks the gap bound on
+// both sides. With frame 1 missing, frames after it are held while the buffer
+// holds at most MaxInboundReorder frames. The next frame exceeds the bound, so
+// the gap is released as loss and the buffered frames leave in order. A late copy
+// of the lost frame, arriving after its gap was released, is dropped.
+func TestInboundReorderGapIsHeldExactlyToTheBoundThenLoss(t *testing.T) {
+	format := audio.Format{Encoding: audio.PCMU, SampleRate: 8000}
+	frame := func(i int) Frame {
+		return Frame{Track: "inbound", Timestamp: uint32(160 * i), Payload: make([]byte, 160)}
+	}
+	r := newInboundReorder(format)
+	if got := r.push(frame(0)); len(got) != 1 {
+		t.Fatalf("first frame not emitted: %d", len(got))
+	}
+	// Frame 1 is lost. Frames 2..MaxInboundReorder+1 fill the bound and are held.
+	for i := 2; i <= MaxInboundReorder+1; i++ {
+		if got := r.push(frame(i)); len(got) != 0 {
+			t.Fatalf("frame %d was released within the gap bound: %d frames", i, len(got))
+		}
+	}
+	// One more frame exceeds the bound: the gap is treated as loss and every
+	// buffered frame is released in order, starting at the first held frame.
+	got := r.push(frame(MaxInboundReorder + 2))
+	if len(got) != MaxInboundReorder+1 {
+		t.Fatalf("gap release emitted %d frames, want %d", len(got), MaxInboundReorder+1)
+	}
+	for k, f := range got {
+		if want := uint32(160 * (k + 2)); f.Timestamp != want {
+			t.Fatalf("released frame %d has ts %d, want %d (in order)", k, f.Timestamp, want)
+		}
+	}
+	// A late copy of the lost frame 1 arrives after its gap was released. It is
+	// behind the timeline, so it is dropped and does not re-flow the stream.
+	if late := r.push(frame(1)); len(late) != 0 {
+		t.Fatalf("late copy of a released gap was forwarded: %d frames", len(late))
+	}
+}
+
 // TestInboundReorderFarBehindDuplicateIsDroppedAndResetResumes checks the far-
 // behind rule directly. An isolated frame far behind the timeline is a stale
 // duplicate: it is dropped and never moves the timeline, so the audio that
