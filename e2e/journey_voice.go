@@ -205,7 +205,8 @@ func waitAssessmentStored(t *testing.T, user *Session, callID string, n int) {
 
 // assessmentsStored counts the call's assessment.reported events across every
 // page of GET /api/v1/calls/{id}/events. The endpoint returns at most 100 events
-// per page, so the walk follows next_cursor until it is empty.
+// per page, so the walk follows next_cursor until it is empty, bounded at 50
+// pages like the other e2e walkers.
 func assessmentsStored(t *testing.T, user *Session, callID string) int {
 	t.Helper()
 	var page struct {
@@ -215,7 +216,7 @@ func assessmentsStored(t *testing.T, user *Session, callID string) int {
 		NextCursor string `json:"next_cursor"`
 	}
 	n, cursor := 0, ""
-	for {
+	for i := 0; i < 50; i++ { // a bounded page walk
 		target := "/api/v1/calls/" + callID + "/events"
 		if cursor != "" {
 			target += "?cursor=" + cursor
@@ -234,6 +235,8 @@ func assessmentsStored(t *testing.T, user *Session, callID string) int {
 		}
 		cursor = page.NextCursor
 	}
+	t.Fatal("call events did not end within 50 pages")
+	return 0
 }
 
 // liveCallerTranscript pushes the Live caller transcript delta (live only).

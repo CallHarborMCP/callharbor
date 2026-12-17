@@ -130,6 +130,10 @@ func TestVoicemailHumanAnswerIsNotEnded(t *testing.T) {
 	c.assertReportAck()
 	c.responseDone("completed")
 	quietFor(t, c, voicemailQuietWindow)
+	// The quiet window is measured above. The wait comes after it, so it does
+	// not shorten that window; it makes the stored report deterministic before
+	// finish tears the call down.
+	waitAssessmentReported(t, c.env.dataDir, c.callID, 1)
 	m := c.finish("ended")
 	assertOutcome(t, m, "success", "ended")
 }
@@ -197,6 +201,9 @@ func TestVoicemailCorrectionKeepsCallOpen(t *testing.T) {
 	// The correction is not a voicemail end: no hangup reaches Telnyx, even
 	// after the grace would have passed.
 	quietFor(t, c, voicemailQuietWindow)
+	// Both completed reports (the original and the correction) must be stored
+	// before finish, so neither response.done is unread at teardown.
+	waitAssessmentReported(t, c.env.dataDir, c.callID, 2)
 	c.finish("ended")
 }
 
@@ -223,5 +230,6 @@ func TestVoicemailCallerSpeechDuringPendingEndCancelsHangup(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	quietFor(t, c, voicemailQuietWindow)
+	waitAssessmentReported(t, c.env.dataDir, c.callID, 1)
 	c.finish("ended")
 }

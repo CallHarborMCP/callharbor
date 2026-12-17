@@ -216,21 +216,7 @@ func openAppDB(t *testing.T, dataDir string) *sql.DB {
 // summary event of a call.
 func waitTranscriptFinalized(t *testing.T, dataDir, callID string) {
 	t.Helper()
-	db := openAppDB(t, dataDir)
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM call_events WHERE call_id = ? AND kind = 'transcript.finalized'`, callID).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n > 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("transcript was never finalized")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitCallEvents(t, dataDir, callID, storage.TranscriptFinalizedKind, 1)
 }
 
 // waitAssessmentReported waits, with a deadline, until the recorder has stored
@@ -239,28 +225,24 @@ func waitTranscriptFinalized(t *testing.T, dataDir, callID string) {
 // proves a completed response.done was processed before the call is torn down.
 func waitAssessmentReported(t *testing.T, dataDir, callID string, n int) {
 	t.Helper()
-	db := openAppDB(t, dataDir)
+	waitCallEvents(t, dataDir, callID, storage.AssessmentReportedKind, n)
+}
+
+// waitCallEvents waits, with a deadline, until a call has stored at least n
+// events of kind. It fails with the stored count when the deadline passes.
+func waitCallEvents(t *testing.T, dataDir, callID, kind string, n int) {
+	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		got := countAssessments(t, db, callID)
+		got := countCallEvents(t, dataDir, callID, kind)
 		if got >= n {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("call %s stored %d assessment.reported events, want %d", callID, got, n)
+			t.Fatalf("call %s stored %d %s events, want %d", callID, got, kind, n)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-}
-
-// countAssessments returns how many assessment.reported events a call has stored.
-func countAssessments(t *testing.T, db *sql.DB, callID string) int {
-	t.Helper()
-	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM call_events WHERE call_id = ? AND kind = ?`, callID, storage.AssessmentReportedKind).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
 }
 
 // waitTurns waits, with a deadline, until a call has n distinct stored turns.
