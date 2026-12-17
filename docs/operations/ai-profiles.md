@@ -116,6 +116,13 @@ Select the protocol explicitly in **AI profiles** and enter the upstream endpoin
 
 A gateway alias is just a model ID to CallHarbor; it does not select a protocol or prove compatibility. In GPT-Live mode, `session.started` must return the same model ID and compatible audio settings; a gateway that rewrites the alias in its reply is rejected. Test the actual endpoint/model/protocol combination rather than relying on a catalog name or text-only API response. See the [protocol comparison](../protocol/FEASIBILITY.md#3-voice-protocol-capability-matrices).
 
+### What the handshake confirms
+
+- `realtime_ws`: the `session.updated` echo must confirm the realtime session type, the requested PCMU or PCM audio format (a pcm rate must match when echoed), audio output, server VAD that creates and interrupts responses, the report tool, and `tool_choice` auto. Any field the echo states that conflicts with these fails the check. Absent optional fields are accepted, since the schema defaults cover them. The model is not compared, because the server may resolve an alias to a snapshot.
+- `live_ws`: `session.started` must echo the same model ID and the requested audio format. Delegation must be absent, null or `client`, and `triggers` must be empty. A paid backend is therefore refused.
+
+A no-audio handshake cannot prove that the model will produce audio, that server VAD triggers on real caller speech, that the model will call the report tool, that no delegation or backend is used later in the call, or how the provider bills the session.
+
 ### Run the probe
 
 `POST /api/v1/ai-profiles/{profile_id}/validate` is a non-dialing, no-audio handshake/capability probe: it checks whether the profile can open a provider session, resolves the profile the same way a call does, requests the same protocol and audio requirements (PCMU 8 kHz, two-party transcript), and then closes the session. A `live_ws` session closes with the documented `session.close` and waits up to 5 s, the same bound as a call's graceful close, for `session.closed`. A missing acknowledgement does not change a passing result. It is logged as a server warning with the profile id only. A `realtime_ws` session has no close acknowledgement and is closed with a plain socket close. The probe sends no audio and no `response.create`, and it never falls back to another protocol. Validation updates the profile connectivity status and writes an audit event. A successful probe is not a test call and does not establish live call quality or hosted-provider qualification.

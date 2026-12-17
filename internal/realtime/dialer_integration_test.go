@@ -89,7 +89,7 @@ func TestProviderDropSurfacesAsDisconnect(t *testing.T) {
 			}
 			_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.created","session":{"id":"s"}}`))
 			_, _, _ = c.Read(r.Context())
-			_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.updated","session":{"audio":{"input":{"format":{"type":"audio/pcmu"}},"output":{"format":{"type":"audio/pcmu"}}}}}`))
+			_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.updated","session":{"type":"realtime","audio":{"input":{"format":{"type":"audio/pcmu"}},"output":{"format":{"type":"audio/pcmu"}}}}}`))
 			_ = c.CloseNow()
 		}))
 		t.Cleanup(srv.Close)
@@ -114,7 +114,7 @@ func TestProviderDropSurfacesAsDisconnect(t *testing.T) {
 				return
 			}
 			_, _, _ = c.Read(r.Context())
-			_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.started","session":{"id":"live_1","model":"gpt-live-1"}}`))
+			_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.started","session":{"id":"live_1","model":"gpt-live-1","audio":{"format":{"type":"audio/pcmu","rate":8000}}}}`))
 			_ = c.CloseNow()
 		}))
 		t.Cleanup(srv.Close)

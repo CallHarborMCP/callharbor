@@ -86,7 +86,11 @@ type Session struct {
 }
 
 // Connect dials and performs the client-first startup handshake. It fails
-// closed if the server reports a different model, format or delegation type.
+// closed unless session.started carries the session id, echoes the requested
+// model and audio format exactly, has no delegation other than client (absent
+// or null is the client), and has no triggers. Status, expiry and voice are
+// not checked. A handshake cannot prove that audio will be produced or that
+// the session will stay client-delegated after startup.
 func Connect(ctx context.Context, c Config) (*Session, error) {
 	u, err := realtime.ValidateEndpoint(c.Endpoint)
 	if err != nil {
@@ -132,37 +136,66 @@ func Connect(ctx context.Context, c Config) (*Session, error) {
 	default:
 		return nil, s.fail(fmt.Errorf("%w: first server event %q, want session.started", realtime.ErrProtocol, typ))
 	}
-	var st struct {
-		Session struct {
-			ID    string `json:"id"`
-			Model string `json:"model"`
-			Audio *struct {
-				Format map[string]any `json:"format"`
-			} `json:"audio"`
-			Delegation *struct {
-				Type string `json:"type"`
-			} `json:"delegation"`
-		} `json:"session"`
+	id, err := checkStarted(b, c)
+	if err != nil {
+		return nil, s.fail(err)
 	}
-	if err := json.Unmarshal(b, &st); err != nil || st.Session.ID == "" {
-		return nil, s.fail(fmt.Errorf("%w: session.started without session.id", realtime.ErrProtocol))
-	}
-	if st.Session.Model != "" && st.Session.Model != c.Model {
-		return nil, s.fail(fmt.Errorf("%w: server started model %q, requested %q", realtime.ErrCapability, st.Session.Model, c.Model))
-	}
-	if st.Session.Audio != nil {
-		want, _ := formatJSON(c.Format)
-		got := st.Session.Audio.Format
-		if got["type"] != want["type"] || fmt.Sprint(got["rate"]) != fmt.Sprint(want["rate"]) {
-			return nil, s.fail(fmt.Errorf("%w: server audio format %v, requested %v", realtime.ErrCapability, got, want))
-		}
-	}
-	if st.Session.Delegation != nil && st.Session.Delegation.Type != "client" {
-		return nil, s.fail(fmt.Errorf("%w: server delegation %q, requested client", realtime.ErrCapability, st.Session.Delegation.Type))
-	}
-	s.SessionID = st.Session.ID
+	s.SessionID = id
 	s.ready = true
 	return s, nil
+}
+
+// checkStarted validates a session.started event against the negotiated
+// startup and returns the provider session id. The model and audio format
+// were requested explicitly, so both must be echoed exactly. Delegation is
+// client-only: an absent or null delegation selects the application, and any
+// other type, or any trigger, would route work to a backend we never
+// requested. Status, expiry and voice are not checked, since the adapter does
+// not depend on them.
+func checkStarted(b []byte, c Config) (string, error) {
+	var st struct {
+		Session struct {
+			ID      string            `json:"id"`
+			Model   *string           `json:"model"`
+			Audio   json.RawMessage   `json:"audio"`
+			Deleg   json.RawMessage   `json:"delegation"`
+			Trigger []json.RawMessage `json:"triggers"`
+		} `json:"session"`
+	}
+	if err := json.Unmarshal(b, &st); err != nil {
+		return "", fmt.Errorf("%w: session.started: %v", realtime.ErrProtocol, err) //nolint:errorlint // intentional: the JSON decode error is not exposed as a matchable cause
+	}
+	if st.Session.ID == "" {
+		return "", fmt.Errorf("%w: session.started without session.id", realtime.ErrProtocol)
+	}
+	if st.Session.Model == nil {
+		return "", fmt.Errorf("%w: session.started without model", realtime.ErrProtocol)
+	}
+	if *st.Session.Model != c.Model {
+		return "", fmt.Errorf("%w: server started model %q, requested %q", realtime.ErrCapability, *st.Session.Model, c.Model)
+	}
+	want, _ := formatJSON(c.Format)
+	var audioEcho struct {
+		Format map[string]any `json:"format"`
+	}
+	if len(st.Session.Audio) == 0 || json.Unmarshal(st.Session.Audio, &audioEcho) != nil || audioEcho.Format == nil {
+		return "", fmt.Errorf("%w: session.started without audio format, requested %v", realtime.ErrCapability, want)
+	}
+	if audioEcho.Format["type"] != want["type"] || fmt.Sprint(audioEcho.Format["rate"]) != fmt.Sprint(want["rate"]) {
+		return "", fmt.Errorf("%w: server audio format %v, requested %v", realtime.ErrCapability, audioEcho.Format, want)
+	}
+	if d := st.Session.Deleg; len(d) > 0 && string(d) != "null" {
+		var deleg struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(d, &deleg); err != nil || deleg.Type != "client" {
+			return "", fmt.Errorf("%w: server delegation %s, requested client", realtime.ErrCapability, d)
+		}
+	}
+	if len(st.Session.Trigger) > 0 {
+		return "", fmt.Errorf("%w: server started triggers, requested none", realtime.ErrCapability)
+	}
+	return st.Session.ID, nil
 }
 
 func (s *Session) read(ctx context.Context) (string, []byte, error) {

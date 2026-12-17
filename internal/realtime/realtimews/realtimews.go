@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -95,8 +96,12 @@ type Session struct {
 }
 
 // Connect dials, validates the server-first handshake and applies the session
-// configuration. It fails closed if the server does not echo the requested
-// audio format.
+// configuration. It fails closed unless the session.updated echo confirms the
+// realtime session type, the requested audio formats, and, where the echo
+// states them, audio output, server_vad with responses created and
+// interrupted, the report tool and tool_choice auto. It does not check the
+// model, which the server may resolve from an alias. A handshake cannot prove
+// that audio will be produced or that the model will call the report tool.
 func Connect(ctx context.Context, c Config) (*Session, error) {
 	if c.Model == "" {
 		return nil, errors.New("realtimews: model is required")
@@ -171,13 +176,28 @@ func Connect(ctx context.Context, c Config) (*Session, error) {
 	}
 }
 
+// checkUpdated validates the session.updated echo against the GA schema and
+// the negotiated settings. It requires session.type realtime and the requested
+// audio formats. Every other echoed setting is checked only when present,
+// because the schema defaults cover an absent field: output must include
+// audio, turn detection must be server_vad that creates and interrupts
+// responses, a tool list must include the report tool, and tool_choice must
+// be auto. Explicit incompatible values fail closed.
 func checkUpdated(raw []byte, f audio.Format) error {
 	want, _ := formatJSON(f)
 	var u struct {
 		Session struct {
-			Audio struct {
+			Type             string   `json:"type"`
+			OutputModalities []string `json:"output_modalities"`
+			Tools            []struct {
+				Type string `json:"type"`
+				Name string `json:"name"`
+			} `json:"tools"`
+			ToolChoice json.RawMessage `json:"tool_choice"`
+			Audio      struct {
 				Input struct {
-					Format map[string]any `json:"format"`
+					Format        map[string]any  `json:"format"`
+					TurnDetection json.RawMessage `json:"turn_detection"`
 				} `json:"input"`
 				Output struct {
 					Format map[string]any `json:"format"`
@@ -188,13 +208,53 @@ func checkUpdated(raw []byte, f audio.Format) error {
 	if err := json.Unmarshal(raw, &u); err != nil {
 		return fmt.Errorf("%w: session.updated: %v", realtime.ErrProtocol, err) //nolint:errorlint // intentional: the JSON decode error is not exposed as a matchable cause
 	}
+	if u.Session.Type != "realtime" {
+		return fmt.Errorf("%w: session.updated type %q, want realtime", realtime.ErrProtocol, u.Session.Type)
+	}
 	for _, got := range []map[string]any{u.Session.Audio.Input.Format, u.Session.Audio.Output.Format} {
 		if got["type"] != want["type"] {
 			return fmt.Errorf("%w: server audio format %v, requested %v", realtime.ErrCapability, got, want)
 		}
-		if r, ok := want["rate"]; ok && fmt.Sprint(got["rate"]) != fmt.Sprint(r) {
-			return fmt.Errorf("%w: server audio rate %v, requested %v", realtime.ErrCapability, got["rate"], r)
+		// The rate is optional for pcm, so an absent rate is accepted. A
+		// present rate must match the requested one.
+		if r, ok := want["rate"]; ok {
+			if gr, has := got["rate"]; has && fmt.Sprint(gr) != fmt.Sprint(r) {
+				return fmt.Errorf("%w: server audio rate %v, requested %v", realtime.ErrCapability, gr, r)
+			}
 		}
+	}
+	if om := u.Session.OutputModalities; om != nil && !slices.Contains(om, "audio") {
+		return fmt.Errorf("%w: server output_modalities %v, requested audio", realtime.ErrCapability, om)
+	}
+	if td := u.Session.Audio.Input.TurnDetection; string(td) == "null" {
+		return fmt.Errorf("%w: server turn detection disabled, requested server_vad", realtime.ErrCapability)
+	} else if len(td) > 0 {
+		var vad struct {
+			Type              string `json:"type"`
+			CreateResponse    *bool  `json:"create_response"`
+			InterruptResponse *bool  `json:"interrupt_response"`
+		}
+		if err := json.Unmarshal(td, &vad); err != nil {
+			return fmt.Errorf("%w: session.updated turn_detection: %v", realtime.ErrProtocol, err) //nolint:errorlint // intentional: the JSON decode error is not exposed as a matchable cause
+		}
+		if vad.Type != "server_vad" {
+			return fmt.Errorf("%w: server turn detection %q, requested server_vad", realtime.ErrCapability, vad.Type)
+		}
+		if (vad.CreateResponse != nil && !*vad.CreateResponse) || (vad.InterruptResponse != nil && !*vad.InterruptResponse) {
+			return fmt.Errorf("%w: server_vad must create and interrupt responses", realtime.ErrCapability)
+		}
+	}
+	if tools := u.Session.Tools; tools != nil {
+		found := false
+		for _, t := range tools {
+			found = found || (t.Type == "function" && t.Name == outcome.ReportToolName)
+		}
+		if !found {
+			return fmt.Errorf("%w: server tools lack %s", realtime.ErrCapability, outcome.ReportToolName)
+		}
+	}
+	if tc := u.Session.ToolChoice; len(tc) > 0 && string(tc) != `"auto"` {
+		return fmt.Errorf("%w: server tool_choice %s, requested auto", realtime.ErrCapability, tc)
 	}
 	return nil
 }

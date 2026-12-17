@@ -338,6 +338,12 @@ func TestConnectFailsClosed(t *testing.T) {
 			s["audio"] = map[string]any{"format": map[string]any{"type": "audio/pcm", "rate": 24000}}
 		}), realtime.ErrCapability},
 		"responses delegation":  {mut(func(s map[string]any) { s["delegation"] = map[string]any{"type": "responses"} }), realtime.ErrCapability},
+		"decisions delegation":  {mut(func(s map[string]any) { s["delegation"] = map[string]any{"type": "decisions"} }), realtime.ErrCapability},
+		"empty delegation type": {mut(func(s map[string]any) { s["delegation"] = map[string]any{} }), realtime.ErrCapability},
+		"delegation not object": {mut(func(s map[string]any) { s["delegation"] = "client" }), realtime.ErrCapability},
+		"paid triggers":         {mut(func(s map[string]any) { s["triggers"] = []any{map[string]any{"type": "decisions"}} }), realtime.ErrCapability},
+		"model missing":         {mut(func(s map[string]any) { delete(s, "model") }), realtime.ErrProtocol},
+		"audio format missing":  {mut(func(s map[string]any) { delete(s, "audio") }), realtime.ErrCapability},
 		"realtime server reply": {func(map[string]any) []byte { return []byte(`{"type":"session.created","session":{"id":"sess"}}`) }, realtime.ErrProtocol},
 		"no session id":         {func(map[string]any) []byte { return []byte(`{"type":"session.started","session":{}}`) }, realtime.ErrProtocol},
 	}
@@ -349,6 +355,32 @@ func TestConnectFailsClosed(t *testing.T) {
 			}
 		})
 	}
+	// Absent or null delegation selects the application, which is client.
+	// The upstream session.started fixture is the verbatim shape with a
+	// pcm 24 kHz format, so the config matches it.
+	t.Run("client delegation accepted when absent or null", func(t *testing.T) {
+		for name, deleg := range map[string]func(s map[string]any){
+			"absent": func(s map[string]any) { delete(s, "delegation") },
+			"null":   func(s map[string]any) { s["delegation"] = nil },
+		} {
+			s, err := Connect(ctx, cfg(startFake(t, &fakeLive{started: mut(deleg)})))
+			if err != nil {
+				t.Fatalf("%s delegation rejected: %v", name, err)
+			}
+			_ = s.Close()
+		}
+	})
+	t.Run("upstream session.started", func(t *testing.T) {
+		fixture := upstream(t, "session.started")
+		f := &fakeLive{started: func(map[string]any) []byte { return fixture }}
+		c := cfg(startFake(t, f))
+		c.Format = audio.Format{Encoding: audio.L16, SampleRate: 24000, LittleEndian: true}
+		s, err := Connect(ctx, c)
+		if err != nil {
+			t.Fatalf("upstream session.started rejected: %v", err)
+		}
+		_ = s.Close()
+	})
 	t.Run("closed before start", func(t *testing.T) {
 		f := &fakeLive{started: func(map[string]any) []byte { return []byte(`{"type":"session.closed","reason":"content"}`) }}
 		if _, err := Connect(ctx, cfg(startFake(t, f))); err == nil || !strings.Contains(err.Error(), "before startup") {
@@ -392,7 +424,7 @@ func TestCloseWithoutClosedIsUnconfirmed(t *testing.T) {
 			return
 		}
 		_, _, _ = c.Read(r.Context())
-		_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.started","session":{"id":"live_1"}}`))
+		_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.started","session":{"id":"live_1","model":"gpt-live-1.1","audio":{"format":{"type":"audio/pcmu","rate":8000}}}}`))
 		_, _, _ = c.Read(r.Context())
 		_ = c.Close(websocket.StatusGoingAway, "")
 	}))
@@ -420,7 +452,7 @@ func TestCloseGracefullyProtocolErrorClosesSocket(t *testing.T) {
 			return
 		}
 		_, _, _ = c.Read(r.Context())
-		_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.started","session":{"id":"live_1"}}`))
+		_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.started","session":{"id":"live_1","model":"gpt-live-1.1","audio":{"format":{"type":"audio/pcmu","rate":8000}}}}`))
 		_, _, _ = c.Read(r.Context()) // session.close
 		// A Realtime-only event on a Live session: ParseServerEvent rejects it.
 		_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.created","event_id":"evt_bad"}`))
