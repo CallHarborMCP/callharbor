@@ -494,3 +494,59 @@ func endCallREST(t *testing.T, env *callTestEnv, h http.Header, callID string) {
 		t.Fatalf("REST hangup = %d %s", status, body)
 	}
 }
+
+// TestGoneLegWithOpenStreamKeepsRemoteOutcome covers M1. A streaming.stopped
+// arrives while the media WebSocket is still open. Telnyx reports the leg not
+// alive, so the grace check skips the local end. The check cancels the open
+// session, and that run must not record its own reason or send a hangup. The
+// remote call.hangup that follows keeps its outcome, and the AI session closes.
+func TestGoneLegWithOpenStreamKeepsRemoteOutcome(t *testing.T) {
+	const ctl = "v3:ctl-gone"
+	env, tel, ai, callID, h, mediaConn := startStreamLossApp(t, ctl, realtime.ProtocolLive, "gone-1")
+	defer func() { _ = mediaConn.Close() }()
+	tel.setCallAlive(ctl, false)
+
+	trigger := time.Now()
+	env.streamingEvent(callID, "streaming.stopped", "gone-s", ctl, "")
+
+	// The grace has elapsed, and the status read has run, while the WebSocket is
+	// still open. Nothing is hung up and no reason is recorded.
+	assertHangupCountAfterGrace(t, tel, trigger, streamLossGrace, 0)
+	if len(tel.statusReadsSeen()) == 0 {
+		t.Fatal("grace check did not read the leg status at Telnyx")
+	}
+	waitAISessionClosed(t, ai)
+	env.signedWebhook(callID, "call.hangup", "gone-hup", ctl)
+
+	waitCallStatus(t, env, h, callID, "ended")
+	if got := tel.hangupsSeen(); len(got) != 0 {
+		t.Fatalf("hangups = %v, want none from CallHarbor", got)
+	}
+	reason := callReason(t, env, h, callID)
+	if reason == "media_failed" || reason == "ai_session_closed" {
+		t.Fatalf("outcome_reason_code = %q, a gone leg must keep the remote outcome", reason)
+	}
+}
+
+// TestUnprocessableStatusReadEndsLiveLeg covers S-a. A status read that answers
+// 422 does not prove the leg is gone, so the grace check does not skip the
+// local end. The leg is hung up once and the call ends media_failed. A wrong
+// skip here would leave a live, billed leg up.
+func TestUnprocessableStatusReadEndsLiveLeg(t *testing.T) {
+	const ctl = "v3:ctl-422"
+	env, tel, _, callID, h, mediaConn := startStreamLossApp(t, ctl, realtime.ProtocolLive, "422-1")
+	defer func() { _ = mediaConn.Close() }()
+	tel.setStatusUnprocessable(ctl)
+
+	trigger := time.Now()
+	env.streamingEvent(callID, "streaming.stopped", "422-s", ctl, "")
+
+	waitHangups(t, tel, 1)
+	assertHangupCountAfterGrace(t, tel, trigger, streamLossGrace, 1)
+	if len(tel.statusReadsSeen()) == 0 {
+		t.Fatal("grace check did not read the leg status at Telnyx")
+	}
+	if reason := callReason(t, env, h, callID); reason != "media_failed" {
+		t.Fatalf("outcome_reason_code = %q, want media_failed", reason)
+	}
+}

@@ -93,7 +93,7 @@ These are the current observed behaviours. The suite asserts them so that a chan
 - A replayed signed webhook returns 200 and changes nothing. The receipt deduplicates on `(provider, provider_event_id)`, so the second delivery is accepted and silently dropped. Unsigned and bad-signature webhooks return 401 and change nothing.
 - `make_call` checks telephony readiness but not AI profile connectivity. An unverified AI profile can still place a call. The call goes `ending`, then `ended`, with reason `ai_dial_failed`. It does not fall back to the other protocol. This is current behaviour pinned for change detection; it is not a product decision.
 - A provider-side media drop ends the call with reason `media_failed`.
-- A Telnyx stream loss (a dropped stream or a `streaming.stopped`/`streaming.failed` event) ends a still-live call with `media_failed` only after the 3 s `StreamLossGrace`, when no `call.hangup` has arrived. The suite's journeys send `call.hangup` well inside that grace.
+- A Telnyx stream loss (a dropped stream or a `streaming.stopped`/`streaming.failed` event) ends a still-live call with `media_failed` only after the `StreamLossGrace` (3 s), when no `call.hangup` has arrived. The grace is asserted by the `internal/app` tests, not by the compose suite. The compose journeys send `call.hangup` well inside the grace, so they do not exercise it.
 - After a restart with a live call, the call stays `ending` until the carrier's `call.hangup` arrives. Recovery moves the call to `ending` with `restart_reconciled` and sends the REST hangup at once. The reconcile sweep that would complete the call without a carrier event is not part of this run.
 
 ## Not verified

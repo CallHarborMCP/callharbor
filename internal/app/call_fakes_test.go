@@ -56,6 +56,8 @@ type fakeTelnyx struct {
 	alive map[string]bool
 	// gone marks control ids whose status read answers 404.
 	gone map[string]bool
+	// unprocessable marks control ids whose status read answers 422.
+	unprocessable map[string]bool
 	// uniqueControlIDs, when set, gives each dial its own control id, the
 	// base controlID plus "-<n>" for the n-th dial. The control id is then
 	// tied to the call id the dial carried in client_state, so the media and
@@ -124,6 +126,16 @@ func (f *fakeTelnyx) setCallAlive(controlID string, alive bool) {
 }
 
 // setCallGone makes the status read for one control id answer 404.
+// setStatusUnprocessable makes the status read for one control id answer 422.
+func (f *fakeTelnyx) setStatusUnprocessable(controlID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unprocessable == nil {
+		f.unprocessable = map[string]bool{}
+	}
+	f.unprocessable[controlID] = true
+}
+
 func (f *fakeTelnyx) setCallGone(controlID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -250,10 +262,15 @@ func newFakeTelnyx(t *testing.T, controlID string, opts ...fakeOption) *fakeTeln
 		f.mu.Lock()
 		f.statusReads = append(f.statusReads, id+"|"+strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		gone := f.gone[id]
+		unprocessable := f.unprocessable[id]
 		alive, scripted := f.alive[id]
 		f.mu.Unlock()
 		if gone {
 			http.Error(w, `{"errors":[{"code":"10005","title":"Resource not found"}]}`, http.StatusNotFound)
+			return
+		}
+		if unprocessable {
+			http.Error(w, `{"errors":[{"code":"10015","title":"Unprocessable"}]}`, http.StatusUnprocessableEntity)
 			return
 		}
 		if !scripted {

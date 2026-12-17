@@ -221,7 +221,7 @@ func newCallIngress(store *storage.Store, sec *secrets.Service, tokens *callstre
 		Now:      opts.Now,
 		Logger:   logger,
 		Keys:     keys,
-		Legs:     legs,
+		LegGone:  callworker.LegGoneFunc(legs),
 		Webhooks: webhooks,
 		Verifier: webhooks.Verifier,
 		// Every call's transcript and event timeline go to the same store.

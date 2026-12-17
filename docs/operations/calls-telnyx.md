@@ -193,12 +193,25 @@ Telnyx media streams are dialed with `enable_reconnect=false`, so the first
 disconnect ends the stream instead of Telnyx retrying it. A stream that ends
 while the leg is still live (a stop frame, an abrupt WebSocket close, a fatal
 error frame, or a `streaming.stopped` or `streaming.failed` webhook) does not
-end the call at once. CallHarbor waits 3 seconds (`StreamLossGrace`) for
-Telnyx's signed `call.hangup`. If the call is still live after that, CallHarbor
-ends it with `media_failed` and sends one hangup, as above. A `call.hangup`
-that arrives in the grace keeps its own outcome, and CallHarbor sends no
-further hangup for it. A stream that ends during shutdown is ended by the
-shutdown hangup pass, not by this grace.
+end the call at once. CallHarbor waits `StreamLossGrace` (a 3 second timer,
+not measured against live Telnyx) for Telnyx's signed `call.hangup`. When the
+grace ends and the call is still live, CallHarbor first asks Telnyx for the
+leg's state with the owner's key:
+
+- If Telnyx reports the leg gone (`is_alive` false, or not found), CallHarbor
+  does not end the call locally and sends no hangup. The call is left to the
+  signed `call.hangup`. If none arrives, the call is left for the overdue sweep
+  at its watchdog deadline, which ends it with its own reason (`max_duration`,
+  or `reconcile_timeout` for an initiating call), not with `media_failed`.
+- If the leg is alive, or the status read fails for any other reason (including
+  a 422, a timeout, or a transport error), CallHarbor ends the call with
+  `media_failed` and sends one hangup, as above. A failed read ends the call,
+  so a live leg is never left up on an uncertain answer.
+
+The status read is bounded by a short timeout and is cancelled by shutdown. A
+`call.hangup` that arrives in the grace keeps its own outcome, and CallHarbor
+sends no further hangup for it. A stream that ends during shutdown is ended by
+the shutdown hangup pass, not by this grace.
 
 A stream event alone never marks a call `ended`. Only Telnyx's signed
 `call.hangup` does that. A caller who has left, and a leg Telnyx has already

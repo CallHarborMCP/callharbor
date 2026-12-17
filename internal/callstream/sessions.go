@@ -41,6 +41,10 @@ type sessions struct {
 	// arrived before the session bound its cancel. An entry is removed when
 	// the claim is released.
 	stopped map[string]struct{}
+	// gone marks calls whose leg the grace check found gone at Telnyx. The
+	// run's end is then remote: it records no reason and sends no hangup. An
+	// entry is removed when the claim is released.
+	gone map[string]struct{}
 }
 
 // track registers one media connection for its whole life. The returned
@@ -139,6 +143,7 @@ func (s *sessions) claim(callID string) (func(), error) {
 			s.mu.Lock()
 			delete(s.active, callID)
 			delete(s.stopped, callID)
+			delete(s.gone, callID)
 			s.mu.Unlock()
 			s.wg.Done()
 		})
@@ -183,6 +188,32 @@ func (s *sessions) cancelCall(callID string) {
 	}
 	// c is the placeholder no-op until bindCancel runs. The stopped mark makes
 	// bindCancel cancel the real session when it binds.
+}
+
+// cancelLegGone cancels the session for callID after the grace check found the
+// leg gone at Telnyx. It records the leg as remotely ended first, so the run's
+// end is not treated as a CallHarbor-side end: no reason is written and no
+// hangup is sent for a leg Telnyx already reports gone. The mark is set only
+// while the call's claim is held, and release clears it. The run goroutine
+// reads it with legGone.
+func (s *sessions) cancelLegGone(callID string) {
+	s.mu.Lock()
+	if s.gone == nil {
+		s.gone = map[string]struct{}{}
+	}
+	if _, ok := s.active[callID]; ok {
+		s.gone[callID] = struct{}{}
+	}
+	s.mu.Unlock()
+	s.cancelCall(callID)
+}
+
+// legGone reports whether the grace check marked callID's leg gone at Telnyx.
+func (s *sessions) legGone(callID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.gone[callID]
+	return ok
 }
 
 // cancelAll refuses new work and cancels every running session. It returns at
