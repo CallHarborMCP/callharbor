@@ -949,6 +949,14 @@ func (s *BridgeSink) emit(ctx context.Context, payload []byte, mark string, play
 // reply is sent even if inbound media has paused. Callers must not hold wmu or
 // mu. It takes wmu, then mu, and does nothing when no tail is pending.
 func (s *BridgeSink) flushIdleTail() error {
+	// Fast path: with no tail there is nothing to flush, so the inbound read
+	// loop does not wait on wmu, which a slow outbound write may hold.
+	s.mu.Lock()
+	idle := len(s.tail) == 0
+	s.mu.Unlock()
+	if idle {
+		return nil
+	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), heldFlushTimeout)
@@ -1097,7 +1105,13 @@ func (s *BridgeSink) cutLocked() Cut {
 	// A cut discards held audio: it belongs to the reply that the cut answered.
 	s.held, s.heldBytes, s.heldDue = nil, 0, false
 	// The pending tail was never sent, so it leaves no ledger entry, mark or
-	// tap. Discarding it here keeps it from being sent after the cut.
+	// tap. Discarding it here keeps it from being sent after the cut. Its source
+	// may be a different item from s.last (a short first delta of a new reply
+	// that has not yet reached the ledger), so that item is marked cut too. Its
+	// later deltas are then refused by the gate in AgentAudio.
+	if len(s.tail) > 0 && s.tailSrc.ItemID != "" {
+		s.cut[s.tailSrc.ItemID] = true
+	}
 	s.tail, s.tailSrc = nil, audio.SourceRef{}
 	// The cut starts the quiet-gap clock. A stale anonLast from before the cut
 	// would clear the drain on the first tail chunk.

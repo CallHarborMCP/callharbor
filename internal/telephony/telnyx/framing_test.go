@@ -311,8 +311,9 @@ func TestOversizedAgentDeltaIsSplitUnder30s(t *testing.T) {
 // the leg is busy and then idle. Two 10 ms deltas from one source coalesce into
 // one 20 ms wire chunk with no padding between them. A remaining 5 ms tail is
 // held. Once the clock passes the leg's playout end, an echo of the last mark
-// flushes that tail padded to exactly 20 ms. The source's ledger Sent equals the
-// wire duration of what was sent.
+// flushes that tail padded to exactly 20 ms. The source's ledger Sent is the
+// model audio, not the padded wire duration: the 20 ms of silence padding is
+// excluded.
 func TestSameSourceTailCoalescesAndIdleFlushPads(t *testing.T) {
 	var c outCapture
 	clock := &lateClock{now: time.Unix(1_800_000_000, 0)}
@@ -548,6 +549,44 @@ func TestPaddingInsideItemIsNotPlayedEvidence(t *testing.T) {
 // every sent byte is estimated, discarded or unconfirmed.
 func playoutSettledForTest(p audio.ItemPlayout) bool {
 	return p.Estimated+p.Discarded+p.Unconfirmed >= p.Sent
+}
+
+// TestCutRefusesHeldTailOfNewItem covers a barge-in while a new item's only audio
+// is a sub-20 ms delta held in the tail. Item X is busy on the leg, so Y's 5 ms
+// delta waits in the tail. The cut discards that tail. Y's later audio must then
+// be refused, not sent after the clear. Y never reached the ledger, so the cut
+// must mark it from the tail's source.
+func TestCutRefusesHeldTailOfNewItem(t *testing.T) {
+	var c outCapture
+	t0 := time.Unix(1_800_000_000, 0)
+	clock := &lateClock{now: t0}
+	s := newCapturedSink(t, &c, clock)
+	ctx := context.Background()
+	x := audio.SourceRef{ItemID: "item_X"}
+	y := audio.SourceRef{ItemID: "item_Y"}
+
+	// X sends 200 ms, so the leg is busy until t0+200 ms.
+	if err := s.AgentAudio(ctx, x, patternBytes(1600, 0x10)); err != nil {
+		t.Fatal(err)
+	}
+	// Y's 5 ms delta is shorter than MinOutboundChunk, so it stays in the tail.
+	if err := s.AgentAudio(ctx, y, patternBytes(40, 0x20)); err != nil {
+		t.Fatal(err)
+	}
+	clock.Set(t0.Add(50 * time.Millisecond))
+	if _, err := s.Interrupt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cut := len(c.frames())
+	// Y continues after the cut. It must produce no media and no mark.
+	if err := s.AgentAudio(ctx, y, patternBytes(800, 0x30)); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range c.frames()[cut:] {
+		if f.event == "media" || f.event == "mark" {
+			t.Fatalf("item Y produced %s after the clear (mark %q, %d media bytes)", f.event, f.mark, len(f.bytes))
+		}
+	}
 }
 
 // TestInterruptDiscardsBufferedAgentTail checks barge-in with buffered agent

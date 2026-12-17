@@ -59,20 +59,23 @@ var (
 	ErrPlayoutTimedOut = errors.New("audio: playout confirmation missing")
 )
 
-// ItemPlayout is the per-source accounting result.
+// ItemPlayout is the per-source accounting result. Every duration below is
+// model audio: the provider's audio, excluding any silence padding a chunk
+// carries on the wire. Padding is never Sent, Confirmed, Estimated, Discarded or
+// Unconfirmed.
 type ItemPlayout struct {
 	Source SourceRef
-	// Sent is audio handed to the telephony leg.
+	// Sent is model audio handed to the telephony leg.
 	Sent time.Duration
-	// Confirmed is audio whose following mark echoed as MarkPlayed.
+	// Confirmed is model audio whose following mark echoed as MarkPlayed.
 	Confirmed time.Duration
-	// Estimated is the best estimate of audible audio: Confirmed plus the
-	// real-time elapsed portion of chunks interrupted by a clear. It is an
+	// Estimated is the best estimate of audible model audio: Confirmed plus the
+	// real-time elapsed model portion of chunks interrupted by a clear. It is an
 	// approximation and always within [Confirmed, Sent].
 	Estimated time.Duration
-	// Discarded is audio removed by clear before it could have played.
+	// Discarded is model audio removed by clear before it could have played.
 	Discarded time.Duration
-	// Unconfirmed is audio whose mark never echoed within the grace period
+	// Unconfirmed is model audio whose mark never echoed within the grace period
 	// or echoed too early.
 	Unconfirmed time.Duration
 	// Interrupted is true if a clear cut this item.
