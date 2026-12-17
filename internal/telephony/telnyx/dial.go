@@ -59,6 +59,12 @@ type DialRequest struct {
 	// ends the stream and CallHarbor ends the call (see #201). The field is
 	// sent explicitly, not left to Telnyx's default of true.
 	EnableReconnect bool `json:"enable_reconnect"`
+	// RetryOnTimeout is always false. With it on, Telnyx keeps trying the
+	// remaining routing paths after timeout_secs, so the ring timeout no longer
+	// bounds how long a dial can wait for an answer. With it off, reaching
+	// timeout_secs ends the whole dial, and call.hangup reports no_answer. The
+	// field is sent explicitly, not left to Telnyx's default of true.
+	RetryOnTimeout bool `json:"retry_on_timeout"`
 }
 
 var e164 = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
@@ -129,6 +135,7 @@ func BuildDialRequest(p DialParams) (DialRequest, error) {
 		StreamAuthToken:                p.StreamAuthToken,
 		StreamEstablishBeforeOriginate: true,
 		EnableReconnect:                false,
+		RetryOnTimeout:                 false,
 	}
 	if len(p.ClientState) > 0 {
 		r.ClientState = base64.StdEncoding.EncodeToString(p.ClientState)

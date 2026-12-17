@@ -40,11 +40,11 @@ func TestOldTerminalOrphanGetsNoHangupAfterDeadline(t *testing.T) {
 		"call_fresh_terminal": ctlFresh,
 	})
 
-	// Created two hours before the clock's start: far past the 600 s default cap
-	// plus ring timeout and grace. The fresh call is created 100 s before t0, which
-	// is inside the window (cap 600 s + ring + grace).
-	setCreatedAt(t, first.dataDir, "call_old_terminal", t0.Add(-2*time.Hour))
-	setCreatedAt(t, first.dataDir, "call_fresh_terminal", t0.Add(-100*time.Second))
+	// Dialed two hours before the clock's start: far past the 600 s default cap
+	// plus ring timeout and grace. The fresh call was dialed 100 s before t0,
+	// which is inside the window (ring + cap 600 s + grace).
+	setDialedAt(t, first.dataDir, "call_old_terminal", t0.Add(-2*time.Hour))
+	setDialedAt(t, first.dataDir, "call_fresh_terminal", t0.Add(-100*time.Second))
 
 	clk := &testClock{now: t0}
 	_ = restartCallAppAt(t, tel, first.dataDir, first.pubKey, first.privKey, policy, clk.Now)
@@ -71,8 +71,8 @@ func TestOldTerminalOrphanGetsNoHangupAfterDeadline(t *testing.T) {
 // Terminal rows need ended_at, which the shared restart seed does not set, so
 // these rows are written here. Each call is owned by the admin, with a brief.
 // Timestamps are set to at, the fake clock's start, so the sweep compares them
-// against the same clock the test moves, not the wall clock. setCreatedAt then
-// places each call's created_at; ended_at = at stays at or after it.
+// against the same clock the test moves, not the wall clock. setDialedAt then
+// places each call's dial anchor; ended_at = at stays at or after it.
 func seedTerminalOrphans(t *testing.T, dataDir, tpID string, at time.Time, controls map[string]string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, databaseFileName)+"?_pragma=busy_timeout(5000)")
@@ -100,16 +100,16 @@ func seedTerminalOrphans(t *testing.T, dataDir, tpID string, at time.Time, contr
 	}
 }
 
-// setCreatedAt sets a seeded call's created_at, so a test can place it inside or
-// past its leg deadline.
-func setCreatedAt(t *testing.T, dataDir, callID string, at time.Time) {
+// setDialedAt sets a seeded call's dialed_at, the provider deadline anchor, so a
+// test can place it inside or past its leg deadline.
+func setDialedAt(t *testing.T, dataDir, callID string, at time.Time) {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, databaseFileName)+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := db.Exec(`UPDATE calls SET created_at = ? WHERE id = ?`, at.UTC().Format("2006-01-02T15:04:05.000Z"), callID); err != nil {
-		t.Fatalf("set created_at for %s: %v", callID, err)
+	if _, err := db.Exec(`UPDATE calls SET dialed_at = ? WHERE id = ?`, at.UTC().Format("2006-01-02T15:04:05.000Z"), callID); err != nil {
+		t.Fatalf("set dialed_at for %s: %v", callID, err)
 	}
 }

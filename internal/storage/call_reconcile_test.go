@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -193,24 +194,24 @@ func orphanBounds(t *testing.T, lastHangupBefore time.Time, maxAttempts int) Orp
 	}
 }
 
-// TestListOrphanedTerminalSkipsLegsPastTheirDeadline covers should-fix 3. A
-// terminal call with a control id whose leg deadline has passed (created_at plus
-// the clamped time limit, ring timeout and grace) must not be hung up again. A
-// call created recently, whose leg may still be up, is still listed.
+// TestListOrphanedTerminalSkipsLegsPastTheirDeadline covers the orphan deadline.
+// A terminal call with a control id whose leg deadline has passed (dialed_at
+// plus the clamped time limit, ring timeout and grace) must not be hung up
+// again. A call dialed recently, whose leg may still be up, is still listed.
 func TestListOrphanedTerminalSkipsLegsPastTheirDeadline(t *testing.T) {
 	s := openMigrated(t, filepath.Join(t.TempDir(), "reconcile.db"))
 	seedTenants(t, s)
 	ctx := context.Background()
 	seedLiveCall(t, s, "c-old", "ended", "v3:old")
 	seedLiveCall(t, s, "c-recent", "ended", "v3:recent")
-	// The old call was created long before now, with a 600 second cap: its deadline
-	// (created + 600 + 90) has passed. The recent one is still inside its window.
+	// The old call was dialed long before now, with a 600 second cap: its deadline
+	// (dialed + 600 + 90) has passed. The recent one is still inside its window.
 	old := reconcileNow(t).Add(-2 * time.Hour).UTC().Format(storageTime)
 	recent := reconcileNow(t).Add(-100 * time.Second).UTC().Format(storageTime)
-	if _, err := s.db.ExecContext(ctx, `UPDATE calls SET created_at = ?, max_duration_seconds = 600, hangup_attempts = 0 WHERE id = 'c-old'`, old); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE calls SET dialed_at = ?, max_duration_seconds = 600, hangup_attempts = 0 WHERE id = 'c-old'`, old); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE calls SET created_at = ?, max_duration_seconds = 600, hangup_attempts = 0 WHERE id = 'c-recent'`, recent); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE calls SET dialed_at = ?, max_duration_seconds = 600, hangup_attempts = 0 WHERE id = 'c-recent'`, recent); err != nil {
 		t.Fatal(err)
 	}
 
@@ -220,6 +221,236 @@ func TestListOrphanedTerminalSkipsLegsPastTheirDeadline(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].ID != "c-recent" {
 		t.Fatalf("orphans = %+v, want only c-recent (c-old is past its deadline)", got)
+	}
+}
+
+// TestLongQueuedCallIsNotOverdueOrDroppedWhileInsideWindow covers a call that
+// waited a long time in the queue. Its created_at is old, but it was dialed
+// recently. The provider deadline uses the dial anchor, so the call is neither
+// overdue nor dropped from the orphan list while its leg may still be up. Once
+// the anchor's window passes, it is overdue.
+func TestLongQueuedCallIsNotOverdueOrDroppedWhileInsideWindow(t *testing.T) {
+	s := openMigrated(t, filepath.Join(t.TempDir(), "reconcile.db"))
+	seedTenants(t, s)
+	ctx := context.Background()
+	seedLiveCall(t, s, "c-queued", "ringing", "v3:queued")
+	if _, err := s.db.ExecContext(ctx, `UPDATE calls SET created_at = ?, dialed_at = ? WHERE id = 'c-queued'`,
+		reconcileNow(t).Add(-3*time.Hour).UTC().Format(storageTime),
+		reconcileNow(t).Add(-time.Minute).UTC().Format(storageTime)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Ringing: 600 s cap, 90 s slack. The anchor is one minute before now.
+	const slack = 90
+	got, err := s.ListOverdueCalls(ctx, reconcileNow(t), slack, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("long-queued ringing call overdue inside its window = %d, want none", len(got))
+	}
+	// The anchor is now-60 s, so the watchdog deadline is anchor+600+90 = now+630 s.
+	// Just before it the call is not overdue; at it, it is.
+	got, err = s.ListOverdueCalls(ctx, reconcileNow(t).Add(629*time.Second), slack, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("one second before the dial window = %d overdue, want none", len(got))
+	}
+	got, err = s.ListOverdueCalls(ctx, reconcileNow(t).Add(630*time.Second), slack, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "c-queued" {
+		t.Fatalf("at the dial window = %+v, want c-queued", got)
+	}
+
+	// Terminal with a recent dial: still listed as an orphan inside its window.
+	if _, err := s.db.ExecContext(ctx, `UPDATE calls SET status = 'ended', ended_at = ? WHERE id = 'c-queued'`,
+		reconcileNow(t).UTC().Format(storageTime)); err != nil {
+		t.Fatal(err)
+	}
+	got2, err := s.ListOrphanedTerminal(ctx, orphanBounds(t, reconcileNow(t).Add(time.Minute), 3), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got2) != 1 || got2[0].ID != "c-queued" {
+		t.Fatalf("orphans = %+v, want c-queued inside its dial window", got2)
+	}
+	if got2[0].DialedAt.Format(storageTime) != reconcileNow(t).Add(-time.Minute).UTC().Format(storageTime) {
+		t.Fatalf("DialedAt = %v, want the recorded dial anchor", got2[0].DialedAt)
+	}
+}
+
+// TestControlIDWriteSetsDialedAtOnceAndNeverOverwrites covers the dial anchor.
+// Each of the writers that first records a control id sets dialed_at to that
+// moment, and a later write with a different id never moves it.
+func TestControlIDWriteSetsDialedAtOnceAndNeverOverwrites(t *testing.T) {
+	s := openMigrated(t, filepath.Join(t.TempDir(), "reconcile.db"))
+	seedTenants(t, s)
+	ctx := context.Background()
+	first := reconcileNow(t).Add(10 * time.Second)
+	later := reconcileNow(t).Add(time.Hour)
+
+	if err := s.InsertCall(ctx, newCallInsert("c-anchor", "alice", "alice-tel", "alice-ai", "k-anchor")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClaimQueuedCall(ctx, "c-anchor", mustParse(testTime)); err != nil {
+		t.Fatal(err)
+	}
+	dialedAt := func() string {
+		var v sql.NullString
+		if err := s.db.QueryRowContext(ctx, `SELECT dialed_at FROM calls WHERE id = 'c-anchor'`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v.String
+	}
+	if v := dialedAt(); v != "" {
+		t.Fatalf("dialed_at before any control id = %q, want NULL", v)
+	}
+
+	if _, _, err := s.RecordProviderCallControlID(ctx, "c-anchor", "alice", "v3:first", first); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dialedAt(), first.UTC().Format(storageTime); got != want {
+		t.Fatalf("dialed_at after the first control id = %q, want %q", got, want)
+	}
+
+	// The control id is already set, so a later bind from a stream start frame
+	// writes nothing and must not move the anchor.
+	bound, err := s.BindStreamControlID(ctx, "c-anchor", "v3:second", later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bound {
+		t.Fatal("stream bind replaced a recorded control id")
+	}
+	if got, want := dialedAt(), first.UTC().Format(storageTime); got != want {
+		t.Fatalf("dialed_at after a repeat write = %q, want it kept at %q", got, want)
+	}
+}
+
+// TestRecordCallControlIDSetsDialedAtOnceFromWebhook covers the webhook's
+// control-id writer. A call with no control id gets dialed_at at the first
+// write, and a second write with another id is refused and does not move it.
+func TestRecordCallControlIDSetsDialedAtOnceFromWebhook(t *testing.T) {
+	s := openMigrated(t, filepath.Join(t.TempDir(), "reconcile.db"))
+	seedTenants(t, s)
+	ctx := context.Background()
+	if err := s.InsertCall(ctx, newCallInsert("c-hook", "alice", "alice-tel", "alice-ai", "k-hook")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClaimQueuedCall(ctx, "c-hook", mustParse(testTime)); err != nil {
+		t.Fatal(err)
+	}
+	first := reconcileNow(t).Add(5 * time.Second)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordCallControlID(ctx, tx, "c-hook", "v3:hook", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var got sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT dialed_at FROM calls WHERE id = 'c-hook'`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := first.UTC().Format(storageTime); got.String != want {
+		t.Fatalf("dialed_at = %q, want %q", got.String, want)
+	}
+}
+
+// TestWriteCallSignalSetsDialedAtOnFirstControlID covers the signal writer. A
+// signal that carries a control id for a call without one sets dialed_at, and a
+// signal with no control id leaves it NULL. A later signal with a control id
+// does not move it.
+func TestWriteCallSignalSetsDialedAtOnFirstControlID(t *testing.T) {
+	s := openMigrated(t, filepath.Join(t.TempDir(), "reconcile.db"))
+	seedTenants(t, s)
+	ctx := context.Background()
+	if err := s.InsertCall(ctx, newCallInsert("c-sig", "alice", "alice-tel", "alice-ai", "k-sig")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClaimQueuedCall(ctx, "c-sig", mustParse(testTime)); err != nil {
+		t.Fatal(err)
+	}
+	dialedAt := func() string {
+		var v sql.NullString
+		if err := s.db.QueryRowContext(ctx, `SELECT dialed_at FROM calls WHERE id = 'c-sig'`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v.String
+	}
+	write := func(from, to string, controlID string, at time.Time) {
+		t.Helper()
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		cur, err := ReadCallForSignal(ctx, tx, "c-sig")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cur.Status != from {
+			t.Fatalf("status = %q, want %q", cur.Status, from)
+		}
+		if err := WriteCallSignal(ctx, tx, cur, to, "call.test", "", "evt-"+at.Format("150405"), controlID, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The claimed call is initiating with no control id. A signal that carries
+	// none leaves the anchor unset, and the status still moves.
+	write("initiating", "initiating", "", reconcileNow(t))
+	if v := dialedAt(); v != "" {
+		t.Fatalf("dialed_at after a signal with no control id = %q, want NULL", v)
+	}
+
+	first := reconcileNow(t).Add(20 * time.Second)
+	write("initiating", "ringing", "v3:sig", first)
+	if got, want := dialedAt(), first.UTC().Format(storageTime); got != want {
+		t.Fatalf("dialed_at after the first control id = %q, want %q", got, want)
+	}
+
+	// A later signal with the same column already set does not move the anchor.
+	write("ringing", "active", "v3:other", reconcileNow(t).Add(time.Hour))
+	if got, want := dialedAt(), first.UTC().Format(storageTime); got != want {
+		t.Fatalf("dialed_at after a later signal = %q, want kept at %q", got, want)
+	}
+}
+
+// TestBindStreamControlIDSetsDialedAtWhenFirstRecorded covers the stream bind
+// as the first writer. A call with no control id whose stream start frame
+// proves one gets dialed_at at that moment. Each other writer's first write is
+// covered by the test above.
+func TestBindStreamControlIDSetsDialedAtWhenFirstRecorded(t *testing.T) {
+	s := openMigrated(t, filepath.Join(t.TempDir(), "reconcile.db"))
+	seedTenants(t, s)
+	ctx := context.Background()
+	if err := s.InsertCall(ctx, newCallInsert("c-bind", "alice", "alice-tel", "alice-ai", "k-bind")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClaimQueuedCall(ctx, "c-bind", mustParse(testTime)); err != nil {
+		t.Fatal(err)
+	}
+	at := reconcileNow(t).Add(15 * time.Second)
+	if bound, err := s.BindStreamControlID(ctx, "c-bind", "v3:bind", at); err != nil || !bound {
+		t.Fatalf("bind = (%v, %v), want (true, nil)", bound, err)
+	}
+	var got sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT dialed_at FROM calls WHERE id = 'c-bind'`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := at.UTC().Format(storageTime); got.String != want {
+		t.Fatalf("dialed_at = %q, want %q", got.String, want)
 	}
 }
 

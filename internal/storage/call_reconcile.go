@@ -20,7 +20,10 @@ type ReconcileCall struct {
 	// Attempts is the number of hangups CallHarbor recorded as sent for the call.
 	Attempts           int
 	MaxDurationSeconds int
-	CreatedAt          time.Time
+	// DialedAt is the provider deadline anchor: when CallHarbor first recorded
+	// the call's control id, which is no earlier than the dial. It is never
+	// created_at, because a queued call can wait long before it is dialed.
+	DialedAt time.Time
 	// LastHangupAt is the last recorded hangup send. Until one is recorded it is
 	// the call's last update, so the first retry is measured from when the call
 	// began ending.
@@ -34,7 +37,8 @@ func (c ReconcileCall) Leg() LiveCallLeg {
 }
 
 const reconcileSelect = `SELECT c.id, c.owner_user_id, c.telephony_profile_id, tp.owner_user_id,
-	c.provider_call_control_id, c.status, c.hangup_attempts, c.max_duration_seconds, c.created_at,
+	c.provider_call_control_id, c.status, c.hangup_attempts, c.max_duration_seconds,
+	COALESCE(c.dialed_at, c.updated_at),
 	COALESCE(c.hangup_requested_at, c.updated_at)
 	FROM calls c JOIN telephony_profiles tp ON tp.id = c.telephony_profile_id`
 
@@ -50,27 +54,30 @@ func (s *Store) ListEndingForReconcile(ctx context.Context, lastHangupBefore tim
 }
 
 // ListOverdueCalls returns live calls past their watchdog deadline. A ringing or
-// active call is overdue when created_at + max_duration + slackSeconds has
-// passed. An initiating call with a control id is overdue when its control id
-// was recorded more than slackSeconds ago. slackSeconds is the ring timeout plus
-// the grace period.
+// active call is overdue when its dial anchor (COALESCE(dialed_at, updated_at))
+// + max_duration + slackSeconds has passed. The anchor is when the control id
+// was first recorded, which is no earlier than the dial, so a call that waited
+// in the queue is not overdue because of that wait. An initiating call with a
+// control id is overdue when its control id was recorded more than slackSeconds
+// ago. slackSeconds is the ring timeout plus the grace period.
 func (s *Store) ListOverdueCalls(ctx context.Context, now time.Time, slackSeconds, limit int) ([]ReconcileCall, error) {
 	return s.queryReconcile(ctx, `WHERE c.ended_at IS NULL AND c.provider_call_control_id IS NOT NULL
 		AND ((c.status IN ('ringing', 'active')
-		      AND CAST(strftime('%s', c.created_at) AS INTEGER) + c.max_duration_seconds + ? <= ?)
+		      AND CAST(strftime('%s', COALESCE(c.dialed_at, c.updated_at)) AS INTEGER) + c.max_duration_seconds + ? <= ?)
 		  OR (c.status = 'initiating'
 		      AND CAST(strftime('%s', c.updated_at) AS INTEGER) + ? <= ?))
-		ORDER BY c.created_at, c.id LIMIT ?`,
+		ORDER BY COALESCE(c.dialed_at, c.updated_at), c.id LIMIT ?`,
 		slackSeconds, now.Unix(), slackSeconds, now.Unix(), limit)
 }
 
 // OrphanBounds limits the orphan sweep to legs that may still be up. The leg
-// deadline is created_at + the Telnyx time limit (clamped to [LimitMin,
-// LimitMax] as the dial sends it) + ExpiryPadSeconds (ring timeout and grace).
-// Telnyx's time limit starts at dial, which is after created_at by the queue
-// wait, so this cutoff can stop retrying a hangup early by that wait. Telnyx's
-// own time limit still caps the leg. The bound keeps the sweep from retrying
-// terminal legs indefinitely, such as those from before the hangup markers.
+// deadline is the dial anchor (COALESCE(dialed_at, updated_at)) + the Telnyx
+// time limit (clamped to [LimitMin, LimitMax] as the dial sends it) +
+// ExpiryPadSeconds (ring timeout and grace). The anchor is no earlier than the
+// dial, and retry_on_timeout is off, so the answer comes within the ring timeout
+// and the time limit runs from answer. The deadline is therefore never before
+// the leg's real end. The bound keeps the sweep from retrying terminal legs
+// indefinitely, such as those from before the hangup markers.
 type OrphanBounds struct {
 	// LastHangupBefore is the earliest the next hangup for a call may be sent.
 	LastHangupBefore time.Time
@@ -86,14 +93,15 @@ type OrphanBounds struct {
 
 // ListOrphanedTerminal returns terminal calls that have a control id, no
 // call.hangup and no reconciled end, fewer than MaxAttempts hangups sent, the
-// last send before LastHangupBefore, and whose leg deadline has not passed at
-// Now. These legs may still be carried by Telnyx, so the sweep retries the hangup
-// a bounded number of times, and only while the leg can still be up.
+// last send before LastHangupBefore, and whose leg deadline (dial anchor, see
+// OrphanBounds) has not passed at Now. These legs may still be carried by
+// Telnyx, so the sweep retries the hangup a bounded number of times, and only
+// while the leg can still be up.
 func (s *Store) ListOrphanedTerminal(ctx context.Context, b OrphanBounds, limit int) ([]ReconcileCall, error) {
 	return s.queryReconcile(ctx, `WHERE c.status IN ('ended', 'failed') AND c.provider_call_control_id IS NOT NULL
 		AND c.hangup_attempts < ?
 		AND CAST(strftime('%s', COALESCE(c.hangup_requested_at, c.updated_at)) AS INTEGER) < ?
-		AND CAST(strftime('%s', c.created_at) AS INTEGER)
+		AND CAST(strftime('%s', COALESCE(c.dialed_at, c.updated_at)) AS INTEGER)
 		    + MIN(MAX(c.max_duration_seconds, ?), ?) + ? > ?
 		AND NOT EXISTS (SELECT 1 FROM call_events e WHERE e.call_id = c.id AND e.kind IN ('hangup', 'call.reconciled'))
 		ORDER BY COALESCE(c.hangup_requested_at, c.updated_at), c.id LIMIT ?`,
@@ -115,14 +123,14 @@ func (s *Store) queryReconcile(ctx context.Context, where string, args ...any) (
 	for rows.Next() {
 		var c ReconcileCall
 		var control sql.NullString
-		var created, last string
+		var dialed, last string
 		if err := rows.Scan(&c.ID, &c.OwnerUserID, &c.TelephonyProfileID, &c.TelephonyOwnerUserID,
-			&control, &c.Status, &c.Attempts, &c.MaxDurationSeconds, &created, &last); err != nil {
+			&control, &c.Status, &c.Attempts, &c.MaxDurationSeconds, &dialed, &last); err != nil {
 			return nil, fmt.Errorf("scan reconcile call: %w", err)
 		}
 		c.ControlID = control.String
-		if c.CreatedAt, err = time.Parse(storageTime, created); err != nil {
-			return nil, fmt.Errorf("parse created_at for %s: %w", c.ID, err)
+		if c.DialedAt, err = time.Parse(storageTime, dialed); err != nil {
+			return nil, fmt.Errorf("parse dialed_at for %s: %w", c.ID, err)
 		}
 		if c.LastHangupAt, err = time.Parse(storageTime, last); err != nil {
 			return nil, fmt.Errorf("parse last hangup for %s: %w", c.ID, err)

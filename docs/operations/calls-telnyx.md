@@ -26,7 +26,7 @@ takes effect after a restart. Per-user settings (below) can only tighten them.
 | `CALLHARBOR_USER_MAX_CONCURRENT_CALLS` | `3` (1 to 1000) | Default per-user limit on non-terminal calls. |
 | `CALLHARBOR_USER_MAX_CALLS_PER_HOUR` | `30` (1 to 10000) | Default per-user limit on calls created in the last hour. |
 | `CALLHARBOR_MAX_CALL_DURATION_SECONDS` | `7200` (30 to 7200) | Installation maximum for `max_duration_seconds`. |
-| `CALLHARBOR_RING_TIMEOUT_SECONDS` | `30` (5 to 600) | How long Telnyx rings the callee before giving up. Sent as the dial's timeout. |
+| `CALLHARBOR_RING_TIMEOUT_SECONDS` | `30` (5 to 600) | How long Telnyx waits for the callee to answer before the dial ends. Sent as the dial's `timeout_secs`, with `retry_on_timeout` off. |
 | `CALLHARBOR_MAX_CALL_COST` | unset (no cost limit) | Optional per-call cost limit as a decimal, such as `1.50`. |
 | `CALLHARBOR_CALL_COST_ESTIMATE_PER_MINUTE` | unset | Optional operator-supplied rate, as a decimal, used only for cost estimates. CallHarbor has no built-in tariff. |
 | `CALLHARBOR_CALL_COST_CURRENCY` | unset | ISO 4217 code (three uppercase letters). Required when either cost setting is set. |
@@ -205,8 +205,8 @@ leg's state with the owner's key:
   or `reconcile_timeout` for an initiating call), not with `media_failed`.
 - If the leg is alive, or the status read fails for any other reason (including
   a 422, a timeout, or a transport error), CallHarbor ends the call with
-  `media_failed` and sends one hangup, as above. A failed read ends the call,
-  so a live leg is never left up on an uncertain answer.
+  `media_failed` and sends one hangup, as above. Here the call is ended at once,
+  not left to a sweep, so a live leg is never left up on an uncertain answer.
 
 The status read is bounded by a short timeout and is cancelled by shutdown. A
 `call.hangup` that arrives in the grace keeps its own outcome, and CallHarbor
@@ -252,9 +252,12 @@ its AI session is closed, and the call ends on Telnyx's `call.hangup`.
 
 ### Ring timeout
 
-`CALLHARBOR_RING_TIMEOUT_SECONDS` is sent to Telnyx as the dial's timeout, so a
-callee who does not answer releases the leg after that many seconds. The call then
-ends through the normal hangup path.
+`CALLHARBOR_RING_TIMEOUT_SECONDS` is sent to Telnyx as the dial's `timeout_secs`.
+CallHarbor also sends `retry_on_timeout: false`. Telnyx's default is `true`, which
+keeps trying the remaining routing paths after the timeout. With it off, reaching
+the timeout ends the whole dial attempt, and no alternate route is tried. The
+`call.hangup` then reports `hangup_cause` `no_answer`, which CallHarbor records
+as the `no_answer` reason. The call then ends through the normal hangup path.
 
 ### Restart reconciliation
 
@@ -282,33 +285,57 @@ demand) and handles calls the startup pass could not settle:
 | Max attempts | 5 | Hangup attempts before the sweep gives up on the leg. |
 | Restart budget | 2 min | Time limit for the startup hangups as a whole. |
 
-An `ending` call is checked against Telnyx's `GET /v2/calls/{id}`. If Telnyx
-reports the leg not alive, or answers 404 or 422, the call ends and keeps the
-reason it already had, such as `hangup_requested`. Only the startup pass writes
-`restart_reconciled` for a call it ends. If Telnyx reports the leg alive, the same
-hangup command is resent. A ringing or active call past its time limit plus ring
-timeout and grace ends with `max_duration`. An initiating call past the ring timeout
-and grace ends with `reconcile_timeout`. A call that has used its max attempts and
-is also past its expiry deadline ends with `reconcile_expired`. Until then the
-hangup is still resent, so a leg is never given up while it may still be live.
+An `ending` call is checked against Telnyx's `GET /v2/calls/{id}`. Only two
+answers end the call as not alive: `is_alive` false, or 404. The call then keeps
+the reason it already had, such as `hangup_requested`. Only the startup pass
+writes `restart_reconciled` for a call it ends. Telnyx keeps the status of an
+ended call for 10 minutes, and a live leg always has a status, so an id Telnyx
+issued with no status is not a live leg. The 404 answer is not documented for
+this endpoint, so it is listed as unverified below.
+
+Every other answer is unknown, and this includes every 422. A 422 is not
+documented for this endpoint as a not-alive answer, so it does not show that the
+leg hung up. For an unknown answer, or a leg Telnyx reports alive, the same
+hangup command is resent and the attempt is recorded, and the call stays
+`ending`. The resends are bounded by the max attempts and the expiry deadline
+below, so a leg is not given up while it may still be live.
+
+A ringing or active call past its time limit plus ring timeout and grace ends
+with `max_duration`. An initiating call past the ring timeout and grace ends with
+`reconcile_timeout`. A call that has used its max attempts and is also past its
+expiry deadline ends with `reconcile_expired`.
 
 These constants are fixed in code. They are not configuration.
 
-The deadlines are measured from the call's `created_at`, not from when the dial
-was sent. Measuring from `created_at` is cost-safe for the overdue watchdog: it
-ends a live call early, never late. A call that waited in the queue therefore
-reaches its overdue deadline sooner than its leg's Telnyx time limit would.
+The deadlines are measured from the call's dial anchor, `dialed_at`. It is the
+time CallHarbor first recorded the call's provider control id. The control id
+comes from the dial's response, so this time is no earlier than the dial was
+sent. It is never the time the call was created, because a queued call can wait
+a long time before it is dialed. For calls recorded before this version, the
+anchor is the row's `updated_at`, which is at or after the control id was first
+written. A call that waited in the queue is therefore not overdue because of
+that wait.
 
-The expiry cutoffs are different. `reconcile_expired`, and the orphan sweep's
-cutoff, use `created_at` plus the clamped time limit, the ring timeout and the
-grace. Telnyx's `time_limit_secs` starts when the dial is sent, which is after
-`created_at` by the queue wait. So these cutoffs can stop retrying a hangup early,
-by up to that queue wait. They never end a leg early, because Telnyx's
-`time_limit_secs` still caps the leg, whether or not the sweep keeps retrying.
+The expiry deadline is the anchor plus the ring timeout, the clamped time limit
+(as the dial sends it) and the grace. Each part covers one delay:
 
-The orphan sweep therefore covers only terminal calls whose cutoff has not passed.
-A terminal call from before the hangup markers existed, whose cutoff is past, gets
-no further hangup. A call still inside its window is hung up as before.
+- The ring timeout covers the answer delay. With `retry_on_timeout` off, the dial
+  ends at the timeout, so the leg is answered within it. This is the documented
+  behaviour of the dial, not a measured one.
+- The time limit covers the leg itself. Telnyx's documented example ends the leg
+  a set number of seconds after it is answered, so the ring timeout is added to
+  allow for the answer.
+- The grace covers the delay before the stream is set up.
+
+The overdue watchdog, the orphan sweep and `reconcile_expired` all use this
+anchor. Because the anchor is no earlier than the dial, the deadline is never
+before the leg's real end. None of them stops tracking a leg while it can still
+be up. Telnyx's time limit also ends the leg at the latest, whatever CallHarbor
+does.
+
+The orphan sweep covers only terminal calls whose deadline has not passed.
+A terminal call from before the hangup markers existed, whose deadline is past,
+gets no further hangup. A call still inside its window is hung up as before.
 
 ### Cost
 
@@ -392,9 +419,15 @@ Be clear about these when relying on calls in production:
   command id, and the `ending` to `ended` path are tested against the fake
   Telnyx. Whether live Telnyx ends the leg as expected is unverified.
 - **Call status lookup is unverified.** Restart and sweep reconciliation read
-  `GET /v2/calls/{id}`. The server treats a 404 or 422 as "leg not alive". That
-  reading is not checked against live Telnyx, and a wrong reading could end a live
+  `GET /v2/calls/{id}`. The server treats `is_alive` false and 404 as "leg not
+  alive". Every 422 and other error is unknown, and the hangup is resent. The
+  404 reading is not documented for this endpoint, and the 10-minute status
+  retention is not checked against live Telnyx. A wrong reading could end a live
   leg early or keep a dead one in `ending`.
+- **`retry_on_timeout` is unverified live.** CallHarbor sends
+  `retry_on_timeout: false` and expects the ring timeout to end the dial with
+  `no_answer`. The official schema documents this, but live Telnyx has not been
+  observed to do it.
 - **`call.cost` delivery is unverified.** Provider costs need
   `call_cost_in_webhooks` enabled on the Call Control application. Until a live
   call confirms the event arrives and carries the fields CallHarbor reads, costs

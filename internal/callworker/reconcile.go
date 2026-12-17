@@ -97,11 +97,15 @@ func (w *Worker) ringTimeout() int {
 	return DefaultRingTimeoutSeconds
 }
 
-// expiryDeadline is when Telnyx must have ended the leg: the call's time limit
-// (clamped as the dial sends it), plus the ring timeout and grace.
+// expiryDeadline is when Telnyx must have ended the leg. It is measured from the
+// dial anchor, the time CallHarbor first recorded the control id, which is no
+// earlier than the dial. The leg is answered within the ring timeout, since
+// retry_on_timeout is off, and its time limit runs from answer. So the deadline
+// is the anchor plus the ring timeout, the clamped time limit (as the dial sends
+// it) and the grace. The grace covers the delay before the stream is set up.
 func (w *Worker) expiryDeadline(c storage.ReconcileCall) time.Time {
 	limit := telnyxTimeLimit(c.MaxDurationSeconds)
-	return c.CreatedAt.Add(time.Duration(limit+w.ringTimeout()+ReconcileGraceSeconds) * time.Second)
+	return c.DialedAt.Add(time.Duration(w.ringTimeout()+limit+ReconcileGraceSeconds) * time.Second)
 }
 
 // Reconcile runs one bounded pass of the reconciliation sweep at the clock's
@@ -164,9 +168,13 @@ func (w *Worker) reconcileEndingCall(ctx context.Context, c storage.ReconcileCal
 	}
 
 	st, err := sc.GetCallStatus(ctx, c.ControlID)
-	// A 404 or 422 for the leg is treated as not alive. That is not verified
-	// against live Telnyx responses, so the expiry bound still applies to it.
-	notAlive := (err == nil && !st.IsAlive) || errors.Is(err, telnyx.ErrNotFound) || apiStatus(err) == 422
+	// Only two answers prove the leg is not alive: is_alive false, and 404.
+	// Telnyx keeps the status of an ended call for 10 minutes, and a live leg
+	// always has one, so an id Telnyx issued with no status is not a live leg.
+	// 404 is not a documented response for this endpoint, so it is unverified
+	// against live Telnyx. Every 422 and every other error is unknown. The
+	// hangup is resent and the attempt recorded, and the expiry bound applies.
+	notAlive := (err == nil && !st.IsAlive) || errors.Is(err, telnyx.ErrNotFound)
 	if notAlive {
 		ended, err := w.store.MarkReconcileEnded(ctx, c.ID, "", now)
 		if err != nil {

@@ -72,9 +72,11 @@ func RecordHangupSeen(ctx context.Context, tx *sql.Tx, from CallSignalState, pro
 // must still be traceable for a later hangup. A control id already taken by
 // another call is ErrCallForeignProvider.
 func RecordCallControlID(ctx context.Context, tx *sql.Tx, callID, controlID string, now time.Time) error {
-	_, err := tx.ExecContext(ctx, `UPDATE calls SET provider_call_control_id = ?, updated_at = ?
+	ts := now.UTC().Format(storageTime)
+	_, err := tx.ExecContext(ctx, `UPDATE calls SET provider_call_control_id = ?, updated_at = ?,
+		dialed_at = COALESCE(dialed_at, ?)
 		WHERE id = ? AND provider_call_control_id IS NULL`,
-		controlID, now.UTC().Format(storageTime), callID)
+		controlID, ts, ts, callID)
 	if isUniqueViolation(err) {
 		return ErrCallForeignProvider
 	}
@@ -100,10 +102,12 @@ func WriteCallSignal(ctx context.Context, tx *sql.Tx, from CallSignalState, to, 
 		ended = sql.NullString{String: ts, Valid: true}
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE calls SET status = ?, updated_at = ?,
+		dialed_at = CASE WHEN provider_call_control_id IS NULL AND NULLIF(?, '') IS NOT NULL
+		                 THEN COALESCE(dialed_at, ?) ELSE dialed_at END,
 		provider_call_control_id = COALESCE(provider_call_control_id, NULLIF(?, '')),
 		ended_at = COALESCE(ended_at, ?),
 		outcome_reason_code = COALESCE(NULLIF(?, ''), outcome_reason_code)
-		WHERE id = ? AND status = ?`, to, ts, controlID, ended, reason, from.ID, from.Status)
+		WHERE id = ? AND status = ?`, to, ts, controlID, ts, controlID, ended, reason, from.ID, from.Status)
 	if err != nil {
 		return fmt.Errorf("write call signal: %w", err)
 	}
