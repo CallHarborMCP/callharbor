@@ -30,12 +30,13 @@ const (
 	// maxOOBParts bounds the text parts one out-of-band response may carry. A
 	// response past it fails as output_parts_limit and keeps the text it streamed.
 	maxOOBParts = 32
-	// maxOOBText bounds the caller text one out-of-band response may hold. A
-	// part's text is its output_text.done text when that arrived, else its
-	// streamed deltas, and a response's text is those parts summed. The cap is
-	// the same literal as transcript.MaxTurnText. It is not imported because
-	// transcript imports realtime, so the import would be a cycle. A response past
-	// it fails as output_text_limit and keeps the text it streamed.
+	// maxOOBText bounds the caller text one out-of-band response may hold: per
+	// part, the larger of its streamed deltas and its output_text.done text,
+	// summed over the parts. The completed response.done output text is measured
+	// the same way. A response past it fails as output_text_limit and keeps the
+	// text it streamed. The literal matches transcript.MaxTurnText but is not
+	// imported: realtimews is a transport adapter and must not depend on the
+	// transcript recorder.
 	maxOOBText       = 32 << 10
 	OutOfBandTimeout = 30 * time.Second
 	oobPrompt        = "Transcribe only the referenced caller audio, verbatim, in the language spoken. " +
@@ -141,18 +142,9 @@ func (req *oobRequest) collectedText() (string, bool) {
 // arrived, the collected parts are the source. Otherwise the text parts of the
 // response.done output are, since they are the response's own final output. With
 // neither, the streamed deltas are the only text the response produced.
-func (req *oobRequest) finalText(out []struct {
-	Type    string `json:"type"`
-	Content []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	} `json:"content"`
-}) (string, bool) {
-	if req.hasDone() {
-		return req.collectedText()
-	}
-	if text, ok := outputText(out); ok {
-		return text, true
+func (req *oobRequest) finalText(outText string, hasOutputText bool) (string, bool) {
+	if !req.hasDone() && hasOutputText {
+		return outText, true
 	}
 	return req.collectedText()
 }
@@ -682,8 +674,10 @@ func (o *oobState) complete(raw []byte) bool {
 	base := realtime.Event{RawType: "response.done", ItemID: req.itemID, ResponseID: req.responseID, OutOfBand: true}
 	switch m.Response.Status {
 	case "completed":
-		text, ok := req.finalText(m.Response.Output)
-		_, hasOutputText := outputText(m.Response.Output)
+		// The output text is computed once: it is the final when no output_text.done
+		// arrived, and it is measured against the cap in that case.
+		outText, hasOutputText := outputText(m.Response.Output)
+		text, ok := req.finalText(outText, hasOutputText)
 		switch {
 		case !req.hasDone() && !hasOutputText && outputHasNonText(m.Response.Output):
 			// The response's own output is non-text (a function call or any
@@ -691,6 +685,11 @@ func (o *oobState) complete(raw []byte) bool {
 			// cannot turn that into a final: the request fails missing_text,
 			// as it did before deltas were forwarded.
 			base.Kind, base.ErrCode = realtime.EventCallerTranscriptFailed, "missing_text"
+		case !req.hasDone() && hasOutputText && len(outText) > maxOOBText:
+			// The response.done output text is the final, and it is over the
+			// cap. Its text was not measured as deltas, so the cap applies
+			// here. The streamed text is kept as partial text.
+			base.Kind, base.ErrCode = realtime.EventCallerTranscriptFailed, "output_text_limit"
 		case ok:
 			base.Kind, base.Text = realtime.EventCallerTranscriptFinal, text
 		case outputHasNonText(m.Response.Output):

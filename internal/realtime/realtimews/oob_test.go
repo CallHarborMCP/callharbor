@@ -1349,13 +1349,15 @@ func TestOutOfBandPartsAndTerminalStatus(t *testing.T) {
 			streamed: []string{strings.Repeat("x", maxOOBText)},
 		},
 		{
-			// A delta of exactly the cap, then its identical done, is one text of
-			// maxOOBText bytes. Counting the shared bytes once, it is legitimate
-			// and completes with the full text.
-			name:     "delta of exactly the cap then its identical done completes",
-			msgs:     fullCapDeltaThenDone(),
-			final:    strings.Repeat("x", maxOOBText),
-			streamed: []string{strings.Repeat("x", maxOOBText)},
+			// A 20 KiB delta then a 30 KiB done that extends it is one 30 KiB text.
+			// Counting the shared 20 KiB once, it is within the cap and completes
+			// with the full text. Summing the two buffers would be 50 KiB and fail,
+			// so this row guards the per-part measure. Only the 10 KiB suffix is
+			// newly forwarded.
+			name:     "delta then a done that extends it completes once within the cap",
+			msgs:     deltaThenDone(20<<10, 30<<10),
+			final:    strings.Repeat("x", 30<<10),
+			streamed: []string{strings.Repeat("x", 20<<10), strings.Repeat("x", 10<<10)},
 		},
 		{
 			// A done-only part over the cap is over the limit with no delta at all.
@@ -1363,6 +1365,13 @@ func TestOutOfBandPartsAndTerminalStatus(t *testing.T) {
 			name: "done-only part over the cap fails output_text_limit",
 			msgs: []string{mustJSON(map[string]any{"type": "response.output_text.done", "event_id": "dd", "response_id": "resp_p",
 				"item_id": "oob", "output_index": 0, "content_index": 0, "text": strings.Repeat("x", maxOOBText+1)})},
+			fail: "output_text_limit",
+		},
+		{
+			// A completed response.done whose output text is over the cap, with no
+			// output_text.done, is measured too. It fails and no final is emitted.
+			name: "completed response.done output over the cap fails output_text_limit",
+			msgs: []string{done("completed", `[{"type":"message","content":[{"type":"output_text","text":"`+strings.Repeat("x", maxOOBText+1)+`"}]}]`)},
 			fail: "output_text_limit",
 		},
 		{
@@ -1466,12 +1475,13 @@ func countKind(evs []realtime.Event, kind realtime.EventKind) int {
 	return n
 }
 
-// fullCapDeltaThenDone returns a delta of exactly maxOOBText bytes followed by an
-// output_text.done with the identical text, the normal delta-then-done sequence.
-func fullCapDeltaThenDone() []string {
-	text := strings.Repeat("x", maxOOBText)
+// deltaThenDone returns one delta of deltaLen bytes followed by an
+// output_text.done of doneLen bytes, then a completed response.done. The done
+// text starts with the delta text, as a stream that extends its deltas does.
+func deltaThenDone(deltaLen, doneLen int) []string {
+	text := strings.Repeat("x", doneLen)
 	d := mustJSON(map[string]any{"type": "response.output_text.delta", "event_id": "fd", "response_id": "resp_p",
-		"item_id": "oob", "output_index": 0, "content_index": 0, "delta": text})
+		"item_id": "oob", "output_index": 0, "content_index": 0, "delta": text[:deltaLen]})
 	n := mustJSON(map[string]any{"type": "response.output_text.done", "event_id": "fn", "response_id": "resp_p",
 		"item_id": "oob", "output_index": 0, "content_index": 0, "text": text})
 	return []string{d, n, mustJSON(map[string]any{"type": "response.done", "event_id": "fr", "response": map[string]any{
