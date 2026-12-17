@@ -270,10 +270,11 @@ func (s *Store) RecordProviderCallControlID(ctx context.Context, callID, ownerUs
 	ts := now.UTC().Format(storageTime)
 	// Only a call with no control id yet is written. A repeat with the same
 	// value matches no row, so it appends no event and is not an error.
-	res, err := tx.ExecContext(ctx, `UPDATE calls SET provider_call_control_id = ?, updated_at = ?
+	res, err := tx.ExecContext(ctx, `UPDATE calls SET provider_call_control_id = ?, updated_at = ?,
+		dialed_at = COALESCE(dialed_at, ?)
 		WHERE id = ? AND owner_user_id = ? AND status IN ('initiating', 'ending')
 		  AND provider_call_control_id IS NULL`,
-		controlID, ts, callID, ownerUserID)
+		controlID, ts, ts, callID, ownerUserID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return LiveCallLeg{}, "", ErrCallNotClaimable

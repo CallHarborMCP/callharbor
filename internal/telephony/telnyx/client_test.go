@@ -95,6 +95,11 @@ func TestDialSendsDocumentedRequestAndReturnsIDs(t *testing.T) {
 	if !bytes.Contains(calls[0].body, []byte(`"enable_reconnect":false`)) {
 		t.Fatalf("dial body does not disable stream reconnect: %s", calls[0].body)
 	}
+	// Telnyx's default is retry on timeout on, which would keep the dial
+	// routing after the ring timeout. It is off, so the ring timeout ends the dial.
+	if !bytes.Contains(calls[0].body, []byte(`"retry_on_timeout":false`)) {
+		t.Fatalf("dial body does not disable retry on timeout: %s", calls[0].body)
+	}
 }
 
 func TestDialRetryReusesCommandIDForTelnyxIdempotency(t *testing.T) {

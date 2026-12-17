@@ -76,11 +76,12 @@ func (s *reconStore) ListOrphanedTerminal(context.Context, storage.OrphanBounds,
 	return s.orphans, nil
 }
 
-// reconCall is a call row as the sweep reads it, created at fixedNow.
+// reconCall is a call row as the sweep reads it, dialed two minutes before
+// fixedNow.
 func reconCall(id, status, control string) storage.ReconcileCall {
 	return storage.ReconcileCall{ID: id, OwnerUserID: "owner", TelephonyProfileID: "tp",
 		TelephonyOwnerUserID: "owner", ControlID: control, Status: status,
-		MaxDurationSeconds: 600, CreatedAt: fixedNow.Add(-2 * time.Minute), LastHangupAt: fixedNow.Add(-2 * time.Minute)}
+		MaxDurationSeconds: 600, DialedAt: fixedNow.Add(-2 * time.Minute), LastHangupAt: fixedNow.Add(-2 * time.Minute)}
 }
 
 // newReconWorker builds a worker whose reconciliation uses the given store and
@@ -201,27 +202,19 @@ func TestReconcileEndingNotAliveEndsWithoutHangup(t *testing.T) {
 	}
 }
 
-// TestReconcileEndingNotFoundAndUnprocessableCountAsNotAlive covers 404 and 422
-// from the status read. Both are treated as not alive, so the call ends.
-func TestReconcileEndingNotFoundAndUnprocessableCountAsNotAlive(t *testing.T) {
-	cases := map[string]error{
-		"404": telnyx.ErrNotFound,
-		"422": &telnyx.APIError{Status: 422},
+// TestReconcileEndingNotFoundEndsWithoutResend covers 404 from the status read.
+// It is a definitive not-alive answer, so the call ends with no resend.
+func TestReconcileEndingNotFoundEndsWithoutResend(t *testing.T) {
+	fs := newFakeStore()
+	setStatus(fs, "c-404", "ending", "v3:404")
+	h := &scriptHanger{statErr: telnyx.ErrNotFound}
+	store := &reconStore{fakeStore: fs, ending: []storage.ReconcileCall{reconCall("c-404", "ending", "v3:404")}}
+	w := newReconWorker(t, store, h)
+	if err := w.Reconcile(context.Background()); err != nil {
+		t.Fatalf("Reconcile = %v", err)
 	}
-	for name, statErr := range cases {
-		t.Run(name, func(t *testing.T) {
-			fs := newFakeStore()
-			setStatus(fs, "c-x", "ending", "v3:x")
-			h := &scriptHanger{statErr: statErr}
-			store := &reconStore{fakeStore: fs, ending: []storage.ReconcileCall{reconCall("c-x", "ending", "v3:x")}}
-			w := newReconWorker(t, store, h)
-			if err := w.Reconcile(context.Background()); err != nil {
-				t.Fatalf("Reconcile = %v", err)
-			}
-			if fs.status["c-x"] != "ended" || h.hangups() != 0 {
-				t.Fatalf("status=%q hangups=%d, want ended and no resend", fs.status["c-x"], h.hangups())
-			}
-		})
+	if fs.status["c-404"] != "ended" || h.hangups() != 0 {
+		t.Fatalf("status=%q hangups=%d, want ended and no resend", fs.status["c-404"], h.hangups())
 	}
 }
 
@@ -246,23 +239,37 @@ func TestReconcileEndingAliveResendsSameHangupAndBumpsAttempts(t *testing.T) {
 }
 
 // TestReconcileTransportErrorResendsAndCountsAttempt covers a status read that
-// fails in transport or with a 5xx. Those do not prove the leg is gone, so the
-// hangup is resent rather than the call being ended.
+// does not prove the leg is gone: a 5xx, and a 422, which is undocumented for
+// this endpoint. The call stays ending, and the same hangup is resent with the
+// attempt recorded.
 func TestReconcileTransportErrorResendsAndCountsAttempt(t *testing.T) {
-	fs := newFakeStore()
-	setStatus(fs, "c-5xx", "ending", "v3:5xx")
-	h := &scriptHanger{statErr: &telnyx.APIError{Status: 503}}
-	store := &reconStore{fakeStore: fs, ending: []storage.ReconcileCall{reconCall("c-5xx", "ending", "v3:5xx")}}
-	w := newReconWorker(t, store, h)
+	cases := map[string]error{
+		"503": &telnyx.APIError{Status: 503},
+		"422": &telnyx.APIError{Status: 422},
+	}
+	for name, statErr := range cases {
+		t.Run(name, func(t *testing.T) {
+			id := "c-" + name
+			control := "v3:" + name
+			fs := newFakeStore()
+			setStatus(fs, id, "ending", control)
+			h := &scriptHanger{statErr: statErr}
+			store := &reconStore{fakeStore: fs, ending: []storage.ReconcileCall{reconCall(id, "ending", control)}}
+			w := newReconWorker(t, store, h)
 
-	if err := w.Reconcile(context.Background()); err != nil {
-		t.Fatalf("Reconcile = %v", err)
-	}
-	if fs.status["c-5xx"] != "ending" {
-		t.Fatalf("status = %q, want still ending on a 5xx", fs.status["c-5xx"])
-	}
-	if h.hangups() != 1 {
-		t.Fatalf("hangups = %d, want one resend", h.hangups())
+			if err := w.Reconcile(context.Background()); err != nil {
+				t.Fatalf("Reconcile = %v", err)
+			}
+			if fs.status[id] != "ending" {
+				t.Fatalf("status = %q, want still ending", fs.status[id])
+			}
+			if h.hangups() != 1 || h.commands[0] != LegCommandID(id) || h.controls[0] != control {
+				t.Fatalf("hangups=%v commands=%v, want one resend with the same command id", h.controls, h.commands)
+			}
+			if fs.hangupSent[id] != 1 {
+				t.Fatalf("recorded attempts = %d, want 1", fs.hangupSent[id])
+			}
+		})
 	}
 }
 
@@ -291,7 +298,7 @@ func TestReconcileExpiryBoundRequiresAttemptsAndTimeLimit(t *testing.T) {
 		h := &scriptHanger{statErr: &telnyx.APIError{Status: 500}}
 		c := reconCall("c-expired", "ending", "v3:expired")
 		c.Attempts = ReconcileMaxAttempts
-		c.CreatedAt = fixedNow.Add(-time.Hour)
+		c.DialedAt = fixedNow.Add(-time.Hour)
 		store := &reconStore{fakeStore: fs, ending: []storage.ReconcileCall{c}}
 		w := newReconWorker(t, store, h)
 		if err := w.Reconcile(context.Background()); err != nil {
@@ -306,6 +313,49 @@ func TestReconcileExpiryBoundRequiresAttemptsAndTimeLimit(t *testing.T) {
 	})
 }
 
+// TestReconcileExpiryMeasuresFromDialedAt covers the provider deadline anchor.
+// The worker reads only DialedAt, so the expiry depends on the dial anchor and
+// nothing else. The deadline is the anchor plus ring timeout, time limit and
+// grace, and the boundary is exact: one second before it keeps retrying, and at
+// it expires. The "keeps retrying before the deadline" case is covered by the
+// max-attempts subtest of TestReconcileExpiryBoundRequiresAttemptsAndTimeLimit.
+func TestReconcileExpiryMeasuresFromDialedAt(t *testing.T) {
+	const ring = 30
+	const limit = 600
+	deadline := time.Duration(ring+limit+ReconcileGraceSeconds) * time.Second
+	cases := []struct {
+		name      string
+		dialedAgo time.Duration
+		wantEnded bool
+	}{
+		{"one second before the deadline keeps retrying", deadline - time.Second, false},
+		{"at the deadline expires", deadline, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := newFakeStore()
+			setStatus(fs, "c-q", "ending", "v3:q")
+			h := &scriptHanger{statErr: &telnyx.APIError{Status: 500}}
+			c := reconCall("c-q", "ending", "v3:q")
+			c.Attempts = ReconcileMaxAttempts
+			c.DialedAt = fixedNow.Add(-tc.dialedAgo)
+			store := &reconStore{fakeStore: fs, ending: []storage.ReconcileCall{c}}
+			w, err := New(store, fixedPlanner{}, Options{Enabled: true, RingTimeoutSeconds: ring,
+				Now: func() time.Time { return fixedNow }, Legs: hangerLegs{h: h}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Reconcile(context.Background()); err != nil {
+				t.Fatalf("Reconcile = %v", err)
+			}
+			ended := fs.status["c-q"] == "ended"
+			if ended != tc.wantEnded {
+				t.Fatalf("ended = %v (status %q), want %v", ended, fs.status["c-q"], tc.wantEnded)
+			}
+		})
+	}
+}
+
 // TestReconcileOverdueRingingEndsWithMaxDurationAndOneHangup covers the
 // watchdog. A ringing call past its deadline is ended once with max_duration,
 // with a single hangup to its control id.
@@ -314,7 +364,7 @@ func TestReconcileOverdueRingingEndsWithMaxDurationAndOneHangup(t *testing.T) {
 	setStatus(fs, "c-over", "ringing", "v3:over")
 	h := &scriptHanger{}
 	c := reconCall("c-over", "ringing", "v3:over")
-	c.CreatedAt = fixedNow.Add(-time.Hour)
+	c.DialedAt = fixedNow.Add(-time.Hour)
 	store := &reconStore{fakeStore: fs, overdue: []storage.ReconcileCall{c}}
 	w := newReconWorker(t, store, h)
 

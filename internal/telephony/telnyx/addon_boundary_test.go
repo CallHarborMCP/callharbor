@@ -36,6 +36,7 @@ var dialAllowlist = map[string]bool{
 	"stream_auth_token":                      true, // only when set
 	"stream_establish_before_call_originate": true,
 	"enable_reconnect":                       true,
+	"retry_on_timeout":                       true,
 }
 
 // forbiddenAddonFields are pinned CallRequest properties for Telnyx paid

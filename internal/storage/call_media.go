@@ -86,10 +86,12 @@ func (s *Store) ClearRecordEffective(ctx context.Context, callID string) (bool, 
 // the only way a call gets a control id without a dial response, and the local
 // hangup needs that id to end the leg.
 func (s *Store) BindStreamControlID(ctx context.Context, callID, controlID string, now time.Time) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE calls SET provider_call_control_id = ?, updated_at = ?
+	ts := now.UTC().Format(storageTime)
+	res, err := s.db.ExecContext(ctx, `UPDATE calls SET provider_call_control_id = ?, updated_at = ?,
+		dialed_at = COALESCE(dialed_at, ?)
 		WHERE id = ? AND provider_call_control_id IS NULL
 		AND status IN ('initiating', 'ringing', 'active')`,
-		controlID, now.UTC().Format(storageTime), callID)
+		controlID, ts, ts, callID)
 	if err != nil {
 		return false, fmt.Errorf("bind stream control id: %w", err)
 	}
