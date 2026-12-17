@@ -52,7 +52,7 @@ func TestEngineAcksValidReportOnce(t *testing.T) {
 	sess := newAckSession(nil)
 	br := newFakeBridge()
 	sess.events <- realtime.Event{Kind: realtime.EventTaskReport, FunctionCallID: "call_1", Arguments: validReportArgs}
-	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "done"}
+	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "close_requested"}
 
 	var kinds []realtime.EventKind
 	res, err := Run(context.Background(), sess, br, func(ev realtime.Event) { kinds = append(kinds, ev.Kind) })
@@ -83,7 +83,7 @@ func TestEngineAcksInvalidReportWithCallIDAsInvalid(t *testing.T) {
 	br := newFakeBridge()
 	sess.events <- realtime.Event{Kind: realtime.EventTaskReport, FunctionCallID: "call_bad", ReportInvalid: true}
 	sess.events <- realtime.Event{Kind: realtime.EventTaskReport, ReportInvalid: true}
-	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "done"}
+	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "close_requested"}
 
 	res, err := Run(context.Background(), sess, br, nil)
 	if err != nil || !res.Closed {
@@ -103,7 +103,7 @@ func TestEngineAckErrorDoesNotEndRun(t *testing.T) {
 	sess := newAckSession(errors.New("socket write failed"))
 	br := newFakeBridge()
 	sess.events <- realtime.Event{Kind: realtime.EventTaskReport, FunctionCallID: "call_9", Arguments: validReportArgs}
-	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "done"}
+	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "close_requested"}
 
 	var sawReport bool
 	res, err := Run(context.Background(), sess, br, func(ev realtime.Event) {

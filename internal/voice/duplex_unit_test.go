@@ -172,7 +172,7 @@ func TestSpeechStartedTruncatesInterruptedItem(t *testing.T) {
 	sess := &truncSession{fakeSession: newFakeSession()}
 	br := &cutBridge{fakeBridge: newFakeBridge(), cut: Cut{ItemID: "item_9", ContentIndex: 0, Played: 200 * time.Millisecond, Sent: time.Second, Audible: true}}
 	sess.events <- realtime.Event{Kind: realtime.EventSpeechStarted}
-	sess.events <- realtime.Event{Kind: realtime.EventClosed}
+	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "close_requested"}
 	if _, err := Run(context.Background(), sess, br, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}

@@ -49,6 +49,15 @@ func (f *fakeSession) Close() error {
 	return nil
 }
 
+// silentCloser is a fakeSession with a close handshake whose request is accepted
+// but never answered with session.closed. It models a provider that stops
+// answering during a local stop.
+type silentCloser struct {
+	*fakeSession
+}
+
+func (s *silentCloser) RequestClose(context.Context) error { return nil }
+
 type fakeBridge struct {
 	mu     sync.Mutex
 	caller chan []byte
@@ -88,7 +97,7 @@ func TestRunClosesCleanlyOnProviderClose(t *testing.T) {
 	br := newFakeBridge()
 	sess.events <- realtime.Event{Kind: realtime.EventAudio, Audio: []byte{1, 2}}
 	sess.events <- realtime.Event{Kind: realtime.EventSpeechStarted}
-	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "done"}
+	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "close_requested"}
 
 	var kinds []realtime.EventKind
 	res, err := Run(context.Background(), sess, br, func(ev realtime.Event) { kinds = append(kinds, ev.Kind) })
@@ -103,6 +112,64 @@ func TestRunClosesCleanlyOnProviderClose(t *testing.T) {
 	}
 	if len(kinds) != 3 {
 		t.Fatalf("sink saw %d events, want 3", len(kinds))
+	}
+}
+
+// A documented session.closed is classified by its reason. A normal reason, and
+// expired, end the run cleanly. connection_lost, content, and any empty or
+// undocumented reason fail the run with ErrProviderClosed. Closed stays true in
+// every case, because the provider did send its close event.
+func TestRunClassifiesSessionClosedReason(t *testing.T) {
+	cases := []struct {
+		reason string
+		want   string
+		err    bool
+	}{
+		{"close_requested", "close_requested", false},
+		{"remote_hangup", "remote_hangup", false},
+		{"expired", "expired", false},
+		{"connection_lost", "connection_lost", true},
+		{"content", "content", true},
+		{"", "unknown", true},
+		{"provider said something new", "unknown", true},
+	}
+	for _, c := range cases {
+		name := c.reason
+		if name == "" {
+			name = "empty"
+		}
+		t.Run(name, func(t *testing.T) {
+			sess := newFakeSession()
+			sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: c.reason}
+			res, err := Run(context.Background(), sess, newFakeBridge(), nil)
+			if !res.Closed || res.CloseReason != c.want {
+				t.Fatalf("res = %+v, want Closed with reason %q", res, c.want)
+			}
+			if c.err != errors.Is(err, ErrProviderClosed) {
+				t.Fatalf("err = %v, want ErrProviderClosed=%v", err, c.err)
+			}
+			if !c.err && err != nil {
+				t.Fatalf("normal close returned %v", err)
+			}
+		})
+	}
+}
+
+// A local stop whose graceful close is never acknowledged ends on the caller's
+// stop cause, with no confirmed close. The engine waits GracefulCloseTimeout for
+// session.closed and then returns the caller's context error. Closed and
+// UsageConfirmed stay false, so a missing acknowledgement is not reported as a
+// confirmed close.
+func TestRunLocalStopWithoutCloseAckEndsUnconfirmed(t *testing.T) {
+	sess := &silentCloser{fakeSession: newFakeSession()}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	res, err := Run(ctx, sess, newFakeBridge(), nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled from the local stop", err)
+	}
+	if res.Closed || res.UsageConfirmed {
+		t.Fatalf("res = %+v, want Closed=false and UsageConfirmed=false with no acknowledgement", res)
 	}
 }
 

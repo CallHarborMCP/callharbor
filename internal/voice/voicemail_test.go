@@ -42,7 +42,7 @@ type vmSession struct {
 }
 
 func (s *vmSession) RequestClose(context.Context) error {
-	s.events <- realtime.Event{Kind: realtime.EventClosed}
+	s.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "close_requested"}
 	return nil
 }
 
@@ -282,7 +282,7 @@ func TestEngineVoicemailReportWithoutCompletedResponseDoesNotEnd(t *testing.T) {
 		clock.Advance(5 * time.Second)
 		time.Sleep(150 * time.Millisecond)
 	}
-	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "done"}
+	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "close_requested"}
 
 	select {
 	case o := <-ch:
@@ -455,7 +455,7 @@ func TestEngineVoicemailEndDisabledWithoutNativeCapability(t *testing.T) {
 		t.Fatalf("live_ws run ended before the provider closed: %v", o.err)
 	default:
 	}
-	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "done"}
+	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "close_requested"}
 
 	select {
 	case o := <-ch:
@@ -529,7 +529,7 @@ func TestEngineCallerSpeechCancelsConfirmedVoicemail(t *testing.T) {
 		t.Fatalf("run ended before the provider closed: %v", o.err)
 	default:
 	}
-	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "done"}
+	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "close_requested"}
 
 	select {
 	case o := <-ch:
@@ -576,6 +576,52 @@ func TestEngineConfirmedVoicemailEndsWithoutCallerSpeech(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("confirmed voicemail did not end the run within the bound")
+	}
+}
+
+// vmAbnormalClose is a session whose graceful close is answered by session.closed
+// with an abnormal reason. The provider did close, but the stop asked for it, so
+// the stop's outcome must stand and the close reason must not become a failure.
+type vmAbnormalClose struct {
+	*ackSession
+}
+
+func (s *vmAbnormalClose) RequestClose(context.Context) error {
+	s.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "connection_lost"}
+	return nil
+}
+
+// SIMULATED: a local voicemail stop where the provider answers session.close with
+// an abnormal reason. The stop asked for the close, so the run keeps the local
+// stop outcome, ErrVoicemailReported, and does not report ErrProviderClosed.
+// Engine-neutral guard for the shared stop path; see vmFailClose.
+func TestEngineAbnormalCloseDuringVoicemailStopKeepsStopOutcome(t *testing.T) {
+	clock := &vmClock{t: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)}
+	sess := &vmAbnormalClose{newAckSession(nil)}
+	seen := make(chan struct{}, 4)
+	sess.events <- vmReport("resp_1", vmVoicemail)
+	sess.events <- realtime.Event{Kind: realtime.EventResponseDone, ResponseID: "resp_1", ResponseStatus: "completed"}
+
+	vmCh := make(chan *voicemailHangup, 1)
+	ch := vmRunAsync(sess, newFakeBridge(), Options{
+		Caps:                 realtime.RealtimeCapabilities,
+		Now:                  clock.Now,
+		VoicemailHangupGrace: 200 * time.Millisecond,
+		VoicemailDrainMax:    20 * time.Second,
+		voicemailState:       func(v *voicemailHangup) { vmCh <- v },
+	}, seen)
+	vm := <-vmCh
+	<-seen
+	waitVoicemailStatus(t, vm, "confirmed", func(_, confirmed bool) bool { return confirmed })
+	clock.Advance(5 * time.Second)
+
+	select {
+	case o := <-ch:
+		if !errors.Is(o.err, ErrVoicemailReported) {
+			t.Fatalf("err = %v, want ErrVoicemailReported: the stop's own close was read as a provider close", o.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not end")
 	}
 }
 

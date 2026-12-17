@@ -408,6 +408,42 @@ func TestCloseWithoutClosedIsUnconfirmed(t *testing.T) {
 	}
 }
 
+// A server event that the Live parser rejects, sent in reply to session.close,
+// makes CloseGracefully fail while the server keeps its side open. Only the
+// client's abort can end the connection, so the server must observe the client
+// dropping the socket.
+func TestCloseGracefullyProtocolErrorClosesSocket(t *testing.T) {
+	clientGone := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		_, _, _ = c.Read(r.Context())
+		_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.started","session":{"id":"live_1"}}`))
+		_, _, _ = c.Read(r.Context()) // session.close
+		// A Realtime-only event on a Live session: ParseServerEvent rejects it.
+		_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.created","event_id":"evt_bad"}`))
+		_, _, _ = c.Read(r.Context()) // returns when the client drops the socket
+		close(clientGone)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s, err := Connect(ctx, cfg("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/live/sessions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CloseGracefully(ctx); err == nil || !strings.Contains(err.Error(), "usage unconfirmed") {
+		t.Fatalf("got %v", err)
+	}
+	select {
+	case <-clientGone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("client left the socket open after a failed graceful close")
+	}
+}
+
 func TestNotReadyGuards(t *testing.T) {
 	var s Session
 	ctx := context.Background()

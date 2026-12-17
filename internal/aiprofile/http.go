@@ -546,6 +546,11 @@ func (h *Handler) validate(w http.ResponseWriter, r *http.Request) {
 	if res.Status == aivalidate.StatusFailed {
 		outcome = "failed"
 	}
+	if res.CloseUnconfirmed && h.logger != nil {
+		// The handshake passed. Only the provider's close acknowledgement is
+		// missing. The log carries the profile id and no provider text.
+		h.logger.Warn("ai profile validation: provider did not acknowledge session close", "profile_id", id)
+	}
 	h.audit(r.Context(), p, "ai_profile.validate", id, outcome)
 	writeJSON(w, http.StatusOK, validateResponse{
 		ProfileID: id, ConnectivityStatus: res.Status, ConnectivityReason: res.Reason, CheckedAt: checked,

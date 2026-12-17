@@ -73,6 +73,87 @@ func TestProbeVerifiesAndClosesWithoutAudio(t *testing.T) {
 	}
 }
 
+// liveRecord is what the Live fake observed during one probe.
+type liveRecord struct {
+	ctxLive   bool // the close context was not done when the close ran
+	ctxBound  bool // the close context had a deadline
+	usedClose bool // CloseGracefully ran, rather than the plain Close
+	plain     bool // the plain Close ran
+}
+
+// liveSession is a GPT-Live session fake. It embeds fakeSession, so audio and
+// reads fail the test, and the socket close is recorded in its closed flag.
+// CloseGracefully returns closeErr when set, or a confirmed close otherwise.
+type liveSession struct {
+	fakeSession
+	closeErr error
+	rec      *liveRecord
+}
+
+func (s liveSession) Close() error {
+	s.rec.plain = true
+	return s.fakeSession.Close()
+}
+
+func (s liveSession) CloseGracefully(ctx context.Context) (realtime.Event, error) {
+	s.rec.usedClose = true
+	s.rec.ctxLive = ctx.Err() == nil
+	_, s.rec.ctxBound = ctx.Deadline()
+	_ = s.fakeSession.Close()
+	if s.closeErr != nil {
+		return realtime.Event{}, s.closeErr
+	}
+	return realtime.Event{Kind: realtime.EventClosed, CloseReason: "close_requested"}, nil
+}
+
+// TestProbeLiveClose covers the Live close exchange. A confirmed close and a
+// missing acknowledgement both verify the profile, and only the missing one is
+// flagged. Either way the socket is closed through CloseGracefully, with a live
+// deadline-bounded context, even when the request context is already cancelled.
+func TestProbeLiveClose(t *testing.T) {
+	cases := []struct {
+		name        string
+		closeErr    error
+		unconfirmed bool
+	}{
+		{"confirmed close", nil, false},
+		{"missing acknowledgement", errors.New("closed without session.closed"), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &liveRecord{}
+			closed := false
+			reqCtx, cancel := context.WithCancel(context.Background())
+			cancel()
+			dialers := realtime.Dialers{realtime.ProtocolLive: func(context.Context, realtime.Profile) (realtime.Session, error) {
+				return liveSession{fakeSession: fakeSession{closed: &closed, t: t}, closeErr: c.closeErr, rec: rec}, nil
+			}}
+			res, err := NewProbe(fakeResolver{prof: realtime.Profile{Protocol: realtime.ProtocolLive}}, dialers).Check(reqCtx, "alice", "ai_x")
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+			if res.Status != StatusVerified || res.Reason != "" {
+				t.Fatalf("result = %+v, want verified with no reason", res)
+			}
+			if res.CloseUnconfirmed != c.unconfirmed {
+				t.Fatalf("CloseUnconfirmed = %v, want %v", res.CloseUnconfirmed, c.unconfirmed)
+			}
+			if !rec.usedClose || rec.plain {
+				t.Fatalf("Live close used plain Close=%v, graceful=%v; want CloseGracefully", rec.plain, rec.usedClose)
+			}
+			if !closed {
+				t.Fatal("socket left open")
+			}
+			if !rec.ctxLive {
+				t.Fatal("a cancelled request context cancelled the Live close")
+			}
+			if !rec.ctxBound {
+				t.Fatal("Live close ran without a deadline")
+			}
+		})
+	}
+}
+
 // TestProbeReasonCodes maps each fixed reason to the error that produces it.
 func TestProbeReasonCodes(t *testing.T) {
 	cases := []struct {

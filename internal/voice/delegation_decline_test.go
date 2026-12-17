@@ -27,7 +27,7 @@ func TestEngineDeclineWriteErrorEndsRun(t *testing.T) {
 	sess := &declineSession{fakeSession: newFakeSession(), declineErr: errors.New("socket write failed")}
 	br := newFakeBridge()
 	sess.events <- realtime.Event{Kind: realtime.EventDelegation, DelegationID: "del_1"}
-	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "done"}
+	sess.events <- realtime.Event{Kind: realtime.EventClosed, CloseReason: "close_requested"}
 
 	_, err := Run(context.Background(), sess, br, nil)
 	if !errors.Is(err, realtime.ErrDisconnected) {

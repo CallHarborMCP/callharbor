@@ -271,19 +271,27 @@ func (s *Session) RequestClose(ctx context.Context) error {
 
 // CloseGracefully sends session.close and waits for session.closed so final
 // usage is confirmed; the caller bounds ctx. It must not run concurrently with
-// another reader.
+// another reader. The socket is closed on every return: a failed request or a
+// missing acknowledgement drops it, so no failure path leaves it open.
 func (s *Session) CloseGracefully(ctx context.Context) (realtime.Event, error) {
 	if err := s.RequestClose(ctx); err != nil {
-		return realtime.Event{}, err
+		return realtime.Event{}, s.abort(err)
 	}
 	for {
 		ev, err := s.Next(ctx)
 		if err != nil {
-			return realtime.Event{}, fmt.Errorf("livews: closed without session.closed, usage unconfirmed: %w", err)
+			return realtime.Event{}, s.abort(fmt.Errorf("livews: closed without session.closed, usage unconfirmed: %w", err))
 		}
 		if ev.Kind == realtime.EventClosed {
 			_ = s.conn.Close(websocket.StatusNormalClosure, "")
 			return ev, nil
 		}
 	}
+}
+
+// abort drops the socket without the close handshake, which would wait on a
+// provider that has already failed or stopped answering. It returns err.
+func (s *Session) abort(err error) error {
+	_ = s.conn.CloseNow()
+	return err
 }
