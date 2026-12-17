@@ -44,21 +44,22 @@ Set `REL` to the release you chose. The install directory is always `callharbor`
   for f in compose.yaml example.env INSTALL.txt SHA256SUMS; do
     curl -fsSLO "https://github.com/CallHarborMCP/callharbor/releases/download/$REL/$f"
   done
-  gh attestation verify SHA256SUMS --repo CallHarborMCP/callharbor >/dev/null
+  ATTEST=(--repo CallHarborMCP/callharbor --signer-workflow CallHarborMCP/callharbor/.github/workflows/release.yml --source-ref "refs/tags/$REL")
+  gh attestation verify SHA256SUMS "${ATTEST[@]}" >/dev/null
   sha256sum -c SHA256SUMS
   IMAGE_REF=$(sed -n 's/^CALLHARBOR_IMAGE=//p' example.env)
   if [[ ! "$IMAGE_REF" =~ ^ghcr\.io/callharbormcp/callharbor@sha256:[0-9a-f]{64}$ ]]; then
     echo 'example.env does not pin a ghcr.io/callharbormcp/callharbor digest; stop.' >&2
     exit 1
   fi
-  gh attestation verify "oci://$IMAGE_REF" --repo CallHarborMCP/callharbor >/dev/null
+  gh attestation verify "oci://$IMAGE_REF" "${ATTEST[@]}" >/dev/null
   mkdir "$INSTALL"
   cp compose.yaml example.env "$INSTALL/"
   printf 'Verified %s (%s); staged in %s\n' "$REL" "$IMAGE_REF" "$STAGE"
 )
 ```
 
-`gh attestation verify SHA256SUMS` checks the GitHub attestation that the release workflow creates for each asset, so the checksums themselves are authentic. The block stops at the first failed download, attestation, checksum or digest check, and copies nothing into `~/callharbor` unless all of them pass.
+`gh attestation verify` checks the GitHub build provenance that the release workflow creates for each asset and for the image, pinned to this repository, the release workflow and the `$REL` tag, so the checksums and the image digest are authentic. The block stops at the first failed download, attestation, checksum or digest check, and copies nothing into `~/callharbor` unless all of them pass.
 
 Then run `cd ~/callharbor` and, in that install directory:
 
