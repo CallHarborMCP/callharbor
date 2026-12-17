@@ -368,6 +368,12 @@ type BridgeSink struct {
 	// cut or Close.
 	tail    []byte
 	tailSrc audio.SourceRef
+	// modelDur is the converted model audio per source, before any silence
+	// padding. The ledger counts padded wire time in Sent, so cuts and the
+	// playout view report modelDur instead, and padding is never claimed as
+	// model audio. Entries are kept for every source the ledger holds, as the
+	// ledger's own item map already is, so this adds no unbounded state.
+	modelDur map[audio.SourceRef]time.Duration
 	// turn counts caller turns; inTurn is true from a Start edge to its End.
 	// InterruptTurn cuts only while the caller is still in the turn it names.
 	// turnStart is when the open turn began; a turn that stays open past
@@ -478,7 +484,7 @@ func NewBridgeSink(b *voicebridge.Bridge, send Send) (*BridgeSink, error) {
 	if b == nil || send == nil {
 		return nil, errors.New("telnyx: bridge sink requires a bridge and sender")
 	}
-	return &BridgeSink{bridge: b, send: send, cut: make(map[string]bool), now: time.Now}, nil
+	return &BridgeSink{bridge: b, send: send, cut: make(map[string]bool), modelDur: make(map[audio.SourceRef]time.Duration), now: time.Now}, nil
 }
 
 // SetClock replaces the wall clock. Tests use it to make timing deterministic.
@@ -788,9 +794,13 @@ type wireChunk struct {
 // recorded in the playout ledger in order. Audio shorter than MinOutboundChunk
 // stays in the tail. A chunk from another source first flushes the tail padded
 // with silence. A tail is also flushed when the leg is idle. Chunks longer than
-// MaxOutboundChunk are split. Nothing is recorded or retained unless the whole
-// plan fits the ledger, so ErrPlayoutBackpressure leaves the ledger and tail
-// unchanged. The caller holds wmu and mu.
+// MaxOutboundChunk are split. The whole plan is checked against the ledger's
+// pending capacity before any chunk is committed, so ErrPlayoutBackpressure
+// leaves the ledger and tail unchanged. After that check, commitLocked cannot
+// fail in practice: every planned payload is a whole, non-empty number of
+// samples, and the ledger rejects only empty chunks. Should it fail anyway, the
+// chunks committed so far stay in the ledger and are not sent, and the error is
+// returned. The caller holds wmu and mu.
 func (s *BridgeSink) frameLocked(src audio.SourceRef, provider []byte, now time.Time) ([]wireChunk, error) {
 	// Overdue marks are only counted here; the expiry error is not a stream
 	// failure, and the unconfirmed audio is already accounted for in the ledger.
@@ -799,6 +809,11 @@ func (s *BridgeSink) frameLocked(src audio.SourceRef, provider []byte, now time.
 		return nil, ErrPlayoutBackpressure
 	}
 	leg, err := s.bridge.ConvertAgent(provider)
+	if err != nil {
+		return nil, err
+	}
+	// The converted audio is model audio. Padding added below is not counted.
+	model, err := s.bridge.LegFormat().Duration(len(leg))
 	if err != nil {
 		return nil, err
 	}
@@ -840,6 +855,7 @@ func (s *BridgeSink) frameLocked(src audio.SourceRef, provider []byte, now time.
 		}
 		out = append(out, committed)
 	}
+	s.modelDur[src] += model
 	s.tail, s.tailSrc = buf, src
 	if len(buf) == 0 {
 		s.tail, s.tailSrc = nil, audio.SourceRef{}
@@ -996,15 +1012,26 @@ func (s *BridgeSink) flushHeld(ctx context.Context, fromMedia bool) error {
 			return nil
 		}
 		now := s.now()
+		// Capacity is checked before conversion. ConvertAgent advances the
+		// resampler, so a chunk that failed after conversion would be
+		// converted again on retry and fed to the resampler twice.
+		_ = s.bridge.Expire(now)
+		if s.bridge.PendingLive() >= MaxPendingMarks {
+			s.mu.Unlock()
+			return ErrPlayoutBackpressure
+		}
 		provider := s.held[0]
 		chunks, err := s.frameLocked(src, provider, now)
+		// Whatever the outcome, this chunk leaves the held queue. Conversion
+		// may already have advanced the resampler, so a retry would convert it
+		// again. A failure ends the stream, and held audio is discarded with it.
+		s.held[0] = nil
+		s.held = s.held[1:]
+		s.heldBytes -= len(provider)
 		if err != nil {
 			s.mu.Unlock()
 			return err
 		}
-		s.held[0] = nil
-		s.held = s.held[1:]
-		s.heldBytes -= len(provider)
 		s.mu.Unlock()
 		if err := s.emitAll(ctx, chunks, now); err != nil {
 			return err
@@ -1085,7 +1112,11 @@ func (s *BridgeSink) cutLocked() Cut {
 	// item's estimate, which is the value truncate must report.
 	if cut.ItemID != "" {
 		if it, ok := s.bridge.Item(s.last); ok {
-			cut.Played, cut.Sent = s.bridge.Position(s.last, s.now()), it.Sent
+			it = s.modelCapLocked(it)
+			// Played is capped at the model duration too: a cut inside the
+			// padding reports the model audio heard, never silence.
+			cut.Played = min(s.bridge.Position(s.last, s.now()), it.Sent)
+			cut.Sent = it.Sent
 		}
 	}
 	return cut
@@ -1114,10 +1145,35 @@ func (s *BridgeSink) AnyUnconfirmed() bool {
 
 // Playout returns the playout accounting for one source. It takes the sink
 // lock, so it is safe to call from any goroutine while the stream runs.
+// Padding is not model audio, so the result reports at most the model duration
+// (see modelCapLocked).
 func (s *BridgeSink) Playout(src audio.SourceRef) (audio.ItemPlayout, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.bridge.Item(src)
+	it, ok := s.bridge.Item(src)
+	if !ok {
+		return it, false
+	}
+	return s.modelCapLocked(it), true
+}
+
+// modelCapLocked returns it with Sent capped at the source's model duration.
+// The ledger counts padded wire time, so Sent can exceed the model audio by the
+// padding of the source's final chunk. Padding is codec silence at the end of
+// a source, so the model audio is a prefix of the padded timeline. Estimated,
+// Confirmed, Discarded and Unconfirmed are capped at the same value so the
+// ledger's sums still close. The caller holds mu.
+func (s *BridgeSink) modelCapLocked(it audio.ItemPlayout) audio.ItemPlayout {
+	model, ok := s.modelDur[it.Source]
+	if !ok || it.Sent <= model {
+		return it
+	}
+	it.Sent = model
+	it.Confirmed = min(it.Confirmed, model)
+	it.Estimated = min(it.Estimated, model)
+	it.Discarded = min(it.Discarded, model)
+	it.Unconfirmed = min(it.Unconfirmed, model)
+	return it
 }
 
 // ReopenTurn opens the anonymous turn after the caller has finished speaking,

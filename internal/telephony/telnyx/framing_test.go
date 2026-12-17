@@ -389,13 +389,69 @@ func TestSameSourceTailCoalescesAndIdleFlushPads(t *testing.T) {
 			wireBytes += len(f.bytes)
 		}
 	}
-	wantSent := time.Duration(wireBytes) * time.Second / 8000
+	wireDur := time.Duration(wireBytes) * time.Second / 8000
+	// The padded wire time is 240 ms: 200 ms busy, the 20 ms coalesced chunk,
+	// and the 20 ms padded tail.
+	if wireDur != 240*time.Millisecond {
+		t.Fatalf("wire duration = %v, want 240ms", wireDur)
+	}
+	// Playout reports model audio, not padding: 200 ms + 10 + 10 + 5 = 225 ms.
 	it, ok := s.Playout(src)
 	if !ok {
 		t.Fatal("source has no ledger entry")
 	}
-	if it.Sent != wantSent {
-		t.Fatalf("ledger Sent = %v, want the wire duration %v", it.Sent, wantSent)
+	const modelWant = 225 * time.Millisecond
+	if it.Sent != modelWant {
+		t.Fatalf("playout Sent = %v, want the model duration %v (padding is not model audio)", it.Sent, modelWant)
+	}
+}
+
+// TestCutInsidePaddingReportsOnlyModelAudio mirrors the production repro: a
+// 100 ms item whose final 5 ms tail is padded to 20 ms on the wire. A barge-in
+// at 115 ms lands inside that padding. The padding is codec silence, not model
+// audio, so the cut must not report more audio than the model produced. Played
+// and Sent are capped at the real 105 ms, so no truncate can point past the
+// item's audio.
+func TestCutInsidePaddingReportsOnlyModelAudio(t *testing.T) {
+	var c outCapture
+	t0 := time.Unix(1_800_000_000, 0)
+	clock := &lateClock{now: t0}
+	s := newCapturedSink(t, &c, clock)
+	ctx := context.Background()
+	src := audio.SourceRef{ItemID: "item_pad"}
+
+	// 100 ms of model audio starts playing at t0 and ends at t0+100 ms.
+	if err := s.AgentAudio(ctx, src, patternBytes(800, 0x10)); err != nil {
+		t.Fatal(err)
+	}
+	// At t0+85 ms the leg is within MinOutboundChunk of its playout end, so the
+	// 5 ms tail is padded to 20 ms and sent. The padding plays t0+100 ms..t0+120 ms.
+	clock.Set(t0.Add(85 * time.Millisecond))
+	if err := s.AgentAudio(ctx, src, patternBytes(40, 0x60)); err != nil {
+		t.Fatal(err)
+	}
+	// Barge-in at t0+115 ms, inside the padding.
+	clock.Set(t0.Add(115 * time.Millisecond))
+	cut, err := s.Interrupt(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const realMS = 105 // 100 ms + 5 ms of model audio
+	if cut.Sent > realMS*time.Millisecond {
+		t.Fatalf("cut Sent = %v, want at most the real %v (silence padding is not model audio)", cut.Sent, realMS*time.Millisecond)
+	}
+	if cut.Played > cut.Sent {
+		t.Fatalf("cut Played %v exceeds Sent %v", cut.Played, cut.Sent)
+	}
+	if cut.Played > realMS*time.Millisecond {
+		t.Fatalf("cut Played = %v, want at most the real %v so no truncate points past the item's audio", cut.Played, realMS*time.Millisecond)
+	}
+	it, ok := s.Playout(src)
+	if !ok {
+		t.Fatal("source has no playout entry")
+	}
+	if it.Sent > realMS*time.Millisecond {
+		t.Fatalf("recording Playout Sent = %v, want at most the real %v", it.Sent, realMS*time.Millisecond)
 	}
 }
 
