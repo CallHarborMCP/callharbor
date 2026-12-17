@@ -4,7 +4,8 @@ go 1.27.5
 
 require (
 	github.com/coder/websocket v1.8.16
-	github.com/dlclark/regexp2 v1.12.0
+	github.com/dlclark/regexp2 v1.11.0
+	github.com/dlclark/regexp2/v2 v2.14.0
 	github.com/google/jsonschema-go v0.4.4
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
