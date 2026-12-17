@@ -463,12 +463,16 @@ func dxStopRun(t *testing.T, s *telnyxfake.Stream, errs <-chan error, stop conte
 	}
 }
 
-// dxInbound is one caller media frame as Telnyx sends it.
-func dxInbound(t *testing.T, payload []byte, seq int) []byte {
+// dxInbound is one caller media frame as Telnyx sends it. rtp is the stream's
+// RTP timestamp counter, advanced by one 20 ms frame (160 samples) per caller
+// media frame only. seq counts every event, including marks and DTMF, so it
+// must not drive the media timestamp: a skipped timestamp is a real gap.
+func dxInbound(t *testing.T, payload []byte, seq int, rtp *int) []byte {
 	t.Helper()
+	*rtp += 160
 	b, err := json.Marshal(map[string]any{
 		"event": "media", "stream_id": "dx-1", "sequence_number": fmt.Sprint(seq),
-		"media": map[string]any{"track": "inbound", "chunk": fmt.Sprint(seq), "timestamp": fmt.Sprint(seq * 20), "payload": base64.StdEncoding.EncodeToString(payload)},
+		"media": map[string]any{"track": "inbound", "chunk": fmt.Sprint(seq), "timestamp": fmt.Sprint(*rtp), "payload": base64.StdEncoding.EncodeToString(payload)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -571,6 +575,7 @@ func dxBargeInRealtime(t *testing.T, oob bool) {
 
 	pl := telnyxfake.NewPlayout(8000, clk.Now())
 	seq := 0
+	rtp := 0
 
 	// Phase 1: all agent audio reaches Telnyx; each chunk is followed by a mark.
 	var agentSent []byte
@@ -600,7 +605,7 @@ func dxBargeInRealtime(t *testing.T, oob bool) {
 	sentAt := time.Now()
 	for i := 0; i < 3; i++ {
 		seq++
-		if err := s.Send(ctx, dxInbound(t, dxTone(), seq)); err != nil {
+		if err := s.Send(ctx, dxInbound(t, dxTone(), seq, &rtp)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -987,12 +992,13 @@ func TestDuplexLiveEarlyReplyHeldAndAttributedToNewUtterance(t *testing.T) {
 
 	pl := telnyxfake.NewPlayout(8000, clk.Now())
 	seq := 0
+	rtp := 0
 	seqNext := func() int { seq++; return seq }
 	// send writes one caller frame. Frames that are played against the emulator
 	// also advance the shared clock with them.
 	send := func(p []byte) {
 		t.Helper()
-		if err := s.Send(ctx, dxInbound(t, p, seqNext())); err != nil {
+		if err := s.Send(ctx, dxInbound(t, p, seqNext(), &rtp)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1159,17 +1165,18 @@ func TestDuplexLivePathBargeIn(t *testing.T) {
 
 	pl := telnyxfake.NewPlayout(8000, clk.Now())
 	seq := 0
+	rtp := 0
 	seqNext := func() int { seq++; return seq }
 
 	// Caller side: a turn is 20 ms tones (onset) then silence (hangover).
 	callerTurn := func(tones int) {
 		for i := 0; i < tones; i++ {
-			if err := s.Send(ctx, dxInbound(t, dxTone(), seqNext())); err != nil {
+			if err := s.Send(ctx, dxInbound(t, dxTone(), seqNext(), &rtp)); err != nil {
 				t.Fatal(err)
 			}
 		}
 		for i := 0; i < dxHangoverFrames; i++ {
-			if err := s.Send(ctx, dxInbound(t, dxSilence(), seqNext())); err != nil {
+			if err := s.Send(ctx, dxInbound(t, dxSilence(), seqNext(), &rtp)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1212,7 +1219,7 @@ func TestDuplexLivePathBargeIn(t *testing.T) {
 			// "first barge-in frame -> clear" measures what its label says.
 			sentAt = time.Now()
 		}
-		if err := s.Send(ctx, dxInbound(t, dxTone(), seqNext())); err != nil {
+		if err := s.Send(ctx, dxInbound(t, dxTone(), seqNext(), &rtp)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1272,7 +1279,7 @@ func TestDuplexLivePathBargeIn(t *testing.T) {
 	// clock, so the test stays deterministic.
 	dxAdvance(clk, pl, telnyx.StaleReplyGap)
 	for i := 0; i < dxHangoverFrames; i++ {
-		if err := s.Send(ctx, dxInbound(t, dxSilence(), seqNext())); err != nil {
+		if err := s.Send(ctx, dxInbound(t, dxSilence(), seqNext(), &rtp)); err != nil {
 			t.Fatal(err)
 		}
 	}

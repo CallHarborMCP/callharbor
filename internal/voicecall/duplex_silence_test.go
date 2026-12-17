@@ -160,15 +160,16 @@ func dxLiveVoicemailSilence(t *testing.T, instructions string, reply [][]byte) {
 	// clock is not advanced until the reply is queued, so t0 is the caller's
 	// last speech edge and the moment any reply starts playing.
 	seq := 0
+	rtp := 0
 	for i := 0; i < 3; i++ {
 		seq++
-		if err := s.Send(ctx, dxInbound(t, dxTone(), seq)); err != nil {
+		if err := s.Send(ctx, dxInbound(t, dxTone(), seq, &rtp)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for i := 0; i < dxHangoverFrames; i++ {
 		seq++
-		if err := s.Send(ctx, dxInbound(t, dxSilence(), seq)); err != nil {
+		if err := s.Send(ctx, dxInbound(t, dxSilence(), seq, &rtp)); err != nil {
 			t.Fatal(err)
 		}
 	}

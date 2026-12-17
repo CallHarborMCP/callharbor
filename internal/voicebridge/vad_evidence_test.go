@@ -225,7 +225,11 @@ func runLeg(t *testing.T, caller, agent []int16) (starts, ends []int) {
 			if play.Sub(now) > 200*time.Millisecond {
 				break
 			}
-			if _, _, err := b.AgentAudio(audio.SourceRef{ItemID: "agent"}, chunks[next], now); err != nil {
+			out, err := b.ConvertAgent(chunks[next])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := b.Send(audio.SourceRef{ItemID: "agent"}, len(out), len(out), now); err != nil {
 				t.Fatal(err)
 			}
 			next++

@@ -151,12 +151,16 @@ func runBridgeContract(t *testing.T, ctx context.Context, s nexter, leg audio.Fo
 		t.Fatalf("want agent audio, got %+v", ev)
 	}
 	src := audio.SourceRef{ItemID: ev.ItemID, ContentIndex: ev.ContentIndex}
-	payload, mark, err := b.AgentAudio(src, ev.Audio, time.Now())
+	payload, err := b.ConvertAgent(ev.Audio)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(payload) != len(ev.Audio) {
 		t.Fatalf("G.711 passthrough length %d, want %d", len(payload), len(ev.Audio))
+	}
+	mark, err := b.Send(src, len(payload), len(payload), time.Now())
+	if err != nil {
+		t.Fatal(err)
 	}
 	if mark == "" {
 		t.Fatal("agent audio must carry a playout mark")

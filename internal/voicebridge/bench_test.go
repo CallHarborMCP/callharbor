@@ -51,7 +51,7 @@ func BenchmarkCallerAudio(b *testing.B) {
 }
 
 // BenchmarkAgentAudio measures one outbound 20 ms provider chunk converted to
-// telephony wire bytes and recorded in the playout ledger.
+// telephony wire bytes (ConvertAgent) and recorded in the playout ledger (Send).
 func BenchmarkAgentAudio(b *testing.B) {
 	leg := audio.Format{Encoding: audio.PCMU, SampleRate: 8000}
 	src := audio.SourceRef{ItemID: "bench"}
@@ -71,7 +71,11 @@ func BenchmarkAgentAudio(b *testing.B) {
 			b.SetBytes(int64(len(frame)))
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if _, _, err := br.AgentAudio(src, frame, now); err != nil {
+				out, err := br.ConvertAgent(frame)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if _, err := br.Send(src, len(out), len(out), now); err != nil {
 					b.Fatal(err)
 				}
 				// Clear the ledger's pending marks every 512 sends so memory stays

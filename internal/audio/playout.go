@@ -59,20 +59,23 @@ var (
 	ErrPlayoutTimedOut = errors.New("audio: playout confirmation missing")
 )
 
-// ItemPlayout is the per-source accounting result.
+// ItemPlayout is the per-source accounting result. Every duration below is
+// model audio: the provider's audio, excluding any silence padding a chunk
+// carries on the wire. Padding is never Sent, Confirmed, Estimated, Discarded or
+// Unconfirmed.
 type ItemPlayout struct {
 	Source SourceRef
-	// Sent is audio handed to the telephony leg.
+	// Sent is model audio handed to the telephony leg.
 	Sent time.Duration
-	// Confirmed is audio whose following mark echoed as MarkPlayed.
+	// Confirmed is model audio whose following mark echoed as MarkPlayed.
 	Confirmed time.Duration
-	// Estimated is the best estimate of audible audio: Confirmed plus the
-	// real-time elapsed portion of chunks interrupted by a clear. It is an
+	// Estimated is the best estimate of audible model audio: Confirmed plus the
+	// real-time elapsed model portion of chunks interrupted by a clear. It is an
 	// approximation and always within [Confirmed, Sent].
 	Estimated time.Duration
-	// Discarded is audio removed by clear before it could have played.
+	// Discarded is model audio removed by clear before it could have played.
 	Discarded time.Duration
-	// Unconfirmed is audio whose mark never echoed within the grace period
+	// Unconfirmed is model audio whose mark never echoed within the grace period
 	// or echoed too early.
 	Unconfirmed time.Duration
 	// Interrupted is true if a clear cut this item.
@@ -83,7 +86,8 @@ type chunk struct {
 	mark      string
 	seq       uint64
 	src       SourceRef
-	dur       time.Duration
+	dur       time.Duration // wire duration: queue timing and echo windows
+	model     time.Duration // model duration: the prefix of the chunk that is not padding
 	playStart time.Time
 	cleared   bool
 	expired   bool
@@ -139,15 +143,27 @@ func (l *PlayoutLedger) item(src SourceRef) *ItemPlayout {
 	return it
 }
 
-// Send records n encoded bytes handed to the leg at now and returns the mark
-// name the caller must send immediately after the media.
-func (l *PlayoutLedger) Send(src SourceRef, n int, now time.Time) (string, error) {
-	d, err := l.format.Duration(n)
+// Send records one chunk handed to the leg at now and returns the mark name the
+// caller must send immediately after the media. wireN is the encoded length on
+// the leg, which includes any silence padding; modelN is the part of it that is
+// the provider's audio, and it is a prefix of the chunk. Queue timing and echo
+// classification use the wire length. Every accounting total uses the model
+// length, so padding never counts as model audio. modelN must be whole samples,
+// at least one sample, and at most wireN.
+func (l *PlayoutLedger) Send(src SourceRef, wireN, modelN int, now time.Time) (string, error) {
+	d, err := l.format.Duration(wireN)
 	if err != nil {
 		return "", err
 	}
 	if d <= 0 {
 		return "", fmt.Errorf("audio: empty playout chunk")
+	}
+	m, err := l.format.Duration(modelN)
+	if err != nil {
+		return "", err
+	}
+	if m <= 0 || modelN > wireN {
+		return "", fmt.Errorf("audio: model length %d must be 1..%d bytes", modelN, wireN)
 	}
 	start := now
 	if l.queueEnd.After(start) {
@@ -155,9 +171,9 @@ func (l *PlayoutLedger) Send(src SourceRef, n int, now time.Time) (string, error
 	}
 	l.queueEnd = start.Add(d)
 	l.seq++
-	c := &chunk{mark: "ch-" + strconv.FormatUint(l.seq, 10), seq: l.seq, src: src, dur: d, playStart: start}
+	c := &chunk{mark: "ch-" + strconv.FormatUint(l.seq, 10), seq: l.seq, src: src, dur: d, model: m, playStart: start}
 	l.pending = append(l.pending, c)
-	l.item(src).Sent += d
+	l.item(src).Sent += m
 	return c.mark, nil
 }
 
@@ -197,11 +213,11 @@ func (l *PlayoutLedger) Echo(name string, now time.Time) (MarkOutcome, error) {
 		return MarkEarly, nil
 	}
 	if now.Before(c.playStart.Add(c.dur).Add(-l.tolerance)) {
-		it.Unconfirmed += c.dur
+		it.Unconfirmed += c.model
 		return MarkEarly, nil
 	}
-	it.Confirmed += c.dur
-	it.Estimated += c.dur
+	it.Confirmed += c.model
+	it.Estimated += c.model
 	return MarkPlayed, nil
 }
 
@@ -228,15 +244,9 @@ func (l *PlayoutLedger) Clear(now time.Time) (cut bool) {
 		c.cleared = true
 		cut = true
 		it := l.item(c.src)
-		played := now.Sub(c.playStart)
-		if played < 0 {
-			played = 0
-		}
-		if played > c.dur {
-			played = c.dur
-		}
+		played := playedModel(c, now)
 		it.Estimated += played
-		it.Discarded += c.dur - played
+		it.Discarded += c.model - played
 		it.Interrupted = true
 	}
 	l.queueEnd = now
@@ -260,7 +270,7 @@ func (l *PlayoutLedger) Expire(now time.Time) error {
 		}
 		if now.After(c.playStart.Add(c.dur).Add(l.grace)) {
 			c.expired = true
-			l.item(c.src).Unconfirmed += c.dur
+			l.item(c.src).Unconfirmed += c.model
 			n++
 		}
 	}
@@ -406,8 +416,9 @@ func (l *PlayoutLedger) PendingLive() int {
 }
 
 // Position reports the audible position of one source at now, for a truncate
-// at a cut. It is Estimated plus the full duration of chunks that finished at
-// real-rate but whose echo has not arrived yet, capped at Sent. Estimated alone
+// at a cut. It is Estimated plus the model duration of chunks that finished at
+// real-rate but whose echo has not arrived yet, capped at Sent. Padding is never
+// counted, so Position is model audio. Estimated alone
 // lags by those chunks, because only an echo moves a chunk into Confirmed.
 //
 // This is derived from the send-time queue, so it can overstate by network and
@@ -424,13 +435,28 @@ func (l *PlayoutLedger) Position(src SourceRef, now time.Time) time.Duration {
 			continue
 		}
 		if !now.Before(c.playStart.Add(c.dur)) {
-			pos += c.dur
+			pos += c.model
 		}
 	}
 	if pos > it.Sent {
 		pos = it.Sent
 	}
 	return pos
+}
+
+// playedModel is the model audio of chunk c that has played by now: the
+// elapsed wire time within the chunk, capped at its model length. Padding is a
+// suffix of the chunk, so the played wire time maps to played model time by the
+// same cap.
+func playedModel(c *chunk, now time.Time) time.Duration {
+	elapsed := now.Sub(c.playStart)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	if elapsed > c.dur {
+		elapsed = c.dur
+	}
+	return min(elapsed, c.model)
 }
 
 // Item returns the accounting for one source.

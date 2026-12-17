@@ -137,7 +137,7 @@ func (f *dxFeeder) sendStop() error {
 func dxInboundFrame(payload []byte, seq int) []byte {
 	b, _ := json.Marshal(map[string]any{
 		"event": "media", "stream_id": "dx-1", "sequence_number": fmt.Sprint(seq),
-		"media": map[string]any{"track": "inbound", "chunk": fmt.Sprint(seq), "timestamp": fmt.Sprint(seq * 20), "payload": base64.StdEncoding.EncodeToString(payload)},
+		"media": map[string]any{"track": "inbound", "chunk": fmt.Sprint(seq), "timestamp": fmt.Sprint(seq * 160), "payload": base64.StdEncoding.EncodeToString(payload)},
 	})
 	return b
 }

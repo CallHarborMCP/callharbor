@@ -69,6 +69,7 @@ func (e *MediaEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return c.Write(ctx, websocket.MessageText, msg)
 	}
 	var sink MediaSink
+	var reorder *inboundReorder
 	defer func() {
 		if sink != nil {
 			_ = sink.Close()
@@ -91,6 +92,34 @@ func (e *MediaEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = c.Close(websocket.StatusPolicyViolation, "invalid media frame")
 			return
 		}
+		if f.Event == FrameStart && reorder == nil && sink == nil {
+			// Created before dispatch: the sink is built from the start frame,
+			// and the first inbound frame anchors the timeline.
+			reorder = newInboundReorder(f.Format)
+		}
+		if f.Event == FrameMedia && f.Track == "inbound" && sink != nil && reorder != nil {
+			var err error
+			for _, g := range reorder.push(f) {
+				if err = dispatch(ctx, &sink, g, send, e.newSink); err != nil {
+					break
+				}
+			}
+			if err != nil {
+				releaseSink(&sink)
+				_ = c.Close(websocket.StatusPolicyViolation, err.Error())
+				return
+			}
+			continue
+		}
+		if f.Event == FrameStop && reorder != nil {
+			// Stop releases buffered frames in order before the stream ends.
+			// Their dispatch errors are not reported: the stream is ending.
+			for _, g := range reorder.flushInbound() {
+				if err := dispatch(ctx, &sink, g, send, e.newSink); err != nil {
+					break
+				}
+			}
+		}
 		if err := dispatch(ctx, &sink, f, send, e.newSink); err != nil {
 			// The sink is released before any close handshake. The handshake
 			// waits for the peer's close reply, and a stopped or fatal stream
@@ -107,6 +136,141 @@ func (e *MediaEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 var errStop = errors.New("telnyx: stream stopped")
+
+// MaxInboundReorder bounds how many frames are held while a gap waits for a
+// late frame. The bound is a frame count, not a wall-clock timeout. Telnyx
+// streams the inbound track continuously at about one 20 ms frame per 20 ms
+// during a live call, so the frame count gives about 60 ms of latency under
+// that cadence. The bound is not a timer: if inbound media stops, a buffered gap
+// is not released until a later frame arrives or the stream stops, and stop
+// releases everything buffered in order. A gap longer than the bound is treated
+// as loss.
+const MaxInboundReorder = 3
+
+// inboundResyncSamples is how far behind the expected timeline a frame may be
+// and still count as a late or duplicate frame. Further behind is a candidate
+// timeline discontinuity (for example an RTP timestamp reset). It resyncs only
+// once MaxInboundReorder such frames arrive back to back, so one stale duplicate
+// is dropped and never moves the timeline.
+const inboundResyncSamples = 8000
+
+// inboundReorder restores RTP order for one inbound track. Telnyx does not
+// guarantee event order and may repeat or skip sequence numbers, so ordering
+// uses the RTP timestamp alone: sequence gaps are not loss. A frame already
+// emitted, or already buffered, is a duplicate and is dropped. A frame that
+// arrives after a gap waits for at most MaxInboundReorder frames.
+type inboundReorder struct {
+	bps  int
+	next uint32 // expected timestamp of the next in-order frame
+	buf  []Frame
+	// started is false until the first inbound frame anchors the timeline.
+	started bool
+	// farRun counts consecutive frames that are far behind the timeline and
+	// contiguous with each other. Any other frame resets it.
+	farRun  int
+	farNext uint32 // timestamp the next far-behind frame must have to extend farRun
+}
+
+// newInboundReorder returns the reorder state for one stream of format.
+func newInboundReorder(format audio.Format) *inboundReorder {
+	return &inboundReorder{bps: format.BytesPerSample()}
+}
+
+// frameSamples is the RTP timestamp advance of a frame of n payload bytes, in
+// samples. n is bounded by MaxMediaFrame (2 MiB) because the media message is
+// read under that limit, so the sample count fits comfortably in uint32.
+func (r *inboundReorder) frameSamples(n int) uint32 {
+	return uint32(n / r.bps) // #nosec G115 -- n <= MaxMediaFrame, far below 2^32 samples
+}
+
+// push returns the frames to dispatch now, in order. f must be an inbound media
+// frame, and its payload is whole samples of the stream format.
+func (r *inboundReorder) push(f Frame) []Frame {
+	if !r.started {
+		r.started = true
+		r.next = f.Timestamp
+	}
+	ahead := int32(f.Timestamp - r.next) // #nosec G115 -- RFC 3550 serial-number wraparound is intended
+	var out []Frame
+	if ahead < -inboundResyncSamples {
+		// Far behind the timeline. An isolated frame like this is a stale
+		// duplicate, so it is dropped. Only MaxInboundReorder consecutive
+		// far-behind frames that are contiguous with each other count as a
+		// timeline reset. Then the buffer is emitted in order and the timeline
+		// resyncs to the last frame of the run.
+		//
+		// Trade-off, decided: a contiguous replay of N stale frames, each more
+		// than inboundResyncSamples behind, is indistinguishable from a genuine
+		// RTP timestamp reset, so it resyncs once N reaches MaxInboundReorder.
+		// The first MaxInboundReorder-1 frames of the run are dropped. The
+		// MaxInboundReorder-th sets the new timeline and is forwarded, and so
+		// is each later frame of the replay, so N-MaxInboundReorder+1 stale
+		// frames are forwarded. Real audio after the replay is ahead of the
+		// resynced timeline, so it is held for at most MaxInboundReorder frames
+		// before the gap is released as loss. Never resyncing would mute the
+		// caller for the rest of the call, which is the worse outcome. A new
+		// connection starts with fresh reorder state.
+		if r.farRun > 0 && f.Timestamp == r.farNext {
+			r.farRun++
+		} else {
+			r.farRun = 1
+		}
+		r.farNext = f.Timestamp + r.frameSamples(len(f.Payload))
+		if r.farRun < MaxInboundReorder {
+			return nil
+		}
+		out = append(out, r.buf...)
+		r.buf = nil
+		r.next = f.Timestamp
+		r.farRun = 0
+		ahead = 0
+	} else {
+		r.farRun = 0
+	}
+	if ahead < 0 {
+		// Late or duplicate of an emitted frame.
+		return nil
+	}
+	if ahead > 0 {
+		// Keep the buffer sorted by serial timestamp. A buffered frame with the
+		// same timestamp is a duplicate.
+		i := 0
+		for i < len(r.buf) && serialBefore(r.buf[i].Timestamp, f.Timestamp) {
+			i++
+		}
+		if i < len(r.buf) && r.buf[i].Timestamp == f.Timestamp {
+			return nil
+		}
+		r.buf = append(r.buf, Frame{})
+		copy(r.buf[i+1:], r.buf[i:])
+		r.buf[i] = f
+	} else {
+		r.buf = append([]Frame{f}, r.buf...)
+	}
+	for len(r.buf) > 0 {
+		head := r.buf[0]
+		if d := int32(head.Timestamp - r.next); d < 0 { // #nosec G115 -- RFC 3550 serial-number wraparound is intended
+			// Buffered behind the timeline (a gap was released past it): late.
+			r.buf = r.buf[1:]
+			continue
+		} else if d > 0 && len(r.buf) <= MaxInboundReorder {
+			// Still waiting for the gap to fill, within the bound.
+			break
+		}
+		// Contiguous, or the gap is treated as loss once the bound is exceeded.
+		r.buf = r.buf[1:]
+		out = append(out, head)
+		r.next = head.Timestamp + r.frameSamples(len(head.Payload))
+	}
+	return out
+}
+
+// flushInbound releases every buffered frame in order, for stream stop.
+func (r *inboundReorder) flushInbound() []Frame {
+	out := r.buf
+	r.buf = nil
+	return out
+}
 
 // releaseSink closes the sink once and clears it, so the deferred cleanup and
 // any early path cannot close it twice.
@@ -197,6 +361,13 @@ type BridgeSink struct {
 	// held reply belongs to the utterance that the caller's end edge opens, not
 	// to the cut turn it arrived under. Nil means the zero source.
 	HeldSource func() audio.SourceRef
+	// tail is converted agent audio shorter than MinOutboundChunk, in leg bytes
+	// of tailSrc. It has not been sent, so it is in no ledger, mark or tap. It
+	// is coalesced with the next chunk of the same source, flushed padded with
+	// silence when the source changes or the leg goes idle, and discarded by a
+	// cut or Close.
+	tail    []byte
+	tailSrc audio.SourceRef
 	// turn counts caller turns; inTurn is true from a Start edge to its End.
 	// InterruptTurn cuts only while the caller is still in the turn it names.
 	// turnStart is when the open turn began; a turn that stays open past
@@ -384,6 +555,9 @@ func (s *BridgeSink) Media(f Frame) error {
 			return err
 		}
 	}
+	if err := s.flushIdleTail(); err != nil {
+		return err
+	}
 	if s.ToProvider != nil {
 		return s.ToProvider(p)
 	}
@@ -474,14 +648,20 @@ func (s *BridgeSink) dropHeldLocked(now time.Time) {
 	s.anonLast = now
 }
 
-// Mark records a playout echo from Telnyx.
+// Mark records a playout echo from Telnyx. An echo of the last mark is the
+// moment the leg queue drains, so a pending tail is then checked for an idle
+// flush even if inbound media has paused. mu is released first, because
+// flushIdleTail takes wmu, then mu.
 func (s *BridgeSink) Mark(name string) error {
 	s.mu.Lock()
 	now := s.now()
 	_ = s.bridge.Expire(now)
 	_, err := s.bridge.Echo(name, now)
 	s.mu.Unlock()
-	return err
+	if err != nil {
+		return err
+	}
+	return s.flushIdleTail()
 }
 
 // DTMF forwards a keypress to the call layer.
@@ -536,6 +716,7 @@ func FatalStreamError(code int64) bool {
 func (s *BridgeSink) Close() error {
 	s.mu.Lock()
 	s.held, s.heldBytes, s.heldDue = nil, 0, false
+	s.tail, s.tailSrc = nil, audio.SourceRef{}
 	s.mu.Unlock()
 	return nil
 }
@@ -586,33 +767,156 @@ func (s *BridgeSink) AgentAudio(ctx context.Context, src audio.SourceRef, provid
 			return nil
 		}
 	}
-	payload, mark, playStart, err := s.prepareLocked(src, provider, now)
+	chunks, err := s.frameLocked(src, provider, now)
 	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	return s.emit(ctx, payload, mark, playStart, now)
+	return s.emitAll(ctx, chunks, now)
 }
 
-// prepareLocked accounts one provider chunk in the playout ledger and returns
-// what the wire needs. A full ledger returns ErrPlayoutBackpressure before
-// anything is recorded. The caller holds wmu and mu.
-func (s *BridgeSink) prepareLocked(src audio.SourceRef, provider []byte, now time.Time) (payload []byte, mark string, playStart time.Time, err error) {
+// wireChunk is one outbound media chunk: its payload in leg bytes, and, once
+// committed, its mark and the time it starts playing.
+type wireChunk struct {
+	src audio.SourceRef
+	// payload is the chunk as sent, in leg bytes, including any silence padding.
+	payload []byte
+	// model is the length in leg bytes of the provider audio at the start of
+	// payload. The rest of payload is padding. It is len(payload) when unpadded.
+	model     int
+	mark      string
+	playStart time.Time
+}
+
+// frameLocked converts one provider chunk and frames it into wire chunks, each
+// recorded in the playout ledger in order. Audio shorter than MinOutboundChunk
+// stays in the tail. A chunk from another source first flushes the tail padded
+// with silence. A tail is also flushed when the leg is idle. Chunks longer than
+// MaxOutboundChunk are split. The whole plan is checked against the ledger's
+// pending capacity before any chunk is committed, so ErrPlayoutBackpressure
+// leaves the ledger and tail unchanged. After that check, commitLocked cannot
+// fail in practice: every planned payload is a whole, non-empty number of
+// samples, and the ledger rejects only empty chunks. Should it fail anyway, the
+// chunks committed so far stay in the ledger and are not sent, and the error is
+// returned. The caller holds wmu and mu.
+func (s *BridgeSink) frameLocked(src audio.SourceRef, provider []byte, now time.Time) ([]wireChunk, error) {
 	// Overdue marks are only counted here; the expiry error is not a stream
 	// failure, and the unconfirmed audio is already accounted for in the ledger.
 	_ = s.bridge.Expire(now)
 	if s.bridge.PendingLive() >= MaxPendingMarks {
-		return nil, "", time.Time{}, ErrPlayoutBackpressure
+		return nil, ErrPlayoutBackpressure
 	}
-	s.last, s.hasLast = src, true
+	leg, err := s.bridge.ConvertAgent(provider)
+	if err != nil {
+		return nil, err
+	}
+	minB, maxB := s.chunkBytes(MinOutboundChunk), s.chunkBytes(MaxOutboundChunk)
+	var plan []wireChunk
+	buf := s.tail
+	if len(buf) > 0 && s.tailSrc != src {
+		p, err := s.padTail(buf)
+		if err != nil {
+			return nil, err
+		}
+		plan = append(plan, wireChunk{src: s.tailSrc, payload: p, model: len(buf)})
+		buf = nil
+	}
+	buf = append(append([]byte(nil), buf...), leg...)
+	for len(buf) >= minB {
+		n := min(len(buf), maxB)
+		plan = append(plan, wireChunk{src: src, payload: buf[:n], model: n})
+		buf = buf[n:]
+	}
+	if len(buf) > 0 && !s.bridge.PlayoutEnd().After(now.Add(MinOutboundChunk)) {
+		p, err := s.padTail(buf)
+		if err != nil {
+			return nil, err
+		}
+		plan = append(plan, wireChunk{src: src, payload: p, model: len(buf)})
+		buf = nil
+	}
+	if s.bridge.PendingLive()+len(plan) > MaxPendingMarks {
+		// The converted audio is consumed with the error, as the resampler
+		// state has already advanced. Nothing was recorded or sent.
+		return nil, ErrPlayoutBackpressure
+	}
+	out := make([]wireChunk, 0, len(plan))
+	for _, c := range plan {
+		committed, err := s.commitLocked(c, now)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, committed)
+	}
+	s.tail, s.tailSrc = buf, src
+	if len(buf) == 0 {
+		s.tail, s.tailSrc = nil, audio.SourceRef{}
+	}
+	return out, nil
+}
+
+// chunkBytes is the leg byte size of d, whole samples.
+func (s *BridgeSink) chunkBytes(d time.Duration) int {
+	f := s.bridge.LegFormat()
+	return f.Samples(d) * f.BytesPerSample()
+}
+
+// padTail returns b extended with codec silence to MinOutboundChunk. Silence is
+// the encoding of zero samples, so it is PCMU 0xFF, PCMA 0xD5 or L16 zero.
+func (s *BridgeSink) padTail(b []byte) ([]byte, error) {
+	f := s.bridge.LegFormat()
+	missing := f.Samples(MinOutboundChunk) - len(b)/f.BytesPerSample()
+	sil, err := audio.Encode(nil, f, make([]int16, missing))
+	if err != nil {
+		return nil, err
+	}
+	return append(append([]byte(nil), b...), sil...), nil
+}
+
+// commitLocked records one wire chunk in the playout ledger and returns it with
+// its mark and play start. The caller holds wmu and mu.
+func (s *BridgeSink) commitLocked(c wireChunk, now time.Time) (wireChunk, error) {
 	// The chunk starts when the leg's queue drains or now, whichever is later.
-	// Read before the send under the same lock, it is the play start Send uses.
-	playStart = s.bridge.PlayoutEnd()
+	playStart := s.bridge.PlayoutEnd()
 	if playStart.Before(now) {
 		playStart = now
 	}
-	payload, mark, err = s.bridge.AgentAudio(src, provider, now)
-	return payload, mark, playStart, err
+	mark, err := s.bridge.Send(c.src, len(c.payload), c.model, now)
+	if err != nil {
+		return wireChunk{}, err
+	}
+	s.last, s.hasLast = c.src, true
+	c.mark, c.playStart = mark, playStart
+	return c, nil
+}
+
+// flushTailLocked sends the pending tail now, padded to MinOutboundChunk. The
+// caller holds wmu and mu and must check that a tail exists.
+func (s *BridgeSink) flushTailLocked(now time.Time) ([]wireChunk, error) {
+	_ = s.bridge.Expire(now)
+	if s.bridge.PendingLive() >= MaxPendingMarks {
+		return nil, ErrPlayoutBackpressure
+	}
+	p, err := s.padTail(s.tail)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.commitLocked(wireChunk{src: s.tailSrc, payload: p, model: len(s.tail)}, now)
+	if err != nil {
+		return nil, err
+	}
+	s.tail, s.tailSrc = nil, audio.SourceRef{}
+	return []wireChunk{c}, nil
+}
+
+// emitAll writes prepared chunks in order. The caller holds wmu.
+func (s *BridgeSink) emitAll(ctx context.Context, chunks []wireChunk, now time.Time) error {
+	for _, c := range chunks {
+		if err := s.emit(ctx, c.payload, c.mark, c.playStart, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // emit writes one prepared chunk: its media, then its mark. The caller holds
@@ -638,6 +942,39 @@ func (s *BridgeSink) emit(ctx context.Context, payload []byte, mark string, play
 	return s.send(ctx, markMsg)
 }
 
+// flushIdleTail sends a pending tail, padded, once the leg would otherwise go
+// idle within MinOutboundChunk. It is called from Media and from Mark. Media
+// covers the leg while caller audio flows. Mark covers the echo of the last
+// mark, which arrives when the leg queue drains, so the final short tail of a
+// reply is sent even if inbound media has paused. Callers must not hold wmu or
+// mu. It takes wmu, then mu, and does nothing when no tail is pending.
+func (s *BridgeSink) flushIdleTail() error {
+	// Fast path: with no tail there is nothing to flush, so the inbound read
+	// loop does not wait on wmu, which a slow outbound write may hold.
+	s.mu.Lock()
+	idle := len(s.tail) == 0
+	s.mu.Unlock()
+	if idle {
+		return nil
+	}
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), heldFlushTimeout)
+	defer cancel()
+	s.mu.Lock()
+	now := s.now()
+	if len(s.tail) == 0 || s.bridge.PlayoutEnd().After(now.Add(MinOutboundChunk)) {
+		s.mu.Unlock()
+		return nil
+	}
+	chunks, err := s.flushTailLocked(now)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.emitAll(ctx, chunks, now)
+}
+
 // releaseHeld sends held audio after a reopen. It takes wmu, then mu, the order
 // AgentAudio and Interrupt use, and it is called from Media with no lock held.
 // A failure ends the stream through Media's error return.
@@ -652,8 +989,11 @@ func (s *BridgeSink) releaseHeld() error {
 // flushHeld releases held anonymous audio in arrival order while the gate is
 // open. Each chunk is accounted under the source HeldSource gives at release, so
 // a reply that began before the caller's end edge is booked to the utterance
-// that edge opened. A chunk the ledger cannot take stays held and
-// ErrPlayoutBackpressure is returned. flushHeld is called with wmu held and mu
+// that edge opened. Backpressure is checked before conversion: if the ledger
+// cannot take another chunk, the chunk stays held and ErrPlayoutBackpressure is
+// returned. Once a chunk has been converted it leaves the held queue whatever
+// the outcome. A framing failure after conversion drops it with the error, so a
+// retry never converts it twice. flushHeld is called with wmu held and mu
 // released. fromMedia is true only for the end-edge release from Media; the agent
 // path passes false and leaves a pending release to Media.
 func (s *BridgeSink) flushHeld(ctx context.Context, fromMedia bool) error {
@@ -675,17 +1015,28 @@ func (s *BridgeSink) flushHeld(ctx context.Context, fromMedia bool) error {
 			return nil
 		}
 		now := s.now()
+		// Capacity is checked before conversion. ConvertAgent advances the
+		// resampler, so a chunk that failed after conversion would be
+		// converted again on retry and fed to the resampler twice.
+		_ = s.bridge.Expire(now)
+		if s.bridge.PendingLive() >= MaxPendingMarks {
+			s.mu.Unlock()
+			return ErrPlayoutBackpressure
+		}
 		provider := s.held[0]
-		payload, mark, playStart, err := s.prepareLocked(src, provider, now)
+		chunks, err := s.frameLocked(src, provider, now)
+		// Whatever the outcome, this chunk leaves the held queue. Conversion
+		// may already have advanced the resampler, so a retry would convert it
+		// again. A failure ends the stream, and held audio is discarded with it.
+		s.held[0] = nil
+		s.held = s.held[1:]
+		s.heldBytes -= len(provider)
 		if err != nil {
 			s.mu.Unlock()
 			return err
 		}
-		s.held[0] = nil
-		s.held = s.held[1:]
-		s.heldBytes -= len(provider)
 		s.mu.Unlock()
-		if err := s.emit(ctx, payload, mark, playStart, now); err != nil {
+		if err := s.emitAll(ctx, chunks, now); err != nil {
 			return err
 		}
 	}
@@ -753,6 +1104,15 @@ func (s *BridgeSink) cutLocked() Cut {
 	s.anonDrain = true
 	// A cut discards held audio: it belongs to the reply that the cut answered.
 	s.held, s.heldBytes, s.heldDue = nil, 0, false
+	// The pending tail was never sent, so it leaves no ledger entry, mark or
+	// tap. Discarding it here keeps it from being sent after the cut. Its source
+	// may be a different item from s.last (a short first delta of a new reply
+	// that has not yet reached the ledger), so that item is marked cut too. Its
+	// later deltas are then refused by the gate in AgentAudio.
+	if len(s.tail) > 0 && s.tailSrc.ItemID != "" {
+		s.cut[s.tailSrc.ItemID] = true
+	}
+	s.tail, s.tailSrc = nil, audio.SourceRef{}
 	// The cut starts the quiet-gap clock. A stale anonLast from before the cut
 	// would clear the drain on the first tail chunk.
 	s.anonLast = s.now()
@@ -789,7 +1149,8 @@ func (s *BridgeSink) AnyUnconfirmed() bool {
 }
 
 // Playout returns the playout accounting for one source. It takes the sink
-// lock, so it is safe to call from any goroutine while the stream runs.
+// lock, so it is safe to call from any goroutine while the stream runs. The
+// ledger counts model audio only, so padding is never reported as played.
 func (s *BridgeSink) Playout(src audio.SourceRef) (audio.ItemPlayout, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

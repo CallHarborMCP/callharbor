@@ -40,7 +40,7 @@ func TestPassthroughG711IsByteExact(t *testing.T) {
 	if err != nil || string(out) != string(in) {
 		t.Fatalf("caller passthrough changed bytes: %v", err)
 	}
-	p, _, err := b.AgentAudio(audio.SourceRef{ItemID: "a"}, in, time.Unix(0, 0))
+	p, err := b.ConvertAgent(in)
 	if err != nil || string(p) != string(in) {
 		t.Fatalf("agent passthrough changed bytes: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestPCMAPassthroughIsByteExact(t *testing.T) {
 	if err != nil || string(out) != string(in) {
 		t.Fatalf("caller A-law passthrough changed bytes: %v", err)
 	}
-	p, _, err := b.AgentAudio(audio.SourceRef{ItemID: "a"}, in, time.Unix(0, 0))
+	p, err := b.ConvertAgent(in)
 	if err != nil || string(p) != string(in) {
 		t.Fatalf("agent A-law passthrough changed bytes: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestPCMAToL16ConvertsCodecAndRate(t *testing.T) {
 	if want := 40 * 24 * 2; len(up) < want-2*2 || len(up) > want {
 		t.Fatalf("caller L16 24k bytes %d, want about %d", len(up), want)
 	}
-	p, _, err := b.AgentAudio(audio.SourceRef{ItemID: "a"}, up, time.Unix(0, 0))
+	p, err := b.ConvertAgent(up)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,12 +103,12 @@ func TestCodecAndRateConversionRoundTrip(t *testing.T) {
 	if want := 40 * 24 * 2; len(up) < want-2*2 || len(up) > want {
 		t.Fatalf("caller L16 24k bytes %d, want about %d", len(up), want)
 	}
-	p, mark, err := b.AgentAudio(audio.SourceRef{ItemID: "a"}, up, time.Unix(0, 0))
+	p, err := b.ConvertAgent(up)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p) != len(in) || mark == "" {
-		t.Fatalf("agent bytes %d want %d mark %q", len(p), len(in), mark)
+	if len(p) != len(in) {
+		t.Fatalf("agent bytes %d want %d", len(p), len(in))
 	}
 	var maxErr int
 	for i := range in {
@@ -127,7 +127,7 @@ func TestCodecAndRateConversionRoundTrip(t *testing.T) {
 
 func TestOddLengthL16Rejected(t *testing.T) {
 	b := newT(t, g711, l16k)
-	if _, _, err := b.AgentAudio(audio.SourceRef{ItemID: "a"}, []byte{1, 2, 3}, time.Unix(0, 0)); err == nil {
+	if _, err := b.ConvertAgent([]byte{1, 2, 3}); err == nil {
 		t.Fatal("odd L16 accepted")
 	}
 	if _, err := b.CallerAudio(nil); err == nil {
@@ -140,7 +140,11 @@ func TestBargeInDoesNotCountUnechoedAudio(t *testing.T) {
 	b := newT(t, g711, g711)
 	src := audio.SourceRef{ItemID: "agent-1"}
 	for i := 0; i < 50; i++ {
-		if _, _, err := b.AgentAudio(src, tone(660, 20*time.Millisecond), t0); err != nil {
+		out, err := b.ConvertAgent(tone(660, 20*time.Millisecond))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Send(src, len(out), len(out), t0); err != nil {
 			t.Fatal(err)
 		}
 	}

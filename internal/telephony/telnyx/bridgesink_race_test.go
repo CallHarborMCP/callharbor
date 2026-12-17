@@ -241,7 +241,7 @@ func TestBridgeSinkHeldReleaseRacesAgentAudioAndInterrupt(t *testing.T) {
 		t.Helper()
 		m, _ := json.Marshal(map[string]any{
 			"event": "media", "sequence_number": fmt.Sprint(seq), "stream_id": "s1",
-			"media": map[string]any{"track": "inbound", "chunk": fmt.Sprint(seq), "timestamp": fmt.Sprint(seq * 20), "payload": base64.StdEncoding.EncodeToString(payload)},
+			"media": map[string]any{"track": "inbound", "chunk": fmt.Sprint(seq), "timestamp": fmt.Sprint(seq * 160), "payload": base64.StdEncoding.EncodeToString(payload)},
 		})
 		f, err := telnyx.ParseFrame(m)
 		if err != nil {

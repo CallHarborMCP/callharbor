@@ -31,6 +31,10 @@ var (
 // MinOutboundChunk is the shortest outbound media chunk Telnyx accepts.
 const MinOutboundChunk = 20 * time.Millisecond
 
+// MaxOutboundChunk is the longest outbound media chunk Telnyx accepts. The
+// stream sink splits longer agent audio into pieces no longer than this.
+const MaxOutboundChunk = 30 * time.Second
+
 type streamGrant struct {
 	callControlID string
 	expires       time.Time
@@ -534,7 +538,7 @@ func (s *MediaSession) sendChunk(ctx context.Context, conn *websocket.Conn, it o
 		s.stats.OutboundDiscarded++
 		return nil
 	}
-	name, err := s.ledger.Send(it.src, len(it.payload), s.cfg.Now())
+	name, err := s.ledger.Send(it.src, len(it.payload), len(it.payload), s.cfg.Now())
 	if err != nil {
 		return err
 	}

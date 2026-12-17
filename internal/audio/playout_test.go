@@ -20,7 +20,7 @@ func newTestLedger(t *testing.T) *PlayoutLedger {
 
 func mustSend(t *testing.T, l *PlayoutLedger, src SourceRef, n int, now time.Time) string {
 	t.Helper()
-	m, err := l.Send(src, n, now)
+	m, err := l.Send(src, n, n, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,15 +129,53 @@ func TestPlayoutLedgerExpireAndLateEcho(t *testing.T) {
 
 func TestPlayoutLedgerSendErrors(t *testing.T) {
 	l := newTestLedger(t)
-	if _, err := l.Send(SourceRef{}, 0, t0); err == nil {
+	if _, err := l.Send(SourceRef{}, 0, 0, t0); err == nil {
 		t.Fatal("empty chunk accepted")
 	}
 	l16, err := NewPlayoutLedger(Format{Encoding: L16, SampleRate: 16000}, 0, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l16.Send(SourceRef{}, 3, t0); err == nil {
+	if _, err := l16.Send(SourceRef{}, 3, 2, t0); err == nil {
 		t.Fatal("partial L16 sample accepted")
+	}
+	if _, err := l.Send(SourceRef{ItemID: "m"}, 160, 0, t0); err == nil {
+		t.Fatal("padding-only chunk (model 0) accepted")
+	}
+	if _, err := l.Send(SourceRef{ItemID: "m"}, 160, 320, t0); err == nil {
+		t.Fatal("model longer than wire accepted")
+	}
+}
+
+// TestPlayoutLedgerPaddedChunkCountsModelTime checks wire-vs-model accounting.
+// A 5 ms chunk padded to 20 ms on the wire carries 5 ms of model audio. After
+// it finishes, Position counts only the 5 ms. A clear inside the next padded
+// chunk books at most its model length, because padding is a suffix of its own
+// chunk and the played wire time is capped at the model length.
+func TestPlayoutLedgerPaddedChunkCountsModelTime(t *testing.T) {
+	l := newTestLedger(t)
+	a, b := SourceRef{ItemID: "a"}, SourceRef{ItemID: "b"}
+	// 160 wire bytes (20 ms) carrying 40 model bytes (5 ms) each.
+	if _, err := l.Send(a, 160, 40, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Send(b, 160, 40, t0); err != nil {
+		t.Fatal(err)
+	}
+	// a finished at t0+20 ms, so only its model 5 ms counts, not its 20 ms wire.
+	if pos := l.Position(a, t0.Add(25*time.Millisecond)); pos != 5*time.Millisecond {
+		t.Fatalf("position of finished padded chunk = %v, want its model 5ms", pos)
+	}
+	// b is 15 ms into its 20 ms wire chunk when cleared. Only 5 ms of it is
+	// model audio, so 5 ms is estimated played and nothing is discarded.
+	l.Clear(t0.Add(35 * time.Millisecond))
+	ib, ok := l.Item(b)
+	if !ok || ib.Sent != 5*time.Millisecond || ib.Estimated != 5*time.Millisecond || ib.Discarded != 0 {
+		t.Fatalf("cleared padded chunk = %+v, want Sent=Estimated=5ms Discarded=0", ib)
+	}
+	ia, ok := l.Item(a)
+	if !ok || ia.Sent != 5*time.Millisecond || ia.Estimated != 0 || ia.Discarded != 0 {
+		t.Fatalf("finished padded chunk = %+v, want Sent=5ms and no clear split", ia)
 	}
 }
 

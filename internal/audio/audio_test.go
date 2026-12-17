@@ -217,7 +217,7 @@ func TestPlayoutLedgerValidation(t *testing.T) {
 		t.Fatal("zero grace")
 	}
 	l, _ := NewPlayoutLedger(Format{Encoding: L16, SampleRate: 24000, LittleEndian: true}, 0, time.Second)
-	if _, err := l.Send(SourceRef{ItemID: "a"}, 3, time.Now()); err == nil {
+	if _, err := l.Send(SourceRef{ItemID: "a"}, 3, 3, time.Now()); err == nil {
 		t.Fatal("partial sample chunk accepted")
 	}
 }

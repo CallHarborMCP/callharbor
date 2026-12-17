@@ -326,7 +326,7 @@ func runBargeInStreaming(t *testing.T, leg audio.Format, localTurns bool, expect
 
 	// Provider append 2: the Live and Realtime fakes stream a reply during the
 	// cut turn. Both must be suppressed.
-	send(toneFrame(leg), 640)
+	send(toneFrame(leg), 480)
 	awaitProcessed(2)
 
 	if expectResume == nil {
@@ -350,9 +350,9 @@ func runBargeInStreaming(t *testing.T, leg audio.Format, localTurns bool, expect
 	// Live: finish the caller's turn. Onset completes on this loud frame, then a
 	// full hangover of silence ends the speech on the detector's end edge, which
 	// reopens the turn before the provider append that triggers the reply.
-	send(toneFrame(leg), 960)
+	send(toneFrame(leg), 640)
 	for i := 0; i < liveHangoverFrames; i++ {
-		send(silenceFrame(leg), 1280+320*i)
+		send(silenceFrame(leg), 800+160*i)
 	}
 
 	var raw []byte

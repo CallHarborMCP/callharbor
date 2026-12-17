@@ -158,7 +158,7 @@ func (b *bridge) send(src audio.SourceRef, payload []byte) {
 	if err := b.fake.Receive(m); err != nil {
 		b.t.Fatal(err)
 	}
-	name, err := b.ledger.Send(src, len(payload), b.fake.Now())
+	name, err := b.ledger.Send(src, len(payload), len(payload), b.fake.Now())
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestPlayedAudioAfterInterruption(t *testing.T) {
 func TestEarlyEchoIsNotPlayback(t *testing.T) {
 	b := newBridge(t)
 	src := audio.SourceRef{ItemID: "item_C"}
-	name, err := b.ledger.Send(src, 1600, b.fake.Now())
+	name, err := b.ledger.Send(src, 1600, 1600, b.fake.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,14 +316,14 @@ func TestEchoNegative(t *testing.T) {
 	}
 	src := audio.SourceRef{ItemID: "x"}
 	for range 2 {
-		if _, err := b.ledger.Send(src, 160, b.fake.Now()); err != nil {
+		if _, err := b.ledger.Send(src, 160, 160, b.fake.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, err := b.ledger.Echo("ch-2", b.fake.Now().Add(time.Second)); !errors.Is(err, audio.ErrMarkOutOfOrder) {
 		t.Fatalf("got %v", err)
 	}
-	if _, err := b.ledger.Send(src, 0, b.fake.Now()); err == nil {
+	if _, err := b.ledger.Send(src, 0, 0, b.fake.Now()); err == nil {
 		t.Fatal("empty chunk accepted")
 	}
 }

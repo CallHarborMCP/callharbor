@@ -232,7 +232,7 @@ The FEASIBILITY §7 barge-in figures come from a different harness (`internal/vo
 
 ### Conversion costs
 
-The conversion benchmarks run `CallerAudio` (one 20 ms inbound telephony frame to provider format) and `AgentAudio` (one 20 ms provider frame to telephony format) through the production bridge, `internal/voicebridge`. Production uses PCMU 8 kHz for both modes (`mediaFormat` in `internal/app/app.go`). The L16 rows are supported by the code and are not configured in production.
+The conversion benchmarks run `CallerAudio` (one 20 ms inbound telephony frame to provider format) and `ConvertAgent` plus `Send` (one 20 ms provider frame to telephony format, recorded in the playout ledger) through the production bridge, `internal/voicebridge`. The historical result rows below were recorded with the earlier single-call `AgentAudio`, which `ConvertAgent` and `Send` replace. Production uses PCMU 8 kHz for both modes (`mediaFormat` in `internal/app/app.go`). The L16 rows are supported by the code and are not configured in production.
 
 | Case | Configured in production | ns/op median (min to max) | B/op median | allocs/op median | Median ns as fraction of 20 ms |
 | --- | --- | --- | --- | --- | --- |
@@ -264,7 +264,7 @@ These are static limits in the code. They are not measured occupancy.
 | Recorder write queue | 256 entries | `internal/recording/recorder.go` (`writerQueue`) |
 | Ledger tolerance and grace (production) | 5 ms and 2 s | `internal/callstream/endpoint.go:266`, `voicebridge.New(leg, provider, 5ms, 2s)` |
 
-Production does not use an adaptive jitter buffer. No non-test code constructs `telnyx.MediaHandler` or `StreamConfig`, which carry the `JitterFrames` setting. The production media path is `telnyx.NewMediaEndpoint` (`internal/callstream/endpoint.go`), so no jitter-buffer depth is part of the measured path.
+Production does not use an adaptive jitter buffer. No non-test code constructs `telnyx.MediaHandler` or `StreamConfig`, which carry the `JitterFrames` setting. The production media path is `telnyx.NewMediaEndpoint` (`internal/callstream/endpoint.go`). Its only inbound reordering is the bounded RTP-timestamp reorder in `internal/telephony/telnyx/mediaserver.go` (`MaxInboundReorder`, 3 frames, about 60 ms): a late frame within that bound is forwarded in order, and a duplicate is dropped. Outbound agent audio is framed into 20 ms to 30 s chunks by `BridgeSink`.
 
 ## Not measured
 

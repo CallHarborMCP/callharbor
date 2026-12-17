@@ -84,7 +84,7 @@ func (h *turnHarness) frame(payload []byte) {
 	h.seq++
 	b, _ := json.Marshal(map[string]any{
 		"event": "media", "sequence_number": fmt.Sprint(h.seq), "stream_id": "s1",
-		"media": map[string]any{"track": "inbound", "chunk": fmt.Sprint(h.seq), "timestamp": fmt.Sprint(h.seq * 20), "payload": base64.StdEncoding.EncodeToString(payload)},
+		"media": map[string]any{"track": "inbound", "chunk": fmt.Sprint(h.seq), "timestamp": fmt.Sprint(h.seq * 160), "payload": base64.StdEncoding.EncodeToString(payload)},
 	})
 	f, err := telnyx.ParseFrame(b)
 	if err != nil {
