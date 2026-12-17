@@ -204,6 +204,18 @@ describe("back link from call detail", () => {
     fireEvent.click(screen.getByRole("button", { name: "View calls" }));
     fireEvent.click(await screen.findByRole("link", { name: "Dental office" }));
     await screen.findByRole("heading", { name: "Call facts", level: 2 });
+    // The section requests are issued from effects that run after the call facts commit, so wait
+    // for them before the baseline; otherwise they could land in the post-back-link slice. No
+    // recording request is expected: the fixture has record_effective false.
+    await waitFor(() =>
+      expect(requestedUrls(fetchMock)).toEqual(
+        expect.arrayContaining([
+          `/api/v1/admin/calls/call_7Q2K9/brief?reason=${encodeURIComponent(REASON)}`,
+          `/api/v1/admin/calls/call_7Q2K9/events?reason=${encodeURIComponent(REASON)}`,
+          `/api/v1/admin/calls/call_7Q2K9/transcript?reason=${encodeURIComponent(REASON)}`,
+        ]),
+      ),
+    );
 
     const before = requestedUrls(fetchMock).length;
     fireEvent.click(screen.getByRole("link", { name: "Back to bob's calls" }));
