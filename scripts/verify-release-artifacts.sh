@@ -24,7 +24,7 @@ fi
 REPO="${CALLHARBOR_FULL_REPO:-CallHarborMCP/callharbor}"
 IMAGE="ghcr.io/${REPO,,}"
 SIGNER_WORKFLOW="$REPO/.github/workflows/release.yml"
-for cmd in gh docker python3 git sha256sum; do
+for cmd in gh docker python3 git sha256sum curl; do
   command -v "$cmd" >/dev/null || { echo "Missing $cmd" >&2; exit 1; }
 done
 docker buildx version >/dev/null || { echo 'Docker buildx required' >&2; exit 1; }
@@ -59,9 +59,26 @@ import json,sys
 j=json.load(open(sys.argv[1]))
 p={"{}/{}".format(m.get("platform",{}).get("os"),m.get("platform",{}).get("architecture")) for m in j.get("manifests",[])}
 assert {"linux/amd64","linux/arm64"} <= p, p
-' "$WORK/index.json"
+a=j.get("annotations",{})
+want={"org.opencontainers.image.version":sys.argv[2],"org.opencontainers.image.revision":sys.argv[3],"org.opencontainers.image.source":sys.argv[4]}
+bad={k:(a.get(k),v) for k,v in want.items() if a.get(k)!=v}
+assert not bad, ("index annotations differ (actual, expected)", bad)
+' "$WORK/index.json" "$TAG" "$release_sha" "https://github.com/$REPO"
 DIGEST="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:$TAG")"
 [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Cannot resolve the $TAG index digest" >&2; exit 1; }
+
+# Anonymous pull, independent of this shell's docker login: a pull-only bearer token without
+# credentials, then the $TAG index bytes, which must hash to the index digest.
+anon_fail() {
+  echo "$IMAGE:$TAG is not anonymously pullable. One-time owner action on the first release: set the package public (Danger Zone → Change visibility → Public) at https://github.com/orgs/${REPO%%/*}/packages/container/${REPO#*/}/settings, then use 'Re-run failed jobs' on the same release workflow run, or 'Re-run all jobs' if more than 7 days have passed (do not re-tag)." >&2
+  exit 1
+}
+ghcr_path="${REPO,,}"
+token="$(curl -fsS "https://ghcr.io/token?scope=repository:$ghcr_path:pull" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' 2>/dev/null)" || anon_fail
+curl -fsS -H "Authorization: Bearer $token" \
+  -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+  -o "$WORK/anon-index.json" "https://ghcr.io/v2/$ghcr_path/manifests/$TAG" || anon_fail
+[[ "sha256:$(sha256sum < "$WORK/anon-index.json" | cut -d' ' -f1)" == "$DIGEST" ]] || anon_fail
 
 # latest must equal the tag only when the tag is the highest published stable release.
 if [[ "$CHECK_LATEST" == --check-latest ]]; then
