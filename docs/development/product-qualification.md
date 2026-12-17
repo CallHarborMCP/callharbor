@@ -84,7 +84,7 @@ Ordinary CI cannot exercise these. They run only in `.github/workflows/release.y
 - GitHub Release creation.
 - The `smoke` job, which runs the packaged install on native amd64 and arm64 runners.
 
-After publication, `bash scripts/verify-release-artifacts.sh vX.Y.Z --check-latest` checks the release from a clean environment without Docker login. Its checks are listed in [RELEASE_QUALITY.md](../../.agents/RELEASE_QUALITY.md#post-publication-verification).
+After publication, `bash scripts/verify-release-artifacts.sh vX.Y.Z --check-latest` checks the release from a clean environment without Docker login. Its checks are those listed in [RELEASE_QUALITY.md](../../.agents/RELEASE_QUALITY.md#post-publication-verification), plus the anonymous-pull and annotation checks described in [First publication](#first-publication-one-time-owner-setup) below.
 
 The `--previous` option of `release-smoke.sh` is a limitation. CI and the candidate stage pass the same image as the previous one, so they exercise the upgrade and rollback mechanics only. A real version-to-version upgrade is checked only in `release.yml`, and only when an earlier published release exists.
 
@@ -94,7 +94,7 @@ Cross-compiled multi-platform `buildx` output is also checked only in `release.y
 
 The first release run's `build` job creates the GHCR package `ghcr.io/callharbormcp/callharbor`. A package first published this way is private by default. Its `org.opencontainers.image.source` label links it to this repository, so Actions can access it, but it is not public.
 
-The run then stops at the "Check anonymous GHCR readability before publication" gate and keeps the draft release. An organization owner or package admin then sets the package to Public at <https://github.com/orgs/CallHarborMCP/packages/container/callharbor/settings> (Danger Zone → Change visibility → Public). This change is irreversible, and the organization's Packages settings must allow public packages. Then use "Re-run failed jobs" on that same workflow run. Do not create a new tag. Later releases need no action.
+The run then stops at the "Check anonymous GHCR readability before publication" gate and keeps the draft release. An organization owner or package admin then sets the package to Public at <https://github.com/orgs/CallHarborMCP/packages/container/callharbor/settings> (Danger Zone → Change visibility → Public). This change is irreversible, and the organization's Packages settings must allow public packages. Then use "Re-run failed jobs" on that same workflow run, or "Re-run all jobs" if more than 7 days have passed, because the release-notes artifact expires after 7 days (the draft and existing image digest are reused). Do not create a new tag. Later releases need no action.
 
 `scripts/verify-release-artifacts.sh` checks anonymous pull with a pull-only token and no credentials. It also checks that the index annotations `org.opencontainers.image.version`, `org.opencontainers.image.revision` and `org.opencontainers.image.source` match the tag, the tagged commit and this repository.
 

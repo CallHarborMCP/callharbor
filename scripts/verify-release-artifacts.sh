@@ -70,11 +70,11 @@ DIGEST="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMA
 # Anonymous pull, independent of this shell's docker login: a pull-only bearer token without
 # credentials, then the $TAG index bytes, which must hash to the index digest.
 anon_fail() {
-  echo "$IMAGE:$TAG is not anonymously pullable. One-time owner action on the first release: set the package public (Danger Zone → Change visibility → Public) at https://github.com/orgs/${REPO%%/*}/packages/container/${REPO#*/}/settings, then use 'Re-run failed jobs' on the release workflow run (do not re-tag)." >&2
+  echo "$IMAGE:$TAG is not anonymously pullable. One-time owner action on the first release: set the package public (Danger Zone → Change visibility → Public) at https://github.com/orgs/${REPO%%/*}/packages/container/${REPO#*/}/settings, then use 'Re-run failed jobs' on the same release workflow run, or 'Re-run all jobs' if more than 7 days have passed (do not re-tag)." >&2
   exit 1
 }
 ghcr_path="${REPO,,}"
-token="$(curl -fsS "https://ghcr.io/token?scope=repository:$ghcr_path:pull" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')" || anon_fail
+token="$(curl -fsS "https://ghcr.io/token?scope=repository:$ghcr_path:pull" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' 2>/dev/null)" || anon_fail
 curl -fsS -H "Authorization: Bearer $token" \
   -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
   -o "$WORK/anon-index.json" "https://ghcr.io/v2/$ghcr_path/manifests/$TAG" || anon_fail
