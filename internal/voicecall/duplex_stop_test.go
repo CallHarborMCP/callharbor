@@ -188,12 +188,13 @@ func TestDuplexRealtimeStopMidBargeIn(t *testing.T) {
 
 	pl := telnyxfake.NewPlayout(8000, clk.Now())
 	seq := 0
+	rtp := 0
 	dxReceiveReply(t, s, ctx, pl, prov.agent, "agent")
 	dxAdvance(clk, pl, 200*time.Millisecond)
 	dxEcho(t, s, ctx, pl, &seq)
 	for i := 0; i < 3; i++ {
 		seq++
-		if err := s.Send(ctx, dxInbound(t, dxTone(), seq)); err != nil {
+		if err := s.Send(ctx, dxInbound(t, dxTone(), seq, &rtp)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -241,13 +242,14 @@ func TestDuplexLiveStopMidBargeIn(t *testing.T) {
 
 	pl := telnyxfake.NewPlayout(8000, clk.Now())
 	seq := 0
+	rtp := 0
 	seqNext := func() int { seq++; return seq }
 	for i := 0; i < dxHangoverFrames+3; i++ {
 		frame := dxSilence()
 		if i < 3 {
 			frame = dxTone()
 		}
-		if err := s.Send(ctx, dxInbound(t, frame, seqNext())); err != nil {
+		if err := s.Send(ctx, dxInbound(t, frame, seqNext(), &rtp)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -260,7 +262,7 @@ func TestDuplexLiveStopMidBargeIn(t *testing.T) {
 	dxAdvance(clk, pl, 100*time.Millisecond)
 	dxEcho(t, s, ctx, pl, &seq)
 	for i := 0; i < 3; i++ {
-		if err := s.Send(ctx, dxInbound(t, dxTone(), seqNext())); err != nil {
+		if err := s.Send(ctx, dxInbound(t, dxTone(), seqNext(), &rtp)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -361,6 +363,7 @@ func TestDuplexLiveStaleCutReplyAfterEndIsDropped(t *testing.T) {
 
 	pl := telnyxfake.NewPlayout(8000, clk.Now())
 	seq := 0
+	rtp := 0
 	seqNext := func() int { seq++; return seq }
 
 	// Opening turn, then turn0 plays for 100 ms.
@@ -369,7 +372,7 @@ func TestDuplexLiveStaleCutReplyAfterEndIsDropped(t *testing.T) {
 		if i < 3 {
 			frame = dxTone()
 		}
-		if err := s.Send(ctx, dxInbound(t, frame, seqNext())); err != nil {
+		if err := s.Send(ctx, dxInbound(t, frame, seqNext(), &rtp)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -391,7 +394,7 @@ func TestDuplexLiveStaleCutReplyAfterEndIsDropped(t *testing.T) {
 	// stream continues through the caller's silence, and the cut happens here.
 	sendTone := func() {
 		t.Helper()
-		if err := s.Send(ctx, dxInbound(t, dxTone(), seqNext())); err != nil {
+		if err := s.Send(ctx, dxInbound(t, dxTone(), seqNext(), &rtp)); err != nil {
 			t.Fatal(err)
 		}
 		dxAdvance(clk, pl, 20*time.Millisecond)
@@ -401,7 +404,7 @@ func TestDuplexLiveStaleCutReplyAfterEndIsDropped(t *testing.T) {
 	// moves by at most two 20 ms advances between consecutive tail chunks.
 	sendSilence := func(k int) {
 		t.Helper()
-		if err := s.Send(ctx, dxInbound(t, dxSilence(), seqNext())); err != nil {
+		if err := s.Send(ctx, dxInbound(t, dxSilence(), seqNext(), &rtp)); err != nil {
 			t.Fatal(err)
 		}
 		dxAdvance(clk, pl, 20*time.Millisecond)
@@ -447,7 +450,7 @@ func TestDuplexLiveStaleCutReplyAfterEndIsDropped(t *testing.T) {
 		sendTone()
 	}
 	for i := 0; i < dxHangoverFrames; i++ {
-		if err := s.Send(ctx, dxInbound(t, dxSilence(), seqNext())); err != nil {
+		if err := s.Send(ctx, dxInbound(t, dxSilence(), seqNext(), &rtp)); err != nil {
 			t.Fatal(err)
 		}
 		dxAdvance(clk, pl, 20*time.Millisecond)

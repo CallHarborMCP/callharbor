@@ -112,8 +112,9 @@ func TestVoicemailLeaveMessageThenHangup(t *testing.T) {
 	c := startOutcomeCall(t, realtime.ProtocolRealtime, "vm-msg", observability.NewLogger(io.Discard, slog.LevelError),
 		[]string{"A table for two is booked"}, nil)
 	c.calleeSpeaks("The person you are calling is unavailable, please leave a message after the tone.")
+	// The 8-byte message chunk is under 20 ms and goes out padded to 20 ms.
 	c.ai.sendAgentAudio(t, "AAAAAAAAAAA=")
-	assertStreamMediaPayload(t, c.media, "AAAAAAAAAAA=")
+	assertStreamMediaPayload(t, c.media, paddedAgentPayload(t, "AAAAAAAAAAA="))
 	c.report(`{"outcome":"failed","reason":"voicemail","criteria":[],"constraints":[],"evidence_quotes":["please leave a message after the tone"]}`)
 	c.assertReportAck()
 	c.voicemailEnd("completed")

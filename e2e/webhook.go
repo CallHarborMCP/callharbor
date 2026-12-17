@@ -95,11 +95,12 @@ func streamStart(controlID string) []byte {
 	return b
 }
 
-// streamMedia is one inbound caller media frame carrying base64 PCMU.
+// streamMedia is one inbound caller media frame carrying base64 PCMU. Each 20 ms
+// frame is 160 samples on the 8 kHz RTP clock, so its timestamp advances by 160.
 func streamMedia(seq int, payload string) []byte {
 	b, _ := json.Marshal(map[string]any{
 		"event": "media", "sequence_number": fmt.Sprint(seq), "stream_id": "s1",
-		"media": map[string]any{"track": "inbound", "chunk": fmt.Sprint(seq), "timestamp": "0", "payload": payload},
+		"media": map[string]any{"track": "inbound", "chunk": fmt.Sprint(seq), "timestamp": fmt.Sprint(seq * 160), "payload": payload},
 	})
 	return b
 }

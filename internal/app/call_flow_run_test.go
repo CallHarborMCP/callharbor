@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -83,9 +85,10 @@ func TestCallFlowEndToEnd(t *testing.T) {
 
 			// Agent to callee: a chunk the provider sends must reach the Telnyx
 			// media stream as a media frame with the same payload.
+			// The 9-byte chunk is under 20 ms, so it goes out padded to 20 ms.
 			const agentChunk = "QUFBQUFBQUFBQQ=="
 			ai.sendAgentAudio(t, agentChunk)
-			assertStreamMediaPayload(t, mediaConn, agentChunk)
+			assertStreamMediaPayload(t, mediaConn, paddedAgentPayload(t, agentChunk))
 
 			// Telephony-only boundary (#114): the dial body's exact keys are pinned in
 			// the telnyx package. Unexpected Telnyx requests are failed by the fake's
@@ -170,6 +173,23 @@ func sendStart(t *testing.T, s *telnyxfake.Stream, controlID string) {
 	}
 }
 
+// paddedAgentPayload is the wire payload for a short provider chunk given as
+// base64 PCMU: a chunk under 20 ms is padded with PCMU silence (0xFF) to 20 ms
+// (160 bytes), as the Telnyx stream sink does (MinOutboundChunk).
+func paddedAgentPayload(t *testing.T, b64 string) string {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]byte, 160)
+	for i := range out {
+		out[i] = 0xFF
+	}
+	copy(out, raw)
+	return base64.StdEncoding.EncodeToString(out)
+}
+
 // assertStreamMediaPayload reads CallHarbor's outbound frames until a media
 // frame arrives and checks its payload. A bounded context keeps a missing frame
 // from hanging the test. Non-media frames such as marks are skipped.
@@ -202,11 +222,29 @@ func assertStreamMediaPayload(t *testing.T, s *telnyxfake.Stream, want string) {
 }
 
 // sendMedia sends one inbound Telnyx media frame carrying base64 PCMU audio.
+// mediaTimestamps is the RTP timestamp of the next inbound frame per stream. A
+// frame's timestamp advances by its own sample count (PCMU: one byte per
+// sample), so the timeline stays contiguous and no frame is a gap or duplicate.
+var mediaTimestamps sync.Map // *telnyxfake.Stream -> *atomic.Uint32
+
 func sendMedia(t *testing.T, s *telnyxfake.Stream, payload string) {
 	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A new stream's first frame is at 320; each later frame starts where the
+	// previous one ended.
+	start := new(atomic.Uint32)
+	start.Store(320)
+	v, _ := mediaTimestamps.LoadOrStore(s, start)
+	// Add returns the advanced counter, so subtracting the frame's own sample
+	// count gives this frame's timestamp.
+	n := uint32(len(raw))
+	ts := v.(*atomic.Uint32).Add(n) - n
 	b, err := json.Marshal(map[string]any{
 		"event": "media", "sequence_number": "2", "stream_id": "s1",
-		"media": map[string]any{"track": "inbound", "chunk": "1", "timestamp": "0", "payload": payload},
+		"media": map[string]any{"track": "inbound", "chunk": "1", "timestamp": fmt.Sprint(ts), "payload": payload},
 	})
 	if err != nil {
 		t.Fatal(err)

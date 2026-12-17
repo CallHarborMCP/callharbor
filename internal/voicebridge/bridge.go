@@ -114,32 +114,32 @@ func (b *Bridge) PlayoutEnd() time.Time { return b.ledger.QueueEnd() }
 // speech edges that were not yet taken are kept; the owner takes them.
 func (b *Bridge) ResetCallerSpeech() { b.vad.Reset() }
 
-// AgentAudio converts one provider output chunk to telephony wire bytes and
-// records it in the playout ledger. The caller must transmit the returned
-// media payload followed by the returned mark name.
-func (b *Bridge) AgentAudio(src audio.SourceRef, providerBytes []byte, now time.Time) (payload []byte, mark string, err error) {
+// LegFormat is the telephony wire format that agent audio is converted to.
+func (b *Bridge) LegFormat() audio.Format { return b.leg }
+
+// ConvertAgent converts one provider output chunk to telephony wire bytes. It
+// does no playout accounting: the caller frames the bytes into wire chunks and
+// records each chunk actually handed to the leg with Send. The result may be
+// empty when the chunk is shorter than the resampler's output granularity; the
+// resampler keeps the remainder for the next call.
+func (b *Bridge) ConvertAgent(providerBytes []byte) ([]byte, error) {
 	if len(providerBytes) == 0 {
-		return nil, "", errors.New("voicebridge: empty agent audio")
+		return nil, errors.New("voicebridge: empty agent audio")
 	}
 	s, err := audio.Decode(nil, b.provider, providerBytes)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if b.outRate != nil {
 		s = b.outRate.Process(nil, s)
 	}
-	out, err := audio.Encode(nil, b.leg, s)
-	if err != nil {
-		return nil, "", err
-	}
-	if len(out) == 0 {
-		return nil, "", errors.New("voicebridge: agent chunk too short to transmit")
-	}
-	mark, err = b.ledger.Send(src, len(out), now)
-	if err != nil {
-		return nil, "", err
-	}
-	return out, mark, nil
+	return audio.Encode(nil, b.leg, s)
+}
+
+// Send records n leg bytes handed to the telephony leg at now and returns the
+// mark name the caller must send immediately after the media.
+func (b *Bridge) Send(src audio.SourceRef, n int, now time.Time) (string, error) {
+	return b.ledger.Send(src, n, now)
 }
 
 // Echo classifies a mark echoed by the telephony leg.

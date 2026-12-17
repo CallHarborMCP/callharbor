@@ -180,18 +180,19 @@ func dxDropMidBargeIn(t *testing.T, protocol string) {
 
 	pl := telnyxfake.NewPlayout(8000, clk.Now())
 	seq := 0
+	rtp := 0
 	// Live replies only after a caller turn ends: a loud run, then the hangover
 	// of silence. Realtime replies on session setup, so it needs no turn.
 	if protocol == "live_ws" {
 		for i := 0; i < 3; i++ {
 			seq++
-			if err := s.Send(ctx, dxInbound(t, dxTone(), seq)); err != nil {
+			if err := s.Send(ctx, dxInbound(t, dxTone(), seq, &rtp)); err != nil {
 				t.Fatal(err)
 			}
 		}
 		for i := 0; i < dxHangoverFrames; i++ {
 			seq++
-			if err := s.Send(ctx, dxInbound(t, dxSilence(), seq)); err != nil {
+			if err := s.Send(ctx, dxInbound(t, dxSilence(), seq, &rtp)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -207,7 +208,7 @@ func dxDropMidBargeIn(t *testing.T, protocol string) {
 	// The caller barges in. The cut clears the Telnyx stream.
 	for i := 0; i < 3; i++ {
 		seq++
-		if err := s.Send(ctx, dxInbound(t, dxTone(), seq)); err != nil {
+		if err := s.Send(ctx, dxInbound(t, dxTone(), seq, &rtp)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -221,7 +222,7 @@ func dxDropMidBargeIn(t *testing.T, protocol string) {
 	if lp != nil {
 		for range lp.tail {
 			seq++
-			if err := s.Send(ctx, dxInbound(t, dxSilence(), seq)); err != nil {
+			if err := s.Send(ctx, dxInbound(t, dxSilence(), seq, &rtp)); err != nil {
 				t.Fatal(err)
 			}
 		}

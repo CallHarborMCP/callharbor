@@ -158,7 +158,7 @@ func TestCallTranscriptEndToEnd(t *testing.T) {
 			if tc.oob {
 				answerOutOfBand(t, ai, "msg_2", "Book a table for two.")
 			}
-			assertStreamMediaPayload(t, mediaConn, "QUFBQUFBQUFBQQ==")
+			assertStreamMediaPayload(t, mediaConn, paddedAgentPayload(t, "QUFBQUFBQUFBQQ=="))
 			// The provider events are consumed asynchronously. Wait until the
 			// periodic flush shows both turns, so the close cannot overtake them.
 			waitTurns(t, env.dataDir, callID, 2)
@@ -366,7 +366,7 @@ func TestCallTranscriptOutOfBandRejected(t *testing.T) {
 	// Agent audio after the rejection must still reach the caller.
 	const agentChunk = "QUFBQUFBQUFBQQ=="
 	ai.sendAgentAudio(t, agentChunk)
-	assertStreamMediaPayload(t, mediaConn, agentChunk)
+	assertStreamMediaPayload(t, mediaConn, paddedAgentPayload(t, agentChunk))
 
 	// The call is not ended by the rejection: it is still running and the
 	// media stream is still open, so the agent chunk above was delivered live.
