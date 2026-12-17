@@ -28,23 +28,39 @@ This is the primary path once a release exists: no Git checkout, Go, Node or loc
 
 Requirements: a trusted Linux host with local rootful Docker Engine 28 or newer, the Compose plugin, `curl`, `sha256sum`, [GitHub CLI](https://cli.github.com/) (`gh`, for attestation checks), OpenSSL and `sudo`. The security requirements in the source-build section apply here too.
 
-Set `REL` to the release you chose. Download its four assets into a new empty directory, verify them, then run the guarded install from that directory:
+Set `REL` to the release you chose. The install directory is always `callharbor`, so the Compose project name does not change between releases. Stage each release in its own directory, verify it, and copy it in only for a new install:
 
 ```bash
-REL=vX.Y.Z   # replace with a published stable release
-mkdir "callharbor-$REL" && cd "callharbor-$REL"
-for f in compose.yaml example.env INSTALL.txt SHA256SUMS; do
-  curl -fsSLO "https://github.com/CallHarborMCP/callharbor/releases/download/$REL/$f"
-done
-sha256sum -c SHA256SUMS
-IMAGE_REF=$(sed -n 's/^CALLHARBOR_IMAGE=//p' example.env)
-[[ "$IMAGE_REF" =~ ^ghcr\.io/callharbormcp/callharbor@sha256:[0-9a-f]{64}$ ]] &&
-  gh attestation verify "oci://$IMAGE_REF" --repo CallHarborMCP/callharbor
+(
+  set -euo pipefail
+  REL=vX.Y.Z   # replace with a published stable release
+  INSTALL="$HOME/callharbor"
+  if [[ -e "$INSTALL" || -L "$INSTALL" ]]; then
+    echo "$INSTALL already exists; use the upgrade steps below." >&2
+    exit 1
+  fi
+  STAGE=$(mktemp -d "$HOME/callharbor-release.XXXXXX")/$REL
+  mkdir "$STAGE" && cd "$STAGE"
+  for f in compose.yaml example.env INSTALL.txt SHA256SUMS; do
+    curl -fsSLO "https://github.com/CallHarborMCP/callharbor/releases/download/$REL/$f"
+  done
+  gh attestation verify SHA256SUMS --repo CallHarborMCP/callharbor >/dev/null
+  sha256sum -c SHA256SUMS
+  IMAGE_REF=$(sed -n 's/^CALLHARBOR_IMAGE=//p' example.env)
+  if [[ ! "$IMAGE_REF" =~ ^ghcr\.io/callharbormcp/callharbor@sha256:[0-9a-f]{64}$ ]]; then
+    echo 'example.env does not pin a ghcr.io/callharbormcp/callharbor digest; stop.' >&2
+    exit 1
+  fi
+  gh attestation verify "oci://$IMAGE_REF" --repo CallHarborMCP/callharbor >/dev/null
+  mkdir "$INSTALL"
+  cp compose.yaml example.env "$INSTALL/"
+  printf 'Verified %s (%s); staged in %s\n' "$REL" "$IMAGE_REF" "$STAGE"
+)
 ```
 
-Continue only if every checksum reports `OK` and the attestation verifies. If `example.env` does not pin a `ghcr.io/callharbormcp/callharbor@sha256:` digest, the attestation command does not run; do not install that directory.
+`gh attestation verify SHA256SUMS` checks the GitHub attestation that the release workflow creates for each asset, so the checksums themselves are authentic. The block stops at the first failed download, attestation, checksum or digest check, and copies nothing into `~/callharbor` unless all of them pass.
 
-Then, in the same directory:
+Then run `cd ~/callharbor` and, in that install directory:
 
 ```bash
 (
@@ -79,7 +95,7 @@ Then, in the same directory:
 )
 ```
 
-`.env` comes from the release's `example.env`, which already pins `CALLHARBOR_IMAGE` to the release digest. Nothing is built, and no tag is moved. The runtime settings file, key custody, readiness checks and reverse-proxy steps are the same as in the [source-build install](#clean-install-source-build) below; check `/healthz` and `/readyz` there. `docker compose config --quiet` fails clearly if `CALLHARBOR_IMAGE` is empty.
+`.env` comes from the release's `example.env`, which already pins `CALLHARBOR_IMAGE` to the release digest. Nothing is built, and no tag is moved. Keep the staging directory for upgrades; the install directory is the one to run Compose from. The runtime settings file, key custody, readiness checks and reverse-proxy steps are the same as in the [source-build install](#clean-install-source-build) below; check `/healthz` and `/readyz` there. `docker compose config --quiet` fails clearly if `CALLHARBOR_IMAGE` is empty.
 
 ## Clean install (source build)
 
@@ -196,7 +212,7 @@ Choose a version:
 - Version tags (`vX.Y.Z`) are immutable. Do not use `latest`; it is not a version pin.
 - Nothing updates automatically. Compose pulls an image only when that exact reference is missing locally, and it never refreshes an existing one.
 
-To upgrade to a published release, follow the [Upgrades](backup-restore.md#upgrades) steps: take a backup, record the current `CALLHARBOR_IMAGE` value as the rollback image and keep it, download and verify the new release's assets into a separate directory, compare its `compose.yaml` and `example.env` with the installed `compose.yaml` and `.env`, carry over any changes, set `CALLHARBOR_IMAGE` to the new digest in `.env`, and run `docker compose up -d` on the same data volume. To roll back, use the [Rollback](backup-restore.md#rollback) procedure with the saved old reference.
+To upgrade to a published release, follow the [Upgrades](backup-restore.md#upgrades) steps: take a backup, record the current `CALLHARBOR_IMAGE` value as the rollback image and keep it, stage and verify the new release's assets with the download-and-verify block above, leaving out its existing-install check and the final `mkdir`/`cp` into `~/callharbor`, then in the install directory `~/callharbor` compare the staged `compose.yaml` with the installed one and copy it over if it changed, carry over any new settings from the staged `example.env` into `.env` (keep your paths), set `CALLHARBOR_IMAGE` to the new digest in `.env`, and run `docker compose up -d` from `~/callharbor` on the same data volume. To roll back, use the [Rollback](backup-restore.md#rollback) procedure with the saved old reference.
 
 ## Subcommands
 

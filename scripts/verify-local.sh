@@ -199,13 +199,14 @@ stage_browser_e2e() {
 CANDIDATE_REGISTRY_IMAGE="registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
 cleanup_candidate() {
   local rc=$?
-  docker rm -f "$CANDIDATE_REGISTRY" >/dev/null 2>&1 || true
+  # -v removes the anonymous volume the registry image declares (VOLUME /var/lib/registry).
+  docker rm -fv "$CANDIDATE_REGISTRY" >/dev/null 2>&1 || true
   docker image rm -f "$CANDIDATE_TAG" "$CANDIDATE_REF" ${CANDIDATE_DIGEST_REF:+"$CANDIDATE_DIGEST_REF"} >/dev/null 2>&1 || true
   rm -rf "$CANDIDATE_DIR"
   exit "$rc"
 }
 stage_candidate() {
-  local suffix port push_out digest
+  local suffix port repo_digest digest
   suffix="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
   CANDIDATE_TAG="callharbor:verify-$suffix"
   CANDIDATE_REGISTRY="callharbor-verify-registry-$suffix"
@@ -225,10 +226,12 @@ stage_candidate() {
   docker build --build-arg "VERSION=candidate-$(git rev-parse --short=12 HEAD)" -t "$CANDIDATE_TAG" .
   CANDIDATE_REF="127.0.0.1:$port/callharbor:candidate"
   docker tag "$CANDIDATE_TAG" "$CANDIDATE_REF"
-  push_out="$(docker push "$CANDIDATE_REF" 2>&1)" || { printf '%s\n' "$push_out" >&2; exit 1; }
-  printf '%s\n' "$push_out"
-  digest="$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' <<< "$push_out" | head -n1)"
-  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "candidate: no digest in push output" >&2; exit 1; }
+  docker push "$CANDIDATE_REF" >/dev/null
+  # RepoDigests is set by the push: the registry reference with the digest the registry stored.
+  repo_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$CANDIDATE_REF")"
+  digest="${repo_digest##*@}"
+  [[ "$repo_digest" == "127.0.0.1:$port/callharbor@sha256:"* && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+    || { echo "candidate: unexpected RepoDigests entry: $repo_digest" >&2; exit 1; }
   # Remove every local copy so Compose must pull from the registry by tag and by digest.
   docker image rm -f "$CANDIDATE_TAG" "$CANDIDATE_REF" "127.0.0.1:$port/callharbor@$digest" >/dev/null 2>&1 || true
   for ref in "$CANDIDATE_TAG" "$CANDIDATE_REF"; do
@@ -241,9 +244,6 @@ stage_candidate() {
   # The first install (--previous) is the digest, the upgrade is the version-tag reference. Pulling the
   # digest first stores no tag locally, so the tag upgrade must also be pulled from the registry.
   bash scripts/release-smoke.sh "$CANDIDATE_REF" "$CANDIDATE_DIR/package" --previous "127.0.0.1:$port/callharbor@$digest"
-  # Docker resolves a tag with HEAD on the tag and then GETs the digest, so both forms are counted.
-  printf '[callharbor] candidate registry manifest requests: %s\n' \
-    "$(docker logs "$CANDIDATE_REGISTRY" 2>&1 | grep -oE '(GET|HEAD) /v2/callharbor/manifests/[^ ]*' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
 }
 
 run_stage() {
