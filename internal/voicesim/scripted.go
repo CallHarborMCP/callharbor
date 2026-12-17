@@ -15,10 +15,12 @@ import (
 )
 
 // Scripted mode is opt-in through NewScripted. It keeps the default handshakes
-// and adds three things for the end-to-end environment: per-connection capture
-// of client messages, a control API that pushes server events and drops
-// sockets, and a Live session.close answer. New(key) serves exactly what it
-// always served; none of this code runs for it.
+// and adds two things for the end-to-end environment: per-connection capture
+// of client messages, and a control API that pushes server events and drops
+// sockets. A Live session.close is answered with session.closed and reason
+// close_requested in every mode, including New(key), not only scripted mode.
+// New(key) has no per-connection capture and no /_sim/connections control routes.
+// It keeps the observations and reset routes.
 //
 // Control routes, all requiring the simulator key as a Bearer token:
 //

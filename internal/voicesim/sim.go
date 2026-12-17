@@ -19,9 +19,10 @@
 //	PUT  /_sim/reset        clears recorded connections
 //
 // Every route requires the simulator key as a Bearer token, compared in
-// constant time. A mismatch is refused with 401 before any upgrade. The
-// simulator never answers a client event with audio or a response: after the
-// handshake it only records event types.
+// constant time. A mismatch is refused with 401 before any upgrade. After the
+// handshake the simulator records event types. A Live session.close is the one
+// client event it answers: with session.closed and reason close_requested, in
+// every mode. It never answers any event with audio or a response.
 package voicesim
 
 import (
@@ -333,13 +334,14 @@ func (s *Sim) reset(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// drain records client events until the connection ends. The simulator never
-// answers them.
+// drain records client events on the stall route until the connection ends. It
+// never answers them.
 func (s *Sim) drain(ctx context.Context, conn *websocket.Conn, idx int) {
 	s.drainWith(ctx, conn, idx, ProtocolRealtime, nil)
 }
 
-// drainWith is drain plus scripted capture. A GPT-Live session.close is answered
+// drainWith records client events until the connection ends, with per-connection
+// capture when lc is set (scripted mode). A GPT-Live session.close is answered
 // with the documented session.closed and reason close_requested, in every mode,
 // so a validation's close is confirmed without waiting for the caller's timeout.
 // Realtime never sends session.close, and its route passes protocol realtime,
