@@ -1349,6 +1349,23 @@ func TestOutOfBandPartsAndTerminalStatus(t *testing.T) {
 			streamed: []string{strings.Repeat("x", maxOOBText)},
 		},
 		{
+			// A delta of exactly the cap, then its identical done, is one text of
+			// maxOOBText bytes. Counting the shared bytes once, it is legitimate
+			// and completes with the full text.
+			name:     "delta of exactly the cap then its identical done completes",
+			msgs:     fullCapDeltaThenDone(),
+			final:    strings.Repeat("x", maxOOBText),
+			streamed: []string{strings.Repeat("x", maxOOBText)},
+		},
+		{
+			// A done-only part over the cap is over the limit with no delta at all.
+			// It fails and is never forwarded.
+			name: "done-only part over the cap fails output_text_limit",
+			msgs: []string{mustJSON(map[string]any{"type": "response.output_text.done", "event_id": "dd", "response_id": "resp_p",
+				"item_id": "oob", "output_index": 0, "content_index": 0, "text": strings.Repeat("x", maxOOBText+1)})},
+			fail: "output_text_limit",
+		},
+		{
 			// A completed response that streamed deltas but whose output has no
 			// text part and carries non-text content still fails missing_text. The
 			// streamed deltas must not turn it into a final.
@@ -1399,19 +1416,12 @@ func TestOutOfBandPartsAndTerminalStatus(t *testing.T) {
 				if failed != tc.fail || final != nil {
 					t.Fatalf("failure = %q final = %+v, want %q and no final (events %+v)", failed, final, tc.fail, got)
 				}
-				// Exactly one terminal event: the failure. Text events before it
-				// are the provisional text the request kept.
-				terminal := 0
-				for i := range got {
-					if got[i].Kind == realtime.EventCallerTranscriptFailed || got[i].Kind == realtime.EventCallerTranscriptFinal {
-						terminal++
-					}
-				}
-				if terminal != 1 {
-					t.Fatalf("terminal events = %d, want exactly one failure (events %+v)", terminal, got)
-				}
 			} else if final == nil || failed != "" || final.Text != tc.final {
 				t.Fatalf("final = %+v failed=%q, want exactly one final %q (events %+v)", final, failed, tc.final, got)
+			}
+			// Every row has exactly one terminal event, final or failure.
+			if n := countKind(got, realtime.EventCallerTranscriptFinal) + countKind(got, realtime.EventCallerTranscriptFailed); n != 1 {
+				t.Fatalf("terminal events = %d, want exactly one (events %+v)", n, got)
 			}
 			if tc.streamed != nil && !slices.Equal(streamed, tc.streamed) {
 				t.Fatalf("provisional text = %q, want %q", streamed, tc.streamed)
@@ -1443,6 +1453,29 @@ func partLimitMsgs() []string {
 			"response_id": "resp_p", "item_id": "oob", "output_index": i, "content_index": 0, "delta": "x"}))
 	}
 	return out
+}
+
+// countKind returns how many events of kind the sequence holds.
+func countKind(evs []realtime.Event, kind realtime.EventKind) int {
+	n := 0
+	for i := range evs {
+		if evs[i].Kind == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// fullCapDeltaThenDone returns a delta of exactly maxOOBText bytes followed by an
+// output_text.done with the identical text, the normal delta-then-done sequence.
+func fullCapDeltaThenDone() []string {
+	text := strings.Repeat("x", maxOOBText)
+	d := mustJSON(map[string]any{"type": "response.output_text.delta", "event_id": "fd", "response_id": "resp_p",
+		"item_id": "oob", "output_index": 0, "content_index": 0, "delta": text})
+	n := mustJSON(map[string]any{"type": "response.output_text.done", "event_id": "fn", "response_id": "resp_p",
+		"item_id": "oob", "output_index": 0, "content_index": 0, "text": text})
+	return []string{d, n, mustJSON(map[string]any{"type": "response.done", "event_id": "fr", "response": map[string]any{
+		"id": "resp_p", "status": "completed", "metadata": map[string]any{}, "output": []any{}}})}
 }
 
 // textLimitMsgs returns one delta that fills maxOOBText exactly, then one more

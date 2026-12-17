@@ -30,10 +30,12 @@ const (
 	// maxOOBParts bounds the text parts one out-of-band response may carry. A
 	// response past it fails as output_parts_limit and keeps the text it streamed.
 	maxOOBParts = 32
-	// maxOOBText bounds the caller text one out-of-band response may hold,
-	// counting its streamed deltas and its output_text.done text together. It
-	// matches the recorder's per-turn text cap (transcript.MaxTurnText). A
-	// response past it fails as output_text_limit and keeps the text it streamed.
+	// maxOOBText bounds the caller text one out-of-band response may hold. A
+	// part's text is its output_text.done text when that arrived, else its
+	// streamed deltas, and a response's text is those parts summed. The cap is
+	// the same literal as transcript.MaxTurnText. It is not imported because
+	// transcript imports realtime, so the import would be a cycle. A response past
+	// it fails as output_text_limit and keeps the text it streamed.
 	maxOOBText       = 32 << 10
 	OutOfBandTimeout = 30 * time.Second
 	oobPrompt        = "Transcribe only the referenced caller audio, verbatim, in the language spoken. " +
@@ -76,11 +78,16 @@ func (p *oobPart) text() string {
 	return string(p.streamed)
 }
 
-// held is the bytes of text the part keeps: its streamed text plus its done text.
+// held is the caller text the part holds for the cap. The streamed bytes and the
+// done bytes are usually the same text: a done that extends the deltas makes
+// streamed equal to done. Counting the two buffers separately would count that
+// text twice, so the measure is the larger of the two. A done that is not a
+// prefix of the deltas can make the two differ; the measure still bounds the
+// text, and the memory held for the part is at most two buffers of this size.
 func (p *oobPart) held() int {
 	n := len(p.streamed)
-	if p.done != nil {
-		n += len(*p.done)
+	if p.done != nil && len(*p.done) > n {
+		n = len(*p.done)
 	}
 	return n
 }
@@ -563,13 +570,10 @@ func (o *oobState) textOrAudio(typ string, req *oobRequest, eventID string, key 
 		// The prefix test compares in place, so a repeated done does not copy the
 		// streamed bytes.
 		forward := len(text) > len(p.streamed) && text[:len(p.streamed)] == string(p.streamed)
-		streamedAfter := len(p.streamed)
-		if forward {
-			streamedAfter = len(text)
-		}
-		// The part holds its streamed text (grown by any forwarded suffix) and its
-		// done text, which is the whole text it now replaces.
-		if req.heldBytes()-p.held()+streamedAfter+len(text) > maxOOBText {
+		// After this done the part holds max(streamed, done). A forwarded suffix
+		// grows streamed to len(text), so the same measure covers both cases.
+		partAfter := max(len(p.streamed), len(text))
+		if req.heldBytes()-p.held()+partAfter > maxOOBText {
 			o.limit(typ, req, eventID, "output_text_limit")
 			return
 		}
