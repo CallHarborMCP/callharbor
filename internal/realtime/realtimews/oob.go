@@ -29,7 +29,12 @@ const (
 	MaxPendingOutOfBand = 8
 	// maxOOBParts bounds the text parts one out-of-band response may carry. A
 	// response past it fails as output_parts_limit and keeps the text it streamed.
-	maxOOBParts      = 32
+	maxOOBParts = 32
+	// maxOOBText bounds the caller text one out-of-band response may hold,
+	// counting its streamed deltas and its output_text.done text together. It
+	// matches the recorder's per-turn text cap (transcript.MaxTurnText). A
+	// response past it fails as output_text_limit and keeps the text it streamed.
+	maxOOBText       = 32 << 10
 	OutOfBandTimeout = 30 * time.Second
 	oobPrompt        = "Transcribe only the referenced caller audio, verbatim, in the language spoken. " +
 		"Do not translate, answer, summarize or add anything. If there is no speech, output nothing."
@@ -56,8 +61,9 @@ type oobPartKey struct{ output, content int }
 type oobPart struct {
 	// streamed is the text already forwarded as provisional caller text: the
 	// deltas, plus any output_text.done text the deltas did not carry. It is what
-	// a non-completed response keeps.
-	streamed string
+	// a non-completed response keeps. It is a byte slice so each delta appends in
+	// amortised constant time instead of copying the whole text.
+	streamed []byte
 	// done is the text of the part's output_text.done. It replaces streamed as
 	// the part's text. A later delta clears it, since the stream moved on.
 	done *string
@@ -67,7 +73,37 @@ func (p *oobPart) text() string {
 	if p.done != nil {
 		return *p.done
 	}
-	return p.streamed
+	return string(p.streamed)
+}
+
+// held is the bytes of text the part keeps: its streamed text plus its done text.
+func (p *oobPart) held() int {
+	n := len(p.streamed)
+	if p.done != nil {
+		n += len(*p.done)
+	}
+	return n
+}
+
+// heldBytes is the bytes of text the request holds across all its parts. It is
+// recomputed from the parts rather than kept as a running total, so it cannot
+// drift from them. The parts are capped at maxOOBParts, so this stays cheap.
+func (req *oobRequest) heldBytes() int {
+	n := 0
+	for _, p := range req.parts {
+		n += p.held()
+	}
+	return n
+}
+
+// hasDone reports whether any output_text.done part arrived for the request.
+func (req *oobRequest) hasDone() bool {
+	for _, p := range req.parts {
+		if p.done != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // collectedText returns the text of the request's parts in (output, content)
@@ -105,10 +141,8 @@ func (req *oobRequest) finalText(out []struct {
 		Text string `json:"text"`
 	} `json:"content"`
 }) (string, bool) {
-	for _, p := range req.parts {
-		if p.done != nil {
-			return req.collectedText()
-		}
+	if req.hasDone() {
+		return req.collectedText()
 	}
 	if text, ok := outputText(out); ok {
 		return text, true
@@ -500,12 +534,20 @@ func (o *oobState) textOrAudio(typ string, req *oobRequest, eventID string, key 
 	ev := realtime.Event{RawType: typ, EventID: eventID, ItemID: req.itemID, ResponseID: req.responseID, OutOfBand: true}
 	switch typ {
 	case "response.output_text.delta":
-		p, ok := req.part(key)
-		if !ok {
-			o.partsLimit(typ, req, eventID)
+		p, code := req.part(key)
+		if code != "" {
+			o.limit(typ, req, eventID, code)
 			return
 		}
-		p.streamed += delta
+		// The cap is checked before the delta is held or forwarded, so an
+		// over-limit delta is never sent. A delta clears the part's done text,
+		// so the part then holds only its streamed text plus this delta.
+		partAfter := len(p.streamed) + len(delta)
+		if req.heldBytes()-p.held()+partAfter > maxOOBText {
+			o.limit(typ, req, eventID, "output_text_limit")
+			return
+		}
+		p.streamed = append(p.streamed, delta...)
 		p.done = nil
 		ev.Kind, ev.Text = realtime.EventCallerTranscriptDelta, delta
 		o.fifo = append(o.fifo, ev)
@@ -513,15 +555,29 @@ func (o *oobState) textOrAudio(typ string, req *oobRequest, eventID string, key 
 		// A repeated done for the same part replaces its text. The forwarded
 		// text grows only by the part of text not yet streamed, so it is never
 		// duplicated.
-		p, ok := req.part(key)
-		if !ok {
-			o.partsLimit(typ, req, eventID)
+		p, code := req.part(key)
+		if code != "" {
+			o.limit(typ, req, eventID, code)
+			return
+		}
+		// The prefix test compares in place, so a repeated done does not copy the
+		// streamed bytes.
+		forward := len(text) > len(p.streamed) && text[:len(p.streamed)] == string(p.streamed)
+		streamedAfter := len(p.streamed)
+		if forward {
+			streamedAfter = len(text)
+		}
+		// The part holds its streamed text (grown by any forwarded suffix) and its
+		// done text, which is the whole text it now replaces.
+		if req.heldBytes()-p.held()+streamedAfter+len(text) > maxOOBText {
+			o.limit(typ, req, eventID, "output_text_limit")
 			return
 		}
 		p.done = &text
-		if strings.HasPrefix(text, p.streamed) && len(text) > len(p.streamed) {
-			ev.Kind, ev.Text = realtime.EventCallerTranscriptDelta, text[len(p.streamed):]
-			p.streamed = text
+		if forward {
+			suffix := text[len(p.streamed):]
+			p.streamed = append(p.streamed, suffix...)
+			ev.Kind, ev.Text = realtime.EventCallerTranscriptDelta, suffix
 			o.fifo = append(o.fifo, ev)
 		}
 	case "response.output_audio.delta":
@@ -537,30 +593,32 @@ func (o *oobState) textOrAudio(typ string, req *oobRequest, eventID string, key 
 	}
 }
 
-// partsLimit fails a response that names more text parts than maxOOBParts. The
-// text already streamed is kept by the recorder as partial text, and the
-// response's later events are dropped.
-func (o *oobState) partsLimit(typ string, req *oobRequest, eventID string) {
+// limit fails a response that exceeds one of its bounds, output_parts_limit or
+// output_text_limit. The text already streamed is kept by the recorder as partial
+// text, the request finishes, and the response's later events are dropped. The
+// over-limit delta or done is never forwarded.
+func (o *oobState) limit(typ string, req *oobRequest, eventID, code string) {
 	o.fifo = append(o.fifo, realtime.Event{Kind: realtime.EventCallerTranscriptFailed, RawType: typ, EventID: eventID,
-		ItemID: req.itemID, ResponseID: req.responseID, ErrCode: "output_parts_limit", OutOfBand: true})
+		ItemID: req.itemID, ResponseID: req.responseID, ErrCode: code, OutOfBand: true})
 	o.finish(req)
 }
 
-// part returns the text part at key, creating it. It returns false when the
-// response already holds maxOOBParts parts and key is a new one.
-func (req *oobRequest) part(key oobPartKey) (*oobPart, bool) {
+// part returns the text part at key, creating it. When the response already
+// holds maxOOBParts parts and key is a new one, it returns a nil part and
+// output_parts_limit.
+func (req *oobRequest) part(key oobPartKey) (*oobPart, string) {
 	if p, ok := req.parts[key]; ok {
-		return p, true
+		return p, ""
 	}
 	if len(req.parts) >= maxOOBParts {
-		return nil, false
+		return nil, "output_parts_limit"
 	}
 	if req.parts == nil {
 		req.parts = map[oobPartKey]*oobPart{}
 	}
 	p := &oobPart{}
 	req.parts[key] = p
-	return p, true
+	return p, ""
 }
 
 // cancelFor is the cancel for one out-of-band response. It names the response
@@ -621,7 +679,14 @@ func (o *oobState) complete(raw []byte) bool {
 	switch m.Response.Status {
 	case "completed":
 		text, ok := req.finalText(m.Response.Output)
+		_, hasOutputText := outputText(m.Response.Output)
 		switch {
+		case !req.hasDone() && !hasOutputText && outputHasNonText(m.Response.Output):
+			// The response's own output is non-text (a function call or any
+			// other non-message item) and has no text part. Streamed deltas
+			// cannot turn that into a final: the request fails missing_text,
+			// as it did before deltas were forwarded.
+			base.Kind, base.ErrCode = realtime.EventCallerTranscriptFailed, "missing_text"
 		case ok:
 			base.Kind, base.Text = realtime.EventCallerTranscriptFinal, text
 		case outputHasNonText(m.Response.Output):

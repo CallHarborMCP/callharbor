@@ -150,7 +150,7 @@ A non-administrator gets `403`, and the refusal is audited as a `denied` `diagno
 
 Failure handling:
 - **Rejected.** The endpoint answers with an `error` that names the request's event id. The caller turn is `caller_transcript_failed` with `out_of_band_rejected:<code>`. An `invalid_request_error` also marks the endpoint unsupported, so later caller items fail `out_of_band_unsupported` with no request sent. A rate limit or server error fails only its item when it names the request's event id. An error that names a CallHarbor out-of-band event id (`ch_oob_` requests or `ch_oob_cancel_` cancels) is never a call error, even when its request has already finished; it is dropped.
-- **Ignored.** The response carries the purpose echo but a non-null `conversation_id`, so the endpoint did not honour `conversation: "none"`. The item fails `conversation_not_none` and the endpoint is unsupported. Audio from the response fails the item `modalities_ignored`, and CallHarbor cancels that response only. A response with more than 32 text parts fails the item `output_parts_limit` and keeps the text already streamed.
+- **Ignored.** The response carries the purpose echo but a non-null `conversation_id`, so the endpoint did not honour `conversation: "none"`. The item fails `conversation_not_none` and the endpoint is unsupported. Audio from the response fails the item `modalities_ignored`, and CallHarbor cancels that response only. A response with more than 32 text parts fails the item `output_parts_limit` and keeps the text already streamed. A response whose text (streamed deltas and `output_text.done` text together) would exceed 32 KiB fails the item `output_text_limit`. The over-limit delta is not forwarded, and the text already streamed is kept.
 - **Unresolved.** Caller text is provisional until the request's own `response.done` completes. A request with no terminal event after 30 s fails `timeout` when the next server message is read, even if its text already streamed. It becomes `caller_transcript_unresolved` at close. A caller turn still pending at close is `caller_transcript_unresolved`.
 - **Not attributable.** An `error` with no `error.event_id` is attributed to the only pending request only when no other request is pending, that request has no response id yet, and `error.param` is empty or starts with `response`. Any other such error is an ordinary call error. A heuristic-attributed error fails only its item and never latches the endpoint, whatever its type.
 
@@ -459,7 +459,9 @@ other model is used.
   report that has a usable call id with the function output
   `{"status":"invalid"}`, so the model's call does not wait. A report with no
   usable call id has nothing to answer and gets no acknowledgement. A usable
-  report is acknowledged with `{"status":"recorded"}`.
+  report is acknowledged with `{"status":"recorded"}`. A report with no response
+  id is still acknowledged as recorded to the model, as the protocol requires, but
+  it is never stored as an assessment.
 - The report's criteria and constraints are bounded to 20 items each, the same
   limit as the brief's success criteria and constraints.
 - Evidence cites the callee's words only. The stored caller transcript on

@@ -93,23 +93,6 @@ func (c *outcomeCall) calleeSpeaks(text string) {
 	answerOutOfBand(c.t, c.ai, "msg_2", text)
 }
 
-// report sends the voice session's report_task_outcome call with the given
-// JSON arguments, then the correlated response.done of that response with status
-// completed. A report counts only once its own response completes.
-func (c *outcomeCall) report(args string) {
-	c.t.Helper()
-	c.reportStatus(args, "completed")
-}
-
-// reportStatus is report with the response.done status given. Any status other
-// than completed must not confirm the report.
-func (c *outcomeCall) reportStatus(args, status string) {
-	c.t.Helper()
-	c.reportCall(args)
-	c.ai.sendRaw(c.t, map[string]any{"type": "response.done", "event_id": "ev_rd_" + c.key,
-		"response": map[string]any{"id": "resp_r_" + c.key, "status": status, "output": []any{}}})
-}
-
 // reportCall sends only the report_task_outcome function call, with no terminal
 // response.done for its response. The caller sends that terminal event, or none.
 func (c *outcomeCall) reportCall(args string) {
@@ -117,6 +100,24 @@ func (c *outcomeCall) reportCall(args string) {
 	c.ai.sendRaw(c.t, map[string]any{"type": "response.function_call_arguments.done", "event_id": "ev_fc_" + c.key,
 		"response_id": "resp_r_" + c.key, "item_id": "fc_" + c.key, "output_index": 0,
 		"call_id": "call_" + c.key, "name": "report_task_outcome", "arguments": args})
+}
+
+// responseDone sends the response.done of the report's response (resp_r_<key>)
+// with the given status and no output. A report is evidence only when this is
+// completed; any other status must leave it unconfirmed.
+func (c *outcomeCall) responseDone(status string) {
+	c.t.Helper()
+	c.ai.sendRaw(c.t, map[string]any{"type": "response.done", "event_id": "ev_rd_" + c.key,
+		"response": map[string]any{"id": "resp_r_" + c.key, "status": status, "output": []any{}}})
+}
+
+// report sends the voice session's report_task_outcome call with the given
+// JSON arguments, then the completed response.done of that response. A report
+// counts only once its own response completes.
+func (c *outcomeCall) report(args string) {
+	c.t.Helper()
+	c.reportCall(args)
+	c.responseDone("completed")
 }
 
 // finish closes the media stream, sends the Telnyx hangup that ends the call,
@@ -425,17 +426,18 @@ func TestOutcomeInsufficientEvidence(t *testing.T) {
 		m := c.finish("ended")
 		assertOutcome(t, m, "unknown", "ended", "assessment_missing")
 	})
-	for _, status := range []string{"cancelled", "incomplete", "failed"} {
-		t.Run("report with "+status+" response", func(t *testing.T) {
-			c := startOutcomeCall(t, realtime.ProtocolRealtime, "out-"+status, observability.NewLogger(io.Discard, slog.LevelError),
-				[]string{"A table for two is booked"}, nil)
-			c.calleeSpeaks("Your table for two is booked.")
-			c.reportStatus(`{"outcome":"success","reason":"confirmed","criteria":[{"index":1,"met":true,"evidence_quote":"table for two is booked"}],"constraints":[]}`, status)
-			c.assertReportAck()
-			m := c.finish("ended")
-			assertOutcome(t, m, "unknown", "ended", "assessment_missing")
-		})
-	}
+	// One non-completed status is enough at this level: the recorder table covers
+	// each terminal status. The report is acknowledged, but never evidence.
+	t.Run("report with cancelled response", func(t *testing.T) {
+		c := startOutcomeCall(t, realtime.ProtocolRealtime, "out-cancelled", observability.NewLogger(io.Discard, slog.LevelError),
+			[]string{"A table for two is booked"}, nil)
+		c.calleeSpeaks("Your table for two is booked.")
+		c.reportCall(`{"outcome":"success","reason":"confirmed","criteria":[{"index":1,"met":true,"evidence_quote":"table for two is booked"}],"constraints":[]}`)
+		c.responseDone("cancelled")
+		c.assertReportAck()
+		m := c.finish("ended")
+		assertOutcome(t, m, "unknown", "ended", "assessment_missing")
+	})
 	t.Run("report whose response never completes", func(t *testing.T) {
 		c := startOutcomeCall(t, realtime.ProtocolRealtime, "out-nodone", observability.NewLogger(io.Discard, slog.LevelError),
 			[]string{"A table for two is booked"}, nil)

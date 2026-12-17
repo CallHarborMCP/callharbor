@@ -287,26 +287,6 @@ func TestOutOfBandOrdinaryErrorStaysCallError(t *testing.T) {
 	}
 }
 
-func TestOutOfBandTerminalStatusesFail(t *testing.T) {
-	for _, status := range []string{"cancelled", "failed", "incomplete"} {
-		t.Run(status, func(t *testing.T) {
-			st := newOOBState(time.Now)
-			req := &oobRequest{itemID: "item_s", eventID: "ch_oob_1", responseID: "resp_s", started: time.Now()}
-			st.pending["ch_oob_1"], st.byResponse["resp_s"] = req, req
-			raw := []byte(`{"type":"response.done","event_id":"rd","response":{"id":"resp_s","status":"` + status + `","metadata":{},"output":[]}}`)
-			if _, consumed, _ := st.handleOOB("response.done", raw); !consumed {
-				t.Fatal("out-of-band response.done must be consumed")
-			}
-			if len(st.fifo) != 1 || st.fifo[0].Kind != realtime.EventCallerTranscriptFailed || st.fifo[0].ErrCode != "response_"+status {
-				t.Fatalf("fifo = %+v", st.fifo)
-			}
-			if st.byResponse["resp_s"] != nil || !st.retired["resp_s"] {
-				t.Fatal("terminal response must be retired")
-			}
-		})
-	}
-}
-
 // A completed response whose output holds no text part fails: audio
 // transcripts never count as caller text.
 func TestOutOfBandCompletedWithoutTextFails(t *testing.T) {
@@ -1349,9 +1329,33 @@ func TestOutOfBandPartsAndTerminalStatus(t *testing.T) {
 			streamed: []string{"Two ", "people."},
 		},
 		{
+			// A bare terminal status with no text at all must still fail with its
+			// own code, consume the response.done, and retire the response.
+			name: "bare failed response with no text fails with its own code",
+			msgs: []string{done("failed", "[]")},
+			fail: "response_failed",
+		},
+		{
 			name: "part limit fails the response",
 			msgs: partLimitMsgs(),
 			fail: "output_parts_limit",
+		},
+		{
+			// The first delta fills the cap exactly; the next would exceed it and
+			// is neither forwarded nor held. The text already streamed is kept.
+			name:     "text limit fails the response and drops the over-limit delta",
+			msgs:     textLimitMsgs(),
+			fail:     "output_text_limit",
+			streamed: []string{strings.Repeat("x", maxOOBText)},
+		},
+		{
+			// A completed response that streamed deltas but whose output has no
+			// text part and carries non-text content still fails missing_text. The
+			// streamed deltas must not turn it into a final.
+			name:     "completed with streamed deltas and non-text output fails missing_text",
+			msgs:     []string{d00, done("completed", `[{"type":"function_call","name":"x"}]`)},
+			fail:     "missing_text",
+			streamed: []string{"Two "},
 		},
 	}
 	for _, tc := range cases {
@@ -1364,8 +1368,10 @@ func TestOutOfBandPartsAndTerminalStatus(t *testing.T) {
 			req.responseID = "resp_p"
 			st.byResponse["resp_p"] = req
 			for _, m := range tc.msgs {
-				if _, _, err := st.handleOOB(typeOf(t, m), []byte(m)); err != nil {
+				if _, consumed, err := st.handleOOB(typeOf(t, m), []byte(m)); err != nil {
 					t.Fatal(err)
+				} else if typeOf(t, m) == "response.done" && !consumed {
+					t.Fatal("out-of-band response.done must be consumed")
 				}
 			}
 			var got []realtime.Event
@@ -1392,6 +1398,17 @@ func TestOutOfBandPartsAndTerminalStatus(t *testing.T) {
 			if tc.fail != "" {
 				if failed != tc.fail || final != nil {
 					t.Fatalf("failure = %q final = %+v, want %q and no final (events %+v)", failed, final, tc.fail, got)
+				}
+				// Exactly one terminal event: the failure. Text events before it
+				// are the provisional text the request kept.
+				terminal := 0
+				for i := range got {
+					if got[i].Kind == realtime.EventCallerTranscriptFailed || got[i].Kind == realtime.EventCallerTranscriptFinal {
+						terminal++
+					}
+				}
+				if terminal != 1 {
+					t.Fatalf("terminal events = %d, want exactly one failure (events %+v)", terminal, got)
 				}
 			} else if final == nil || failed != "" || final.Text != tc.final {
 				t.Fatalf("final = %+v failed=%q, want exactly one final %q (events %+v)", final, failed, tc.final, got)
@@ -1426,4 +1443,14 @@ func partLimitMsgs() []string {
 			"response_id": "resp_p", "item_id": "oob", "output_index": i, "content_index": 0, "delta": "x"}))
 	}
 	return out
+}
+
+// textLimitMsgs returns one delta that fills maxOOBText exactly, then one more
+// byte that would exceed it.
+func textLimitMsgs() []string {
+	fill := mustJSON(map[string]any{"type": "response.output_text.delta", "event_id": "t1", "response_id": "resp_p",
+		"item_id": "oob", "output_index": 0, "content_index": 0, "delta": strings.Repeat("x", maxOOBText)})
+	over := mustJSON(map[string]any{"type": "response.output_text.delta", "event_id": "t2", "response_id": "resp_p",
+		"item_id": "oob", "output_index": 0, "content_index": 0, "delta": "y"})
+	return []string{fill, over}
 }
