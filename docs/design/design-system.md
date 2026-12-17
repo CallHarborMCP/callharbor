@@ -56,8 +56,11 @@ Preferences follow the account across devices. A theme, preset, accent or densit
 ## Stats
 
 - Dashboard numbers come from one stats request per window (7 days, 30 days, all time). The window control uses `aria-pressed`.
+- Layout, top to bottom: the window control, a compact KPI strip (`ch-kpis`: total calls, connected calls, success rate), then recent calls beside the task outcomes and cost panels from 960px (one column below). Technical status sits last, in a collapsed `<details>`.
 - Connected calls and task success are separate figures. Connected means the call reached the recipient; it does not mean the task succeeded. Success rate counts only assessed calls, and shows "—" when none are assessed.
+- Technical status lists only the states that have calls, because most states are zero for most accounts. It says how a call ran, not whether the task was done.
 - Costs are grouped by currency and never summed across currencies. Confirmed and estimated costs are separate groups, and calls without cost data are counted in a note.
+- A window with no calls hides the outcome, technical and cost panels. The recent-calls panel then shows the empty message.
 
 ## Badges
 
@@ -67,7 +70,8 @@ Preferences follow the account across devices. A theme, preset, accent or densit
 ## Table and card patterns
 
 - Desktop table: `<caption>`, `<th scope="col">` headers, recipient as the only link in the row.
-- Phone card list: each card is one link to the call, with title, number, time and duration, badges, and cost.
+- Phone card list: each card is one link to the call. The recipient and muted number share the first line, time and duration the second, then badges with the cost (shown only when it has an amount) on the last row.
+- Filters: the search field's character limit and separator hint sit under the input and are linked with `aria-describedby`. Status and Outcome selects sit side by side on phones.
 - Missing recipient reads "No recipient recorded". Timestamps use `<time dateTime>`.
 
 ## Accessibility

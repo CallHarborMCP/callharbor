@@ -351,6 +351,61 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-stat-value { font-size: 1.8rem; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .ch-stat-note { color: var(--muted); font-size: 0.82rem; }
 
+/* Dashboard: one compact KPI strip, outcome and cost panels beside recent calls from 960px,
+   and technical states in a collapsed disclosure. Scoped to .ch-dashboard, so the diagnostics
+   screen, which shares .ch-stat and .ch-counts, keeps its own sizing. */
+.ch-dashboard .ch-stat-grid.ch-kpis {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.ch-dashboard .ch-kpis .ch-stat { border: none; border-radius: 0; padding: var(--space-3) var(--space-4); gap: 0.15rem; }
+.ch-dashboard .ch-kpis .ch-stat + .ch-stat { border-left: 1px solid var(--line); }
+.ch-dashboard .ch-kpis .ch-stat-value { font-size: 1.5rem; }
+.ch-dashboard .ch-kpis .ch-stat-note { overflow-wrap: anywhere; }
+
+.ch-dash-grid { display: grid; gap: var(--space-4); min-width: 0; }
+.ch-dash-grid > .ch-panel,
+.ch-dash-side > .ch-panel { margin-bottom: 0; }
+.ch-dash-side { display: grid; gap: var(--space-4); align-content: start; min-width: 0; }
+.ch-dashboard .ch-counts { gap: var(--space-1) var(--space-3); }
+.ch-dashboard .ch-cost-group { padding: var(--space-2) 0; }
+.ch-cost-note { font-size: 0.85rem; margin: var(--space-2) 0 0; }
+
+/* The summary keeps its native display so the disclosure marker stays visible. */
+.ch-disclosure details > summary {
+  min-height: var(--control-min);
+  padding-block: var(--space-1);
+  cursor: pointer;
+  border-radius: var(--radius-md);
+}
+.ch-disclosure details > summary:focus-visible { outline: var(--focus-ring-width) solid var(--focus); outline-offset: 2px; }
+.ch-disclosure summary h2 { margin: 0; }
+.ch-disclosure details[open] > summary { margin-bottom: var(--space-3); }
+
+@media (min-width: 960px) {
+  .ch-dash-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; }
+  .ch-dash-grid > :only-child { grid-column: 1 / -1; }
+}
+
+/* Phone: each headline figure is one row, its label and note on the left and its value on the right. */
+@media (max-width: 768px) {
+  .ch-dashboard .ch-stat-grid.ch-kpis { grid-template-columns: minmax(0, 1fr); }
+  .ch-dashboard .ch-kpis .ch-stat {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-3);
+    align-items: center;
+    padding: var(--space-3) var(--space-4);
+  }
+  .ch-dashboard .ch-kpis .ch-stat-label { grid-column: 1; grid-row: 1; }
+  .ch-dashboard .ch-kpis .ch-stat-note { grid-column: 1; grid-row: 2; }
+  .ch-dashboard .ch-kpis .ch-stat-value { grid-column: 2; grid-row: 1 / span 2; }
+  .ch-dashboard .ch-kpis .ch-stat + .ch-stat { border-left: none; border-top: 1px solid var(--line); }
+}
+
 /* Count lists for outcomes and technical statuses. */
 .ch-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--space-2) var(--space-3); margin: 0; }
 .ch-counts div { display: flex; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
@@ -415,6 +470,7 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-search-row { display: flex; gap: var(--space-2); }
 .ch-search-row input { flex: 1 1 auto; min-width: 0; width: 100%; }
 .ch-filters .ch-link-button { align-self: center; }
+.ch-field--search .ch-field-hint { margin-top: 0; }
 .ch-load-more { display: flex; justify-content: center; padding: var(--space-4) 0 0; }
 
 /* Table on desktop; the same content as cards on phones. */
@@ -432,6 +488,8 @@ h2[tabindex="-1"]:focus { outline: none; }
 
 .ch-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
 .ch-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+/* Phone card: recipient and number on one line, time and duration on the next, then badges with the
+   cost on the same row. The whole card is the link, so the target is the full card. */
 .ch-card-link {
   display: grid;
   gap: var(--space-1);
@@ -442,8 +500,13 @@ h2[tabindex="-1"]:focus { outline: none; }
   border-radius: var(--radius-lg);
 }
 .ch-card-link:hover .ch-card-title { text-decoration: underline; text-underline-offset: 3px; }
-.ch-card-title { font-weight: 600; overflow-wrap: anywhere; }
-.ch-card .ch-badges { margin-top: var(--space-1); }
+.ch-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-2); min-width: 0; }
+.ch-card-title { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.ch-card-number { color: var(--muted); font-size: 0.85rem; }
+.ch-card-meta { font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.ch-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-2); margin-top: var(--space-1); min-width: 0; }
+.ch-card-cost { font-size: 0.85rem; color: var(--muted); }
+.ch-card .ch-badges { margin-top: 0; }
 
 /* Call detail facts. */
 .ch-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-3) var(--space-4); margin: 0; }

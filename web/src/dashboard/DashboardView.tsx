@@ -84,6 +84,10 @@ export function DashboardView() {
     return () => controller.abort();
   }, [requestKey]);
 
+  // The breakdown panels only make sense once there is something to break down.
+  // With no calls in the window they are left out, and the recent list says so.
+  const breakdown = stats.kind === "ready" && stats.stats.total_calls > 0 ? stats.stats : null;
+
   return (
     <div className="ch-dashboard">
       <div className="ch-toolbar">
@@ -104,31 +108,38 @@ export function DashboardView() {
       {stats.kind === "loading" ? (
         <p aria-busy="true" className="ch-muted" role="status">Loading statistics…</p>
       ) : null}
-      {stats.kind === "error" ? (
-        <ErrorNotice message={stats.message} onRetry={retry} />
-      ) : null}
-      {stats.kind === "ready" ? <StatsPanels stats={stats.stats} /> : null}
+      {stats.kind === "error" ? <ErrorNotice message={stats.message} onRetry={retry} /> : null}
+      {stats.kind === "ready" ? <KpiStrip stats={stats.stats} /> : null}
 
-      <section aria-labelledby="recent-heading" className="ch-panel">
-        <div className="ch-section-head">
-          <h2 id="recent-heading">Recent calls</h2>
-          <AppLink href={callsPath()}>View all calls</AppLink>
-        </div>
-        {recent.kind === "loading" ? <p className="ch-muted" role="status">Loading recent calls…</p> : null}
-        {recent.kind === "error" ? (
-          <ErrorNotice message={recent.message} onRetry={retry} />
+      <div className="ch-dash-grid">
+        <section aria-labelledby="recent-heading" className="ch-panel">
+          <div className="ch-section-head">
+            <h2 id="recent-heading">Recent calls</h2>
+            <AppLink href={callsPath()}>View all calls</AppLink>
+          </div>
+          {recent.kind === "loading" ? <p className="ch-muted" role="status">Loading recent calls…</p> : null}
+          {recent.kind === "error" ? <ErrorNotice message={recent.message} onRetry={retry} /> : null}
+          {recent.kind === "ready" && recent.calls.length === 0 ? (
+            <p className="ch-muted">No calls yet. Calls placed through MCP or the API appear here.</p>
+          ) : null}
+          {recent.kind === "ready" && recent.calls.length > 0 ? (
+            <ul className="ch-recent-list">
+              {recent.calls.map((call) => (
+                <RecentItem key={call.call_id} call={call} />
+              ))}
+            </ul>
+          ) : null}
+        </section>
+
+        {breakdown !== null ? (
+          <div className="ch-dash-side">
+            <OutcomesPanel stats={breakdown} />
+            <CostPanel stats={breakdown} />
+          </div>
         ) : null}
-        {recent.kind === "ready" && recent.calls.length === 0 ? (
-          <p className="ch-muted">No calls yet. Calls placed through MCP or the API appear here.</p>
-        ) : null}
-        {recent.kind === "ready" && recent.calls.length > 0 ? (
-          <ul className="ch-recent-list">
-            {recent.calls.map((call) => (
-              <RecentItem key={call.call_id} call={call} />
-            ))}
-          </ul>
-        ) : null}
-      </section>
+      </div>
+
+      {breakdown !== null ? <TechnicalPanel stats={breakdown} /> : null}
     </div>
   );
 }
@@ -142,64 +153,88 @@ function ErrorNotice({ message, onRetry }: { readonly message: string; readonly 
   );
 }
 
-function StatsPanels({ stats }: { readonly stats: CallStats }) {
+/** The three headline figures. Connected and task success are different numbers and are labelled so. */
+function KpiStrip({ stats }: { readonly stats: CallStats }) {
   const rate = successRate(stats.task_outcome);
   const assessedText = rate.assessed === 0 ? "No assessed calls yet" : `${rate.successes} of ${rate.assessed} assessed calls`;
 
   return (
-    <>
-      <div className="ch-stat-grid">
-        <div className="ch-stat">
-          <span className="ch-stat-label">Total calls</span>
-          <span className="ch-stat-value">{stats.total_calls}</span>
-        </div>
-        <div className="ch-stat">
-          <span className="ch-stat-label">Connected calls</span>
-          <span className="ch-stat-value">{stats.connected_calls}</span>
-          <span className="ch-stat-note">Reached the recipient — not the same as task success</span>
-        </div>
-        <div className="ch-stat">
-          <span className="ch-stat-label">Success rate</span>
-          <span className="ch-stat-value">{formatRate(rate.rate)}</span>
-          <span className="ch-stat-note">{assessedText}</span>
-        </div>
+    <div className="ch-stat-grid ch-kpis">
+      <div className="ch-stat">
+        <span className="ch-stat-label">Total calls</span>
+        <span className="ch-stat-value">{stats.total_calls}</span>
       </div>
+      <div className="ch-stat">
+        <span className="ch-stat-label">Connected calls</span>
+        <span className="ch-stat-value">{stats.connected_calls}</span>
+        <span className="ch-stat-note">Reached the recipient — not the same as task success</span>
+      </div>
+      <div className="ch-stat">
+        <span className="ch-stat-label">Success rate</span>
+        <span className="ch-stat-value">{formatRate(rate.rate)}</span>
+        <span className="ch-stat-note">{assessedText}</span>
+      </div>
+    </div>
+  );
+}
 
-      <section aria-labelledby="outcomes-heading" className="ch-panel">
-        <h2 id="outcomes-heading">Task outcomes</h2>
-        <dl className="ch-counts">
-          {OUTCOME_FILTERS.map((outcome) => (
-            <div key={outcome}>
-              <dt>{outcomeFilterLabel(outcome)}</dt>
-              <dd>{stats.task_outcome[outcome]}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
+function OutcomesPanel({ stats }: { readonly stats: CallStats }) {
+  return (
+    <section aria-labelledby="outcomes-heading" className="ch-panel">
+      <h2 id="outcomes-heading">Task outcomes</h2>
+      <dl className="ch-counts">
+        {OUTCOME_FILTERS.map((outcome) => (
+          <div key={outcome}>
+            <dt>{outcomeFilterLabel(outcome)}</dt>
+            <dd>{stats.task_outcome[outcome]}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
 
-      <section aria-labelledby="technical-heading" className="ch-panel">
-        <h2 id="technical-heading">Technical status</h2>
-        <dl className="ch-counts">
-          {TECHNICAL_STATUSES.map((status) => (
-            <div key={status}>
-              <dt>{technicalStatusLabel(status)}</dt>
-              <dd>{stats.technical_status[status]}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
+function CostPanel({ stats }: { readonly stats: CallStats }) {
+  return (
+    <section aria-labelledby="cost-heading" className="ch-panel">
+      <h2 id="cost-heading">Cost</h2>
+      <CostGroup title="Confirmed (provider-reported)" totals={stats.cost.confirmed} empty="No confirmed costs in this period." />
+      <CostGroup title="Estimated" totals={stats.cost.estimated} empty="No estimated costs in this period." />
+      <p className="ch-muted ch-cost-note">
+        {stats.cost.unavailable_calls === 1
+          ? "1 call without cost data"
+          : `${stats.cost.unavailable_calls} calls without cost data`}
+      </p>
+    </section>
+  );
+}
 
-      <section aria-labelledby="cost-heading" className="ch-panel">
-        <h2 id="cost-heading">Cost</h2>
-        <CostGroup title="Confirmed (provider-reported)" totals={stats.cost.confirmed} empty="No confirmed costs in this period." />
-        <CostGroup title="Estimated" totals={stats.cost.estimated} empty="No estimated costs in this period." />
-        <p className="ch-muted">
-          {stats.cost.unavailable_calls === 1
-            ? "1 call without cost data"
-            : `${stats.cost.unavailable_calls} calls without cost data`}
-        </p>
-      </section>
-    </>
+/** Technical states are secondary to the outcome, so they sit in a collapsed disclosure and list only states that have calls. */
+function TechnicalPanel({ stats }: { readonly stats: CallStats }) {
+  const active = TECHNICAL_STATUSES.filter((status) => stats.technical_status[status] > 0);
+  return (
+    <section aria-labelledby="technical-heading" className="ch-panel ch-disclosure">
+      <details>
+        <summary>
+          <h2 id="technical-heading">Technical status</h2>
+        </summary>
+        {active.length === 0 ? (
+          <p className="ch-muted">No calls in any state.</p>
+        ) : (
+          <>
+            <p className="ch-muted ch-hint">Only states with calls are listed. A state says how a call ran, not whether the task was done.</p>
+            <dl className="ch-counts">
+              {active.map((status) => (
+                <div key={status}>
+                  <dt>{technicalStatusLabel(status)}</dt>
+                  <dd>{stats.technical_status[status]}</dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        )}
+      </details>
+    </section>
   );
 }
 

@@ -115,6 +115,11 @@ export function costLabel(cost: CallCost): string {
   return `Estimated ${cost.currency} ${cost.amount}`;
 }
 
+/** True when a cost has an amount and currency to show. "Unavailable" is not shown in compact lists. */
+export function costVisible(cost: CallCost): boolean {
+  return costLabel(cost) !== "Unavailable";
+}
+
 export interface SuccessRate {
   /** Calls with a success outcome. */
   readonly successes: number;

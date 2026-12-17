@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   costLabel,
+  costVisible,
   durationLabel,
   formatRate,
   formatTimestamp,
@@ -98,6 +99,12 @@ describe("costLabel", () => {
 
   it("labels an operator estimate as Estimated", () => {
     expect(costLabel({ status: "estimated", amount: "0.05", currency: "USD", source: "estimate" })).toBe("Estimated USD 0.05");
+  });
+
+  it("shows a cost in compact lists only when it has an amount and currency", () => {
+    expect(costVisible({ status: "known", amount: "0.01", currency: "USD", source: "provider" })).toBe(true);
+    expect(costVisible({ status: "estimated", amount: "0.05", currency: "USD", source: "estimate" })).toBe(true);
+    expect(costVisible({ status: "unavailable", amount: null, currency: null, source: null })).toBe(false);
   });
 
   it("labels unavailable cost as Unavailable", () => {

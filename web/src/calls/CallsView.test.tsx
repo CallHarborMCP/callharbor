@@ -162,11 +162,35 @@ describe("CallsView", () => {
     replaceSpy.mockRestore();
   });
 
-  it("caps the search input at 100 characters", async () => {
+  it("caps the search input at 100 characters and describes the limit on the input", async () => {
     stubList(() => jsonResponse(200, { calls: [], next_cursor: "" }));
     render(<CallsView search="" />);
 
-    expect(screen.getByLabelText("Search by recipient or number")).toHaveAttribute("maxLength", "100");
+    const input = screen.getByLabelText("Search by recipient or number");
+    expect(input).toHaveAttribute("maxLength", "100");
+    expect(input).toHaveAccessibleDescription("Up to 100 characters. Spaces and dashes in numbers are ignored.");
+  });
+
+  it("omits the cost from a card when the cost is unavailable, and shows it when known", async () => {
+    stubList(() =>
+      jsonResponse(200, {
+        calls: [
+          makeCall("call_known", { details: { ...makeCall("x").details, cost: { status: "known", amount: "0.0112", currency: "USD", source: "provider" } } }),
+          makeCall("call_none", { details: { ...makeCall("y").details, cost: { status: "unavailable", amount: null, currency: null, source: null } } }),
+        ],
+        next_cursor: "",
+      }),
+    );
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({ matches: query === "(max-width: 768px)", media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    );
+    render(<CallsView search="" />);
+
+    const known = (await screen.findByRole("link", { name: /Recipient call_known/ })).closest("li") as HTMLElement;
+    expect(within(known).getByText("Confirmed USD 0.0112")).toBeInTheDocument();
+    const none = screen.getByRole("link", { name: /Recipient call_none/ }).closest("li") as HTMLElement;
+    expect(within(none).queryByText("Unavailable")).not.toBeInTheDocument();
   });
 
   it("applies status and outcome selections immediately", async () => {
