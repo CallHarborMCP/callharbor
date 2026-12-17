@@ -199,14 +199,17 @@ func (r *inboundReorder) push(f Frame) []Frame {
 		// timeline reset. Then the buffer is emitted in order and the timeline
 		// resyncs to the last frame of the run.
 		//
-		// Trade-off, decided: a contiguous replay of MaxInboundReorder stale
-		// frames more than inboundResyncSamples behind is indistinguishable from
-		// a genuine RTP timestamp reset, so it resyncs. The cost is bounded: at
-		// most one stale frame is forwarded, and the real audio that follows is
-		// ahead of the resynced timeline, so it is held for at most
-		// MaxInboundReorder frames before the gap is released as loss. Never
-		// resyncing would mute the caller for the rest of the call, which is the
-		// worse outcome. A new connection starts with fresh reorder state.
+		// Trade-off, decided: a contiguous replay of N stale frames, each more
+		// than inboundResyncSamples behind, is indistinguishable from a genuine
+		// RTP timestamp reset, so it resyncs once N reaches MaxInboundReorder.
+		// The first MaxInboundReorder-1 frames of the run are dropped. The
+		// MaxInboundReorder-th sets the new timeline and is forwarded, and so
+		// is each later frame of the replay, so N-MaxInboundReorder+1 stale
+		// frames are forwarded. Real audio after the replay is ahead of the
+		// resynced timeline, so it is held for at most MaxInboundReorder frames
+		// before the gap is released as loss. Never resyncing would mute the
+		// caller for the rest of the call, which is the worse outcome. A new
+		// connection starts with fresh reorder state.
 		if r.farRun > 0 && f.Timestamp == r.farNext {
 			r.farRun++
 		} else {

@@ -97,9 +97,9 @@ func pcmuSilence(n int) []byte {
 	return b
 }
 
-// pcmuPattern returns n PCMU bytes keyed by v, so each chunk's bytes identify
-// it in the outbound stream.
-func pcmuPattern(n int, v byte) []byte {
+// patternBytes returns n payload bytes keyed by v, for any codec, so each
+// chunk's bytes identify it in the outbound stream.
+func patternBytes(n int, v byte) []byte {
 	b := make([]byte, n)
 	for i := range b {
 		b[i] = v + byte(i%7)
@@ -174,7 +174,7 @@ func TestInboundReorderedAndDuplicateFramesReachProviderInOrder(t *testing.T) {
 	// holds frame 2 back and repeats frame 3. Sequence numbers are not used.
 	frames := make([][]byte, 6)
 	for i := range frames {
-		frames[i] = pcmuPattern(160, byte(0x10*i+1))
+		frames[i] = patternBytes(160, byte(0x10*i+1))
 	}
 	for _, idx := range []int{0, 1, 3, 2, 3, 4, 5} {
 		if err := s.Send(ctx, rtpFrame(t, uint32(160*idx), frames[idx])); err != nil {
@@ -202,36 +202,27 @@ func TestInboundReorderedAndDuplicateFramesReachProviderInOrder(t *testing.T) {
 	}
 }
 
-// TestShortAgentDeltaIsPaddedToOneWireFrame checks that a provider delta under
-// 20 ms is not dropped. It goes out as one full 20 ms frame: its own bytes
-// followed by PCMU silence, then one mark for the chunk.
 // supportedLegs are the bidirectional leg formats the production dial accepts
 // (supportedStreamFormats). Each row names the silence byte the wire uses.
 var supportedLegs = []struct {
 	name    string
 	format  audio.Format
-	silence func(n int) []byte // n bytes of silence for this codec
+	silence byte // the encoding of zero samples in this codec
 }{
-	{"PCMU_8k", g711, fillByte(0xFF)},
-	{"PCMA_8k", audio.Format{Encoding: audio.PCMA, SampleRate: 8000}, fillByte(0xD5)},
-	{"L16_16k", audio.Format{Encoding: audio.L16, SampleRate: 16000, LittleEndian: true}, fillByte(0x00)},
+	{"PCMU_8k", g711, 0xFF},
+	{"PCMA_8k", audio.Format{Encoding: audio.PCMA, SampleRate: 8000}, 0xD5},
+	{"L16_16k", audio.Format{Encoding: audio.L16, SampleRate: 16000, LittleEndian: true}, 0x00},
 }
 
-// fillByte returns a silence function that fills n bytes with b.
-func fillByte(b byte) func(n int) []byte {
-	return func(n int) []byte {
-		out := make([]byte, n)
-		for i := range out {
-			out[i] = b
-		}
-		return out
+// mustDuration is the play time of one media payload of leg format f. The
+// payload must be whole samples, which the test fixtures guarantee.
+func mustDuration(t *testing.T, f audio.Format, payload []byte) time.Duration {
+	t.Helper()
+	d, err := f.Duration(len(payload))
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-// wireDuration is the play time of one media payload of leg format f.
-func wireDuration(f audio.Format, payload []byte) time.Duration {
-	samples := len(payload) / f.BytesPerSample()
-	return time.Duration(samples) * time.Second / time.Duration(f.SampleRate)
+	return d
 }
 
 // TestShortAgentDeltaIsPaddedToOneWireFrame checks that a provider delta under
@@ -246,7 +237,7 @@ func TestShortAgentDeltaIsPaddedToOneWireFrame(t *testing.T) {
 			ctx := context.Background()
 
 			shortSamples := leg.format.Samples(5 * time.Millisecond)
-			short := pcmuPattern(shortSamples*leg.format.BytesPerSample(), 0x20) // 5 ms
+			short := patternBytes(shortSamples*leg.format.BytesPerSample(), 0x20) // 5 ms
 			if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "short"}, short); err != nil {
 				t.Fatalf("short delta refused: %v", err)
 			}
@@ -261,11 +252,11 @@ func TestShortAgentDeltaIsPaddedToOneWireFrame(t *testing.T) {
 				t.Fatalf("short delta produced %d media frames, want 1 padded frame", len(media))
 			}
 			padBytes := (leg.format.Samples(telnyx.MinOutboundChunk) - shortSamples) * leg.format.BytesPerSample()
-			want := append(append([]byte(nil), short...), leg.silence(padBytes)...)
+			want := append(append([]byte(nil), short...), bytes.Repeat([]byte{leg.silence}, padBytes)...)
 			if !bytes.Equal(media[0].bytes, want) {
 				t.Fatalf("short delta payload is not its bytes padded with silence to 20 ms")
 			}
-			if d := wireDuration(leg.format, media[0].bytes); d != 20*time.Millisecond {
+			if d := mustDuration(t, leg.format, media[0].bytes); d != 20*time.Millisecond {
 				t.Fatalf("padded frame plays %v, want exactly 20 ms", d)
 			}
 			if len(frames) == 0 || frames[len(frames)-1].event != "mark" {
@@ -287,7 +278,7 @@ func TestOversizedAgentDeltaIsSplitUnder30s(t *testing.T) {
 			ctx := context.Background()
 
 			const seconds = 31
-			big := pcmuPattern(leg.format.Samples(seconds*time.Second)*leg.format.BytesPerSample(), 0x00)
+			big := patternBytes(leg.format.Samples(seconds*time.Second)*leg.format.BytesPerSample(), 0x00)
 			if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "big"}, big); err != nil {
 				t.Fatalf("oversized delta refused: %v", err)
 			}
@@ -296,7 +287,7 @@ func TestOversizedAgentDeltaIsSplitUnder30s(t *testing.T) {
 			for _, f := range c.frames() {
 				switch f.event {
 				case "media":
-					if d := wireDuration(leg.format, f.bytes); d < telnyx.MinOutboundChunk || d > telnyx.MaxOutboundChunk {
+					if d := mustDuration(t, leg.format, f.bytes); d < telnyx.MinOutboundChunk || d > telnyx.MaxOutboundChunk {
 						t.Fatalf("media chunk plays %v, want within [%v, %v]", d, telnyx.MinOutboundChunk, telnyx.MaxOutboundChunk)
 					}
 					total += len(f.bytes)
@@ -329,15 +320,15 @@ func TestSameSourceTailCoalescesAndIdleFlushPads(t *testing.T) {
 	src := audio.SourceRef{ItemID: "reply"}
 
 	// 200 ms of agent audio: the leg is busy well past now+MinOutboundChunk.
-	busy := pcmuPattern(1600, 0x10)
+	busy := patternBytes(1600, 0x10)
 	if err := s.AgentAudio(ctx, src, busy); err != nil {
 		t.Fatal(err)
 	}
 	// Two 10 ms deltas of the same source: their 20 ms total is one chunk with
 	// no padding. A third 5 ms delta is held as the tail.
-	a := pcmuPattern(80, 0x70)
-	b := pcmuPattern(80, 0x80)
-	tail := pcmuPattern(40, 0x90)
+	a := patternBytes(80, 0x70)
+	b := patternBytes(80, 0x80)
+	tail := patternBytes(40, 0x90)
 	for _, d := range [][]byte{a, b, tail} {
 		if err := s.AgentAudio(ctx, src, d); err != nil {
 			t.Fatal(err)
@@ -420,11 +411,11 @@ func TestInterruptDiscardsBufferedAgentTail(t *testing.T) {
 
 	// 200 ms of agent audio queues the leg well past now+MinOutboundChunk, so
 	// the short delta that follows is held as a tail rather than flushed padded.
-	first := pcmuPattern(1600, 0x40)
+	first := patternBytes(1600, 0x40)
 	if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "play"}, first); err != nil {
 		t.Fatal(err)
 	}
-	tail := pcmuPattern(40, 0x60)
+	tail := patternBytes(40, 0x60)
 	if err := s.AgentAudio(ctx, audio.SourceRef{ItemID: "play"}, tail); err != nil {
 		t.Fatal(err)
 	}
