@@ -223,7 +223,7 @@ func TestLiveCallContract(t *testing.T) {
 		ep := fakeLiveProvider(t,
 			liveAudio(),
 			`{"type":"session.input_transcript.delta","event_id":"i1","delta":"Hi, I need a table.","start_ms":1,"end_ms":2}`,
-			`{"type":"session.closed","event_id":"evt_closed","reason":"done","usage":{"seconds":3}}`,
+			`{"type":"session.closed","event_id":"evt_closed","reason":"close_requested","usage":{"seconds":3}}`,
 		)
 		res, kinds, br, err := runCall(t, realtime.ProtocolLive, ep)
 		if err != nil || !res.Closed {

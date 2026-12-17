@@ -394,9 +394,16 @@ func (m *Media) attach(sess realtime.Session, st storage.MediaCall, leg, provide
 		// One clock for the call: the engine's silence and voicemail timers and
 		// the sink's frame stamps all read m.Now.
 		opts := voice.Options{Caps: caps, SilenceTimeout: SilenceTimeout, Now: m.Now}
-		_, capped, runErr := Run(runCtx, sess, ab, sink, opts, time.Duration(st.MaxDurationSecs)*time.Second)
-		if m.Logger != nil && runErr != nil {
-			m.Logger.Info("call media ended", "call_id", st.ID, "error", runErr.Error())
+		res, capped, runErr := Run(runCtx, sess, ab, sink, opts, time.Duration(st.MaxDurationSecs)*time.Second)
+		// The classified close reason is diagnostic only. It is a fixed value,
+		// never provider text, and it is logged for a provider close even when
+		// the close was normal, so an expired session is visible in logs.
+		if m.Logger != nil && (runErr != nil || res.Closed) {
+			attrs := []any{"call_id", st.ID, "close_reason", res.CloseReason}
+			if runErr != nil {
+				attrs = append(attrs, "error", runErr.Error())
+			}
+			m.Logger.Info("call media ended", attrs...)
 		}
 
 		// Shutdown cancels the run, so its end is not a call end, and shutdown's

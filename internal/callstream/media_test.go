@@ -234,6 +234,9 @@ func TestEndReasonMapping(t *testing.T) {
 		{"voicemail reported", false, voice.ErrVoicemailReported, ReasonVoicemailReported},
 		{"wrapped voicemail reported", false, fmt.Errorf("run: %w", voice.ErrVoicemailReported), ReasonVoicemailReported},
 		{"other run failure", false, errors.New("provider closed"), ReasonMediaFailed},
+		{"abnormal provider close", false, fmt.Errorf("run: %w", voice.ErrProviderClosed), ReasonMediaFailed},
+		// expired and the other normal reasons return a nil error from the
+		// engine, so they are the clean provider close below.
 		{"clean provider close", false, nil, ReasonAISessionClosed},
 	}
 	for _, tc := range cases {

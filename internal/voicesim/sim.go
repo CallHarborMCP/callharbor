@@ -221,7 +221,7 @@ func (s *Sim) realtime(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		return
 	}
-	s.drainWith(ctx, conn, idx, lc)
+	s.drainWith(ctx, conn, idx, ProtocolRealtime, lc)
 }
 
 // live serves the GPT-Live handshake.
@@ -270,7 +270,7 @@ func (s *Sim) live(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		return
 	}
-	s.drainWith(ctx, conn, idx, lc)
+	s.drainWith(ctx, conn, idx, ProtocolLive, lc)
 }
 
 // text serves a plain JSON route that is not a WebSocket.
@@ -336,13 +336,15 @@ func (s *Sim) reset(w http.ResponseWriter, r *http.Request) {
 // drain records client events until the connection ends. The simulator never
 // answers them.
 func (s *Sim) drain(ctx context.Context, conn *websocket.Conn, idx int) {
-	s.drainWith(ctx, conn, idx, nil)
+	s.drainWith(ctx, conn, idx, ProtocolRealtime, nil)
 }
 
-// drainWith is drain plus scripted capture. In scripted mode it answers a Live
-// session.close with session.closed, so the adapter's usage confirmation
-// completes. Default mode never reaches the answer, because lc is nil.
-func (s *Sim) drainWith(ctx context.Context, conn *websocket.Conn, idx int, lc *liveConn) {
+// drainWith is drain plus scripted capture. A GPT-Live session.close is answered
+// with the documented session.closed and reason close_requested, in every mode,
+// so a validation's close is confirmed without waiting for the caller's timeout.
+// Realtime never sends session.close, and its route passes protocol realtime,
+// so it is never answered here.
+func (s *Sim) drainWith(ctx context.Context, conn *websocket.Conn, idx int, protocol string, lc *liveConn) {
 	for {
 		typ, msg, err := readEvent(ctx, conn)
 		if err != nil {
@@ -353,8 +355,8 @@ func (s *Sim) drainWith(ctx context.Context, conn *websocket.Conn, idx int, lc *
 		at := time.Now().UnixNano()
 		s.addEvent(idx, typ)
 		lc.recordAt(typ, msg, at)
-		if lc != nil && typ == "session.close" {
-			if err := writeJSON(ctx, conn, map[string]any{"type": "session.closed"}); err != nil {
+		if protocol == ProtocolLive && typ == "session.close" {
+			if err := writeJSON(ctx, conn, map[string]any{"type": "session.closed", "reason": "close_requested"}); err != nil {
 				return
 			}
 		}

@@ -73,6 +73,98 @@ func TestProbeVerifiesAndClosesWithoutAudio(t *testing.T) {
 	}
 }
 
+// liveRecord is what the Live fake observed during one probe.
+type liveRecord struct {
+	closed    bool // the socket was closed
+	ctxLive   bool // the close context was not done when the close ran
+	ctxBound  bool // the close context had a deadline
+	usedClose bool // CloseGracefully ran, rather than the plain Close
+	plain     bool // the plain Close ran
+}
+
+// liveSession is a GPT-Live session fake. CloseGracefully returns closeErr when
+// set, or a confirmed close otherwise. Audio and reads fail the test, because the
+// probe must not send or read them.
+type liveSession struct {
+	t        *testing.T
+	closeErr error
+	rec      *liveRecord
+}
+
+func (s liveSession) AppendAudio(context.Context, []byte) error {
+	s.t.Error("probe sent audio on a Live session")
+	return nil
+}
+
+func (s liveSession) Next(context.Context) (realtime.Event, error) {
+	s.t.Error("probe read an event on a Live session outside the close exchange")
+	return realtime.Event{}, nil
+}
+
+func (s liveSession) Close() error {
+	s.rec.plain = true
+	s.rec.closed = true
+	return nil
+}
+
+func (s liveSession) CloseGracefully(ctx context.Context) (realtime.Event, error) {
+	s.rec.usedClose = true
+	s.rec.closed = true
+	s.rec.ctxLive = ctx.Err() == nil
+	_, s.rec.ctxBound = ctx.Deadline()
+	if s.closeErr != nil {
+		return realtime.Event{}, s.closeErr
+	}
+	return realtime.Event{Kind: realtime.EventClosed, CloseReason: "close_requested"}, nil
+}
+
+// TestProbeLiveClose covers the Live close exchange. A confirmed close and a
+// missing acknowledgement both verify the profile, and only the missing one is
+// flagged. Either way the socket is closed through CloseGracefully, with a live
+// deadline-bounded context, even when the request context is already cancelled.
+func TestProbeLiveClose(t *testing.T) {
+	cases := []struct {
+		name        string
+		closeErr    error
+		unconfirmed bool
+	}{
+		{"confirmed close", nil, false},
+		{"missing acknowledgement", errors.New("closed without session.closed"), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &liveRecord{}
+			reqCtx, cancel := context.WithCancel(context.Background())
+			cancel()
+			dialers := realtime.Dialers{realtime.ProtocolLive: func(context.Context, realtime.Profile) (realtime.Session, error) {
+				return liveSession{t: t, closeErr: c.closeErr, rec: rec}, nil
+			}}
+			res, err := NewProbe(fakeResolver{prof: realtime.Profile{Protocol: realtime.ProtocolLive}}, dialers).Check(reqCtx, "alice", "ai_x")
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+			if res.Status != StatusVerified || res.Reason != "" {
+				t.Fatalf("result = %+v, want verified with no reason", res)
+			}
+			if res.CloseUnconfirmed != c.unconfirmed {
+				t.Fatalf("CloseUnconfirmed = %v, want %v", res.CloseUnconfirmed, c.unconfirmed)
+			}
+			if !rec.usedClose || rec.plain {
+				t.Fatalf("Live close used plain Close=%v, graceful=%v; want CloseGracefully", rec.plain, rec.usedClose)
+			}
+			if !rec.closed {
+				t.Fatal("socket left open")
+			}
+			if !rec.ctxLive {
+				t.Fatal("a cancelled request context cancelled the Live close")
+			}
+			if !rec.ctxBound {
+				t.Fatal("Live close ran without a deadline")
+			}
+		})
+	}
+}
+
 // TestProbeReasonCodes maps each fixed reason to the error that produces it.
 func TestProbeReasonCodes(t *testing.T) {
 	cases := []struct {

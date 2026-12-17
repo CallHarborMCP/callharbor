@@ -122,6 +122,38 @@ type EventSink func(realtime.Event)
 // ErrProviderError reports a provider error event that ended the call.
 var ErrProviderError = errors.New("voice: provider error")
 
+// ErrProviderClosed reports a documented session.closed whose reason is not a
+// normal end: connection_lost, content, or an empty or undocumented reason. The
+// wrapped text carries only the classified reason, never provider text.
+var ErrProviderClosed = errors.New("voice: provider closed the session abnormally")
+
+// Documented session.closed reasons, and the fixed value recorded for any other
+// reason. Provider free text never reaches Result or an error.
+const (
+	closeRequested    = "close_requested"
+	closeRemoteHangup = "remote_hangup"
+	closeExpired      = "expired"
+	closeConnLost     = "connection_lost"
+	closeContent      = "content"
+	closeUnknown      = "unknown"
+)
+
+// classifyClose maps a session.closed reason to the value recorded in Result and
+// reports whether the close is a normal end. close_requested and remote_hangup
+// are normal. expired is also a normal end: the provider finalized the session
+// at its duration limit, so the call ends as ai_session_closed, and the reason
+// stays visible in diagnostics. connection_lost and content are abnormal, and so
+// is any empty or undocumented reason.
+func classifyClose(reason string) (string, bool) {
+	switch reason {
+	case closeRequested, closeRemoteHangup, closeExpired:
+		return reason, true
+	case closeConnLost, closeContent:
+		return reason, false
+	}
+	return closeUnknown, false
+}
+
 // ErrCallerSilence reports that the run ended because neither the caller nor
 // agent audio was active for Options.SilenceTimeout. The session was closed
 // through the same path as a local stop.
@@ -207,8 +239,12 @@ type Closer interface {
 // Result is the outcome of a completed call run.
 type Result struct {
 	// Closed is true only when the provider sent its documented close event.
-	// A disconnect is never reported as a clean close.
+	// A disconnect is never reported as a clean close. Closed can be true with
+	// ErrProviderClosed when the close reason is abnormal.
 	Closed bool
+	// CloseReason is the classified session.closed reason when Closed is true.
+	// It is one of the documented reasons or "unknown", never provider text.
+	CloseReason string
 	// UsageSeconds is the provider-confirmed usage from the close event.
 	UsageSeconds float64
 	// UsageConfirmed is true only when UsageSeconds came from a close event.
@@ -445,6 +481,11 @@ func runDownlink(runCtx, callerCtx context.Context, sess realtime.Session, bridg
 	if err := rc.RequestClose(reqCtx); err != nil {
 		stopRead()
 		s := <-done
+		// A session.closed seen during the stop is the stop's outcome, whatever
+		// its reason, as on the acknowledged path below.
+		if s.res.Closed {
+			s.err = nil
+		}
 		return Result{}, stopOutcome(s.err, callerCtx)
 	}
 	timer := time.NewTimer(GracefulCloseTimeout)
@@ -678,7 +719,12 @@ func pumpDownlink(ctx context.Context, sess realtime.Session, bridge AudioBridge
 		case realtime.EventError:
 			return Result{}, fmt.Errorf("%w: %s %s", ErrProviderError, ev.ErrCode, ev.ErrMessage)
 		case realtime.EventClosed:
-			return Result{Closed: true, UsageSeconds: ev.UsageSeconds, UsageConfirmed: ev.UsageSeconds > 0}, nil
+			label, normal := classifyClose(ev.CloseReason)
+			res := Result{Closed: true, CloseReason: label, UsageSeconds: ev.UsageSeconds, UsageConfirmed: ev.UsageSeconds > 0}
+			if !normal {
+				return res, fmt.Errorf("%w: %s", ErrProviderClosed, label)
+			}
+			return res, nil
 		case realtime.EventTaskReport:
 			// The report is recorded by the sink above. It is acknowledged here,
 			// without response.create. An unusable report has no call id to ack,

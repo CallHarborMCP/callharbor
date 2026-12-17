@@ -553,7 +553,7 @@ func (f *fakeAI) handle(ctx context.Context, c *websocket.Conn, m map[string]any
 		// The app sends session.close on a cap or a stop and waits for this
 		// acknowledgement before dropping the socket. A fake that never answers
 		// makes each close wait the full graceful timeout.
-		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"session.closed","event_id":"evt_closed","client_event_id":"ch_close"}`))
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"session.closed","event_id":"evt_closed","client_event_id":"ch_close","reason":"close_requested"}`))
 	}
 }
 

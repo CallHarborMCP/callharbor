@@ -187,7 +187,7 @@ func TestScriptedLiveCaptureAndCloseAnswer(t *testing.T) {
 	audio := base64.StdEncoding.EncodeToString([]byte("abcd"))
 	writeText(t, c, map[string]any{"type": "session.input_audio.append", "audio": audio})
 	writeText(t, c, map[string]any{"type": "session.close", "event_id": "ch_close"})
-	if got := readJSON(t, c); got["type"] != "session.closed" {
+	if got := readJSON(t, c); got["type"] != "session.closed" || got["reason"] != "close_requested" {
 		t.Fatalf("close answer: %v", got)
 	}
 	v := waitMessages(t, srv, "/v1/live/sessions", 3)
@@ -196,7 +196,9 @@ func TestScriptedLiveCaptureAndCloseAnswer(t *testing.T) {
 	}
 }
 
-func TestDefaultLiveNeverAnswersClose(t *testing.T) {
+// The default simulator answers a Live session.close with the documented
+// session.closed and reason close_requested, so validation confirms its close.
+func TestDefaultLiveAnswersCloseWithDocumentedReason(t *testing.T) {
 	_, srv := newServer(t)
 	c, _, err := dial(t, wsURL(srv, "/v1/live/sessions"), authHeader(testKey))
 	if err != nil {
@@ -206,10 +208,9 @@ func TestDefaultLiveNeverAnswersClose(t *testing.T) {
 	writeText(t, c, map[string]any{"type": "session.start", "session": map[string]any{"model": "m"}})
 	readJSON(t, c)
 	writeText(t, c, map[string]any{"type": "session.close"})
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	if _, _, err := c.Read(ctx); err == nil {
-		t.Fatal("default sim answered session.close")
+	got := readJSON(t, c)
+	if got["type"] != "session.closed" || got["reason"] != "close_requested" {
+		t.Fatalf("close answer: %v", got)
 	}
 }
 

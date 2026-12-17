@@ -1,8 +1,15 @@
 // Package aivalidate checks whether an AI voice profile can start a provider
 // session. It runs one read-only probe: resolve the profile, dial it with the
-// production realtime adapter for its stored protocol, and close the session at
-// once. No audio is sent and no response is requested, so a probe never starts
-// model generation.
+// production realtime adapter for its stored protocol, and close the session.
+// No audio is sent and no response is requested, so a probe never starts model
+// generation.
+//
+// A GPT-Live session is closed with the documented session.close and
+// session.closed exchange, bounded by closeTimeout. A missing acknowledgement
+// does not change the verified status, because the handshake and capability
+// checks passed. It is reported as Result.CloseUnconfirmed so the caller can
+// log it. A Realtime session has no close acknowledgement and is closed with a
+// plain socket close.
 //
 // The package depends only on the realtime interfaces. It never infers a
 // protocol and never falls back to another one. A result is a fixed reason
@@ -13,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/audio"
 	"github.com/CallHarborMCP/callharbor/internal/realtime"
@@ -63,10 +71,24 @@ type ProfileResolver interface {
 	Resolve(ctx context.Context, ownerUserID, profileID string) (realtime.Profile, error)
 }
 
-// Result is the outcome of one probe.
+// Result is the outcome of one probe. CloseUnconfirmed is internal: it is set
+// only when a GPT-Live session did not acknowledge its close. It is never sent
+// to the caller or stored, and it does not change Status.
 type Result struct {
-	Status string
-	Reason string
+	Status           string
+	Reason           string
+	CloseUnconfirmed bool
+}
+
+// closeTimeout bounds the GPT-Live close exchange. It equals the call path's
+// voice.GracefulCloseTimeout, so both wait the same time for an acknowledgement.
+// The value is repeated here because aivalidate does not import voice.
+const closeTimeout = 5 * time.Second
+
+// gracefulCloser is implemented by a session whose protocol has a documented
+// close acknowledgement (GPT-Live). It is the same method the call engine uses.
+type gracefulCloser interface {
+	CloseGracefully(ctx context.Context) (realtime.Event, error)
 }
 
 // Probe runs read-only validations.
@@ -96,13 +118,21 @@ func (p *Probe) Check(ctx context.Context, owner, profileID string) (Result, err
 }
 
 // dial runs the production adapter for the profile's stored protocol with the
-// call requirements. The session is closed before it returns.
+// call requirements. The session is closed before it returns, on every path.
 func (p *Probe) dial(ctx context.Context, prof realtime.Profile) Result {
 	sess, err := p.dialers.Dial(ctx, prof, Requirements)
 	if err != nil {
 		return failed(classifyDial(err))
 	}
 	// The probe ends here. No audio is sent and no response is requested.
+	// The close is not bound to ctx: a cancelled request must still release the
+	// socket, and closeTimeout bounds the wait.
+	if gc, ok := sess.(gracefulCloser); ok {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+		defer cancel()
+		_, err := gc.CloseGracefully(cctx)
+		return Result{Status: StatusVerified, CloseUnconfirmed: err != nil}
+	}
 	_ = sess.Close()
 	return Result{Status: StatusVerified}
 }
