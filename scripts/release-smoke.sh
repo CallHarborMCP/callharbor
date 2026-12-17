@@ -134,9 +134,8 @@ printf '{"username":"smoke-admin","password":"%s"}\n' "$(openssl rand -hex 16)" 
 
 INITIAL="$IMAGE"
 if [[ -n "$PREV" ]]; then INITIAL="$PREV"; fi
-for ref in "$INITIAL" "$IMAGE"; do
-  docker image inspect "$ref" >/dev/null 2>&1 || docker pull "$ref" >/dev/null || die "cannot obtain image $ref"
-done
+# Images are not pre-pulled: Compose itself must obtain any reference that is absent locally
+# (pull_policy: missing), so the smoke test exercises the packaged install's real pull path.
 
 echo "[smoke] project $PROJECT: first install with $INITIAL" >&2
 start_stack "$INITIAL" "$PROJECT-data-1"

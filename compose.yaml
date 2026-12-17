@@ -1,7 +1,9 @@
 services:
   callharbor:
-    image: ${CALLHARBOR_IMAGE:?Set CALLHARBOR_IMAGE to a locally built immutable image tag}
-    pull_policy: never
+    # Exact immutable reference: a published digest or version tag, or a local source-build tag.
+    image: ${CALLHARBOR_IMAGE:?Set CALLHARBOR_IMAGE in .env to an immutable published release reference or a locally built tag}
+    # Pull only when this exact reference is absent locally. Never refreshes an existing image.
+    pull_policy: missing
     restart: unless-stopped
     stop_grace_period: 40s
     ports:

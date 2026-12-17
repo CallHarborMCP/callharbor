@@ -30,17 +30,19 @@ grep -qxF "CALLHARBOR_IMAGE=$REF" "$OUT/example.env" \
   echo "CallHarbor installation (image: $REF)"
   echo
   echo "1. Verify this directory (SHA256SUMS covers compose.yaml, example.env and this file):"
+  if [[ "$REF" == *@sha256:* ]]; then
+    echo "     gh attestation verify SHA256SUMS --repo CallHarborMCP/callharbor --signer-workflow CallHarborMCP/callharbor/.github/workflows/release.yml"
+  fi
   echo "     sha256sum -c SHA256SUMS"
   if [[ "$REF" == *@sha256:* ]]; then
     echo "2. Verify the image attestation (GitHub build provenance for this digest):"
-    echo "     gh attestation verify oci://$REF --repo CallHarborMCP/callharbor"
-    echo "3. Pull the image by digest (Compose uses pull_policy: never and does not pull):"
-    echo "     docker pull $REF"
-    echo "4. Copy example.env to .env, set CALLHARBOR_MASTER_KEY_PATH, CALLHARBOR_BACKUP_PATH"
+    echo "     gh attestation verify oci://$REF --repo CallHarborMCP/callharbor --signer-workflow CallHarborMCP/callharbor/.github/workflows/release.yml"
+    echo "3. Copy example.env to .env, set CALLHARBOR_MASTER_KEY_PATH, CALLHARBOR_BACKUP_PATH"
     echo "   and CALLHARBOR_OPTIONAL_ENV_FILE, then run: docker compose config --quiet && docker compose up -d"
+    echo "   Compose pulls the pinned image when it is not present locally; no separate docker pull is needed."
   else
     echo "2. This is a local candidate image, not a published release: it has no attestation."
-    echo "3. Build or load the image with the tag above, then copy example.env to .env,"
+    echo "3. Build the image with the tag above first (Compose never builds it; a missing local tag fails), then copy example.env to .env,"
     echo "   set CALLHARBOR_MASTER_KEY_PATH, CALLHARBOR_BACKUP_PATH and CALLHARBOR_OPTIONAL_ENV_FILE,"
     echo "   and run: docker compose config --quiet && docker compose up -d"
   fi

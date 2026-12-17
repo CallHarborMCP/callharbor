@@ -164,8 +164,8 @@ A routine drill can run beside production without stopping or replacing its cont
 ## Upgrades
 
 1. Take a backup of the current version, as above.
-2. Choose the new `CALLHARBOR_IMAGE` reference. For a source build, use a new tag containing the full source revision and build it with `docker build -t "$NEW_TAG" .` as in [docker.md](docker.md#image-selection-and-published-releases). For a published release, use its digest reference (`ghcr.io/callharbormcp/callharbor@sha256:<digest>`) once one exists; see [docker.md](docker.md#published-releases-not-available-yet). Never retag or prune the previous image; for a source build, record its image ID with `docker image inspect "$OLD_TAG" --format '{{.Id}}'`, and for a published release, keep the old digest reference.
-3. After taking the backup, update `CALLHARBOR_IMAGE` in `.env` to the new tag and run `docker compose up -d` on the same data volume. Compose does not build or pull. Migrations run at startup before the listener opens.
+2. Choose the new `CALLHARBOR_IMAGE` reference. For a source build, use a new tag containing the full source revision and build it with `docker build -t "$NEW_TAG" .` as in [docker.md](docker.md#image-selection-and-published-releases). For a published release, use its digest reference (`ghcr.io/callharbormcp/callharbor@sha256:<digest>`) from the release's `example.env`; see [docker.md](docker.md#published-releases). Never retag or prune the previous image; for a source build, record its image ID with `docker image inspect "$OLD_TAG" --format '{{.Id}}'`, and for a published release, keep the old digest reference.
+3. After taking the backup, update `CALLHARBOR_IMAGE` in `.env` to the new tag and run `docker compose up -d` on the same data volume. Compose pulls a published image only when that exact reference is missing locally, and it never builds: a source-build tag must already exist. Migrations run at startup before the listener opens.
 4. Check `GET /readyz` and sign in. Tags can be moved by an operator; do not overwrite a tag retained for rollback, and verify its image ID before using it.
 
 ## Rollback

@@ -189,18 +189,61 @@ stage_browser_e2e() {
   fi
 }
 
-# Stage candidate (full only): release-candidate exercise. A native candidate from this tree,
-# packaged and smoke-tested without any push or login. --previous is the same image, so this checks
-# the upgrade and rollback mechanics only, not a version-to-version upgrade.
+# Stage candidate (full only): release-candidate exercise without any push to a public registry or login.
+# The candidate is pushed to a throwaway loopback registry, every local copy is removed, and the package is
+# built from the registry digest reference. Compose therefore has to pull both the digest reference
+# (--previous, first install) and the version-tag reference (the upgrade) from the registry. --previous is the same image, so
+# this checks the upgrade and rollback mechanics only, not a version-to-version upgrade.
+# Pinned registry:2 image index (same pinning style as HELPER in release-smoke.sh).
 # These are globals, not locals: the EXIT trap reads them after this function has returned.
+CANDIDATE_REGISTRY_IMAGE="registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
+cleanup_candidate() {
+  local rc=$?
+  # -v removes the anonymous volume the registry image declares (VOLUME /var/lib/registry).
+  docker rm -fv "$CANDIDATE_REGISTRY" >/dev/null 2>&1 || true
+  docker image rm -f "$CANDIDATE_TAG" "$CANDIDATE_REF" ${CANDIDATE_DIGEST_REF:+"$CANDIDATE_DIGEST_REF"} >/dev/null 2>&1 || true
+  rm -rf "$CANDIDATE_DIR"
+  exit "$rc"
+}
 stage_candidate() {
-  CANDIDATE_TAG="callharbor:verify-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+  local suffix port repo_digest digest
+  suffix="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+  CANDIDATE_TAG="callharbor:verify-$suffix"
+  CANDIDATE_REGISTRY="callharbor-verify-registry-$suffix"
   CANDIDATE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/callharbor-candidate.XXXXXX")"
-  trap 'docker image rm -f "$CANDIDATE_TAG" >/dev/null 2>&1 || true; rm -rf "$CANDIDATE_DIR"' EXIT
+  CANDIDATE_REF=""
+  CANDIDATE_DIGEST_REF=""
+  trap cleanup_candidate EXIT
+  port="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
+  # Insecure loopback registries are allowed by Docker's default insecure-registry list (127.0.0.0/8).
+  docker run -d --name "$CANDIDATE_REGISTRY" -p "127.0.0.1:$port:5000" "$CANDIDATE_REGISTRY_IMAGE" >/dev/null
+  local deadline=$(( SECONDS + 60 ))
+  until curl -fsS --max-time 2 "http://127.0.0.1:$port/v2/" >/dev/null 2>&1; do
+    (( SECONDS < deadline )) || { echo "candidate: registry did not start on 127.0.0.1:$port" >&2; exit 1; }
+    sleep 1
+  done
   # Candidates report their source commit as the version. .git is not in the build context.
   docker build --build-arg "VERSION=candidate-$(git rev-parse --short=12 HEAD)" -t "$CANDIDATE_TAG" .
-  bash scripts/release-package.sh "$CANDIDATE_TAG" "$CANDIDATE_DIR/package"
-  bash scripts/release-smoke.sh "$CANDIDATE_TAG" "$CANDIDATE_DIR/package" --previous "$CANDIDATE_TAG"
+  CANDIDATE_REF="127.0.0.1:$port/callharbor:candidate"
+  docker tag "$CANDIDATE_TAG" "$CANDIDATE_REF"
+  docker push "$CANDIDATE_REF" >/dev/null
+  # RepoDigests is set by the push: the registry reference with the digest the registry stored.
+  repo_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$CANDIDATE_REF")"
+  digest="${repo_digest##*@}"
+  [[ "$repo_digest" == "127.0.0.1:$port/callharbor@sha256:"* && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+    || { echo "candidate: unexpected RepoDigests entry: $repo_digest" >&2; exit 1; }
+  # Remove every local copy so Compose must pull from the registry by tag and by digest.
+  docker image rm -f "$CANDIDATE_TAG" "$CANDIDATE_REF" "127.0.0.1:$port/callharbor@$digest" >/dev/null 2>&1 || true
+  for ref in "$CANDIDATE_TAG" "$CANDIDATE_REF"; do
+    if docker image inspect "$ref" >/dev/null 2>&1; then
+      echo "candidate: local copy $ref was not removed" >&2; exit 1
+    fi
+  done
+  CANDIDATE_DIGEST_REF="127.0.0.1:$port/callharbor@$digest"
+  bash scripts/release-package.sh "$CANDIDATE_DIGEST_REF" "$CANDIDATE_DIR/package"
+  # The first install (--previous) is the digest, the upgrade is the version-tag reference. Pulling the
+  # digest first stores no tag locally, so the tag upgrade must also be pulled from the registry.
+  bash scripts/release-smoke.sh "$CANDIDATE_REF" "$CANDIDATE_DIR/package" --previous "127.0.0.1:$port/callharbor@$digest"
 }
 
 run_stage() {
