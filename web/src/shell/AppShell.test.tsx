@@ -276,6 +276,108 @@ describe("AppShell", () => {
     });
   });
 
+  describe("settings sub-pages", () => {
+    it("shows the sub-navigation with the current page and one h1", () => {
+      stubApi();
+      setPath("/settings/recording");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      const subnav = screen.getByRole("navigation", { name: "Settings sections" });
+      expect(within(subnav).getAllByRole("link").map((link) => link.textContent)).toEqual([
+        "Appearance",
+        "Recording and retention",
+        "Sign-in methods",
+      ]);
+      expect(within(subnav).getByRole("link", { name: "Recording and retention" })).toHaveAttribute("aria-current", "page");
+      expect(within(subnav).getByRole("link", { name: "Appearance" })).not.toHaveAttribute("aria-current");
+      expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+      expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    });
+
+    it("keeps Settings current in the sidebar on every settings page", () => {
+      stubApi();
+      setPath("/settings/sign-in");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    });
+
+    it("treats an unknown settings sub-page as not-found", () => {
+      stubApi();
+      setPath("/settings/x");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      expect(screen.getByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+      expect(window.location.pathname).toBe("/settings/x");
+    });
+
+    it("moves an OIDC result flag from /settings to the sign-in page, where it is shown", async () => {
+      stubApi();
+      setPath("/settings?oidc_error=denied");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+      await waitFor(() => expect(window.location.pathname).toBe("/settings/sign-in"));
+      expect(screen.getByRole("link", { name: "Sign-in methods" })).toHaveAttribute("aria-current", "page");
+    });
+  });
+
+  describe("phone Menu disclosure", () => {
+    it("opens the navigation from the Menu button and reports it as expanded", () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      const menu = screen.getByRole("button", { name: "Menu" });
+      expect(menu).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(menu);
+
+      expect(menu).toHaveAttribute("aria-expanded", "true");
+      expect(menu).toHaveAttribute("aria-controls", "primary-navigation");
+      expect(document.getElementById("primary-navigation")).toHaveAttribute("data-open", "true");
+    });
+
+    it("closes on Escape and returns focus to the Menu button", () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      const menu = screen.getByRole("button", { name: "Menu" });
+      fireEvent.click(menu);
+      fireEvent.keyDown(screen.getByRole("button", { name: "Dashboard" }), { key: "Escape" });
+
+      expect(menu).toHaveAttribute("aria-expanded", "false");
+      expect(menu).toHaveFocus();
+    });
+
+    it("closes after a destination is chosen", () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      const menu = screen.getByRole("button", { name: "Menu" });
+      fireEvent.click(menu);
+      fireEvent.click(screen.getByRole("button", { name: "Connected apps" }));
+
+      expect(window.location.pathname).toBe("/apps");
+      expect(menu).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("keeps the account block and the grouped navigation inside the panel", () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={adminSession} onSignedOut={() => {}} />);
+
+      const panel = document.getElementById("primary-navigation");
+      expect(panel).not.toBeNull();
+      expect(within(panel as HTMLElement).getByText("Signed in as root (administrator)")).toBeInTheDocument();
+      expect(within(panel as HTMLElement).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+      expect(within(panel as HTMLElement).getByRole("group", { name: "Calls" })).toBeInTheDocument();
+      expect(within(panel as HTMLElement).getByRole("group", { name: "Configuration" })).toBeInTheDocument();
+      expect(within(panel as HTMLElement).getByRole("group", { name: "Administration" })).toBeInTheDocument();
+    });
+  });
+
   it("signs out through the logout endpoint", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);

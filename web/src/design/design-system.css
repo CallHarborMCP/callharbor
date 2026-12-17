@@ -68,6 +68,8 @@ input:not([type="checkbox"]):not([type="radio"]) {
 .ch-skip:focus { top: var(--space-2); }
 
 .ch-shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+/* The phone top app bar. Desktop shows the sidebar brand instead, so the bar is hidden there. */
+.ch-topbar { display: none; }
 
 .ch-sidebar {
   background: var(--surface);
@@ -78,16 +80,24 @@ input:not([type="checkbox"]):not([type="radio"]) {
   gap: var(--space-4);
 }
 .ch-brand { font-weight: 700; padding: 0 var(--space-2); letter-spacing: -0.01em; }
+
+/* Navigation groups: a label, then its destinations. Each group after the first is divided from the one above. */
+.ch-nav-group + .ch-nav-group { border-top: 1px solid var(--line); padding-top: var(--space-3); }
+.ch-nav-group-label { margin: 0 0 var(--space-1); padding-inline: var(--space-2); font-size: 0.8rem; font-weight: 600; color: var(--muted); }
 .ch-nav ul { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-1); }
-.ch-nav button { width: 100%; text-align: left; border-color: transparent; background: transparent; }
+.ch-nav button { width: 100%; min-height: var(--control-min); text-align: left; border-color: transparent; background: transparent; }
 .ch-nav button[aria-current="page"] {
   background: var(--accent-soft);
   color: var(--accent-ink);
   font-weight: 600;
 }
 
+/* The signed-in account, pinned to the bottom of the sidebar. */
+.ch-account { margin-top: auto; display: grid; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.ch-account p { margin: 0; overflow-wrap: anywhere; }
+.ch-account button { justify-self: start; }
+
 .ch-main { padding: var(--space-6); min-width: 0; }
-.ch-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-6); }
 .ch-muted { color: var(--muted); }
 
 .ch-panel {
@@ -139,8 +149,6 @@ input:not([type="checkbox"]):not([type="radio"]) {
 .ch-status { color: var(--ok); }
 .ch-alert { color: var(--fail); font-weight: 600; }
 
-.ch-bottom-nav { display: none; }
-
 .ch-table-wrap {
   overflow-x: auto;
   background: var(--surface);
@@ -155,33 +163,29 @@ th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
+/* Phone and tablet (768px and below): a sticky top app bar with a Menu disclosure. The panel holds the
+   same grouped navigation and the account block, one column, so no label wraps onto a second row. */
 @media (max-width: 768px) {
-  .ch-shell { grid-template-columns: minmax(0, 1fr); }
-  .ch-sidebar {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: 100%;
-    min-width: 0;
-    flex-direction: row;
-    padding: var(--space-1);
-    gap: 0;
-    border-right: none;
-    border-top: 1px solid var(--line);
+  /* Rows take their content's height. The grid would otherwise stretch the top bar on a short page. */
+  .ch-shell { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .ch-topbar {
+    position: sticky;
+    top: 0;
     z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-4);
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
   }
-  .ch-brand { display: none; }
-  /* Six sections in a 3 x 2 grid: whole labels, 44px+ targets, no sideways scroll at 320px. */
-  .ch-nav { flex: 1; min-width: 0; }
-  .ch-nav ul { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
-  .ch-nav li { display: flex; min-width: 0; }
-  .ch-nav button { text-align: center; white-space: normal; line-height: 1.15; padding-block: 0.3rem; min-width: 0; font-size: 0.85rem; }
-  /* Clears the fixed bottom bar. Equals 7rem at --phone-nav-height 6.5rem, so full-page captures are unchanged. */
-  .ch-main { padding: var(--space-4) var(--space-4) calc(var(--phone-nav-height) + var(--space-2)); }
-  /* A control focused with Tab is scrolled only to the viewport's bottom edge, which is under the fixed bar.
-     Scroll padding keeps it clear of the bar (WCAG 2.4.11). */
-  html { scroll-padding-bottom: calc(var(--phone-nav-height) + var(--space-3)); }
+  .ch-topbar button { min-height: var(--control-min); }
+  .ch-sidebar { display: none; border-right: none; border-bottom: 1px solid var(--line); padding: var(--space-3) var(--space-4); }
+  .ch-sidebar[data-open="true"] { display: flex; }
+  .ch-sidebar > .ch-brand { display: none; }
+  .ch-account { margin-top: 0; }
+  .ch-main { padding: var(--space-4); }
 }
 
 @media (max-width: 360px) {
@@ -294,10 +298,6 @@ h2[tabindex="-1"]:focus { outline: none; }
   .ch-grant-confirm { grid-column: 1 / -1; }
 }
 
-@media (max-width: 768px) {
-  .ch-nav button { font-size: 0.8rem; padding-inline: var(--space-2); }
-}
-
 @media (max-width: 360px) {
   .ch-consent-page { padding-inline: var(--space-2); }
   .ch-consent-card { padding: var(--space-4); }
@@ -313,7 +313,6 @@ h2[tabindex="-1"]:focus { outline: none; }
  * Signed-in shell, dashboard and call history. Colors come from tokens only.
  * ------------------------------------------------------------------------- */
 
-.ch-header { justify-content: flex-end; }
 .ch-section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); }
 .ch-section-head h2 { margin: 0; }
 .ch-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-4); }
@@ -581,10 +580,8 @@ h2[tabindex="-1"]:focus { outline: none; }
   .ch-timeline-item { padding-left: var(--space-2); }
 }
 
-/* Phone and tablet layout: the bottom bar, 44px targets, no horizontal page scroll. */
+/* Phone and tablet layout: 44px targets, no horizontal page scroll. */
 @media (max-width: 768px) {
-  .ch-nav button { min-height: var(--control-min); }
-  .ch-header { justify-content: space-between; }
   .ch-filters { gap: var(--space-2); }
   .ch-field--search { flex-basis: 100%; }
   .ch-filters > .ch-field:not(.ch-field--search) { flex: 1 1 calc(50% - var(--space-2)); }
@@ -824,14 +821,3 @@ textarea {
 /* Content access and diagnostics roots: a grid child may shrink, so wide content cannot widen the page. */
 .ch-content-access, .ch-diagnostics { min-width: 0; display: grid; gap: var(--space-4); }
 
-/* The Administration item sits below a divider in the sidebar. Its full label is always shown. */
-.ch-nav li.ch-nav-admin { border-top: 1px solid var(--line); padding-top: var(--space-1); }
-@media (max-width: 768px) {
-  .ch-nav li.ch-nav-admin { border-top: none; padding-top: 0; }
-}
-/* The label is one word. Phone cells are about 100px at 320px, so below 340px the font steps down
-   to keep "Administration" on one line. admin.spec.ts asserts that it stays on one line at every width.
-   The button sizing comes from the phone bottom-bar `.ch-nav button` rule. */
-@media (max-width: 340px) {
-  .ch-nav li.ch-nav-admin button { font-size: 0.75rem; }
-}

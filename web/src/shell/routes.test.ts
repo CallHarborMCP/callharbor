@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { adminCallPath, adminPath, callDetailPath, callsPath, parseRoute, sectionPath } from "./routes";
+import {
+  adminCallPath,
+  adminPath,
+  callDetailPath,
+  callsPath,
+  parseRoute,
+  sectionPath,
+  settingsPath,
+} from "./routes";
 
 describe("parseRoute", () => {
   it("maps each top-level path to its section", () => {
@@ -8,7 +16,19 @@ describe("parseRoute", () => {
     expect(parseRoute("/users")).toEqual({ section: "users" });
     expect(parseRoute("/profiles")).toEqual({ section: "profiles" });
     expect(parseRoute("/apps")).toEqual({ section: "apps" });
-    expect(parseRoute("/settings")).toEqual({ section: "settings" });
+    expect(parseRoute("/settings")).toEqual({ section: "settings", page: "appearance" });
+  });
+
+  it("maps each settings sub-page path to its page", () => {
+    expect(parseRoute("/settings/recording")).toEqual({ section: "settings", page: "recording" });
+    expect(parseRoute("/settings/sign-in")).toEqual({ section: "settings", page: "sign-in" });
+  });
+
+  it("treats unknown and non-listed settings sub-pages as not-found", () => {
+    expect(parseRoute("/settings/x")).toEqual({ section: "not-found" });
+    expect(parseRoute("/settings/appearance")).toEqual({ section: "not-found" });
+    expect(parseRoute("/settings/recording/extra")).toEqual({ section: "not-found" });
+    expect(parseRoute("/settings/")).toEqual({ section: "settings", page: "appearance" });
   });
 
   it("maps each administration area path to its section", () => {
@@ -44,7 +64,7 @@ describe("parseRoute", () => {
 
   it("ignores a trailing slash", () => {
     expect(parseRoute("/calls/")).toEqual({ section: "calls", callId: null });
-    expect(parseRoute("/settings/")).toEqual({ section: "settings" });
+    expect(parseRoute("/settings/")).toEqual({ section: "settings", page: "appearance" });
   });
 
   it("treats unknown and malformed paths as not-found", () => {
@@ -58,6 +78,9 @@ describe("path builders", () => {
   it("builds section and call paths", () => {
     expect(sectionPath("users")).toBe("/users");
     expect(sectionPath("dashboard")).toBe("/");
+    expect(settingsPath("appearance")).toBe("/settings");
+    expect(settingsPath("recording")).toBe("/settings/recording");
+    expect(settingsPath("sign-in")).toBe("/settings/sign-in");
     expect(callsPath()).toBe("/calls");
     expect(callsPath("q=abc&status=ended")).toBe("/calls?q=abc&status=ended");
     expect(callDetailPath("call/1")).toBe("/calls/call%2F1");

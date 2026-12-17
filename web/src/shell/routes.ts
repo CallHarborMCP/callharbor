@@ -5,6 +5,10 @@
 export const ADMIN_AREAS = ["users", "policies", "sharing", "audit", "diagnostics", "content"] as const;
 export type AdminArea = (typeof ADMIN_AREAS)[number];
 
+/** The settings pages. "appearance" is the settings root at /settings; the others have their own address. */
+export type SettingsPage = "appearance" | "recording" | "sign-in";
+const SETTINGS_SUBPAGES = ["recording", "sign-in"] as const satisfies readonly SettingsPage[];
+
 export type Section = "dashboard" | "calls" | "users" | "profiles" | "apps" | "settings" | "admin";
 
 export type Route =
@@ -14,17 +18,16 @@ export type Route =
   | { readonly section: "users" }
   | { readonly section: "profiles" }
   | { readonly section: "apps" }
-  | { readonly section: "settings" }
+  | { readonly section: "settings"; readonly page: SettingsPage }
   | { readonly section: "admin"; readonly area: AdminArea; readonly callId: null }
   | { readonly section: "admin"; readonly area: "content"; readonly callId: string }
   | { readonly section: "not-found" };
 
-const PATHS: Record<Exclude<Section, "calls" | "admin">, string> = {
+const PATHS: Record<Exclude<Section, "calls" | "admin" | "settings">, string> = {
   dashboard: "/",
   users: "/users",
   profiles: "/profiles",
   apps: "/apps",
-  settings: "/settings",
 };
 
 /** Parses a pathname into a route. Unknown paths are "not-found", never a redirect. */
@@ -35,7 +38,10 @@ export function parseRoute(pathname: string): Route {
   if (path === "/users") return { section: "users" };
   if (path === "/profiles") return { section: "profiles" };
   if (path === "/apps") return { section: "apps" };
-  if (path === "/settings") return { section: "settings" };
+  if (path === "/settings") return { section: "settings", page: "appearance" };
+  const settings = /^\/settings\/([^/]+)$/.exec(path);
+  const settingsPage = settings?.[1];
+  if (settingsPage !== undefined && isSettingsSubpage(settingsPage)) return { section: "settings", page: settingsPage };
   const admin = /^\/admin\/([^/]+)$/.exec(path);
   if (admin && isAdminArea(admin[1])) return { section: "admin", area: admin[1], callId: null };
   const adminCall = /^\/admin\/content\/calls\/([^/]+)$/.exec(path);
@@ -51,9 +57,18 @@ export function parseRoute(pathname: string): Route {
   return { section: "not-found" };
 }
 
-/** The path for a top-level section. Calls and admin have their own builders. */
-export function sectionPath(section: Exclude<Section, "calls" | "admin">): string {
+/** The path for a top-level section. Calls, admin and settings have their own builders. */
+export function sectionPath(section: Exclude<Section, "calls" | "admin" | "settings">): string {
   return PATHS[section];
+}
+
+/** The path for one settings sub-page. Appearance is the settings root. */
+export function settingsPath(page: SettingsPage): string {
+  return page === "appearance" ? "/settings" : `/settings/${page}`;
+}
+
+function isSettingsSubpage(value: string): value is (typeof SETTINGS_SUBPAGES)[number] {
+  return (SETTINGS_SUBPAGES as readonly string[]).includes(value);
 }
 
 /** The path for one administration area. */

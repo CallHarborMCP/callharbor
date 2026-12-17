@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { captureChecked, widths, type WidthName } from "./visual-helpers";
 import { EMPTY_USER, ROOT_USERNAME, VISUAL_USER, visualPassword } from "./visual-fixture";
-import { DARK, LIGHT, applyAppearance, openAdminArea, openDashboardAllTime, signIn } from "./visual-session";
+import { DARK, LIGHT, applyAppearance, chooseNav, openAdminArea, openDashboardAllTime, signIn } from "./visual-session";
 
 const WIDTH_NAMES = Object.keys(widths) as WidthName[];
 
@@ -198,7 +198,7 @@ test.describe("empty state for a user with no calls", () => {
       await applyAppearance(page, LIGHT, EMPTY_SIGNED_IN);
       // The dashboard defaults to "Last 7 days", which is computed from the live clock. Baselines use
       // All time only, so the window is switched before the capture.
-      await page.getByRole("button", { name: "Dashboard", exact: true }).click();
+      await chooseNav(page, "Dashboard");
       await openDashboardAllTime(page);
       await expect(page.getByText("No calls yet. Calls placed through MCP or the API appear here.")).toBeVisible();
       await captureChecked(page, widths[width], `empty-dashboard-${width}`);
@@ -208,7 +208,7 @@ test.describe("empty state for a user with no calls", () => {
       await page.setViewportSize(widths[width]);
       await signIn(page, EMPTY_USER, visualPassword(EMPTY_USER), "user");
       await applyAppearance(page, LIGHT, EMPTY_SIGNED_IN);
-      await page.getByRole("button", { name: "Calls", exact: true }).click();
+      await chooseNav(page, "Calls");
       await expect(page.getByRole("heading", { level: 1, name: "Calls" })).toBeVisible();
       await expect(page.getByText("No calls yet.", { exact: true })).toBeVisible();
       await captureChecked(page, widths[width], `empty-calls-${width}`);

@@ -161,6 +161,8 @@ func TestSPAShellServedOnClientRoutes(t *testing.T) {
 		"/profiles",
 		"/apps",
 		"/settings",
+		"/settings/recording",
+		"/settings/sign-in",
 		"/admin/users",
 		"/admin/policies",
 		"/admin/sharing",

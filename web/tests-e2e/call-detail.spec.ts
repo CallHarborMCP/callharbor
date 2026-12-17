@@ -142,7 +142,7 @@ async function signIn(page: Page, username: string, password: string, role: "use
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByText(`Signed in as ${username} (${role})`)).toBeVisible();
+  await expect(page.getByText(`Signed in as ${username} (${role})`)).toBeAttached();
 }
 
 /**

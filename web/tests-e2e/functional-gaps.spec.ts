@@ -11,8 +11,11 @@ import {
   LIGHT,
   applyAppearance,
   ensureRecordingOn,
+  expectSignedInAs,
+  menuButton,
   openAdminArea,
   openCalls,
+  openMenuIfPhone,
   setRecording,
   signIn,
   signInAsVisualUser,
@@ -87,10 +90,14 @@ async function createPeerUser(request: APIRequestContext) {
   return { username, password };
 }
 
-/** The sidebar or bottom navigation button with this name. */
+/**
+ * The sidebar button with this name. At phone width the sidebar is the Menu panel, which must be open
+ * before its buttons can be used, so this opens it first. Use the locator only after that.
+ */
 function navButton(page: Page, name: string): Locator {
-  return page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name, exact: true });
+  return page.getByRole("navigation", { name: "Sections", exact: true }).getByRole("button", { name, exact: true });
 }
+
 
 /**
  * Presses Tab until the target is the focused element. It never calls focus() on the
@@ -196,7 +203,7 @@ test.describe("cross-device appearance on the real server", () => {
     try {
       const page = await context.newPage();
       await signInAsVisualUser(page);
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await navButton(page, "Settings").click();
       const put = page.waitForRequest((r) => r.url().endsWith("/api/preferences/appearance") && r.method() === "PUT");
       await page.getByRole("button", { name: "Dark", exact: true }).click();
       const request = await put;
@@ -219,6 +226,7 @@ test.describe("English only under cs-CZ and Europe/Prague", () => {
     await signInAsVisualUser(page);
     await expectEnglishOnly(page);
 
+    await openMenuIfPhone(page);
     await navButton(page, "Dashboard").click();
     await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
     await expectEnglishOnly(page);
@@ -232,11 +240,14 @@ test.describe("English only under cs-CZ and Europe/Prague", () => {
     await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
     await expectEnglishOnly(page);
 
+    await openMenuIfPhone(page);
     await navButton(page, "AI profiles").click();
     await expect(page.getByRole("heading", { level: 1, name: "AI profiles" })).toBeVisible();
     await expectEnglishOnly(page);
 
+    await openMenuIfPhone(page);
     await navButton(page, "Settings").click();
+    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
     await expectEnglishOnly(page);
   });
@@ -266,8 +277,9 @@ test.describe("keyboard-only journey with visible focus", () => {
     await page.keyboard.type(visualPassword("user"));
     await tabTo(page, page.getByRole("button", { name: "Sign in", exact: true }), "sign-in button");
     await page.keyboard.press("Enter");
-    await expect(page.getByText(`Signed in as ${VISUAL_USER} (user)`)).toBeVisible();
+    await expectSignedInAs(page, `${VISUAL_USER} (user)`);
 
+    // The keyboard journey runs at desktop width, where the sidebar is always open.
     const callsHeading = page.getByRole("heading", { level: 1, name: "Calls" });
     await tabTo(page, navButton(page, "Calls"), "Calls navigation button");
     await assertFocusVisible(page);
@@ -304,6 +316,7 @@ test.describe("touch navigation and target sizes on a phone", () => {
   test("tap moves through Calls, a call, back and Settings, and controls meet 44 by 44", async ({ page }) => {
     await signInAsVisualUser(page);
 
+    await menuButton(page).tap();
     await navButton(page, "Calls").tap();
     await expect(page.getByRole("heading", { level: 1, name: "Calls" })).toBeVisible();
     await expectTouchTargets(page, "calls");
@@ -313,9 +326,14 @@ test.describe("touch navigation and target sizes on a phone", () => {
     await page.getByRole("link", { name: "Back to calls", exact: true }).tap();
     await expect(page.getByRole("heading", { level: 1, name: "Calls" })).toBeVisible();
 
+    await menuButton(page).tap();
     await navButton(page, "Settings").tap();
+    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
-    // Measure only once the recording setting has loaded, so its switch and text have their final size.
+    // The recording switch is on its own sub-page. Measure only once its setting has loaded, so the
+    // switch and text have their final size.
+    await page.getByRole("navigation", { name: "Settings sections", exact: true }).getByRole("link", { name: "Recording and retention", exact: true }).tap();
+    await expect(page.getByRole("heading", { level: 2, name: "Call recording" })).toBeVisible();
     await expect(page.getByRole("switch", { name: "Record my calls" })).toBeVisible();
     await expect(page.locator("[aria-busy='true']")).toHaveCount(0);
     await expect(page.getByText("Loading recording setting...")).toHaveCount(0);
@@ -323,28 +341,27 @@ test.describe("touch navigation and target sizes on a phone", () => {
   });
 });
 
-// WCAG 2.4.11 (Focus Not Obscured, minimum, AA). At phone widths the primary navigation is a fixed bar
-// at the bottom of the viewport. The browser scrolls a focused control into view, but only to the
-// viewport's edge, so a control can end up under the bar. These tests press Tab to a control in the
-// middle of a page and assert that its box does not overlap the bar.
-test.describe("focus is not obscured by the phone bottom bar", () => {
+// The phone top bar is sticky, so a focused control scrolled under it would be hidden. Scrolling
+// keeps focus visible below it: these tests press Tab to a control in the middle of a page and assert
+// that its box does not overlap the top bar (WCAG 2.4.11 Focus Not Obscured, minimum).
+test.describe("focus is not obscured by the phone top bar", () => {
   for (const width of [390, 768] as const) {
     test.describe(`at ${width}px`, () => {
       test.use({ viewport: { width, height: width === 390 ? WIDTH_PHONE.height : 1024 }, timezoneId: "UTC", locale: "en-US" });
 
-      test("Tab to the recording switch in Settings is not under the bottom bar", async ({ page }) => {
+      test("Tab to the recording switch in Settings is not under the top bar", async ({ page }) => {
         await signInAsVisualUser(page);
         try {
           await openSettingsSettled(page, "off");
           await tabTo(page, page.getByRole("switch", { name: "Record my calls" }), "recording switch");
-          await expectNotUnderBottomBar(page, "recording switch");
+          await expectNotUnderTopBar(page, "recording switch");
         } finally {
           // The seeder leaves recording on, and openSettingsSettled turns it off. Restore it for later specs.
           await setRecording(page, true);
         }
       });
 
-      test("Tab to a transcript timestamp on a recorded call is not under the bottom bar", async ({ page }) => {
+      test("Tab to a transcript timestamp on a recorded call is not under the top bar", async ({ page }) => {
         const recorded = readManifest().owners[0].showcase?.recorded;
         if (!recorded) throw new Error("showcase manifest names no recorded call");
         await signInAsVisualUser(page);
@@ -353,45 +370,20 @@ test.describe("focus is not obscured by the phone bottom bar", () => {
         await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
         await waitForRecordingSettled(page);
         await tabTo(page, page.locator("button.ch-seek").first(), "first transcript timestamp");
-        await expectNotUnderBottomBar(page, "transcript timestamp");
+        await expectNotUnderTopBar(page, "transcript timestamp");
       });
     });
-  }
-
-  // The scroll padding must be at least as tall as the bar, or a focused control can still sit under it.
-  // Covers both navigations: the administrator has the extra "Administration" item.
-  for (const width of [320, 390, 768] as const) {
-    for (const role of ["user", "administrator"] as const) {
-      test(`scroll padding clears the bottom bar at ${width}px as ${role}`, async ({ page }) => {
-        await page.setViewportSize({ width, height: 844 });
-        if (role === "user") {
-          await signInAsVisualUser(page);
-        } else {
-          await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
-          await expect(navButton(page, "Administration")).toBeVisible();
-        }
-        await expect(page.locator(".ch-sidebar")).toBeVisible();
-        const measured = await page.evaluate(() => ({
-          barHeight: document.querySelector<HTMLElement>(".ch-sidebar")!.getBoundingClientRect().height,
-          scrollPaddingBottom: parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom),
-        }));
-        expect(
-          measured.barHeight,
-          `bottom bar height ${measured.barHeight}px must not exceed html scroll-padding-bottom ${measured.scrollPaddingBottom}px`,
-        ).toBeLessThanOrEqual(measured.scrollPaddingBottom);
-      });
-    }
   }
 });
 
 /**
- * Fails when the focused element's box overlaps the phone bottom bar (`.ch-sidebar`). Both boxes are
+ * Fails when the focused element's box overlaps the phone top bar (`.ch-topbar`). Both boxes are
  * viewport coordinates, so the check is on what the user can see at the moment of focus.
  */
-async function expectNotUnderBottomBar(page: Page, label: string) {
+async function expectNotUnderTopBar(page: Page, label: string) {
   const boxes = await page.evaluate(() => {
     const focused = document.activeElement as HTMLElement | null;
-    const bar = document.querySelector<HTMLElement>(".ch-sidebar");
+    const bar = document.querySelector<HTMLElement>(".ch-topbar");
     if (!focused || !bar) return null;
     const f = focused.getBoundingClientRect();
     const b = bar.getBoundingClientRect();
@@ -400,11 +392,39 @@ async function expectNotUnderBottomBar(page: Page, label: string) {
       bar: { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right) },
     };
   });
-  expect(boxes, `${label}: a focused element and the bottom bar exist`).not.toBeNull();
+  expect(boxes, `${label}: a focused element and the top bar exist`).not.toBeNull();
   const { focused, bar } = boxes!;
   const overlaps = focused.top < bar.bottom && focused.bottom > bar.top && focused.left < bar.right && focused.right > bar.left;
-  expect(overlaps, `${label} is under the bottom bar: focused ${JSON.stringify(focused)}, bar ${JSON.stringify(bar)}`).toBe(false);
+  expect(overlaps, `${label} is under the top bar: focused ${JSON.stringify(focused)}, bar ${JSON.stringify(bar)}`).toBe(false);
 }
+
+// The phone Menu is a disclosure: Menu opens the panel, Escape closes it and returns focus to Menu.
+test.describe("phone Menu disclosure", () => {
+  test.use({ viewport: WIDTH_PHONE, isMobile: true, hasTouch: true, timezoneId: "UTC", locale: "en-US" });
+
+  test("Menu opens the navigation, Escape closes it and returns focus to Menu", async ({ page }) => {
+    await signInAsVisualUser(page);
+    const menu = menuButton(page);
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("navigation", { name: "Sections", exact: true })).toBeHidden();
+
+    await menu.tap();
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("navigation", { name: "Sections", exact: true })).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(menu).toBeFocused();
+  });
+
+  test("the top bar and the Menu panel fit at 320px with no horizontal scroll", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 720 });
+    await signInAsVisualUser(page);
+    await menuButton(page).click();
+    await expect(page.getByRole("navigation", { name: "Sections", exact: true })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+  });
+});
 
 /** Asserts the focused element has a visible outline or box-shadow, which is the design system's focus ring. */
 async function assertFocusVisible(page: Page) {

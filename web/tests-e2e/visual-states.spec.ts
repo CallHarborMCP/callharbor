@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { captureChecked, openSettingsSettled, waitForRecordingSettled, waitForStableHeight, widths, type WidthName } from "./visual-helpers";
 import { readManifest } from "./visual-fixture";
-import { LIGHT, openAt, openCalls, setRecording } from "./visual-session";
+import { LIGHT, chooseNav, openAt, openCalls, setRecording } from "./visual-session";
 
 // Visual states of the signed-in product that the screen matrix does not cover: AI
 // profiles, the recording consent step, the error and not-found states, and the
@@ -11,7 +11,7 @@ import { LIGHT, openAt, openCalls, setRecording } from "./visual-session";
 const WIDTH_NAMES = Object.keys(widths) as WidthName[];
 
 async function openProfiles(page: Page) {
-  await page.getByRole("button", { name: "AI profiles", exact: true }).click();
+  await chooseNav(page, "AI profiles");
   await expect(page.getByRole("heading", { level: 2, name: "Your AI profiles" })).toBeVisible();
   // The seeded profile list is ready when its first item is in the document.
   await expect(page.getByRole("list", { name: "AI profiles" })).toBeVisible();

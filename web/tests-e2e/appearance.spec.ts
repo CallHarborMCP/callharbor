@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { chooseNav } from "./visual-session";
 
 const user = { id: "user-1", username: "alice", role: "user" };
 const admin = { id: "admin-1", username: "root", role: "admin" };
@@ -34,8 +35,9 @@ async function mockApi(page: Page, who: typeof user | typeof admin = user, store
 
 async function openSettings(page: Page) {
   await page.goto("/");
-  await expect(page.getByText("Signed in as alice (user)")).toBeVisible();
-  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByText("Signed in as alice (user)")).toBeAttached();
+  await chooseNav(page, "Settings");
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Appearance" })).toBeVisible();
 }
 
@@ -155,15 +157,18 @@ test.describe("appearance settings", () => {
     });
   }
 
-  test("phone width uses a bottom navigation bar and desktop uses a sidebar", async ({ page }) => {
+  test("phone width uses a top app bar with a Menu, and desktop uses a sidebar", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 800 });
     await openSettings(page);
-    const phoneBox = await page.getByRole("navigation", { name: "Sections" }).boundingBox();
-    expect(phoneBox?.y ?? 0).toBeGreaterThan(700);
+    // The top bar is at the top of the viewport, and the Menu panel is closed until Menu is used.
+    const topBox = await page.locator(".ch-topbar").boundingBox();
+    expect(topBox?.y ?? 999).toBeLessThan(1);
+    await expect(page.getByRole("navigation", { name: "Sections", exact: true })).toBeHidden();
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    const desktopBox = await page.getByRole("navigation", { name: "Sections" }).boundingBox();
+    await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeHidden();
+    const desktopBox = await page.getByRole("navigation", { name: "Sections", exact: true }).boundingBox();
     expect(desktopBox?.x ?? 999).toBeLessThan(40);
-    expect(desktopBox?.y ?? 999).toBeLessThan(100);
+    expect(desktopBox?.y ?? 999).toBeLessThan(200);
   });
 });

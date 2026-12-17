@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { chooseNav, openMenuIfPhone } from "./visual-session";
 
 // The administration console against the real Go server on the profile server (4177). That server
 // holds the master key and the voice simulator allowlist, and has no public URL, so no call worker
@@ -102,12 +103,12 @@ async function signIn(page: Page, username: string, password: string) {
 
 async function signInUI(page: Page, username: string, password: string, role: "administrator" | "user") {
   await signIn(page, username, password);
-  await expect(page.getByText(`Signed in as ${username} (${role})`)).toBeVisible();
+  await expect(page.getByText(`Signed in as ${username} (${role})`)).toBeAttached();
 }
 
 /** Opens one administration area from the Administration navigation. */
 async function openAdmin(page: Page, area: AdminArea) {
-  await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Administration", exact: true }).click();
+  await chooseNav(page, "Administration");
   await page.getByRole("navigation", { name: "Administration sections" }).getByRole("link", { name: AREA_LABELS[area], exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: AREA_LABELS[area] })).toBeVisible();
 }
@@ -505,9 +506,11 @@ for (const width of [
           await expectNoHorizontalOverflow(page);
           await expectNoSeriousA11y(page, `${area} at ${width.name}`);
         }
-        const adminItem = page.getByRole("navigation", { name: "Sections" }).locator("li.ch-nav-admin");
+        // The Administration item is in the Administration group of the sidebar, which is the Menu panel on phones.
+        await openMenuIfPhone(page);
+        const adminItem = page.getByRole("group", { name: "Administration" });
         if (width.viewport.width === 360) {
-          // Six items for an administrator: Dashboard, Calls, AI profiles, Connected apps, Settings and Administration.
+          // Six destinations for an administrator: Dashboard, Calls, AI profiles, Connected apps, Settings and Administration.
           await expect(page.getByRole("navigation", { name: "Sections" }).locator("li")).toHaveCount(6);
         }
         // The full label at every width, including 320px. Its visible text is also its accessible name

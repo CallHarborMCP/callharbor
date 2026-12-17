@@ -24,8 +24,8 @@ Preferences follow the account across devices. A theme, preset, accent or densit
 
 ## Layout and responsiveness
 
-- Desktop (above 768px): sidebar navigation.
-- Phone and tablet (768px and below): fixed bottom navigation bar. Its six items sit in a 3 × 2 grid so every label stays whole and every target is at least 44px tall.
+- Desktop (above 768px): a sidebar with the brand, grouped navigation (Calls, Configuration and, for administrators, Administration), and the signed-in account pinned at its foot.
+- Phone and tablet (768px and below): a compact sticky top app bar with the brand and a Menu button. Menu opens a panel that holds the same grouped navigation and the account block, in one column, so no label wraps onto a second row. The bar is not fixed, so it adds no scroll padding.
 - No horizontal scrolling of the page; tested at 320, 360, 390, 768, 1024 and 1440px.
 - Tables and card lists: the calls list renders one or the other, chosen by a media query at 768px (`useMediaQuery`), not by CSS hiding. Only the chosen layout is in the DOM.
 - Signed-out screens (setup, sign-in and the gate error) use `.ch-gate`. It centres one column of at most 26rem, inset from the viewport edges. Each child is at most the column width and can shrink. Without it, the forms ran to the viewport edges at 1440px. The "Continue with Sim" link sits in `.ch-gate .ch-provider-links a`, with a 44px minimum target height (`--control-min`, above the 24px WCAG 2.2 target-size minimum) and an 8px gap below the Sign in button. `visual-oauth.spec.ts` asserts both.
@@ -33,13 +33,13 @@ Preferences follow the account across devices. A theme, preset, accent or densit
 
 ## Navigation
 
-- Sections are URL paths: `/` (dashboard), `/calls`, `/calls/{id}`, `/profiles`, `/apps`, `/settings`. Back and forward work.
+- Sections are URL paths: `/` (dashboard), `/calls`, `/calls/{id}`, `/profiles`, `/apps`. Settings has three pages: `/settings` (Appearance), `/settings/recording` (Recording and retention) and `/settings/sign-in` (Sign-in methods), with a `Settings sections` sub-navigation above the h1. An unknown settings address is "Page not found". Back and forward work.
 - Administration is under `/admin/{area}` for administrators: `users`, `policies`, `sharing`, `audit`, `diagnostics` and `content`. `/users` stays as an alias of the Users area.
-- Nav items are buttons in a `Sections` navigation landmark, with `aria-current="page"` on the active item.
+- Navigation items are buttons in a `Sections` navigation landmark, grouped under headings, with `aria-current="page"` on the active item. The visible label is the accessible name.
 - After a view change, focus moves to that view's h1.
-- At 768px and narrower the bottom navigation is a fixed bar. `html` has `scroll-padding-bottom` of `--phone-nav-height` plus `--space-3`, so a control focused with Tab is scrolled clear of the bar (WCAG 2.4.11). The bar is 97px at every phone width, and `--phone-nav-height` is 6.5rem.
+- At 768px and narrower the Menu button has `aria-expanded` and `aria-controls` for the panel. Choosing a destination closes the panel. Escape closes it and returns focus to Menu. The top bar is sticky, so it needs no scroll padding, and the closed panel is not in the tab order.
 - Non-administrators see no Administration group. Opening `/users` or any `/admin/*` path shows "This page is available to administrators only." The server still returns 403 for the underlying API.
-- Administrators see one "Administration" item in the primary navigation (`ch-nav-admin`, below a divider in the sidebar). It always shows the full "Administration" label, with no short form and no `aria-label`, so the visible text and the accessible name are the same. An earlier version shortened the label on phones and gave the button an `aria-label` for the full word, which left the visible text and the accessible name different (the WCAG 2.5.3 label-in-name concern). On phones it is one of the bottom-bar items. At 340px and below the font is slightly smaller (0.75rem) so the word stays on one line, which `admin.spec.ts` asserts at every width.
+- Administrators see one "Administration" item, in its own group, with the full label. The visible text and the accessible name are the same, with no short form and no `aria-label`. `admin.spec.ts` asserts that the label stays on one line at every width.
 - Inside an administration area, a sub-navigation (`nav.ch-subnav`, labelled "Administration sections") sits above the h1. Its six links are real links, and the current one has `aria-current="page"`. Tab order is primary navigation, then the sub-navigation, then the h1 and content.
 
 ## Administration

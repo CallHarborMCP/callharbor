@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { chooseNav } from "./visual-session";
 
 const ROOT_PASSWORD = "correct horse battery root";
 const ALICE_PASSWORD = "alice passphrase long";
@@ -27,7 +28,7 @@ test.describe.serial("identity bootstrap and RBAC", () => {
     await signIn(page, "root", ROOT_PASSWORD);
     await expect(page.getByText("Signed in as root (administrator)")).toBeVisible();
     // Users lives under Administration (design D1), so open that item and then its Users area.
-    await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Administration", exact: true }).click();
+    await chooseNav(page, "Administration");
     await page.getByRole("navigation", { name: "Administration sections" }).getByRole("link", { name: "Users", exact: true }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
 
