@@ -66,7 +66,7 @@ func (f *telnyxFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"data":{"id":%q,"active":%t,"application_name":"app"}}`, id, active)
+		_, _ = fmt.Fprintf(w, `{"data":{"id":%q,"active":%t,"application_name":"app","webhook_api_version":"2"}}`, id, active)
 	case r.URL.Path == "/v2/phone_numbers":
 		// Like the pinned contract, a filter with non-numeric characters (such
 		// as a leading "+") matches nothing. Digits match the stored E.164

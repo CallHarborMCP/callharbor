@@ -27,6 +27,7 @@ const (
 	ReasonInvalidCredentials  = "invalid_credentials" // #nosec G101 -- fixed reason code, not a credential
 	ReasonApplicationNotFound = "application_not_found"
 	ReasonApplicationInactive = "application_inactive"
+	ReasonWebhookAPIVersion   = "webhook_api_version_unsupported"
 	ReasonNumberNotFound      = "number_not_found"
 	ReasonNumberInactive      = "number_inactive"
 	ReasonNumberNotOnApp      = "number_not_on_application"
@@ -588,6 +589,11 @@ func (s *Service) check(ctx context.Context, owner string, rec storage.Telephony
 		return storage.ConnectivityFailed, ReasonProviderUnreachable
 	case !app.Active:
 		return storage.ConnectivityFailed, ReasonApplicationInactive
+	case app.WebhookAPIVersion != telnyx.WebhookAPIVersionV2:
+		// CallHarbor parses only the v2 webhook envelope. A "1" (including the
+		// documented default) or an unknown value would be accepted here and
+		// then fail on every inbound event, so it is refused now.
+		return storage.ConnectivityFailed, ReasonWebhookAPIVersion
 	}
 	num, err := p.FindPhoneNumber(vctx, rec.CallerNumber)
 	switch {

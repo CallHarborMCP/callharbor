@@ -69,7 +69,7 @@ func (f *telnyxREST) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeFake(w, http.StatusNotFound, `{"errors":[{"detail":"not found"}]}`)
 			return
 		}
-		writeFake(w, http.StatusOK, `{"data":{"id":"`+id+`","application_name":"app","active":`+boolJSON(app.active)+`}}`)
+		writeFake(w, http.StatusOK, `{"data":{"id":"`+id+`","application_name":"app","active":`+boolJSON(app.active)+`,"webhook_api_version":"2"}}`)
 	case r.URL.EscapedPath() == "/v2/phone_numbers":
 		// The contract returns no results for non-numeric filter characters and
 		// needs at least three digits. Digits-only filters match a stored E.164
