@@ -107,8 +107,17 @@ func (c *outcomeCall) reportCall(args string) {
 // completed; any other status must leave it unconfirmed.
 func (c *outcomeCall) responseDone(status string) {
 	c.t.Helper()
+	// The response.done is written to the socket, but the app reads it later.
+	// A completed response.done confirms the held report, so it is the event
+	// that stores assessment.reported. Wait until that row exists before any
+	// caller finishes the call: otherwise the hangup can end the run while the
+	// response.done is still unread, and the report is discarded at Close.
+	before := countAssessments(c.t, openAppDB(c.t, c.env.dataDir), c.callID)
 	c.ai.sendRaw(c.t, map[string]any{"type": "response.done", "event_id": "ev_rd_" + c.key,
 		"response": map[string]any{"id": "resp_r_" + c.key, "status": status, "output": []any{}}})
+	if status == "completed" {
+		waitAssessmentReported(c.t, c.env.dataDir, c.callID, before+1)
+	}
 }
 
 // report sends the voice session's report_task_outcome call with the given

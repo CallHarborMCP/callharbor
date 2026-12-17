@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/realtime"
+	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
 
 // transcriptPage is the REST transcript page as the tests read it.
@@ -230,6 +231,36 @@ func waitTranscriptFinalized(t *testing.T, dataDir, callID string) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// waitAssessmentReported waits, with a deadline, until the recorder has stored
+// n assessment.reported events for a call. A task report is stored only when its
+// own response.done is read and confirms it, so this is the sync point that
+// proves a completed response.done was processed before the call is torn down.
+func waitAssessmentReported(t *testing.T, dataDir, callID string, n int) {
+	t.Helper()
+	db := openAppDB(t, dataDir)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got := countAssessments(t, db, callID)
+		if got >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("call %s stored %d assessment.reported events, want %d", callID, got, n)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// countAssessments returns how many assessment.reported events a call has stored.
+func countAssessments(t *testing.T, db *sql.DB, callID string) int {
+	t.Helper()
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM call_events WHERE call_id = ? AND kind = ?`, callID, storage.AssessmentReportedKind).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // waitTurns waits, with a deadline, until a call has n distinct stored turns.

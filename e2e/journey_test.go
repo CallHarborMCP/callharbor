@@ -157,7 +157,7 @@ func runJourneyBounded(t *testing.T, cfg Config, user *Session, protocol, teleph
 	const calleeWords = "Your table for two is booked for 7pm."
 	if protocol == "realtime_ws" {
 		run.pushCallerTranscriptItem(conn, "item_caller_1", calleeWords)
-		run.reportOutcome(conn, `{"outcome":"success","reason":"confirmed","criteria":[{"index":1,"met":true,"evidence_quote":"table for two is booked"}],"constraints":[{"index":1,"respected":true}]}`)
+		run.reportOutcome(user, conn, `{"outcome":"success","reason":"confirmed","criteria":[{"index":1,"met":true,"evidence_quote":"table for two is booked"}],"constraints":[{"index":1,"respected":true}]}`)
 	} else {
 		run.liveCallerTranscript(conn, calleeWords)
 	}
