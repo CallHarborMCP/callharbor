@@ -4,7 +4,6 @@ go 1.27.5
 
 require (
 	github.com/coder/websocket v1.8.16
-	github.com/dlclark/regexp2 v1.11.0
 	github.com/dlclark/regexp2/v2 v2.14.0
 	github.com/google/jsonschema-go v0.4.4
 	github.com/modelcontextprotocol/go-sdk v1.9.1
@@ -19,6 +18,7 @@ require (
 require (
 	github.com/bmatcuk/doublestar/v4 v4.10.7 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/dlclark/regexp2 v1.12.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/go-chi/chi/v5 v5.5.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
