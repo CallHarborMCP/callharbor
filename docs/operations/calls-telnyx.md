@@ -282,7 +282,7 @@ demand) and handles calls the startup pass could not settle:
 | --- | --- | --- |
 | Retry interval | 60 s | Minimum time between hangup attempts on one call. |
 | Grace | 60 s | Added to each deadline before a call is treated as overdue. |
-| Max attempts | 5 | Hangup attempts before the sweep gives up on the leg. |
+| Max attempts | 5 | Hangup attempts after which a call may be ended as `reconcile_expired`. That happens only once its expiry deadline has also passed. Until then the hangup is still resent. |
 | Restart budget | 2 min | Time limit for the startup hangups as a whole. |
 
 An `ending` call is checked against Telnyx's `GET /v2/calls/{id}`. Only two
@@ -309,8 +309,9 @@ These constants are fixed in code. They are not configuration.
 
 The deadlines are measured from the call's dial anchor, `dialed_at`. It is the
 time CallHarbor first recorded the call's provider control id. The control id
-comes from the dial's response, so this time is no earlier than the dial was
-sent. It is never the time the call was created, because a queued call can wait
+may come from the dial's response, a signed webhook, or the media stream start
+frame. Each of these arrives after the dial is sent, so this time is no earlier
+than the dial. It is never the time the call was created, because a queued call can wait
 a long time before it is dialed. For calls recorded before this version, the
 anchor is the row's `updated_at`, which is at or after the control id was first
 written. A call that waited in the queue is therefore not overdue because of

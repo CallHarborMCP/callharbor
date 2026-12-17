@@ -333,7 +333,8 @@ func TestControlIDWriteSetsDialedAtOnceAndNeverOverwrites(t *testing.T) {
 
 // TestRecordCallControlIDSetsDialedAtOnceFromWebhook covers the webhook's
 // control-id writer. A call with no control id gets dialed_at at the first
-// write, and a second write with another id is refused and does not move it.
+// write. The test makes only that one write; the no-overwrite rule is covered
+// for the other writers by TestControlIDWriteSetsDialedAtOnceAndNeverOverwrites.
 func TestRecordCallControlIDSetsDialedAtOnceFromWebhook(t *testing.T) {
 	s := openMigrated(t, filepath.Join(t.TempDir(), "reconcile.db"))
 	seedTenants(t, s)
