@@ -167,12 +167,16 @@ func (r *journeyRun) agentTurnDone(conn VoiceConn, text string) {
 		}}})
 }
 
-// reportOutcome pushes the report_task_outcome function call (realtime).
+// reportOutcome pushes the report_task_outcome function call (realtime), then
+// the completed response.done of its response. The report is stored only once
+// its own response completes.
 func (r *journeyRun) reportOutcome(conn VoiceConn, args string) {
 	r.t.Helper()
 	r.pushEvent(conn, map[string]any{"type": "response.function_call_arguments.done",
 		"event_id": "ev_fc", "response_id": "resp_r", "item_id": "fc_1", "output_index": 0,
 		"call_id": "call_1", "name": "report_task_outcome", "arguments": args})
+	r.pushEvent(conn, map[string]any{"type": "response.done", "event_id": "ev_rd_r",
+		"response": map[string]any{"id": "resp_r", "status": "completed", "output": []any{}}})
 }
 
 // liveCallerTranscript pushes the Live caller transcript delta (live only).

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -517,10 +519,13 @@ func TestOutOfBandInterleavedWithMainAgentResponse(t *testing.T) {
 	// The emulator's OOB response also sends audio, which the coordinator turns
 	// into a failed caller event (modalities_ignored) and a targeted cancel.
 	// The main response's ignored lifecycle events are not under test.
+	// The OOB output_text.done is provisional text, delivered as a delta. Its
+	// final comes only from the OOB response.done, which the emulator sends after
+	// the audio, so the audio failure is queued before the final would be.
 	want := []step{
 		{realtime.EventCallerTranscriptDelta, "item_c1", "resp_oob"},
 		{realtime.EventAudio, "item_main", "resp_main"},
-		{realtime.EventCallerTranscriptFinal, "item_c1", "resp_oob"},
+		{realtime.EventCallerTranscriptDelta, "item_c1", "resp_oob"},
 		{realtime.EventAgentTranscriptDelta, "item_main", "resp_main"},
 		{realtime.EventCallerTranscriptFailed, "item_c1", "resp_oob"},
 		{realtime.EventAgentTranscriptDone, "item_main", "resp_main"},
@@ -714,7 +719,13 @@ func TestOutOfBandNoEchoNullConversationDeliversCallerText(t *testing.T) {
 		}
 	}
 	s := connectOOB(t, e, time.Now)
+	// The streamed text is provisional. The one final follows the completed
+	// response.done, not the output_text.done.
 	ev := nextNonIgnored(t, s)
+	if ev.Kind != realtime.EventCallerTranscriptDelta || ev.Text != "Two people." || ev.ItemID != "item_c1" || !ev.OutOfBand {
+		t.Fatalf("caller text before response.done = %+v, want a provisional delta", ev)
+	}
+	ev = nextNonIgnored(t, s)
 	if ev.Kind != realtime.EventCallerTranscriptFinal || ev.Text != "Two people." || ev.ItemID != "item_c1" || !ev.OutOfBand {
 		t.Fatalf("caller final = %+v", ev)
 	}
@@ -903,9 +914,10 @@ func TestOutOfBandRateLimitFailsItemWithoutLatch(t *testing.T) {
 	}
 }
 
-// When output_text.done was already delivered, a timeout before
-// response.done must not emit timeout. The request is finished silently.
-func TestOutOfBandFinalThenTimeoutIsSilent(t *testing.T) {
+// output_text.done is not a final. When it arrived but response.done never did,
+// the request still times out: it fails with timeout, its text stays partial,
+// and the response's late events are dropped.
+func TestOutOfBandFinalThenTimeoutFails(t *testing.T) {
 	clock := time.Unix(1000, 0)
 	st := newOOBState(func() time.Time { return clock })
 	if _, err := st.request("item_f"); err != nil {
@@ -914,20 +926,23 @@ func TestOutOfBandFinalThenTimeoutIsSilent(t *testing.T) {
 	req := st.pending["ch_oob_1"]
 	req.responseID = "resp_f"
 	st.byResponse["resp_f"] = req
-	st.textOrAudio("response.output_text.done", req, "od", "", "Final words.")
-	if ev, _ := st.pop(); ev.Kind != realtime.EventCallerTranscriptFinal {
-		t.Fatalf("final not delivered: %+v", ev)
+	st.textOrAudio("response.output_text.done", req, "od", oobPartKey{}, "", "Final words.")
+	if ev, _ := st.pop(); ev.Kind != realtime.EventCallerTranscriptDelta || ev.Text != "Final words." {
+		t.Fatalf("done text must be provisional text, not a final: %+v", ev)
+	}
+	if len(st.fifo) != 0 {
+		t.Fatalf("output_text.done emitted more than the provisional text: %+v", st.fifo)
 	}
 	clock = clock.Add(OutOfBandTimeout + time.Second)
 	st.expire()
-	if len(st.fifo) != 0 {
-		t.Fatalf("timeout emitted after a delivered final: %+v", st.fifo)
+	if len(st.fifo) != 1 || st.fifo[0].Kind != realtime.EventCallerTranscriptFailed || st.fifo[0].ErrCode != "timeout" {
+		t.Fatalf("timeout after output_text.done = %+v, want one timeout failure", st.fifo)
 	}
 	if len(st.pending) != 0 || !st.retired["resp_f"] {
-		t.Fatal("finished request must be retired silently")
+		t.Fatal("timed-out request must be retired")
 	}
-	if _, consumed, _ := st.handleOOB("response.output_audio.delta", []byte(`{"type":"response.output_audio.delta","event_id":"late","response_id":"resp_f","item_id":"x","delta":"AAA="}`)); !consumed || len(st.fifo) != 0 {
-		t.Fatal("late events of the finished response must be dropped")
+	if _, consumed, _ := st.handleOOB("response.output_audio.delta", []byte(`{"type":"response.output_audio.delta","event_id":"late","response_id":"resp_f","item_id":"x","delta":"AAA="}`)); !consumed || len(st.fifo) != 1 {
+		t.Fatal("late events of the timed-out response must be dropped")
 	}
 }
 
@@ -1257,4 +1272,158 @@ func TestOutOfBandFunctionCallIsNotTaskReport(t *testing.T) {
 	if len(st.fifo) != 1 || st.fifo[0].Kind != realtime.EventCallerTranscriptFailed || st.fifo[0].ErrCode != "missing_text" {
 		t.Fatalf("fifo = %+v, want one missing_text failure and no empty final", st.fifo)
 	}
+}
+
+// A correlated out-of-band response is a provisional caller text until its
+// response.done completes. Each case feeds one response's events and reads the
+// coordinator's queue. The one final must be exactly the joined text parts in
+// (output, content) order, with no part duplicated, and a non-completed status
+// fails the request while keeping the text streamed so far.
+func TestOutOfBandPartsAndTerminalStatus(t *testing.T) {
+	const (
+		d00 = `{"type":"response.output_text.delta","event_id":"d1","response_id":"resp_p","item_id":"oob","output_index":0,"content_index":0,"delta":"Two "}`
+		d01 = `{"type":"response.output_text.delta","event_id":"d2","response_id":"resp_p","item_id":"oob","output_index":0,"content_index":0,"delta":"peo"}`
+		n00 = `{"type":"response.output_text.done","event_id":"n1","response_id":"resp_p","item_id":"oob","output_index":0,"content_index":0,"text":"Two people."}`
+		n10 = `{"type":"response.output_text.done","event_id":"n2","response_id":"resp_p","item_id":"oob","output_index":1,"content_index":0,"text":" Ok."}`
+		n01 = `{"type":"response.output_text.done","event_id":"n3","response_id":"resp_p","item_id":"oob","output_index":0,"content_index":1,"text":"B"}`
+	)
+	done := func(status, output string) string {
+		return `{"type":"response.done","event_id":"rd","response":{"id":"resp_p","status":"` + status + `","metadata":{},"output":` + output + `}}`
+	}
+	cases := []struct {
+		name  string
+		msgs  []string
+		final string // the one final's text; unused when fail is set
+		fail  string // expected failure code; when set, no final may be emitted
+		// streamed is the caller text the events must have delivered, in order.
+		streamed []string
+	}{
+		{
+			// Parts join in (output, content) order: (0,0), (0,1), then (1,0).
+			// The repeated done of (0,0) forwards nothing new.
+			name:     "completed, parts joined in index order, repeated done not duplicated",
+			msgs:     []string{d00, d01, n00, n00, n10, n01, done("completed", "[]")},
+			final:    "Two people.B Ok.",
+			streamed: []string{"Two ", "peo", "ple.", " Ok.", "B"},
+		},
+		{
+			name:     "completed, done text without deltas is streamed once then final",
+			msgs:     []string{n00, n10, done("completed", "[]")},
+			final:    "Two people. Ok.",
+			streamed: []string{"Two people.", " Ok."},
+		},
+		{
+			// No output_text.done arrived, so the response.done output is the
+			// final text, all of its text parts joined in order. Only the
+			// streamed delta was provisional.
+			name:     "completed, no done: response.done output text parts are the fallback",
+			msgs:     []string{d00, done("completed", `[{"content":[{"type":"output_text","text":"Two people."}]},{"content":[{"type":"text","text":" Ok."}]}]`)},
+			final:    "Two people. Ok.",
+			streamed: []string{"Two "},
+		},
+		{
+			// The done text does not extend the streamed deltas, so nothing is
+			// forwarded for it. The done text is the part's final text, and the
+			// streamed prefix is what a later non-completion would keep.
+			name:     "completed, done text that does not extend the deltas forwards nothing",
+			msgs:     []string{d00, mustJSON(map[string]any{"type": "response.output_text.done", "event_id": "n9", "response_id": "resp_p", "item_id": "oob", "output_index": 0, "content_index": 0, "text": "Three people."}), done("completed", "[]")},
+			final:    "Three people.",
+			streamed: []string{"Two "},
+		},
+		{
+			name:     "cancelled keeps partial text and fails",
+			msgs:     []string{d00, n00, done("cancelled", "[]")},
+			fail:     "response_cancelled",
+			streamed: []string{"Two ", "people."},
+		},
+		{
+			name:     "incomplete keeps partial text and fails",
+			msgs:     []string{d00, done("incomplete", "[]")},
+			fail:     "response_incomplete",
+			streamed: []string{"Two "},
+		},
+		{
+			name:     "failed keeps partial text and fails",
+			msgs:     []string{d00, n00, done("failed", "[]")},
+			fail:     "response_failed",
+			streamed: []string{"Two ", "people."},
+		},
+		{
+			name: "part limit fails the response",
+			msgs: partLimitMsgs(),
+			fail: "output_parts_limit",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newOOBState(time.Now)
+			if _, err := st.request("oob"); err != nil {
+				t.Fatal(err)
+			}
+			req := st.pending["ch_oob_1"]
+			req.responseID = "resp_p"
+			st.byResponse["resp_p"] = req
+			for _, m := range tc.msgs {
+				if _, _, err := st.handleOOB(typeOf(t, m), []byte(m)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var got []realtime.Event
+			for {
+				ev, ok := st.pop()
+				if !ok {
+					break
+				}
+				got = append(got, ev)
+			}
+			var streamed []string
+			var final *realtime.Event
+			var failed string
+			for i := range got {
+				switch got[i].Kind {
+				case realtime.EventCallerTranscriptDelta:
+					streamed = append(streamed, got[i].Text)
+				case realtime.EventCallerTranscriptFinal:
+					final = &got[i]
+				case realtime.EventCallerTranscriptFailed:
+					failed = got[i].ErrCode
+				}
+			}
+			if tc.fail != "" {
+				if failed != tc.fail || final != nil {
+					t.Fatalf("failure = %q final = %+v, want %q and no final (events %+v)", failed, final, tc.fail, got)
+				}
+			} else if final == nil || failed != "" || final.Text != tc.final {
+				t.Fatalf("final = %+v failed=%q, want exactly one final %q (events %+v)", final, failed, tc.final, got)
+			}
+			if tc.streamed != nil && !slices.Equal(streamed, tc.streamed) {
+				t.Fatalf("provisional text = %q, want %q", streamed, tc.streamed)
+			}
+			if len(st.pending) != 0 || !st.retired["resp_p"] {
+				t.Fatal("terminal response must be finished and retired")
+			}
+		})
+	}
+}
+
+// typeOf returns the "type" field of a raw test message.
+func typeOf(t *testing.T, raw string) string {
+	t.Helper()
+	var m struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m.Type
+}
+
+// partLimitMsgs returns one more text part than maxOOBParts allows.
+func partLimitMsgs() []string {
+	var out []string
+	for i := 0; i <= maxOOBParts; i++ {
+		out = append(out, mustJSON(map[string]any{"type": "response.output_text.delta", "event_id": "p" + strconv.Itoa(i),
+			"response_id": "resp_p", "item_id": "oob", "output_index": i, "content_index": 0, "delta": "x"}))
+	}
+	return out
 }

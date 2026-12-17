@@ -92,6 +92,9 @@ const (
 	MaxCallSources = 1 << 17
 	// MaxEvents bounds events waiting to be written. Written events leave memory.
 	MaxEvents = 4000
+	// MaxPendingReports bounds task reports held until their own response.done
+	// arrives. Each held report is a canonical payload or the invalid marker.
+	MaxPendingReports = 64
 	// maxSeenEvents bounds the provider event ids kept for replay detection.
 	maxSeenEvents  = 8192
 	FlushInterval  = time.Second
@@ -228,6 +231,10 @@ type Recorder struct {
 	events     []storage.CallEvent
 	flags      map[string]bool
 	lastCut    string
+	// pendingReports holds task reports by the response id they came from. They
+	// become assessment events only when that response's response.done completes.
+	pendingReports map[string][]storage.CallEvent
+	pendingCount   int
 
 	// flushMu serializes writes, so revisions are stored in the order built.
 	flushMu sync.Mutex
@@ -252,16 +259,17 @@ func New(cfg Config) (*Recorder, error) {
 		return nil, fmt.Errorf("transcript: load turn base: %w", err)
 	}
 	r := &Recorder{
-		cfg:        cfg,
-		start:      cfg.Now(),
-		live:       cfg.Caps.Protocol == realtime.ProtocolLive,
-		seqBase:    base,
-		agentBySrc: map[audio.SourceRef]*turn{},
-		callerByID: map[string]*turn{},
-		seenEvents: map[string]bool{},
-		flags:      map[string]bool{},
-		stop:       make(chan struct{}),
-		done:       make(chan struct{}),
+		cfg:            cfg,
+		start:          cfg.Now(),
+		live:           cfg.Caps.Protocol == realtime.ProtocolLive,
+		seqBase:        base,
+		agentBySrc:     map[audio.SourceRef]*turn{},
+		callerByID:     map[string]*turn{},
+		seenEvents:     map[string]bool{},
+		flags:          map[string]bool{},
+		pendingReports: map[string][]storage.CallEvent{},
+		stop:           make(chan struct{}),
+		done:           make(chan struct{}),
 	}
 	if r.live {
 		r.flags[FlagGroupedLocally] = true
@@ -404,7 +412,13 @@ func (r *Recorder) Observe(ev realtime.Event) {
 		r.callerSpeechLocked(ev, now)
 	case realtime.EventCallerTranscriptFailed:
 		r.callerFailedLocked(ev, now)
-	case realtime.EventTruncated, realtime.EventResponseDone, realtime.EventDelegation,
+	case realtime.EventResponseDone:
+		// Only a main response's done reaches the recorder. An out-of-band
+		// response.done is consumed by the realtime coordinator, so it can never
+		// confirm a task report.
+		r.providerEventLocked(ev)
+		r.confirmReportsLocked(ev)
+	case realtime.EventTruncated, realtime.EventDelegation,
 		realtime.EventError, realtime.EventClosed:
 		r.providerEventLocked(ev)
 	case realtime.EventTaskReport:
@@ -412,9 +426,12 @@ func (r *Recorder) Observe(ev realtime.Event) {
 	}
 }
 
-// taskReportLocked records one voice-session self-report. It stores only the
-// validated, canonical payload, or the invalid marker. Raw arguments, quotes and
-// transcript text are never logged here or put in any other event.
+// taskReportLocked holds one voice-session self-report until the response it came
+// from completes. It keeps only the validated, canonical payload, or the invalid
+// marker. Raw arguments, quotes and transcript text are never logged here or put
+// in any other event. A report with no response id can never be confirmed, so it
+// is not stored. Valid and invalid reports are gated alike: the arguments of an
+// interrupted or cancelled response are not evidence either way.
 func (r *Recorder) taskReportLocked(ev realtime.Event) {
 	payload := outcome.InvalidPayload
 	if !ev.ReportInvalid {
@@ -424,15 +441,41 @@ func (r *Recorder) taskReportLocked(ev realtime.Event) {
 			}
 		}
 	}
-	e := storage.CallEvent{
+	if ev.ResponseID == "" {
+		return
+	}
+	if r.pendingCount >= MaxPendingReports {
+		r.flags[FlagEventsDropped] = true
+		return
+	}
+	r.pendingReports[ev.ResponseID] = append(r.pendingReports[ev.ResponseID], storage.CallEvent{
 		CallID:        r.cfg.CallID,
 		OwnerUserID:   r.cfg.OwnerUserID,
 		Kind:          storage.AssessmentReportedKind,
 		Provider:      "realtime_ws",
 		CorrelationID: ev.FunctionCallID,
 		PayloadJSON:   payload,
+	})
+	r.pendingCount++
+}
+
+// confirmReportsLocked settles the reports held for the response whose
+// response.done arrived. A completed response stores them in arrival order. Any
+// other status discards them, so a cancelled, incomplete or failed response never
+// yields an assessment. Reports of other responses are untouched.
+func (r *Recorder) confirmReportsLocked(ev realtime.Event) {
+	reps := r.pendingReports[ev.ResponseID]
+	if len(reps) == 0 {
+		return
 	}
-	r.addEventLocked(e)
+	delete(r.pendingReports, ev.ResponseID)
+	r.pendingCount -= len(reps)
+	if ev.ResponseStatus != "completed" {
+		return
+	}
+	for _, e := range reps {
+		r.addEventLocked(e)
+	}
 }
 
 // OnCut records a barge-in cut with its cause. callerTurn is the local caller
@@ -682,11 +725,11 @@ func (r *Recorder) callerTextLocked(ev realtime.Event, now int64) {
 			return
 		}
 		// A delta adds text but keeps the turn pending until its final or
-		// failure arrives. A delta after a final reopens the turn. That is
-		// intended for multi-part text, where more output_text.done parts and
-		// deltas follow one another. A stray late delta after a final is a
-		// provider protocol violation: the turn is reopened, and it settles
-		// again only at its next final or failure.
+		// failure arrives. The realtime coordinator sends out-of-band text as
+		// provisional deltas, and emits the one final only at the completed
+		// response.done. A delta after a final therefore comes from a provider
+		// protocol violation: the turn is reopened, and it settles again only
+		// at its next final or failure.
 		if !t.failed {
 			t.pending = true
 			t.flags[FlagCallerPending] = true

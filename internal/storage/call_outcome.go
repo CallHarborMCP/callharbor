@@ -14,7 +14,9 @@ import (
 
 // AssessmentReportedKind is the call event that stores one voice-session
 // self-report. Its payload is parsed by the caller, not by storage. The realtime
-// recorder writes it (see transcript.Recorder.taskReportLocked).
+// recorder writes it (see transcript.Recorder.taskReportLocked) only after the
+// report's own response.done has completed. A report whose response was
+// cancelled, failed, incomplete or never finished is never stored as this event.
 const AssessmentReportedKind = "assessment.reported"
 
 // Stored call-event kinds the task-outcome read depends on. Each one matches the
