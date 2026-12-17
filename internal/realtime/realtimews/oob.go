@@ -27,8 +27,19 @@ const (
 	oobMaxOutputTokens  = 1024
 	maxOOBTracked       = 4096
 	MaxPendingOutOfBand = 8
-	OutOfBandTimeout    = 30 * time.Second
-	oobPrompt           = "Transcribe only the referenced caller audio, verbatim, in the language spoken. " +
+	// maxOOBParts bounds the text parts one out-of-band response may carry. A
+	// response past it fails as output_parts_limit and keeps the text it streamed.
+	maxOOBParts = 32
+	// maxOOBText bounds the caller text one out-of-band response may hold: per
+	// part, the larger of its streamed deltas and its output_text.done text,
+	// summed over the parts. The completed response.done output text is measured
+	// the same way. A response past it fails as output_text_limit and keeps the
+	// text it streamed. The literal matches transcript.MaxTurnText but is not
+	// imported: realtimews is a transport adapter and must not depend on the
+	// transcript recorder.
+	maxOOBText       = 32 << 10
+	OutOfBandTimeout = 30 * time.Second
+	oobPrompt        = "Transcribe only the referenced caller audio, verbatim, in the language spoken. " +
 		"Do not translate, answer, summarize or add anything. If there is no speech, output nothing."
 )
 
@@ -42,8 +53,100 @@ type oobRequest struct {
 	responseID string
 	seq        int
 	started    time.Time
-	// final is set once the final text was emitted from output_text.done.
-	final bool
+	// parts holds the text parts seen so far, by output and content index.
+	parts map[oobPartKey]*oobPart
+}
+
+// oobPartKey identifies one text part of an out-of-band response.
+type oobPartKey struct{ output, content int }
+
+// oobPart is one text part of an out-of-band response.
+type oobPart struct {
+	// streamed is the text already forwarded as provisional caller text: the
+	// deltas, plus any output_text.done text the deltas did not carry. It is what
+	// a non-completed response keeps. It is a byte slice so each delta appends in
+	// amortised constant time instead of copying the whole text.
+	streamed []byte
+	// done is the text of the part's output_text.done. It replaces streamed as
+	// the part's text. A later delta clears it, since the stream moved on.
+	done *string
+}
+
+func (p *oobPart) text() string {
+	if p.done != nil {
+		return *p.done
+	}
+	return string(p.streamed)
+}
+
+// held is the caller text the part holds for the cap. The streamed bytes and the
+// done bytes are usually the same text: a done that extends the deltas makes
+// streamed equal to done. Counting the two buffers separately would count that
+// text twice, so the measure is the larger of the two. A done that is not a
+// prefix of the deltas can make the two differ; the measure still bounds the
+// text, and the memory held for the part is at most two buffers of this size.
+func (p *oobPart) held() int {
+	n := len(p.streamed)
+	if p.done != nil && len(*p.done) > n {
+		n = len(*p.done)
+	}
+	return n
+}
+
+// heldBytes is the bytes of text the request holds across all its parts. It is
+// recomputed from the parts rather than kept as a running total, so it cannot
+// drift from them. The parts are capped at maxOOBParts, so this stays cheap.
+func (req *oobRequest) heldBytes() int {
+	n := 0
+	for _, p := range req.parts {
+		n += p.held()
+	}
+	return n
+}
+
+// hasDone reports whether any output_text.done part arrived for the request.
+func (req *oobRequest) hasDone() bool {
+	for _, p := range req.parts {
+		if p.done != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// collectedText returns the text of the request's parts in (output, content)
+// index order, joined by plain concatenation, as the deltas are joined. ok is
+// false when no text part was seen.
+func (req *oobRequest) collectedText() (string, bool) {
+	if len(req.parts) == 0 {
+		return "", false
+	}
+	keys := make([]oobPartKey, 0, len(req.parts))
+	for k := range req.parts {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].output != keys[j].output {
+			return keys[i].output < keys[j].output
+		}
+		return keys[i].content < keys[j].content
+	})
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(req.parts[k].text())
+	}
+	return b.String(), true
+}
+
+// finalText is the text of a completed response. When any output_text.done part
+// arrived, the collected parts are the source. Otherwise the text parts of the
+// response.done output are, since they are the response's own final output. With
+// neither, the streamed deltas are the only text the response produced.
+func (req *oobRequest) finalText(outText string, hasOutputText bool) (string, bool) {
+	if !req.hasDone() && hasOutputText {
+		return outText, true
+	}
+	return req.collectedText()
 }
 
 // oobState is owned by one Session and touched only from Next, the single
@@ -166,8 +269,8 @@ func (o *oobState) request(itemID string) ([]byte, error) {
 
 // expire fails requests older than OutOfBandTimeout, oldest first. It runs when
 // Next processes a message, so no socket read is cancelled to implement a timer.
-// A request whose final text was already delivered is finished silently: the
-// transcription is complete, and only its terminal response.done is missing.
+// A request is not final until its response.done completes, so a request that
+// reaches the timeout always fails, even if its output_text.done already arrived.
 func (o *oobState) expire() {
 	now := o.now()
 	var due []*oobRequest
@@ -179,9 +282,6 @@ func (o *oobState) expire() {
 	sort.Slice(due, func(i, j int) bool { return due[i].seq < due[j].seq })
 	for _, req := range due {
 		o.finish(req)
-		if req.final {
-			continue
-		}
 		o.fifo = append(o.fifo, localFail(req.itemID, "timeout"))
 	}
 }
@@ -279,12 +379,14 @@ func (o *oobState) handleOOB(typ string, raw []byte) (sends [][]byte, consumed b
 	case "response.output_text.delta", "response.output_text.done",
 		"response.output_audio.delta", "response.output_audio_transcript.delta", "response.output_audio_transcript.done":
 		var m struct {
-			EventID    string `json:"event_id"`
-			ResponseID string `json:"response_id"`
-			ItemID     string `json:"item_id"`
-			Delta      string `json:"delta"`
-			Text       string `json:"text"`
-			Transcript string `json:"transcript"`
+			EventID      string `json:"event_id"`
+			ResponseID   string `json:"response_id"`
+			ItemID       string `json:"item_id"`
+			OutputIndex  int    `json:"output_index"`
+			ContentIndex int    `json:"content_index"`
+			Delta        string `json:"delta"`
+			Text         string `json:"text"`
+			Transcript   string `json:"transcript"`
 		}
 		if json.Unmarshal(raw, &m) != nil {
 			return nil, false, nil //nolint:nilerr // intentional: an undecodable message is left unconsumed so ParseServerEvent rejects it as ErrProtocol
@@ -296,7 +398,7 @@ func (o *oobState) handleOOB(typ string, raw []byte) (sends [][]byte, consumed b
 		if req == nil {
 			return nil, false, nil
 		}
-		o.textOrAudio(typ, req, m.EventID, m.Delta, m.Text)
+		o.textOrAudio(typ, req, m.EventID, oobPartKey{output: m.OutputIndex, content: m.ContentIndex}, m.Delta, m.Text)
 		return o.takeCancels(), true, nil
 	}
 	return nil, false, nil
@@ -421,19 +523,59 @@ func (o *oobState) bindOldest(id string) {
 // and agent transcript events are dropped: the request asked for text only,
 // so audio from the endpoint means it ignored the request, and the transcription
 // is failed instead of being played into the call.
-func (o *oobState) textOrAudio(typ string, req *oobRequest, eventID, delta, text string) {
+//
+// Text is provisional until the response.done completes: deltas and the
+// output_text.done text are forwarded as caller deltas, and only the completed
+// response.done emits the final (see complete). A part whose text was not
+// streamed by its deltas has the missing suffix forwarded here, so a later
+// non-completion keeps that text. The forwarded text is never sent twice.
+func (o *oobState) textOrAudio(typ string, req *oobRequest, eventID string, key oobPartKey, delta, text string) {
 	ev := realtime.Event{RawType: typ, EventID: eventID, ItemID: req.itemID, ResponseID: req.responseID, OutOfBand: true}
 	switch typ {
 	case "response.output_text.delta":
+		p, code := req.part(key)
+		if code != "" {
+			o.limit(typ, req, eventID, code)
+			return
+		}
+		// The cap is checked before the delta is held or forwarded, so an
+		// over-limit delta is never sent. A delta clears the part's done text,
+		// so the part then holds only its streamed text plus this delta.
+		partAfter := len(p.streamed) + len(delta)
+		if req.heldBytes()-p.held()+partAfter > maxOOBText {
+			o.limit(typ, req, eventID, "output_text_limit")
+			return
+		}
+		p.streamed = append(p.streamed, delta...)
+		p.done = nil
 		ev.Kind, ev.Text = realtime.EventCallerTranscriptDelta, delta
 		o.fifo = append(o.fifo, ev)
 	case "response.output_text.done":
-		// A response may carry several output_text.done parts. Each one is
-		// delivered in order, and the recorder replaces the text with each
-		// final, so only the last output_text.done is kept as the final text.
-		ev.Kind, ev.Text = realtime.EventCallerTranscriptFinal, text
-		req.final = true
-		o.fifo = append(o.fifo, ev)
+		// A repeated done for the same part replaces its text. The forwarded
+		// text grows only by the part of text not yet streamed, so it is never
+		// duplicated.
+		p, code := req.part(key)
+		if code != "" {
+			o.limit(typ, req, eventID, code)
+			return
+		}
+		// The prefix test compares in place, so a repeated done does not copy the
+		// streamed bytes.
+		forward := len(text) > len(p.streamed) && text[:len(p.streamed)] == string(p.streamed)
+		// After this done the part holds max(streamed, done). A forwarded suffix
+		// grows streamed to len(text), so the same measure covers both cases.
+		partAfter := max(len(p.streamed), len(text))
+		if req.heldBytes()-p.held()+partAfter > maxOOBText {
+			o.limit(typ, req, eventID, "output_text_limit")
+			return
+		}
+		p.done = &text
+		if forward {
+			suffix := text[len(p.streamed):]
+			p.streamed = append(p.streamed, suffix...)
+			ev.Kind, ev.Text = realtime.EventCallerTranscriptDelta, suffix
+			o.fifo = append(o.fifo, ev)
+		}
 	case "response.output_audio.delta":
 		// The endpoint ignored the text-only request. The item fails, the
 		// endpoint is marked unsupported, and our own response is cancelled.
@@ -445,6 +587,34 @@ func (o *oobState) textOrAudio(typ string, req *oobRequest, eventID, delta, text
 		o.cancel = append(o.cancel, cancelFor(fmt.Sprintf("%s%d", oobCancelPrefix, o.cancelSeq), req.responseID))
 		o.finish(req)
 	}
+}
+
+// limit fails a response that exceeds one of its bounds, output_parts_limit or
+// output_text_limit. The text already streamed is kept by the recorder as partial
+// text, the request finishes, and the response's later events are dropped. The
+// over-limit delta or done is never forwarded.
+func (o *oobState) limit(typ string, req *oobRequest, eventID, code string) {
+	o.fifo = append(o.fifo, realtime.Event{Kind: realtime.EventCallerTranscriptFailed, RawType: typ, EventID: eventID,
+		ItemID: req.itemID, ResponseID: req.responseID, ErrCode: code, OutOfBand: true})
+	o.finish(req)
+}
+
+// part returns the text part at key, creating it. When the response already
+// holds maxOOBParts parts and key is a new one, it returns a nil part and
+// output_parts_limit.
+func (req *oobRequest) part(key oobPartKey) (*oobPart, string) {
+	if p, ok := req.parts[key]; ok {
+		return p, ""
+	}
+	if len(req.parts) >= maxOOBParts {
+		return nil, "output_parts_limit"
+	}
+	if req.parts == nil {
+		req.parts = map[oobPartKey]*oobPart{}
+	}
+	p := &oobPart{}
+	req.parts[key] = p
+	return p, ""
 }
 
 // cancelFor is the cancel for one out-of-band response. It names the response
@@ -459,11 +629,13 @@ func cancelFor(eventID, responseID string) []byte {
 // complete handles response.done for a correlated out-of-band response. It is
 // never delivered as the agent's response.done.
 //
-// A completed response with no text part and no output_text.done is a
-// successful transcription with no speech: the prompt asks for no output when
-// there is no speech, so it is an empty final, not a missing one. missing_text
-// is reserved for a completed response whose output carries non-text content
-// and no text part, where the text genuinely cannot be found.
+// Only a completed response settles the caller text: it emits the one final,
+// the text of its parts in order. Any other status fails the request, and the
+// text streamed so far stays as partial caller text. A completed response with
+// no text at all is a successful transcription with no speech: the prompt asks
+// for no output when there is no speech, so it is an empty final, not a missing
+// one. missing_text is reserved for a completed response whose output carries
+// non-text content and no text part, where the text genuinely cannot be found.
 func (o *oobState) complete(raw []byte) bool {
 	var m struct {
 		Response struct {
@@ -502,22 +674,29 @@ func (o *oobState) complete(raw []byte) bool {
 	base := realtime.Event{RawType: "response.done", ItemID: req.itemID, ResponseID: req.responseID, OutOfBand: true}
 	switch m.Response.Status {
 	case "completed":
-		if !req.final {
-			text, ok := outputText(m.Response.Output)
-			switch {
-			case ok:
-				base.Kind, base.Text = realtime.EventCallerTranscriptFinal, text
-			case outputHasNonText(m.Response.Output):
-				// A function call or any other non-message output item
-				// is not text, so the request fails rather than reading
-				// as an empty transcription.
-				base.Kind, base.ErrCode = realtime.EventCallerTranscriptFailed, "missing_text"
-			default:
-				// Completed, no text and no other output: nothing was said.
-				base.Kind, base.Text = realtime.EventCallerTranscriptFinal, ""
-			}
-			o.fifo = append(o.fifo, base)
+		// The output text is computed once: it is the final when no output_text.done
+		// arrived, and it is measured against the cap in that case.
+		outText, hasOutputText := outputText(m.Response.Output)
+		text, ok := req.finalText(outText, hasOutputText)
+		switch {
+		case !req.hasDone() && !hasOutputText && outputHasNonText(m.Response.Output):
+			// The response's own output is non-text (a function call or any
+			// other non-message item) and has no text part. Streamed deltas
+			// cannot turn that into a final: the request fails missing_text,
+			// as it did before deltas were forwarded.
+			base.Kind, base.ErrCode = realtime.EventCallerTranscriptFailed, "missing_text"
+		case !req.hasDone() && hasOutputText && len(outText) > maxOOBText:
+			// The response.done output text is the final, and it is over the
+			// cap. Its text was not measured as deltas, so the cap applies
+			// here. The streamed text is kept as partial text.
+			base.Kind, base.ErrCode = realtime.EventCallerTranscriptFailed, "output_text_limit"
+		case ok:
+			base.Kind, base.Text = realtime.EventCallerTranscriptFinal, text
+		default:
+			// Completed, no text and no other output: nothing was said.
+			base.Kind, base.Text = realtime.EventCallerTranscriptFinal, ""
 		}
+		o.fifo = append(o.fifo, base)
 	case "cancelled", "failed", "incomplete":
 		base.Kind, base.ErrCode = realtime.EventCallerTranscriptFailed, "response_"+m.Response.Status
 		o.fifo = append(o.fifo, base)
@@ -551,8 +730,10 @@ func outputHasNonText(out []struct {
 	return false
 }
 
-// outputText returns the text of the first text part of the response output.
-// Only "text" and "output_text" parts count, never audio transcripts.
+// outputText returns the text of every text part of the response output, in
+// order, joined by plain concatenation. Only "text" and "output_text" parts
+// count, never audio transcripts. It is the fallback when no output_text.done
+// part was streamed.
 func outputText(out []struct {
 	Type    string `json:"type"`
 	Content []struct {
@@ -560,14 +741,17 @@ func outputText(out []struct {
 		Text string `json:"text"`
 	} `json:"content"`
 }) (string, bool) {
+	var b strings.Builder
+	found := false
 	for _, item := range out {
 		for _, p := range item.Content {
 			if (p.Type == "text" || p.Type == "output_text") && p.Text != "" {
-				return p.Text, true
+				b.WriteString(p.Text)
+				found = true
 			}
 		}
 	}
-	return "", false
+	return b.String(), found
 }
 
 // rejected handles an error that belongs to an out-of-band request.

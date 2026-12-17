@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/realtime"
+	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
 
 // transcriptPage is the REST transcript page as the tests read it.
@@ -215,18 +216,30 @@ func openAppDB(t *testing.T, dataDir string) *sql.DB {
 // summary event of a call.
 func waitTranscriptFinalized(t *testing.T, dataDir, callID string) {
 	t.Helper()
-	db := openAppDB(t, dataDir)
+	waitCallEvents(t, dataDir, callID, storage.TranscriptFinalizedKind, 1)
+}
+
+// waitAssessmentReported waits, with a deadline, until the recorder has stored
+// n assessment.reported events for a call. A task report is stored only when its
+// own response.done is read and confirms it, so this is the sync point that
+// proves a completed response.done was processed before the call is torn down.
+func waitAssessmentReported(t *testing.T, dataDir, callID string, n int) {
+	t.Helper()
+	waitCallEvents(t, dataDir, callID, storage.AssessmentReportedKind, n)
+}
+
+// waitCallEvents waits, with a deadline, until a call has stored at least n
+// events of kind. It fails with the stored count when the deadline passes.
+func waitCallEvents(t *testing.T, dataDir, callID, kind string, n int) {
+	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM call_events WHERE call_id = ? AND kind = 'transcript.finalized'`, callID).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n > 0 {
+		got := countCallEvents(t, dataDir, callID, kind)
+		if got >= n {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("transcript was never finalized")
+			t.Fatalf("call %s stored %d %s events, want %d", callID, got, kind, n)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

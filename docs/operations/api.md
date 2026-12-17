@@ -150,8 +150,8 @@ A non-administrator gets `403`, and the refusal is audited as a `denied` `diagno
 
 Failure handling:
 - **Rejected.** The endpoint answers with an `error` that names the request's event id. The caller turn is `caller_transcript_failed` with `out_of_band_rejected:<code>`. An `invalid_request_error` also marks the endpoint unsupported, so later caller items fail `out_of_band_unsupported` with no request sent. A rate limit or server error fails only its item when it names the request's event id. An error that names a CallHarbor out-of-band event id (`ch_oob_` requests or `ch_oob_cancel_` cancels) is never a call error, even when its request has already finished; it is dropped.
-- **Ignored.** The response carries the purpose echo but a non-null `conversation_id`, so the endpoint did not honour `conversation: "none"`. The item fails `conversation_not_none` and the endpoint is unsupported. Audio from the response fails the item `modalities_ignored`, and CallHarbor cancels that response only.
-- **Unresolved.** A request with no answer after 30 s fails `timeout` when the next server message is read, or becomes `caller_transcript_unresolved` at close. A caller turn still pending at close is `caller_transcript_unresolved`.
+- **Ignored.** The response carries the purpose echo but a non-null `conversation_id`, so the endpoint did not honour `conversation: "none"`. The item fails `conversation_not_none` and the endpoint is unsupported. Audio from the response fails the item `modalities_ignored`, and CallHarbor cancels that response only. A response with more than 32 text parts fails the item `output_parts_limit` and keeps the text already streamed. A response whose caller text exceeds 32 KiB fails the item `output_text_limit`. The text is measured per part as the larger of the part's streamed deltas and its `output_text.done` text, summed over the parts; a completed `response.done` output used as the final is measured too. The over-limit delta is not forwarded, and the text already streamed is kept.
+- **Unresolved.** Caller text is provisional until the request's own `response.done` completes. A request with no terminal event after 30 s fails `timeout` when the next server message is read, even if its text already streamed. It becomes `caller_transcript_unresolved` at close. A caller turn still pending at close is `caller_transcript_unresolved`.
 - **Not attributable.** An `error` with no `error.event_id` is attributed to the only pending request only when no other request is pending, that request has no response id yet, and `error.param` is empty or starts with `response`. Any other such error is an ordinary call error. A heuristic-attributed error fails only its item and never latches the endpoint, whatever its type.
 
 Every failure keeps the transcript incomplete (`two_party_incomplete`). A caller turn with partial text and no final is not complete, even when it has text.
@@ -325,7 +325,7 @@ Task codes name why the outcome is what it is:
 | `voicemail` | The call reached voicemail. |
 | `wrong_party` | The callee was not the intended party. |
 | `other` | None of the above. |
-| `assessment_missing` | No voice-session report was made. |
+| `assessment_missing` | No voice-session report was made, or the report's own response did not complete (cancelled, incomplete, failed, or no terminal `response.done`). Its arguments are not evidence. |
 | `assessment_unsupported` | The protocol has no model report channel (`live_ws`; see FEASIBILITY R20). |
 | `assessment_invalid` | A stored report failed validation and was skipped. |
 | `assessment_contradictory` | The report's outcome and reason disagree. For example, a failed or partial outcome with a success reason (`confirmed`, `alternative_accepted`). The result is `unknown`. |
@@ -459,12 +459,18 @@ other model is used.
   report that has a usable call id with the function output
   `{"status":"invalid"}`, so the model's call does not wait. A report with no
   usable call id has nothing to answer and gets no acknowledgement. A usable
-  report is acknowledged with `{"status":"recorded"}`.
+  report is acknowledged with `{"status":"recorded"}`. A report with no response
+  id is still acknowledged as recorded to the model, as the protocol requires, but
+  it is never stored as an assessment.
 - The report's criteria and constraints are bounded to 20 items each, the same
   limit as the brief's success criteria and constraints.
 - Evidence cites the callee's words only. The stored caller transcript on
   `realtime_ws` calls is model-derived and approximate, so it is never quoted as
   evidence.
+- A report is evidence only when its own response's `response.done` completes
+  with status `completed`. A report whose response is cancelled, incomplete or
+  failed, or never reports done, yields `unknown` with `assessment_missing`.
+  This is emulator-verified only.
 - Whether the real Realtime endpoint accepts this tool and calls it reliably is
   **unverified** (`docs/protocol/FEASIBILITY.md`, R19). Until that is checked, a
   missing report yields `unknown` with `assessment_missing`, and a failed or

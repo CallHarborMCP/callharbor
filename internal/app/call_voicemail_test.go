@@ -15,15 +15,6 @@ import (
 // voicemail, and the recorded outcome is still the model's own verified
 // assessment. What they check is the hangup CallHarbor makes from that report.
 
-// voicemailEnd sends the model's completed response.done for the response that
-// carried the voicemail report. The report and its response share the id the
-// outcome helper uses, so the engine can tie the two.
-func (c *outcomeCall) voicemailEnd(status string) {
-	c.t.Helper()
-	c.ai.sendRaw(c.t, map[string]any{"type": "response.done", "event_id": "ev_rd_" + c.key,
-		"response": map[string]any{"id": "resp_r_" + c.key, "status": status, "output": []any{}}})
-}
-
 // The model reports voicemail and its response completes. CallHarbor ends the
 // call itself after the report is confirmed, with a single Telnyx hangup and the
 // voicemail_reported reason. The outcome itself stays the usual voicemail
@@ -32,9 +23,9 @@ func TestVoicemailReportEndsCallWithOneHangup(t *testing.T) {
 	c := startOutcomeCall(t, realtime.ProtocolRealtime, "vm-end", observability.NewLogger(io.Discard, slog.LevelError),
 		[]string{"A table for two is booked"}, nil)
 	c.calleeSpeaks("The person you are calling is unavailable, please leave a message after the tone.")
-	c.report(`{"outcome":"failed","reason":"voicemail","criteria":[],"constraints":[],"evidence_quotes":["please leave a message after the tone"]}`)
+	c.reportCall(`{"outcome":"failed","reason":"voicemail","criteria":[],"constraints":[],"evidence_quotes":["please leave a message after the tone"]}`)
 	c.assertReportAck()
-	c.voicemailEnd("completed")
+	c.responseDone("completed")
 
 	// CallHarbor ends the call. The provider session closes, the call moves to
 	// ending, and exactly one hangup reaches Telnyx for the leg.
@@ -115,9 +106,9 @@ func TestVoicemailLeaveMessageThenHangup(t *testing.T) {
 	// The 8-byte message chunk is under 20 ms and goes out padded to 20 ms.
 	c.ai.sendAgentAudio(t, "AAAAAAAAAAA=")
 	assertStreamMediaPayload(t, c.media, paddedAgentPayload(t, "AAAAAAAAAAA="))
-	c.report(`{"outcome":"failed","reason":"voicemail","criteria":[],"constraints":[],"evidence_quotes":["please leave a message after the tone"]}`)
+	c.reportCall(`{"outcome":"failed","reason":"voicemail","criteria":[],"constraints":[],"evidence_quotes":["please leave a message after the tone"]}`)
 	c.assertReportAck()
-	c.voicemailEnd("completed")
+	c.responseDone("completed")
 
 	// The message audio has reached Telnyx. For about a second after it, no
 	// hangup may arrive: the grace has not passed.
@@ -135,10 +126,14 @@ func TestVoicemailHumanAnswerIsNotEnded(t *testing.T) {
 	c := startOutcomeCall(t, realtime.ProtocolRealtime, "vm-hum", observability.NewLogger(io.Discard, slog.LevelError),
 		[]string{"A table for two is booked"}, nil)
 	c.calleeSpeaks("Your table for two is booked for 7pm.")
-	c.report(`{"outcome":"success","reason":"confirmed","criteria":[{"index":1,"met":true,"evidence_quote":"table for two is booked"}],"constraints":[]}`)
+	c.reportCall(`{"outcome":"success","reason":"confirmed","criteria":[{"index":1,"met":true,"evidence_quote":"table for two is booked"}],"constraints":[]}`)
 	c.assertReportAck()
-	c.voicemailEnd("completed")
+	c.responseDone("completed")
 	quietFor(t, c, voicemailQuietWindow)
+	// The quiet window is measured above. The wait comes after it, so it does
+	// not shorten that window; it makes the stored report deterministic before
+	// finish tears the call down.
+	waitAssessmentReported(t, c.env.dataDir, c.callID, 1)
 	m := c.finish("ended")
 	assertOutcome(t, m, "success", "ended")
 }
@@ -175,9 +170,9 @@ func TestVoicemailReportWithCancelledResponseDoesNotEndEarly(t *testing.T) {
 	c := startOutcomeCall(t, realtime.ProtocolRealtime, "vm-can", observability.NewLogger(io.Discard, slog.LevelError),
 		[]string{"A table for two is booked"}, nil)
 	c.calleeSpeaks("Please leave a message after the tone.")
-	c.report(`{"outcome":"failed","reason":"voicemail","criteria":[],"constraints":[],"evidence_quotes":["leave a message after the tone"]}`)
+	c.reportCall(`{"outcome":"failed","reason":"voicemail","criteria":[],"constraints":[],"evidence_quotes":["leave a message after the tone"]}`)
 	c.assertReportAck()
-	c.voicemailEnd("cancelled")
+	c.responseDone("cancelled")
 
 	// No early hangup: the window is longer than the grace, so a wrongly armed
 	// hangup would have been sent inside it.
@@ -192,9 +187,9 @@ func TestVoicemailCorrectionKeepsCallOpen(t *testing.T) {
 	c := startOutcomeCall(t, realtime.ProtocolRealtime, "vm-cor", observability.NewLogger(io.Discard, slog.LevelError),
 		[]string{"A table for two is booked"}, nil)
 	c.calleeSpeaks("Hello?")
-	c.report(`{"outcome":"failed","reason":"voicemail","criteria":[],"constraints":[],"evidence_quotes":["Hello?"]}`)
+	c.reportCall(`{"outcome":"failed","reason":"voicemail","criteria":[],"constraints":[],"evidence_quotes":["Hello?"]}`)
 	c.assertReportAck()
-	c.voicemailEnd("completed")
+	c.responseDone("completed")
 	// The model, now hearing a person, corrects its report before the hangup.
 	c.ai.sendRaw(c.t, map[string]any{"type": "response.function_call_arguments.done", "event_id": "ev_fc2_" + c.key,
 		"response_id": "resp_r2_" + c.key, "item_id": "fc2_" + c.key, "output_index": 0,
@@ -206,6 +201,9 @@ func TestVoicemailCorrectionKeepsCallOpen(t *testing.T) {
 	// The correction is not a voicemail end: no hangup reaches Telnyx, even
 	// after the grace would have passed.
 	quietFor(t, c, voicemailQuietWindow)
+	// Both completed reports (the original and the correction) must be stored
+	// before finish, so neither response.done is unread at teardown.
+	waitAssessmentReported(t, c.env.dataDir, c.callID, 2)
 	c.finish("ended")
 }
 
@@ -222,9 +220,9 @@ func TestVoicemailCallerSpeechDuringPendingEndCancelsHangup(t *testing.T) {
 	c := startOutcomeCall(t, realtime.ProtocolRealtime, "vm-m4", observability.NewLogger(io.Discard, slog.LevelError),
 		[]string{"A table for two is booked"}, nil)
 	c.calleeSpeaks("Please leave a message after the tone.")
-	c.report(`{"outcome":"failed","reason":"voicemail","criteria":[],"constraints":[],"evidence_quotes":["leave a message after the tone"]}`)
+	c.reportCall(`{"outcome":"failed","reason":"voicemail","criteria":[],"constraints":[],"evidence_quotes":["leave a message after the tone"]}`)
 	c.assertReportAck()
-	c.voicemailEnd("completed")
+	c.responseDone("completed")
 	// The person answers during the pending end, with loud inbound audio.
 	loud := recLoudPCMU(t)
 	for i := 0; i < 10; i++ {
@@ -232,5 +230,6 @@ func TestVoicemailCallerSpeechDuringPendingEndCancelsHangup(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	quietFor(t, c, voicemailQuietWindow)
+	waitAssessmentReported(t, c.env.dataDir, c.callID, 1)
 	c.finish("ended")
 }

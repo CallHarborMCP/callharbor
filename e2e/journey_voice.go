@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"testing"
 	"time"
 )
 
@@ -167,12 +169,74 @@ func (r *journeyRun) agentTurnDone(conn VoiceConn, text string) {
 		}}})
 }
 
-// reportOutcome pushes the report_task_outcome function call (realtime).
-func (r *journeyRun) reportOutcome(conn VoiceConn, args string) {
+// reportOutcome pushes the report_task_outcome function call (realtime), then
+// the completed response.done of its response. The report is stored only once
+// its own response completes. It returns after the assessment is stored, so
+// the caller may close media and hang up without racing the response.done.
+func (r *journeyRun) reportOutcome(user *Session, conn VoiceConn, args string) {
 	r.t.Helper()
+	before := assessmentsStored(r.t, user, r.callID)
 	r.pushEvent(conn, map[string]any{"type": "response.function_call_arguments.done",
 		"event_id": "ev_fc", "response_id": "resp_r", "item_id": "fc_1", "output_index": 0,
 		"call_id": "call_1", "name": "report_task_outcome", "arguments": args})
+	r.pushEvent(conn, map[string]any{"type": "response.done", "event_id": "ev_rd_r",
+		"response": map[string]any{"id": "resp_r", "status": "completed", "output": []any{}}})
+	waitAssessmentStored(r.t, user, r.callID, before+1)
+}
+
+// waitAssessmentStored polls the owner's call timeline until it holds n
+// assessment.reported events, or fails at callTimeout. The recorder stores the
+// report only when its completed response.done is read, so this is the sync
+// point that proves the response.done was processed.
+func waitAssessmentStored(t *testing.T, user *Session, callID string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(callTimeout)
+	for {
+		got := assessmentsStored(t, user, callID)
+		if got >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("call %s stored %d assessment.reported events after %s, want %d", callID, got, callTimeout, n)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// assessmentsStored counts the call's assessment.reported events across every
+// page of GET /api/v1/calls/{id}/events. The endpoint returns at most 100 events
+// per page, so the walk follows next_cursor until it is empty, bounded at 50
+// pages like the other e2e walkers.
+func assessmentsStored(t *testing.T, user *Session, callID string) int {
+	t.Helper()
+	var page struct {
+		Events []struct {
+			Kind string `json:"kind"`
+		} `json:"events"`
+		NextCursor string `json:"next_cursor"`
+	}
+	n, cursor := 0, ""
+	for i := 0; i < 50; i++ { // a bounded page walk
+		target := "/api/v1/calls/" + callID + "/events"
+		if cursor != "" {
+			target += "?cursor=" + cursor
+		}
+		code, body := user.Call(http.MethodGet, target, nil)
+		expectStatus(t, "list call events", code, http.StatusOK, body)
+		page.Events, page.NextCursor = nil, ""
+		mustJSON(t, body, &page)
+		for _, e := range page.Events {
+			if e.Kind == "assessment.reported" {
+				n++
+			}
+		}
+		if page.NextCursor == "" {
+			return n
+		}
+		cursor = page.NextCursor
+	}
+	t.Fatal("call events did not end within 50 pages")
+	return 0
 }
 
 // liveCallerTranscript pushes the Live caller transcript delta (live only).

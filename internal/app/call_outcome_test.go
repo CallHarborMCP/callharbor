@@ -13,6 +13,7 @@ import (
 
 	"github.com/CallHarborMCP/callharbor/internal/observability"
 	"github.com/CallHarborMCP/callharbor/internal/realtime"
+	"github.com/CallHarborMCP/callharbor/internal/storage"
 	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx/telnyxfake"
 )
 
@@ -93,13 +94,36 @@ func (c *outcomeCall) calleeSpeaks(text string) {
 	answerOutOfBand(c.t, c.ai, "msg_2", text)
 }
 
-// report sends the voice session's report_task_outcome call with the given
-// JSON arguments, as the realtime provider would after the tool call finishes.
-func (c *outcomeCall) report(args string) {
+// reportCall sends only the report_task_outcome function call, with no terminal
+// response.done for its response. The caller sends that terminal event, or none.
+func (c *outcomeCall) reportCall(args string) {
 	c.t.Helper()
 	c.ai.sendRaw(c.t, map[string]any{"type": "response.function_call_arguments.done", "event_id": "ev_fc_" + c.key,
 		"response_id": "resp_r_" + c.key, "item_id": "fc_" + c.key, "output_index": 0,
 		"call_id": "call_" + c.key, "name": "report_task_outcome", "arguments": args})
+}
+
+// responseDone sends the response.done of the report's response (resp_r_<key>)
+// with the given status and no output. A report is evidence only when this is
+// completed; any other status must leave it unconfirmed.
+func (c *outcomeCall) responseDone(status string) {
+	c.t.Helper()
+	c.ai.sendRaw(c.t, map[string]any{"type": "response.done", "event_id": "ev_rd_" + c.key,
+		"response": map[string]any{"id": "resp_r_" + c.key, "status": status, "output": []any{}}})
+}
+
+// report sends the voice session's report_task_outcome call with the given
+// JSON arguments, then the completed response.done of that response. A report
+// counts only once its own response completes. It returns after the recorder
+// has stored the assessment: the completed response.done is read in order, but
+// the store is only written on the recorder's flush, so a finish that followed
+// immediately could end the run before the report is confirmed.
+func (c *outcomeCall) report(args string) {
+	c.t.Helper()
+	before := countCallEvents(c.t, c.env.dataDir, c.callID, storage.AssessmentReportedKind)
+	c.reportCall(args)
+	c.responseDone("completed")
+	waitAssessmentReported(c.t, c.env.dataDir, c.callID, before+1)
 }
 
 // finish closes the media stream, sends the Telnyx hangup that ends the call,
@@ -386,9 +410,11 @@ func TestOutcomeVoicemailIsFailed(t *testing.T) {
 	}
 }
 
-// TestOutcomeInsufficientEvidence covers the two unknown paths. A success
-// report whose quote the transcript does not contain is unverified. A
-// conversation with no report at all is assessment_missing.
+// TestOutcomeInsufficientEvidence covers the unknown paths. A success report
+// whose quote the transcript does not contain is unverified. A conversation with
+// no report at all is assessment_missing, and so is a report whose own response
+// never completed: a cancelled, incomplete or failed response, or one that never
+// sends its response.done. Such a report's arguments are not evidence.
 func TestOutcomeInsufficientEvidence(t *testing.T) {
 	t.Run("unverified quote", func(t *testing.T) {
 		c := startOutcomeCall(t, realtime.ProtocolRealtime, "out-unv", observability.NewLogger(io.Discard, slog.LevelError),
@@ -403,6 +429,27 @@ func TestOutcomeInsufficientEvidence(t *testing.T) {
 		c := startOutcomeCall(t, realtime.ProtocolRealtime, "out-nor", observability.NewLogger(io.Discard, slog.LevelError),
 			[]string{"A table for two is booked"}, nil)
 		c.calleeSpeaks("Your table for two is booked.")
+		m := c.finish("ended")
+		assertOutcome(t, m, "unknown", "ended", "assessment_missing")
+	})
+	// One non-completed status is enough at this level: the recorder table covers
+	// each terminal status. The report is acknowledged, but never evidence.
+	t.Run("report with cancelled response", func(t *testing.T) {
+		c := startOutcomeCall(t, realtime.ProtocolRealtime, "out-cancelled", observability.NewLogger(io.Discard, slog.LevelError),
+			[]string{"A table for two is booked"}, nil)
+		c.calleeSpeaks("Your table for two is booked.")
+		c.reportCall(`{"outcome":"success","reason":"confirmed","criteria":[{"index":1,"met":true,"evidence_quote":"table for two is booked"}],"constraints":[]}`)
+		c.responseDone("cancelled")
+		c.assertReportAck()
+		m := c.finish("ended")
+		assertOutcome(t, m, "unknown", "ended", "assessment_missing")
+	})
+	t.Run("report whose response never completes", func(t *testing.T) {
+		c := startOutcomeCall(t, realtime.ProtocolRealtime, "out-nodone", observability.NewLogger(io.Discard, slog.LevelError),
+			[]string{"A table for two is booked"}, nil)
+		c.calleeSpeaks("Your table for two is booked.")
+		c.reportCall(`{"outcome":"success","reason":"confirmed","criteria":[{"index":1,"met":true,"evidence_quote":"table for two is booked"}],"constraints":[]}`)
+		c.assertReportAck()
 		m := c.finish("ended")
 		assertOutcome(t, m, "unknown", "ended", "assessment_missing")
 	})

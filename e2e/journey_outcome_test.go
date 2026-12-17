@@ -44,7 +44,7 @@ func TestJourneyOutcomeRefused(t *testing.T) {
 	// function call the success path uses, with an unmet criterion.
 	const refusal = "Sorry, we are fully booked and cannot take a table for two."
 	run.pushCallerTranscriptItem(conn, "item_caller_refuse", refusal)
-	run.reportOutcome(conn, `{"outcome":"failed","reason":"callee_refused","criteria":[{"index":1,"met":false,"evidence_quote":"cannot take a table for two"}],"constraints":[]}`)
+	run.reportOutcome(user, conn, `{"outcome":"failed","reason":"callee_refused","criteria":[{"index":1,"met":false,"evidence_quote":"cannot take a table for two"}],"constraints":[]}`)
 
 	run.closeMedia()
 	run.hangup()
