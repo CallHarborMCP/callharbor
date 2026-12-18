@@ -16,7 +16,7 @@ The browser suite in `web/tests-e2e` runs Playwright against the production bina
 | `visual-setup` | `visual-setup.spec.ts` | local Chromium | Creates the visual user and the empty-state user once, and seeds the showcase history. |
 | `visual` | `visual-screens.spec.ts`, `visual-states.spec.ts`, `visual-admin.spec.ts`, `visual-zoom.spec.ts` | pinned container | Signed-in screens at six widths, both themes, presets, AI profiles, consent and error states, administration screens, empty-state users, and 200% and 400% zoom with reflow checks. |
 | `visual-oauth` | `visual-oauth.spec.ts` | pinned container | OAuth consent, connected apps and the "Continue with Sim" sign-in link, on the main server (4173). |
-| `readme` | `readme.spec.ts` | pinned container | Compares the README screenshots in `docs/assets/screenshots` and checks that every reference and every PNG is used. |
+| `readme` | `readme.spec.ts` | pinned container | Compares the README screenshots in `docs/assets/screenshots` (depends on `visual-setup`). Checks that the README references, the PNGs and the images registry in `readme.spec.ts` match one-to-one. |
 | `prototypes` | `prototypes.spec.ts` | pinned container | Design prototypes A and B at 390 and 1440, against `docs/design/screenshots`. |
 
 ## Servers
@@ -87,7 +87,9 @@ Deliberate omissions, and why:
 - **320 and 360 for the setup wizard and sign-in.** Both are one column of the same controls. The label-geometry regression in `visual-wizard.spec.ts` runs at 390, the narrowest width that still shows the label column.
 - **Dark settings at widths other than 390 and 1440, and dark admin screens other than the desktop users list.** Those screens use the same tokens as the captured dark views, so the two bracketing widths cover the theme.
 
-**README images.** Some README images duplicate matrix baselines on purpose: `dashboard-desktop.png` and `call-detail-desktop.png` capture the same screens as `dashboard-light-1440` and `call-detail-recorded-1440`. The README set is compared by `readme.spec.ts` in its own folder, so a README image that drifts from the product fails the build even if the matrix one still passes.
+**README images.** The README images are the registry in `readme.spec.ts` (file, width, appearance and screen). The README image references, the PNGs in `docs/assets/screenshots` and the registry must match one-to-one: every image is referenced once with alt text, has one registry entry and has one PNG. The `README screenshot references` test fails on any mismatch, and its message names the fix. Write each README screenshot as a markdown image: any other mention of `docs/assets/screenshots` (HTML `<img>`, a link) fails the test. Some README images duplicate matrix baselines on purpose: `dashboard-desktop.png` and `call-detail-desktop.png` capture the same screens as `dashboard-light-1440` and `call-detail-recorded-1440`.
+
+The `readme` project compares each image with the same `toHaveScreenshot` check and tolerance as the visual baselines, in the required `browser-e2e` stage. A missing PNG fails, because Playwright's default update mode writes the actual image and then fails the test. A metadata-only PNG change (for example a text chunk) passes, since the comparison is on decoded pixels. When an intended UI change alters a README screenshot, regenerate it with the command above, review the changed PNG against the screen it shows, and commit it in the same PR as the UI change. CI never runs `--update-snapshots` and never commits or pushes images.
 
 Dashboard captures use the **All time** window. The "Last 7 days" window is computed from the live server clock, not the seed clock, so its rows drift as real time passes. No baseline captures it.
 
@@ -102,7 +104,14 @@ cd web
 npx playwright test --project=visual-wizard --project=visual-setup --project=visual --project=visual-oauth --project=readme --project=prototypes --update-snapshots --retries=0 --workers=1
 ```
 
-The command above runs `visual-oauth` and `visual` in one invocation. Do not start a second Playwright run while one is active: each run starts every server in `playwright.config.ts` on its fixed port, whichever projects it selects, so concurrent runs collide. Capture every visual state on the "All time" dashboard window only. The "Last 7 days" window is not captured, and a comment in each spec says so.
+The command above runs `visual-oauth` and `visual` in one invocation. To regenerate only the README images, run:
+
+```sh
+cd web
+npx playwright test --project=readme --update-snapshots --retries=0 --workers=1
+```
+
+This also runs `visual-wizard` and `visual-setup`, which the `readme` project depends on. `--update-snapshots` without a value means `changed`, so only a snapshot that differs (or is missing) is written. Do not start a second Playwright run while one is active: each run starts every server in `playwright.config.ts` on its fixed port, whichever projects it selects, so concurrent runs collide. Capture every visual state on the "All time" dashboard window only. The "Last 7 days" window is not captured, and a comment in each spec says so.
 
 The visual servers serve the embedded build in `web/static`. `scripts/serve-e2e.sh` rebuilds it when it is missing or older than the web sources, so a baseline is always captured from the current UI. Before a baseline run, check that the served bundle matches the source. A bundle built before a product change captures the old UI, and the diff then looks like flake.
 
