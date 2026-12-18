@@ -153,21 +153,23 @@ function TurnItem({ turn, canSeek, onSeek }: { readonly turn: TranscriptTurn; re
         {turn.finality === "partial" ? <span className="ch-badge ch-badge--partial">Partial</span> : null}
       </div>
       <p className="ch-turn-text">{turn.text}</p>
-      <TurnNote turn={turn} />
+      <TurnNote turn={turn} end={end} />
     </li>
   );
 }
 
 /**
- * One muted line per turn. It appears only when it adds something the text does not: a fidelity
- * caveat, an exact or estimated played time, or a quality flag. A plain played turn has no line.
+ * One muted line per turn. It appears only when it adds something the range does not: a fidelity
+ * caveat, an estimated played time, an exact played time that differs from the turn's end, or a quality
+ * flag. An exact played time equal to the end shown in the range is omitted, because it repeats it.
  */
-function TurnNote({ turn }: { readonly turn: TranscriptTurn }) {
+function TurnNote({ turn, end }: { readonly turn: TranscriptTurn; readonly end: string | null }) {
   const uncertain = fidelityNeedsNote(turn.fidelity);
   const played = turn.played_ms !== null ? clock(turn.played_ms) : null;
-  if (!uncertain && played === null && turn.quality_flags.length === 0) return null;
+  const showPlayed = played !== null && (turn.played_is_estimate || played !== end);
+  if (!uncertain && !showPlayed && turn.quality_flags.length === 0) return null;
   const detail: string[] = [];
-  if (played !== null) detail.push(turn.played_is_estimate ? `Played time estimated: ${played}` : `Played to ${played}`);
+  if (showPlayed) detail.push(turn.played_is_estimate ? `Played time estimated: ${played}` : `Played to ${played}`);
   detail.push(...turn.quality_flags.map(flagLabel));
   return (
     <p className="ch-turn-note">

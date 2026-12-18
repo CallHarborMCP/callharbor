@@ -451,6 +451,35 @@ describe("transcript", () => {
     expect(within(transcript).getByText("Played to 0:12")).toBeInTheDocument();
   });
 
+  it("omits an exact played time that repeats the turn end, and keeps it when it differs, is estimated or has a fidelity note", async () => {
+    stubRoutes(
+      defaults({
+        [`${CALL}/transcript`]: jsonResponse(
+          200,
+          buildTranscript([
+            // Range 0:01–0:06, played to 0:06: the same clock as the end, so the line would repeat it.
+            buildTurn({ seq: 1, started_ms: 1000, ended_ms: 6000, played_ms: 6000, text: "repeats end" }),
+            // Range 0:07–0:10, played to 0:09: a different moment, so it is shown.
+            buildTurn({ seq: 2, started_ms: 7000, ended_ms: 10000, played_ms: 9000, text: "differs" }),
+            // An estimate is always shown, even when it equals the end.
+            buildTurn({ seq: 3, started_ms: 11000, ended_ms: 16000, played_ms: 16000, played_is_estimate: true, text: "estimate" }),
+            // A fidelity caveat keeps the note, but the repeated played time is still left out.
+            buildTurn({ seq: 4, started_ms: 17000, ended_ms: 20000, played_ms: 20000, fidelity: "playout_unconfirmed", text: "caveat" }),
+          ]),
+        ),
+      }),
+    );
+    renderCall();
+    const transcript = await screen.findByRole("region", { name: "Transcript" });
+    const turnNote = async (text: string) => (await within(transcript).findByText(text)).closest("li")?.querySelector(".ch-turn-note");
+    expect(await turnNote("repeats end")).toBeNull();
+    expect((await turnNote("differs"))?.textContent).toContain("Played to 0:09");
+    expect((await turnNote("estimate"))?.textContent).toContain("Played time estimated: 0:16");
+    const caveat = await turnNote("caveat");
+    expect(caveat?.textContent).toContain("Playout unconfirmed");
+    expect(caveat?.textContent).not.toContain("Played to");
+  });
+
   it("marks partial turns and shows per-turn quality flags and the page banner", async () => {
     stubRoutes(
       defaults({

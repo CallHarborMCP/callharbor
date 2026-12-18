@@ -373,17 +373,28 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-dash-grid > .ch-panel,
 .ch-dash-side > .ch-panel { margin-bottom: 0; }
 .ch-dash-side { display: grid; gap: var(--space-4); align-content: start; min-width: 0; }
-.ch-dashboard .ch-counts { gap: var(--space-1) var(--space-3); }
+/* Outcome and status labels such as "Pending assessment" stay on one line: two columns in the side panel, one on phones. */
+.ch-dashboard .ch-counts { gap: var(--space-1) var(--space-3); grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
 .ch-dashboard .ch-cost-group { padding: var(--space-2) 0; }
 .ch-cost-note { font-size: 0.85rem; margin: var(--space-2) 0 0; }
 
-/* The summary keeps its native display so the disclosure marker stays visible. */
+/* One disclosure style for every collapsed panel: the heading and a Show/Hide cue share one row, and the
+   native marker is hidden. The cue sits on the summary, not the heading, so the region's accessible name
+   stays the heading text. */
 .ch-disclosure details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
   min-height: var(--control-min);
   padding-block: var(--space-1);
   cursor: pointer;
   border-radius: var(--radius-md);
+  list-style: none;
 }
+.ch-disclosure details > summary::-webkit-details-marker { display: none; }
+.ch-disclosure details > summary::after { content: "Show"; flex: none; font-size: 0.85rem; font-weight: 600; color: var(--accent-ink); }
+.ch-disclosure details[open] > summary::after { content: "Hide"; }
 .ch-disclosure details > summary:focus-visible { outline: var(--focus-ring-width) solid var(--focus); outline-offset: 2px; }
 .ch-disclosure summary h2 { margin: 0; }
 .ch-disclosure details[open] > summary { margin-bottom: var(--space-3); }
@@ -464,7 +475,9 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-recent-name { font-weight: 600; overflow-wrap: anywhere; }
 
 /* Filters. Inputs reuse the global control sizing. */
-.ch-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); margin-bottom: var(--space-1); }
+/* Start-aligned: every label, input, select and the Search button share one top line. The search hint hangs below
+   the search field, so it does not push the selects down. */
+.ch-filters { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-3); margin-bottom: var(--space-1); }
 .ch-field { display: grid; gap: var(--space-1); min-width: 0; }
 .ch-field label { font-size: 0.85rem; color: var(--muted); font-weight: 600; }
 .ch-field select { width: 100%; max-width: 100%; min-width: 0; min-height: var(--control-min); padding: 0.45rem 0.7rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
@@ -649,14 +662,8 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-call-facts { margin-top: var(--space-1); }
 .ch-call-header .ch-hint { margin: 0; }
 
-/* Secondary sections (brief, timeline, technical details) are collapsed by default. */
-.ch-detail-section.ch-disclosure details > summary { list-style: none; }
-.ch-detail-section.ch-disclosure details > summary::-webkit-details-marker { display: none; }
-/* The Show/Hide cue sits on the summary, not the heading, so the region's accessible name stays the heading text. */
-.ch-detail-section.ch-disclosure details > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: var(--control-min); cursor: pointer; }
-.ch-detail-section.ch-disclosure details > summary::after { content: "Show"; font-size: 0.85rem; font-weight: 600; color: var(--accent-ink); }
-.ch-detail-section.ch-disclosure details[open] > summary::after { content: "Hide"; }
-.ch-detail-section.ch-disclosure details[open] > summary { margin-bottom: var(--space-3); }
+/* Secondary sections (brief, timeline, technical details) are collapsed by default. Their disclosure style is
+   shared with the dashboard's technical status, in .ch-disclosure above. */
 
 /* Technical details: raw codes, labelled. Monospace codes wrap inside their column. */
 .ch-technical-facts { gap: var(--space-2) var(--space-3); }
