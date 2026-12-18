@@ -11,7 +11,15 @@ import {
   type AIProfile,
   type AIProfileWrite,
   type AIProtocol,
+  type CredentialSource,
+  type ModelSource,
 } from "./profiles";
+
+/** The only protocol a ChatGPT account can use: GPT-Live over WebSocket. */
+export const CHATGPT_PROTOCOL: AIProtocol = "live_ws";
+
+/** The documented GPT-Live endpoint, pre-filled for a ChatGPT profile when the endpoint is empty. */
+export const CHATGPT_DEFAULT_ENDPOINT = "wss://api.openai.com/v1/live/sessions";
 
 /** One custom header row. The value is write-only: stored values are never shown. */
 export interface HeaderDraft {
@@ -26,6 +34,9 @@ export interface HeaderDraft {
 export interface ProfileDraft {
   readonly name: string;
   readonly protocol: AIProtocol;
+  readonly credentialSource: CredentialSource;
+  /** "discovered" only while the model is the one picked from the ChatGPT list; any edit makes it "manual". */
+  readonly modelSource: ModelSource;
   readonly endpoint: string;
   readonly model: string;
   readonly voice: string;
@@ -56,6 +67,8 @@ export function emptyDraft(protocol: AIProtocol = "realtime_ws"): ProfileDraft {
   return {
     name: "",
     protocol,
+    credentialSource: "api_key",
+    modelSource: "manual",
     endpoint: "",
     model: "",
     voice: "",
@@ -72,6 +85,8 @@ export function draftFromProfile(profile: AIProfile): ProfileDraft {
   return {
     name: profile.name,
     protocol: profile.protocol,
+    credentialSource: profile.credential_source,
+    modelSource: profile.model_source,
     endpoint: profile.endpoint_url,
     model: profile.model,
     voice: profile.voice,
@@ -233,20 +248,28 @@ export function sendableTimeout(text: string): number {
  * null omits the header set.
  */
 export function buildWrite(draft: ProfileDraft): AIProfileWrite {
+  const chatgpt = draft.credentialSource === "chatgpt";
   const write: { -readonly [K in keyof AIProfileWrite]: AIProfileWrite[K] } = {
     name: draft.name.trim(),
-    protocol: draft.protocol,
+    // A ChatGPT profile is always GPT-Live; the selector is disabled, so the draft cannot disagree.
+    protocol: chatgpt ? CHATGPT_PROTOCOL : draft.protocol,
     endpoint_url: draft.endpoint.trim(),
     model: draft.model.trim(),
     voice: draft.voice.trim(),
     instructions: draft.instructions,
     handshake_timeout_seconds: sendableTimeout(draft.timeout),
+    // Sent on every save, so switching an edited profile back to an API key is stored too.
+    credential_source: draft.credentialSource,
+    model_source: draft.modelSource,
   };
-  const key = draft.apiKey.trim();
-  if (draft.removeKey) {
-    write.api_secret_id = null;
-  } else if (key !== "") {
-    write.api_key = key;
+  // A ChatGPT profile sends no key fields: the server uses the owner's ChatGPT connection and clears any stored key.
+  if (!chatgpt) {
+    const key = draft.apiKey.trim();
+    if (draft.removeKey) {
+      write.api_secret_id = null;
+    } else if (key !== "") {
+      write.api_key = key;
+    }
   }
   if (draft.headers !== null) {
     const headers: Record<string, string> = {};

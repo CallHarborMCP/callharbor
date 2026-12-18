@@ -3,6 +3,7 @@ import { CallDetailView } from "../calls/CallDetailView";
 import { CallsView } from "../calls/CallsView";
 import { DashboardView } from "../dashboard/DashboardView";
 import { AIProfileList } from "../identity/AIProfileList";
+import { ChatGPTConnection } from "../identity/ChatGPTConnection";
 import { PrivacySettings } from "../identity/PrivacySettings";
 import { TelephonyProfileSection } from "../identity/TelephonyProfileSection";
 import { logout, type Session } from "../identity/session";
@@ -348,6 +349,7 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
           ) : null}
           {route.section === "profiles" ? (
             <>
+              <ChatGPTConnection csrfToken={session.csrf_token} />
               <AIProfileList csrfToken={session.csrf_token} />
               <TelephonyProfileSection csrfToken={session.csrf_token} />
             </>

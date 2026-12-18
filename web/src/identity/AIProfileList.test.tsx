@@ -22,6 +22,8 @@ function profile(overrides: Partial<AIProfile> = {}): AIProfile {
     voice: "marin",
     instructions: "",
     has_api_key: true,
+    credential_source: "api_key",
+    model_source: "manual",
     header_names: [],
     handshake_timeout_seconds: 10,
     is_default: false,
@@ -308,6 +310,16 @@ describe("no default AI profile warning", () => {
     expect(scoped.queryByRole("button")).toBeNull();
     expect(document.body.textContent).not.toMatch(/sk-|api_key|X-Team/);
     expect(itemFor("Front desk").querySelector("button")).not.toBeNull();
+  });
+
+  it("marks a ChatGPT account profile with a badge and leaves an API key profile without one", async () => {
+    await loadedList([
+      profile({ id: "ai_key", name: "Front desk" }),
+      profile({ id: "ai_chat", name: "Codex line", protocol: "live_ws", credential_source: "chatgpt", model_source: "discovered" }),
+    ]);
+
+    expect(within(itemFor("Codex line")).getByText("ChatGPT account")).toBeInTheDocument();
+    expect(within(itemFor("Front desk")).queryByText("ChatGPT account")).toBeNull();
   });
 
   it("hides Shared with you entirely when nothing is shared", async () => {

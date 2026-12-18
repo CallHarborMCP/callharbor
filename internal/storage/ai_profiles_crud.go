@@ -13,7 +13,8 @@ import (
 // scanAIProfile expects.
 const aiProfileColumns = `id, owner_user_id, name, protocol, endpoint_url, model, voice, instructions,
 	headers_json, api_secret_id, created_at, updated_at, is_default, connectivity_status,
-	connectivity_reason, COALESCE(connectivity_checked_at, ''), handshake_timeout_seconds, api_key_owned`
+	connectivity_reason, COALESCE(connectivity_checked_at, ''), handshake_timeout_seconds, api_key_owned,
+	credential_source, model_source`
 
 // scanAIProfile reads one row produced with aiProfileColumns.
 func scanAIProfile(sc interface{ Scan(...any) error }) (AIProfile, error) {
@@ -23,7 +24,7 @@ func scanAIProfile(sc interface{ Scan(...any) error }) (AIProfile, error) {
 	var isDefault, keyOwned int
 	err := sc.Scan(&p.ID, &p.OwnerUserID, &p.Name, &proto, &p.EndpointURL, &p.Model, &p.Voice, &p.Instructions,
 		&hdr, &secret, &p.CreatedAt, &p.UpdatedAt, &isDefault, &p.ConnectivityStatus, &p.ConnectivityReason,
-		&p.ConnectivityCheckedAt, &p.HandshakeTimeoutSeconds, &keyOwned)
+		&p.ConnectivityCheckedAt, &p.HandshakeTimeoutSeconds, &keyOwned, &p.CredentialSource, &p.ModelSource)
 	if err != nil {
 		return AIProfile{}, err
 	}
@@ -45,6 +46,17 @@ func normalizeAISettings(p *AIProfile) {
 	}
 	if p.HandshakeTimeoutSeconds == 0 {
 		p.HandshakeTimeoutSeconds = 10
+	}
+	if p.CredentialSource == "" {
+		p.CredentialSource = AICredentialAPIKey
+	}
+	if p.ModelSource == "" {
+		p.ModelSource = AIModelManual
+	}
+	if p.CredentialSource == AICredentialChatGPT {
+		// A ChatGPT profile never holds an api key slot.
+		p.APISecretID = ""
+		p.APIKeyOwned = false
 	}
 }
 
@@ -97,12 +109,12 @@ func (s *Store) CreateAIProfile(ctx context.Context, p AIProfile) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO ai_profiles
 			(id, owner_user_id, name, protocol, endpoint_url, model, voice, instructions, headers_json, api_secret_id,
 			 created_at, updated_at, is_default, connectivity_status, connectivity_reason, connectivity_checked_at,
-			 handshake_timeout_seconds, api_key_owned)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 handshake_timeout_seconds, api_key_owned, credential_source, model_source)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			p.ID, p.OwnerUserID, p.Name, string(p.Protocol), p.EndpointURL, p.Model, p.Voice,
 			p.Instructions, hdr, nullableString(p.APISecretID), p.CreatedAt, p.UpdatedAt, isDefault,
 			p.ConnectivityStatus, p.ConnectivityReason, nullableString(p.ConnectivityCheckedAt),
-			p.HandshakeTimeoutSeconds, boolInt(p.APIKeyOwned))
+			p.HandshakeTimeoutSeconds, boolInt(p.APIKeyOwned), p.CredentialSource, p.ModelSource)
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE constraint failed: ai_profiles.owner_user_id, ai_profiles.name") {
 				return ErrAIProfileConflict
@@ -167,28 +179,45 @@ func (s *Store) UpdateAIProfile(ctx context.Context, p AIProfile) error {
 	if err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE ai_profiles SET name = ?, protocol = ?, endpoint_url = ?, model = ?, voice = ?,
-		instructions = ?, headers_json = ?, api_secret_id = ?, updated_at = ?,
-		connectivity_status = ?, connectivity_reason = '', connectivity_checked_at = NULL,
-		handshake_timeout_seconds = ?, api_key_owned = ?
-		WHERE id = ? AND owner_user_id = ?`,
-		p.Name, string(p.Protocol), p.EndpointURL, p.Model, p.Voice, p.Instructions, hdr,
-		nullableString(p.APISecretID), p.UpdatedAt, p.ConnectivityStatus, p.HandshakeTimeoutSeconds,
-		boolInt(p.APIKeyOwned), p.ID, p.OwnerUserID)
-	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed: ai_profiles.owner_user_id, ai_profiles.name") {
-			return ErrAIProfileConflict
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if p.CredentialSource == AICredentialChatGPT {
+			// A profile that becomes chatgpt must not be shared or be the
+			// installation default. Checked here, in the same transaction as the
+			// write, so a concurrent grant cannot slip in between.
+			var shared int
+			if err := tx.QueryRowContext(ctx, `SELECT
+				(SELECT COUNT(*) FROM ai_profile_grants WHERE profile_id = ?)
+				+ (SELECT COUNT(*) FROM settings WHERE key = ? AND value = ?)`,
+				p.ID, AIProfileInstallationDefaultKey, p.ID).Scan(&shared); err != nil {
+				return fmt.Errorf("storage: check ai profile sharing: %w", err)
+			}
+			if shared > 0 {
+				return ErrAIProfileShared
+			}
 		}
-		return fmt.Errorf("storage: update ai profile: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("storage: update ai profile: %w", err)
-	}
-	if n == 0 {
-		return ErrAIProfileNotFound
-	}
-	return nil
+		res, err := tx.ExecContext(ctx, `UPDATE ai_profiles SET name = ?, protocol = ?, endpoint_url = ?, model = ?, voice = ?,
+			instructions = ?, headers_json = ?, api_secret_id = ?, updated_at = ?,
+			connectivity_status = ?, connectivity_reason = '', connectivity_checked_at = NULL,
+			handshake_timeout_seconds = ?, api_key_owned = ?, credential_source = ?, model_source = ?
+			WHERE id = ? AND owner_user_id = ?`,
+			p.Name, string(p.Protocol), p.EndpointURL, p.Model, p.Voice, p.Instructions, hdr,
+			nullableString(p.APISecretID), p.UpdatedAt, p.ConnectivityStatus, p.HandshakeTimeoutSeconds,
+			boolInt(p.APIKeyOwned), p.CredentialSource, p.ModelSource, p.ID, p.OwnerUserID)
+		if err != nil {
+			if strings.Contains(err.Error(), "UNIQUE constraint failed: ai_profiles.owner_user_id, ai_profiles.name") {
+				return ErrAIProfileConflict
+			}
+			return fmt.Errorf("storage: update ai profile: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("storage: update ai profile: %w", err)
+		}
+		if n == 0 {
+			return ErrAIProfileNotFound
+		}
+		return nil
+	})
 }
 
 // SetDefaultAIProfile makes id the owner's only default profile in one

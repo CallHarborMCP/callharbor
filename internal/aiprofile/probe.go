@@ -29,6 +29,12 @@ func (a resolverAdapter) Resolve(ctx context.Context, owner, id string) (realtim
 		return realtime.Profile{}, aivalidate.ErrNotFound
 	case errors.Is(err, voicecall.ErrNoAPIKey), errors.Is(err, secrets.ErrNotFound):
 		return realtime.Profile{}, aivalidate.ErrNoAPIKey
+	case errors.Is(err, voicecall.ErrChatGPTNotConnected):
+		return realtime.Profile{}, aivalidate.ErrChatGPTNotConnected
+	case errors.Is(err, voicecall.ErrChatGPTReauthRequired):
+		return realtime.Profile{}, aivalidate.ErrChatGPTReauthRequired
+	case errors.Is(err, voicecall.ErrChatGPTUnavailable):
+		return realtime.Profile{}, aivalidate.ErrChatGPTUnavailable
 	case errors.Is(err, secrets.ErrNoMasterKey):
 		return realtime.Profile{}, aivalidate.ErrSecretsUnavailable
 	default:

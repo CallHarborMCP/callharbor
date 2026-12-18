@@ -152,6 +152,10 @@ func (g *GrantService) Grant(ctx context.Context, p *identity.Principal, profile
 	if err := g.store.UpsertAIProfileGrant(ctx, storage.AIProfileGrant{
 		ProfileID: profileID, GranteeUserID: granteeID, GrantedByUserID: p.User.ID, CreatedAt: now,
 	}); err != nil {
+		// A chatgpt profile's credential is its owner's alone and is never shared.
+		if errors.Is(err, storage.ErrAIProfileNotShareable) {
+			return Grant{}, g.refuseGrant(ctx, p, actionGrantGrant, profileID, granteeID, fmt.Errorf("%w: chatgpt profile", errGrantInvalid))
+		}
 		return Grant{}, err
 	}
 	g.audit(ctx, p, "ai_profile.grant", profileID, granteeID, "success", "{}")

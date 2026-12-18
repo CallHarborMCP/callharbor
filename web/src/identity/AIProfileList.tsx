@@ -324,6 +324,7 @@ function ProfileItem({
         </p>
         <div className="ch-badges">
           <span className="ch-badge">{ownValue(PROTOCOL_LABELS, profile.protocol) ?? "Unknown protocol"}</span>
+          {profile.credential_source === "chatgpt" ? <span className="ch-badge">ChatGPT account</span> : null}
           {profile.is_default ? <span className="ch-badge ch-badge--default">Default</span> : null}
           <span className={statusBadgeClass(profile.connectivity_status)}>{connectivityBadge(profile.connectivity_status)}</span>
         </div>

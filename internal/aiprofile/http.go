@@ -69,6 +69,9 @@ type Handler struct {
 	// allowedNetworks reports the operator's private-network allowlist. It is
 	// read-only here; enforcement lives in the resolver.
 	allowedNetworks []string
+	// chatgpt is the ChatGPT API base that a chatgpt profile endpoint must
+	// name. Nil refuses every chatgpt profile.
+	chatgpt *chatGPTEndpoint
 }
 
 // NewHandler builds the handler. A nil secrets value means no master key is
@@ -201,6 +204,12 @@ type profileInput struct {
 	APIKey                  *string         `json:"api_key"`
 	APISecretID             json.RawMessage `json:"api_secret_id"`
 	Headers                 json.RawMessage `json:"headers"`
+	// CredentialSource is "api_key" or "chatgpt". Omitted on create means
+	// api_key; omitted on update keeps the stored value.
+	CredentialSource *string `json:"credential_source"`
+	// ModelSource is "manual" or "discovered". Omitted on create means manual;
+	// omitted on update keeps the stored value.
+	ModelSource *string `json:"model_source"`
 }
 
 // profileView is the AI profile response. It never carries a secret reference
@@ -221,6 +230,8 @@ type profileView struct {
 	ConnectivityStatus      string   `json:"connectivity_status"`
 	ConnectivityReason      string   `json:"connectivity_reason"`
 	ConnectivityCheckedAt   *string  `json:"connectivity_checked_at"`
+	CredentialSource        string   `json:"credential_source"`
+	ModelSource             string   `json:"model_source"`
 	CreatedAt               string   `json:"created_at"`
 	UpdatedAt               string   `json:"updated_at"`
 }
@@ -243,7 +254,17 @@ func view(p storage.AIProfile) profileView {
 		HandshakeTimeoutSeconds: p.HandshakeTimeoutSeconds, IsDefault: p.IsDefault,
 		ConnectivityStatus: p.ConnectivityStatus, ConnectivityReason: p.ConnectivityReason,
 		ConnectivityCheckedAt: checked, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+		CredentialSource: orDefault(p.CredentialSource, storage.AICredentialAPIKey),
+		ModelSource:      orDefault(p.ModelSource, storage.AIModelManual),
 	}
+}
+
+// orDefault returns v, or def when v is empty.
+func orDefault(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
 }
 
 // ownerListView is one owned profile in the list: the unchanged profile view
@@ -600,6 +621,27 @@ func (h *Handler) build(w http.ResponseWriter, r *http.Request, in profileInput,
 		prof.Headers = hdrs
 	}
 
+	// The credential source. Omitted keeps the stored source on update and means
+	// api_key on create. A chatgpt profile has its own rules and no key slot.
+	prof.CredentialSource = storage.AICredentialAPIKey
+	prof.ModelSource = storage.AIModelManual
+	if !creating {
+		prof.CredentialSource = orDefault(prev.CredentialSource, storage.AICredentialAPIKey)
+		prof.ModelSource = orDefault(prev.ModelSource, storage.AIModelManual)
+	}
+	if in.CredentialSource != nil {
+		prof.CredentialSource = *in.CredentialSource
+	}
+	if in.ModelSource != nil {
+		prof.ModelSource = *in.ModelSource
+	}
+	if prof.CredentialSource == storage.AICredentialChatGPT {
+		if !h.buildChatGPT(w, in, &prof) {
+			return prof, "", false
+		}
+		return prof, "", true
+	}
+
 	// Key binding. Omitted keeps the stored binding. An explicit null clears it.
 	// A string binds an existing ai_api_key secret owned by this user.
 	prof.APISecretID = prev.APISecretID
@@ -744,6 +786,10 @@ func (h *Handler) writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "conflict", msgInUse)
 	case errors.Is(err, storage.ErrAIProfileChanged):
 		writeError(w, http.StatusConflict, "conflict", msgStaleEdit)
+	case errors.Is(err, storage.ErrAIProfileShared):
+		writeError(w, http.StatusConflict, "conflict", msgChatGPTShared)
+	case errors.Is(err, storage.ErrAIProfileNotShareable):
+		writeError(w, http.StatusBadRequest, "invalid_input", msgInvalidInput)
 	case errors.Is(err, storage.ErrInvalidAIProfile):
 		writeError(w, http.StatusBadRequest, "invalid_input", msgInvalidInput)
 	default:
@@ -769,6 +815,7 @@ const (
 	msgNameTaken          = "A profile with this name already exists."
 	msgStaleEdit          = "The profile changed while it was being validated. Validate it again."
 	msgInUse              = "This profile is used by existing calls and cannot be deleted."
+	msgChatGPTShared      = "This profile is shared or is the installation default. Remove its grants and the default before it uses ChatGPT."
 	msgInstallationBusy   = "The server is busy checking connections. Try again shortly."
 	msgValidationRunning  = "A validation is already running. Wait for it to finish, then try again."
 	msgSecretsUnavailable = "The server cannot store API keys right now. Ask the administrator to check the master key."

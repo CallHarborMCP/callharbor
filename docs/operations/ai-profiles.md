@@ -61,6 +61,8 @@ The alias previously returned `in_use`, `invalid_json`, `secrets_unavailable`, `
 | `handshake_timeout_seconds` | 2 to 30. Default 10. It bounds the WebSocket dial and the validation probe |
 | `api_key` | Write-only. Sealed with the master key, with the purpose `ai_api_key`. See [secrets.md](secrets.md) |
 | `api_secret_id` | Binds an existing `ai_api_key` secret you own |
+| `credential_source` | `api_key` (default) or `chatgpt`. `chatgpt` uses the owner's ChatGPT sign-in instead of a key. See [ChatGPT account](#chatgpt-account-sign-in-with-chatgpt) |
+| `model_source` | `manual` (default) or `discovered`. Records whether the model was chosen from the owner's ChatGPT model list. It does not change how the model is sent |
 | `headers` | Write-only object of non-secret header values. Responses return only the sorted `header_names` |
 
 Responses include `has_api_key`, `header_names`, `is_default`, `connectivity_status` (`unknown`, `verified` or `failed`), `connectivity_reason` (a fixed code, empty unless failed), `connectivity_checked_at` and `primary_transport`. They never include a key value, a secret id or a header value.
@@ -141,8 +143,10 @@ The response is `{profile_id, connectivity_status, connectivity_reason, checked_
 | `protocol_mismatch` | The endpoint speaks a different protocol from the one the profile names |
 | `capability_mismatch` | The provider adapter cannot meet the audio requirements |
 | `provider_rejected` | The provider sent an error during the startup handshake |
+| `chatgpt_not_connected` | The owner has no usable ChatGPT sign-in. Used only by a `chatgpt` profile |
+| `chatgpt_reauth_required` | The saved ChatGPT sign-in must be repeated. Used only by a `chatgpt` profile |
 
-Provider error text is never returned or stored. Only these codes are.
+Provider error text is never returned or stored. Only these codes are. For a `chatgpt` profile, `unreachable` is also reported when a ChatGPT token refresh fails for a temporary reason.
 
 Validation rules:
 
@@ -171,6 +175,102 @@ To allow a self-hosted gateway on a private network, list its address or prefix 
 - Unspecified addresses (`0.0.0.0`, `::`) and multicast addresses are always refused, even when listed or when AllowPrivate applies.
 - Translation prefixes are always refused. These are NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4 (`2002::/16`) and Teredo (`2001::/32`). Each embeds an IPv4 address, so a listed prefix could reach a private or metadata host. Startup refuses any entry that contains one of these prefixes, and a connection to an address inside one is refused even when it is listed.
 - TLS to a private gateway must use a publicly trusted certificate. The server does not trust a custom or private CA, so a private gateway over `wss://` needs a certificate that a public CA issued for its hostname. `ws://` is accepted only for loopback endpoints.
+
+## ChatGPT account (Sign in with ChatGPT)
+
+A profile with `credential_source` `chatgpt` does not use an API key. It uses the access token of your own ChatGPT sign-in, obtained through OpenAI's Sign in with ChatGPT flow. CallHarbor stores that sign-in for you and refreshes it when needed. This is a **preview** integration, and its live voice path is **unverified**: no test in this repository, and no run against a real ChatGPT account, has shown that a ChatGPT-backed voice call works. See [FEASIBILITY.md section 6](../protocol/FEASIBILITY.md#6-unresolved-upstream-ambiguities), item R23. To check it on your own installation, follow [ChatGPT manual verification](chatgpt-manual-verification.md).
+
+The connection is managed in the **ChatGPT account** section of the web UI. The REST routes are in [api.md](api.md#chatgpt-account).
+
+### Connect
+
+1. Choose **Continue with ChatGPT**. A new tab opens on the ChatGPT sign-in page.
+2. Sign in and approve access.
+3. The browser then tries to open `http://127.0.0.1:1455/auth/callback`. **That page will not load. This is expected.** The redirect points at the browser's own computer, not at CallHarbor. That is why CallHarbor uses paste-back when it runs on a remote server. Paste-back on a remote server is not yet verified.
+4. Copy the full address from the browser's address bar, starting with `http://127.0.0.1:1455/auth/callback`, and paste it into **Callback address** in CallHarbor. Submit it.
+
+Rules for the sign-in:
+
+- An attempt is valid for **10 minutes**. After that the paste is refused with `400 invalid_input`, and you must start again.
+- Each attempt can be used once. A pasted address that was already used, does not match the attempt, or carries `error=access_denied` is refused. Start a new sign-in.
+- The server holds the attempt's secret values. Only the sign-in state is in the authorization URL.
+- No more than **5** sign-ins can be waiting per owner. A sixth start returns `429 rate_limited`.
+- A sign-in that returns a different ChatGPT account from the one already connected is refused with `409 conflict` and the message "This is a different ChatGPT account. Disconnect first to switch accounts." A reauthorization from `reauth_required` or `plan_usage_disabled` keeps the same rule. After an explicit disconnect, the next sign-in starts a fresh registration and may complete with any account.
+
+The status shows one of these states:
+
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| `not_connected` | No sign-in has been saved | Connect |
+| `connected` | A usable sign-in is saved | Nothing |
+| `reauth_required` | The saved sign-in can no longer be refreshed | Reconnect |
+| `plan_usage_disabled` | The sign-in did not grant plan usage (see below) | Reconnect and allow plan usage |
+| `disconnected` | You disconnected the account | Connect again |
+
+### Reconnect and re-authorization
+
+When the status is `reauth_required` or `plan_usage_disabled`, the button reads **Reconnect**. Reconnecting uses the same steps as Connect. The ChatGPT account that signs in must be the saved one. A `409` from the models route means the owner is not connected or the sign-in must be repeated. A `409` from the models route also covers a sign-in that the provider refused during the list request: the saved sign-in is moved to `reauth_required` at the same time, so the status never shows connected with a dead token.
+
+### `plan_usage_disabled`
+
+The sign-in did not grant the plan-usage permission that CallHarbor asks for. Until you reconnect, the owner's ChatGPT profiles fail with `chatgpt_reauth_required`. CallHarbor asks OpenAI to revoke that new grant, keeps the account identity, and **stores no credentials**. If the revocation request fails, the grant is not revoked by CallHarbor, and you should remove CallHarbor in ChatGPT Settings. Reconnect and approve plan usage. Until then, ChatGPT-backed profiles cannot make calls.
+
+### Disconnect
+
+Choose **Disconnect**, then confirm. CallHarbor always deletes the saved credentials on its own side. It also asks OpenAI to revoke the refresh token and reports the result:
+
+- `remote_revocation` `confirmed`: OpenAI confirmed the revocation.
+- `remote_revocation` `unconfirmed`: CallHarbor could not confirm it. Remove CallHarbor from your ChatGPT settings yourself, using the ChatGPT Settings page.
+- `remote_revocation` `not_needed`: there was no connected sign-in to revoke.
+
+After disconnecting, ChatGPT-backed profiles stop working until you connect again. Disconnect also clears the saved client registration and account identity, so the next sign-in is a fresh registration and may complete with any ChatGPT account. This is a deliberate choice, and it is how an account is switched. CallHarbor keeps one ChatGPT registration per user. The OpenAI guidance on [accounts and sessions](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions) lets an app switch accounts by registering a new one with `client_id=dynamic_agent_client`, and its sign-out step says to retain the account-to-client mapping. CallHarbor does not keep that mapping, so a reconnect after disconnect creates a new registration and may leave an extra entry in your ChatGPT settings.
+
+### Who can use it
+
+- **Per user.** Each user connects their own ChatGPT account. A profile's bearer is always its owner's sign-in. A caller who is not the owner gets `not_found`.
+- **Encrypted and owner-only.** The sign-in is stored as one encrypted secret, `chatgpt_credentials`, and is never returned. See [secrets.md](secrets.md#chatgpt-credentials).
+- **Never shared.** A `chatgpt` profile cannot be granted to another user. A grant attempt returns `400 invalid_input`.
+- **Never the installation default.** Setting one returns `400 invalid_input`. Changing an existing profile to `chatgpt` while it has grants or is the installation default returns `409 conflict`, with the message to remove them first.
+- **No API-key fallback.** A `chatgpt` profile never falls back to an API key or to another model.
+
+### Create a ChatGPT profile
+
+Set `credential_source` to `chatgpt` on create or update. Then:
+
+- `protocol` must be `live_ws`. Any other protocol returns `400 invalid_input`.
+- `api_key` and `api_secret_id` must be absent or `null`. Any stored `api_secret_id` is cleared on save.
+- `endpoint_url` must use `wss` and the host of the configured ChatGPT API base. In production that is `wss://api.openai.com/v1/live/sessions`. Any other host returns `400 invalid_input`, so the token is never sent to a third-party gateway.
+- Use `live_ws` as the protocol in the request. The Codex-specific routes and the `chatgpt.com/backend-api` host are not used.
+
+### Model selection
+
+The model list comes from `GET /api/v1/chatgpt-connection/models`. The server asks ChatGPT for the models your account can use, keeps those marked for listing, and keeps the server's order. Choose **Refresh models** to fetch a fresh list.
+
+- You can also type a model ID. A typed model is recorded as `manual`. A model picked from the list is recorded as `discovered`.
+- A stored model that is not in the current list stays selected and is marked as unlisted. Its availability is unverified.
+- ChatGPT's list has no voice flag. The response says `voice_capability: "unverified"`, and so does the model field. **A listed model is not proof that it supports voice.** Validate the profile, then make a short call only as described in [ChatGPT manual verification](chatgpt-manual-verification.md).
+- `live_ws` requires a model. There is no provider default, so a profile with no model cannot start a session.
+- Listing needs a connected sign-in. Without one the route returns `409 conflict`. If the provider cannot be reached, it returns `503 unavailable`.
+
+### Validation and errors
+
+`POST .../validate` on a `chatgpt` profile runs the same no-audio handshake probe as any other profile. It does not place a call. Two reasons are specific to ChatGPT profiles:
+
+| Reason | Meaning |
+| --- | --- |
+| `chatgpt_not_connected` | The owner has no usable ChatGPT sign-in. Connect it. |
+| `chatgpt_reauth_required` | The saved sign-in must be repeated. Reconnect. |
+
+A temporary failure while refreshing the sign-in is reported as `unreachable`. The saved sign-in is kept, and the next call or validation tries the refresh again. If the provider cannot be reached, the connection routes return `503 unavailable` with the message "ChatGPT could not be reached. Try again shortly."
+
+Two other `503 unavailable` cases have their own fixed messages, so the owner knows who must act:
+
+- **The provider rejects this server's ChatGPT client** (`invalid_client`): "ChatGPT sign-in is not configured correctly on this server." The server log records it once at error level. The saved sign-in is kept.
+- **The server cannot store credentials** (for example, no master key): "CallHarbor cannot store credentials right now. Check the server's master key configuration." ChatGPT is not at fault.
+
+A missing or unreadable saved credential, or a saved credential with no plan usage, is `chatgpt_reauth_required`. A local key fault during a call or validation is `chatgpt_not_connected` only if no sign-in exists; otherwise the call fails as unavailable and the status is left unchanged.
+
+A `chatgpt` profile with no usable sign-in fails at setup, the same way a profile with no key does. Call admission does not require a `verified` status, so a call can still reach dialing and fail there. No other credential is tried.
 
 ## Audit
 

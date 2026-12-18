@@ -62,6 +62,26 @@ func (s *Store) GetSecret(ctx context.Context, ownerUserID, id string) (Secret, 
 	return sec, nil
 }
 
+// UpdateSecretValue replaces the ciphertext and nonce of one owner's secret in
+// place, sets its key version and rotated_at, and keeps id, owner and purpose,
+// which form the AAD. Another owner's or a missing id returns ErrNotFound.
+func (s *Store) UpdateSecretValue(ctx context.Context, ownerUserID, id string, ciphertext, nonce []byte, keyVersion int, rotatedAt string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE secrets
+		SET ciphertext = ?, nonce = ?, key_version = ?, rotated_at = ?
+		WHERE id = ? AND owner_user_id = ?`, ciphertext, nonce, keyVersion, rotatedAt, id, ownerUserID)
+	if err != nil {
+		return fmt.Errorf("storage: update secret value: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("storage: update secret value: %w", err)
+	}
+	if n != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // ListSecrets returns metadata for the owner's secrets, oldest first. It never
 // selects ciphertext.
 func (s *Store) ListSecrets(ctx context.Context, ownerUserID string) ([]SecretMeta, error) {

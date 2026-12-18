@@ -20,6 +20,8 @@ import (
 	"github.com/CallHarborMCP/callharbor/internal/buildinfo"
 	"github.com/CallHarborMCP/callharbor/internal/callstream"
 	"github.com/CallHarborMCP/callharbor/internal/callworker"
+	"github.com/CallHarborMCP/callharbor/internal/chatgpt"
+	"github.com/CallHarborMCP/callharbor/internal/chatgptconn"
 	"github.com/CallHarborMCP/callharbor/internal/config"
 	"github.com/CallHarborMCP/callharbor/internal/datadir"
 	"github.com/CallHarborMCP/callharbor/internal/identity"
@@ -165,10 +167,38 @@ var mediaFormat = audio.Format{Encoding: audio.PCMU, SampleRate: 8000}
 // Its webhooks and media are refused, so no call is served without a key.
 var errNoWebhookKey = errors.New("calls: telephony profile has no webhook public key")
 
+// chatGPTAPIBase returns the ChatGPT API base: the test override, or the
+// protocol package's production default.
+func chatGPTAPIBase(o chatgptOptions) string {
+	if o.APIBaseURL != "" {
+		return o.APIBaseURL
+	}
+	return chatgpt.DefaultAPIBaseURL
+}
+
+// newChatGPTService builds the sign-in service over the protocol client. The
+// service parses the pasted callback against the same redirect the client
+// sends, so the two always agree.
+func newChatGPTService(store *storage.Store, sec *secrets.Service, o chatgptOptions, logger *slog.Logger, now func() time.Time) (*chatgptconn.Service, error) {
+	redirect := o.RedirectURI
+	if redirect == "" {
+		redirect = chatgpt.DefaultRedirectURI
+	}
+	client, err := chatgpt.New(chatgpt.Config{
+		Issuer: o.Issuer, APIBaseURL: chatGPTAPIBase(o), RedirectURI: redirect, HTTPClient: o.HTTPClient,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return chatgptconn.New(chatgptconn.Config{
+		Store: store, Secrets: sec, Provider: client, RedirectURI: redirect, Now: now, Logger: logger,
+	})
+}
+
 // newCallIngress builds the per-call webhook and media routes. Each webhook is
 // verified with the owning telephony profile's key, read per request. Each media
 // stream is authenticated by its path token and the Telnyx handshake.
-func newCallIngress(store *storage.Store, sec *secrets.Service, tokens *callstream.Tokens, ring *secrets.Keyring, legs callworker.LegResolver, cfg config.Config, opts runOptions, logger *slog.Logger) ([]func(*http.ServeMux), *callstream.Media, error) {
+func newCallIngress(store *storage.Store, sec *secrets.Service, chatGPT *chatgptconn.Service, tokens *callstream.Tokens, ring *secrets.Keyring, legs callworker.LegResolver, cfg config.Config, opts runOptions, logger *slog.Logger) ([]func(*http.ServeMux), *callstream.Media, error) {
 	// The public origin must map to a WebSocket origin. Checking it here means
 	// StreamURL cannot fail later for the configured origin.
 	if _, err := callworker.StreamURL(cfg.PublicURL, "probe", "probe"); err != nil {
@@ -203,7 +233,7 @@ func newCallIngress(store *storage.Store, sec *secrets.Service, tokens *callstre
 	if err != nil {
 		return nil, nil, fmt.Errorf("call ai resolver: %w", err)
 	}
-	resolver.WithPrivateEndpointStore(store)
+	resolver.WithPrivateEndpointStore(store).WithChatGPT(chatGPT)
 	dialers := opts.AIDialers
 	if dialers == nil {
 		dialers = realtime.Dialers{
@@ -324,6 +354,20 @@ type runOptions struct {
 	// StreamLossGrace overrides callstream.StreamLossGrace. Zero keeps the
 	// production value. Tests shorten it.
 	StreamLossGrace time.Duration
+	// ChatGPT overrides the sign-in provider endpoints. Zero fields keep the
+	// production values. Tests point it at a loopback chatgptsim.
+	ChatGPT chatgptOptions
+}
+
+// chatgptOptions are the ChatGPT provider endpoints. The redirect is always the
+// production value unless a test overrides it; the API base is what a chatgpt
+// profile endpoint must name.
+type chatgptOptions struct {
+	Issuer      string
+	APIBaseURL  string
+	RedirectURI string
+	// HTTPClient is the protocol client's transport. nil keeps the default.
+	HTTPClient *http.Client
 }
 
 // Run serves the application until ctx is cancelled.
@@ -453,6 +497,12 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	if err != nil {
 		return err
 	}
+	// Sign in with ChatGPT. The service is the only ChatGPT token source, so every
+	// chatgpt profile resolves through it, on the call path and the probe alike.
+	chatGPTSvc, err := newChatGPTService(store, secretSvc, opts.ChatGPT, logger, opts.Now)
+	if err != nil {
+		return fmt.Errorf("chatgpt connection: %w", err)
+	}
 
 	identityHandler := identity.NewHandler(identitySvc)
 	oidcProviders, err := loadOIDCProviders(cfg)
@@ -467,7 +517,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	if err != nil {
 		return fmt.Errorf("ai profile resolver: %w", err)
 	}
-	aiResolver.WithPrivateEndpointStore(store)
+	aiResolver.WithPrivateEndpointStore(store).WithChatGPT(chatGPTSvc)
 	aiDialers := opts.AIDialers
 	if aiDialers == nil {
 		aiDialers = realtime.Dialers{
@@ -477,6 +527,13 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 	}
 	profiles := aiprofile.NewHandler(identityHandler, store, secretSvc, aiprofile.ProbeFor(aiResolver, aiDialers), time.Now).
 		WithLogger(logger).WithAllowedNetworks(aiPrivateNetworkStrings(cfg.AIPrivateNetworks))
+	// A chatgpt profile endpoint must name the ChatGPT API host, so the owner's
+	// token is never sent elsewhere. The base is the protocol client's.
+	profiles, err = profiles.WithChatGPTAPIBase(chatGPTAPIBase(opts.ChatGPT))
+	if err != nil {
+		return fmt.Errorf("chatgpt api base: %w", err)
+	}
+	chatGPTHandler := chatgptconn.NewHandler(identityHandler, chatGPTSvc, logger)
 	secretsAPI := secrets.NewHandler(identityHandler, secretSvc, store)
 	telSvc, err := telephonyprofile.New(store, secretSvc, telnyxProvider(opts.TelnyxBaseURL), time.Now, newTelephonyProfileID, logger)
 	if err != nil {
@@ -534,7 +591,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 			return fmt.Errorf("call service: %w", err)
 		}
 		svc.WithCalls(callOp)
-		callRoutes, mediaSvc, err = newCallIngress(store, secretSvc, tokens, ring, legResolver, cfg, opts, logger)
+		callRoutes, mediaSvc, err = newCallIngress(store, secretSvc, chatGPTSvc, tokens, ring, legResolver, cfg, opts, logger)
 		if err != nil {
 			return err
 		}
@@ -548,7 +605,8 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 		Policy:       cfg.Retention,
 		LastSweep:    sweeper.LastSummary,
 	}
-	restV1 := api.NewHandler(identityHandler, svc, telSvc, logger).WithAIProfiles(profiles.V1Handlers()).WithStorage(storageDeps).
+	restV1 := api.NewHandler(identityHandler, svc, telSvc, logger).WithAIProfiles(profiles.V1Handlers()).
+		WithChatGPT(chatGPTHandler.V1Handlers()).WithStorage(storageDeps).
 		WithDiagnostics(api.DiagnosticsDeps{
 			Version:           buildinfo.Version(),
 			StartedAt:         startedAt,
