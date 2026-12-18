@@ -255,7 +255,7 @@ export async function captureChecked(
   page: Page,
   size: { width: number; height: number },
   name: string,
-  options: { mask?: Locator[]; viewportOnly?: boolean; callId?: string } = {},
+  options: { mask?: Locator[]; viewportOnly?: boolean; callId?: string; hint?: string } = {},
 ) {
   await expectViewport(page, size.width, size.height);
   await expectNoHorizontalScroll(page);
@@ -270,7 +270,8 @@ export async function captureChecked(
   await waitForStableHeight(page);
   // The phone top bar is sticky and the Menu panel is closed at phone widths, so a full-page capture
   // needs no adjustment: the bar sits at the top of the page and the panel is not drawn.
-  await expect(page).toHaveScreenshot(`${name}.png`, {
+  // A hint is prepended to a failure message, so a caller can say how to fix a drift.
+  await expect(page, options.hint).toHaveScreenshot(`${name}.png`, {
     fullPage: !options.viewportOnly,
     animations: "disabled",
     caret: "hide",
