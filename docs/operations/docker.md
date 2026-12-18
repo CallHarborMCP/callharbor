@@ -1,6 +1,6 @@
 # Docker deployment
 
-This guide covers the Docker Compose install: one nonroot CallHarbor image, one persistent data volume, and a separately operated TLS reverse proxy. Use the [published-release install](#clean-install-published-release) once a release exists; until then, use the [source build](#clean-install-source-build). The service binds to loopback; do not publish it directly to the internet. A test-only Compose stack also exists for end-to-end tests; it is not the deployment recipe (see [compose-e2e.md](../development/compose-e2e.md)).
+This guide covers the Docker Compose install: one nonroot CallHarbor image, one persistent data volume, and a separately operated TLS reverse proxy. Install a stable published release with the [published-release install](#clean-install-published-release). Use the [source build](#clean-install-source-build) for development and unreleased revisions. The service binds to loopback; do not publish it directly to the internet. A test-only Compose stack also exists for end-to-end tests; it is not the deployment recipe (see [compose-e2e.md](../development/compose-e2e.md)).
 
 Related guides:
 
@@ -24,9 +24,9 @@ The distroless runtime has no shell, package manager or `id` binary. Use `docker
 
 ## Clean install (published release)
 
-This is the primary path once a release exists: no Git checkout, Go, Node or local build. **No release has been published yet**, so until the first `vX.Y.Z` release is published, use the [source build](#clean-install-source-build) below. Do not invent a version; pick one only from the [GitHub Releases](https://github.com/CallHarborMCP/callharbor/releases) page.
+This is the primary path: it installs a stable `vX.Y.Z` release with no Git checkout, Go, Node or local build. Do not invent a version; pick one only from the [GitHub Releases](https://github.com/CallHarborMCP/callharbor/releases) page, or open the [latest release](https://github.com/CallHarborMCP/callharbor/releases/latest). Use the [source build](#clean-install-source-build) below for development and unreleased revisions.
 
-Requirements: a trusted Linux host with local rootful Docker Engine 28 or newer, the Compose plugin, `curl`, `sha256sum`, [GitHub CLI](https://cli.github.com/) (`gh`, for attestation checks), OpenSSL and `sudo`. The security requirements in the source-build section apply here too.
+Requirements: a trusted Linux host with local rootful Docker Engine 28 or newer, the Compose plugin, Bash, `curl`, `sha256sum`, [GitHub CLI](https://cli.github.com/) (`gh`, for attestation checks), OpenSSL and `sudo`. The security requirements in the source-build section apply here too.
 
 Set `REL` to the release you chose. The install directory is always `callharbor`, so the Compose project name does not change between releases. Stage each release in its own directory, verify it, and copy it in only for a new install:
 
@@ -100,7 +100,7 @@ Then run `cd ~/callharbor` and, in that install directory:
 
 ## Clean install (source build)
 
-This is the developer path. It builds a local image from a checkout, and it is the interim path until a release is published. Use a trusted Linux host with local rootful Docker Engine 28 or newer, the Compose plugin, Git, Bash, OpenSSL, curl and `sudo`. Older Docker Engine versions can expose loopback-published ports to hosts on the same network segment. Keep public ingress closed during setup. Run from a clean checkout at the exact revision you intend to deploy. Use a shell without exported `CALLHARBOR_*` or `COMPOSE_*` settings overriding this recipe. This procedure is for a new installation only; do not rerun it to upgrade or recover an existing deployment.
+This is the developer path for development and unreleased revisions. It builds a local image from a checkout instead of installing a published release. Use a trusted Linux host with local rootful Docker Engine 28 or newer, the Compose plugin, Git, Bash, OpenSSL, curl and `sudo`. Older Docker Engine versions can expose loopback-published ports to hosts on the same network segment. Keep public ingress closed during setup. Run from a clean checkout at the exact revision you intend to deploy. Use a shell without exported `CALLHARBOR_*` or `COMPOSE_*` settings overriding this recipe. This procedure is for a new installation only; do not rerun it to upgrade or recover an existing deployment.
 
 ```bash
 (
@@ -191,7 +191,7 @@ An invalid value stops the container at startup with a message that names the va
 
 ## Image selection and published releases
 
-For a source-build upgrade (no published release is available yet; for published releases see [Published releases](#published-releases)), keep the old tag and choose a new unique tag for the checkout being built:
+For a source-build upgrade (for published releases see [Published releases](#published-releases)), keep the old tag and choose a new unique tag for the checkout being built:
 
 ```sh
 OLD_TAG=$(sed -n 's/^CALLHARBOR_IMAGE=//p' .env)
@@ -205,7 +205,7 @@ Then run `docker compose up -d` (no `--build`, and do not overwrite the old tag)
 
 ### Published releases
 
-Release images are at `ghcr.io/callharbormcp/callharbor`. Each release has an annotated `vX.Y.Z` git tag, a GitHub Release and four assets (`compose.yaml`, `example.env`, `INSTALL.txt`, `SHA256SUMS`), and the image is published for `linux/amd64` and `linux/arm64` with GitHub artifact attestations. The publication contract is [`.agents/RELEASE_QUALITY.md`](../../.agents/RELEASE_QUALITY.md). No release is published yet; see the [published-release install](#clean-install-published-release).
+Release images are at `ghcr.io/callharbormcp/callharbor`. Each release has an annotated `vX.Y.Z` git tag, a GitHub Release and four assets (`compose.yaml`, `example.env`, `INSTALL.txt`, `SHA256SUMS`), and the image is published for `linux/amd64` and `linux/arm64` with GitHub artifact attestations. The publication contract is [`.agents/RELEASE_QUALITY.md`](../../.agents/RELEASE_QUALITY.md). To install one, see the [published-release install](#clean-install-published-release).
 
 Choose a version:
 
