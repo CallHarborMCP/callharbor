@@ -123,6 +123,21 @@ func startCallAppPolicy(t *testing.T, tel *fakeTelnyx, aiDialers realtime.Dialer
 // parameter. A zero value keeps the production StreamLossGrace.
 func startCallAppFull(t *testing.T, tel *fakeTelnyx, aiDialers realtime.Dialers, adjust func(*config.Config), logger *slog.Logger, poll, grace time.Duration, policy realtime.EndpointPolicy, streamGrace time.Duration) *callTestEnv {
 	t.Helper()
+	return bootCallApp(t, tel, adjust, logger, runOptions{
+		TelnyxBaseURL:   tel.baseURL(),
+		EndpointPolicy:  policy,
+		AIDialers:       aiDialers,
+		WorkerPoll:      poll,
+		OutcomeGrace:    grace,
+		StreamLossGrace: streamGrace,
+	})
+}
+
+// bootCallApp boots the real app on the TLS public origin with the given run
+// options. The caller supplies the Telnyx root and any ChatGPT or AI seams in
+// opts. The shared setup is the same for every call-path test.
+func bootCallApp(t *testing.T, tel *fakeTelnyx, adjust func(*config.Config), logger *slog.Logger, opts runOptions) *callTestEnv {
+	t.Helper()
 	t.Setenv(secrets.EnvKey, validKeyB64())
 	ln, roots := newTLSListener(t)
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -137,14 +152,6 @@ func startCallAppFull(t *testing.T, tel *fakeTelnyx, aiDialers realtime.Dialers,
 	// A fresh boot starts from the shared migrated template, not an empty file.
 	// Tests that set DataDir themselves keep their own directory.
 	copyTemplateInto(t, cfg.DataDir)
-	opts := runOptions{
-		TelnyxBaseURL:   tel.baseURL(),
-		EndpointPolicy:  policy,
-		AIDialers:       aiDialers,
-		WorkerPoll:      poll,
-		OutcomeGrace:    grace,
-		StreamLossGrace: streamGrace,
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
