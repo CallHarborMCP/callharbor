@@ -413,6 +413,38 @@ describe("AppShell", () => {
       expect(menu).toHaveAttribute("aria-expanded", "true");
     });
 
+    it("closes when focus moves out of the Menu into the page, and leaves focus where it moved", () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      const menu = screen.getByRole("button", { name: "Menu" });
+      fireEvent.click(menu);
+      expect(menu).toHaveAttribute("aria-expanded", "true");
+
+      // Focus moves past the panel's last control into the page, which the fixed panel would cover.
+      const main = document.querySelector("main");
+      if (!main) throw new Error("the shell renders no main element");
+      main.tabIndex = -1;
+      act(() => main.focus());
+
+      expect(menu).toHaveAttribute("aria-expanded", "false");
+      expect(main).toHaveFocus();
+    });
+
+    it("keeps the Menu open while focus stays inside the panel or on the Menu button", () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      const menu = screen.getByRole("button", { name: "Menu" });
+      fireEvent.click(menu);
+      act(() => screen.getByRole("button", { name: "Dashboard" }).focus());
+      expect(menu).toHaveAttribute("aria-expanded", "true");
+      act(() => menu.focus());
+      expect(menu).toHaveAttribute("aria-expanded", "true");
+    });
+
     it("closes after a destination is chosen", () => {
       stubApi();
       setPath("/");

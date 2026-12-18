@@ -536,10 +536,12 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-table-wrap th { white-space: nowrap; }
 .ch-table-wrap td:nth-child(n+4) { white-space: nowrap; }
 /* Table cells that hold text or actions may wrap at word boundaries, so a column is never clipped at 1024px.
- * Names break only between words. The date, time and duration stay on one line (nowrap above). */
+ * Names break only between words. The Started date and time stay on one line each (nowrap below). The
+ * duration cell is nowrap too, through its own class, so "Not connected" is one line at every width. */
 .ch-table-wrap td.ch-recipient-cell,
 .ch-table-wrap td.ch-cost-cell,
 .ch-table-wrap td.ch-actions-cell { white-space: normal; }
+.ch-table-wrap td.ch-duration-cell { white-space: nowrap; }
 /* A recipient name breaks only between words; anywhere-breaking split "Brightside" mid-word. */
 .ch-table-wrap .ch-row-link { overflow-wrap: normal; word-break: normal; }
 /* The number sits under the recipient, as on the phone cards. */

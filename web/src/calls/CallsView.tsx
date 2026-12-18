@@ -325,14 +325,14 @@ function CallsTable({ calls }: { readonly calls: readonly Call[] }) {
                 <td className="ch-started-cell">
                   {started ? (
                     <time dateTime={started.iso} title={started.text}>
-                      <span className="ch-started-date">{started.date}</span>
+                      <span className="ch-started-date">{started.date}</span>{" "}
                       <span className="ch-started-time">{started.time}</span>
                     </time>
                   ) : (
                     "Time unknown"
                   )}
                 </td>
-                <td>{durationLabel(call.duration_seconds, call.technical_status)}</td>
+                <td className="ch-duration-cell">{durationLabel(call.duration_seconds, call.technical_status)}</td>
                 <td><TechnicalStatusBadge status={call.technical_status} /></td>
                 <td><OutcomeBadge outcome={call.task_outcome} /></td>
                 <td className="ch-cost-cell">{costLabel(call.details.cost)}</td>

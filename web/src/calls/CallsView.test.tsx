@@ -94,6 +94,8 @@ describe("CallsView", () => {
     const started = row.querySelector("time");
     expect(started?.querySelector(".ch-started-date")?.textContent).toMatch(/Nov 30, 2026/);
     expect(started?.querySelector(".ch-started-time")?.textContent).toMatch(/\d{1,2}:\d{2}/);
+    // The date and time are separate lines on screen, but their text reads with a space between them.
+    expect(started?.textContent).toMatch(/^Nov 30, 2026 \d{1,2}:\d{2}/);
     expect(document.querySelector(".ch-cards")).toBeNull();
   });
 

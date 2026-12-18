@@ -204,6 +204,22 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [menuIsOpen]);
 
+  // The open phone Menu is a fixed panel over the page, so focus that moves past its last control (into
+  // <main>, say) would sit under the panel where it cannot be seen. Focus leaving the panel and its Menu
+  // button closes the Menu and leaves focus where it is.
+  useEffect(() => {
+    if (!menuIsOpen) return;
+    function onFocusIn(event: FocusEvent) {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      const panel = document.getElementById(MENU_PANEL_ID);
+      if (panel?.contains(target) || menuButtonRef.current?.contains(target)) return;
+      setMenuOpen(false);
+    }
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, [menuIsOpen]);
+
   async function handleLogout() {
     setBusy(true);
     setError(null);

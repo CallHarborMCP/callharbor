@@ -460,6 +460,34 @@ test.describe("phone Menu disclosure", () => {
     await expect(menu).toBeFocused();
   });
 
+  // WCAG 2.4.11: the open Menu panel is fixed over the page, so Tab past its last control must not leave
+  // focus under it. Focus leaving the panel closes the Menu and keeps focus on the element it reached.
+  // The administrator's panel is taller (the admin group), so it is checked too.
+  for (const role of ["user", "administrator"] as const) {
+    test(`Tab past the last Menu control closes the Menu and keeps focus visible at 390px, as ${role}`, async ({ page }) => {
+      if (role === "user") await signInAsVisualUser(page);
+      else await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+      const menu = menuButton(page);
+      await menu.tap();
+      await expect(menu).toHaveAttribute("aria-expanded", "true");
+
+      // Sign out is the last focusable control in the panel. Focus it, then Tab past it.
+      await page.getByRole("button", { name: "Sign out", exact: true }).focus();
+      await page.keyboard.press("Tab");
+
+      await expect(menu).toHaveAttribute("aria-expanded", "false");
+      const inView = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        if (!el || el === document.body) return { exists: false, inViewport: false };
+        const r = el.getBoundingClientRect();
+        return { exists: true, inViewport: r.top >= 0 && r.bottom <= window.innerHeight && r.left >= 0 && r.right <= window.innerWidth };
+      });
+      expect(inView.exists, "a control holds focus after Tab").toBe(true);
+      expect(inView.inViewport, "the focused control is inside the viewport").toBe(true);
+      await expectNotUnderTopBar(page, `focus after Tab past Sign out, as ${role}`);
+    });
+  }
+
   test("the top bar and the Menu panel fit at 320px with no horizontal scroll", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 720 });
     await signInAsVisualUser(page);
