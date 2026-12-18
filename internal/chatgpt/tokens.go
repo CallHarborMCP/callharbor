@@ -16,14 +16,18 @@ import (
 
 // Tokens are the credentials returned by an exchange or a refresh. Subject is
 // the verified subject of the ID token when one was returned; it is empty when
-// the refresh response carried no ID token. The ID token itself is not kept.
+// the refresh response carried no ID token. IDTokenUnverified is set when a
+// refresh returned an ID token that could not be verified, in which case the
+// rotated tokens are still valid and Subject is empty. The ID token itself is
+// not kept.
 type Tokens struct {
-	AccessToken  string
-	RefreshToken string
-	TokenType    string
-	ExpiresAt    time.Time
-	Scopes       []string
-	Subject      string
+	AccessToken       string
+	RefreshToken      string
+	TokenType         string
+	ExpiresAt         time.Time
+	Scopes            []string
+	Subject           string
+	IDTokenUnverified bool
 }
 
 // Identity is the verified subject of the ID token. Only Subject identifies
@@ -74,7 +78,7 @@ func (c *Client) Exchange(ctx context.Context, a Attempt, issuedClientID, code s
 	if tr.IDToken == "" {
 		return Tokens{}, Identity{}, ErrTokenInvalid
 	}
-	claims, err := c.verifyIDToken(ctx, tr.IDToken, issuedClientID, a.Nonce)
+	claims, err := c.verifyIDToken(ctx, tr.IDToken, issuedClientID, a.Nonce, true)
 	if err != nil {
 		return Tokens{}, Identity{}, err
 	}
@@ -85,9 +89,16 @@ func (c *Client) Exchange(ctx context.Context, a Attempt, issuedClientID, code s
 
 // Refresh exchanges a refresh token for new credentials. The refresh request
 // omits scope. The refresh token rotates: the returned RefreshToken replaces
-// the old one. A refresh response may carry an ID token. When it does, that
-// token is verified without a nonce check, since refresh responses do not
-// echo one.
+// the old one.
+//
+// Once the token endpoint has returned tokens they are always returned, so a
+// rotated refresh token is never lost. A refresh response may carry an ID token.
+// It is verified against the issued client, the issuer and the JWKS, with no
+// nonce check: refresh responses do not echo the sign-in nonce, and a nonce that
+// is present is not grounds to refuse. If the ID token verifies, its subject is
+// returned in Subject, and the caller compares it with the saved account. If it
+// does not verify, the tokens are still returned with an empty Subject and
+// IDTokenUnverified set.
 func (c *Client) Refresh(ctx context.Context, issuedClientID, refreshToken string) (Tokens, error) {
 	if issuedClientID == "" || refreshToken == "" {
 		return Tokens{}, fmt.Errorf("%w: incomplete refresh", ErrReauthRequired)
@@ -107,11 +118,12 @@ func (c *Client) Refresh(ctx context.Context, issuedClientID, refreshToken strin
 	}
 	toks := tr.tokens(time.Now())
 	if tr.IDToken != "" {
-		claims, err := c.verifyIDToken(ctx, tr.IDToken, issuedClientID, "")
+		claims, err := c.verifyIDToken(ctx, tr.IDToken, issuedClientID, "", false)
 		if err != nil {
-			return Tokens{}, err
+			toks.IDTokenUnverified = true
+		} else {
+			toks.Subject = claims.Subject
 		}
-		toks.Subject = claims.Subject
 	}
 	return toks, nil
 }
@@ -214,13 +226,18 @@ func providerErrorCode(body []byte) string {
 
 // verifyIDToken checks an ID token. It requires a valid signature from the
 // provider's JWKS, issuer equal to the configured issuer, audience equal to the
-// issued client, a non-empty subject and an unexpired exp. A code exchange also
-// requires the expected nonce. A refresh response may omit the nonce, but if it
-// has one, it must match the expected value. Refresh does not supply an expected
-// nonce, so a refresh-time nonce is refused.
-func (c *Client) verifyIDToken(ctx context.Context, raw, clientID, nonce string) (*oidc.IDTokenClaims, error) {
+// issued client, a non-empty subject and an unexpired exp. With checkNonce, the
+// token's nonce must equal nonce, which is how a code exchange is bound to its
+// attempt. Without it, no nonce check is made at all, as a refresh requires.
+func (c *Client) verifyIDToken(ctx context.Context, raw, clientID, nonce string, checkNonce bool) (*oidc.IDTokenClaims, error) {
+	// The library defaults to expecting an empty nonce, which would refuse any
+	// token that carries one. A nil nonce function turns the check off.
+	nonceOpt := rp.WithNonce(nil)
+	if checkNonce {
+		nonceOpt = rp.WithNonce(func(context.Context) string { return nonce })
+	}
 	v := rp.NewIDTokenVerifier(c.issuer, clientID, c.keys,
-		rp.WithNonce(func(context.Context) string { return nonce }),
+		nonceOpt,
 		rp.WithSupportedSigningAlgorithms(signingAlgorithms...),
 	)
 	claims, err := rp.VerifyIDToken[*oidc.IDTokenClaims](ctx, raw, v)

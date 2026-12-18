@@ -194,6 +194,14 @@ func (s *Sim) Start() string {
 	return s.server.URL
 }
 
+// Base returns the simulator's base URL after Start. It is the issuer, and the
+// API base is Base() + "/v1".
+func (s *Sim) Base() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.issuer
+}
+
 // Close stops the loopback server.
 func (s *Sim) Close() {
 	if s.server != nil {
@@ -241,7 +249,7 @@ func (s *Sim) SetAccessTTL(d time.Duration) {
 
 // SetRefreshIDToken makes refresh responses include an ID token. With nonce
 // false the token has no nonce, as the spec recommends. With nonce true it
-// carries a nonce, which the client must refuse.
+// carries a nonce, which the client accepts, since refresh does not check it.
 func (s *Sim) SetRefreshIDToken(enabled, nonce bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

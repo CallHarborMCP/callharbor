@@ -633,7 +633,6 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 		logger.Info("OAuth and MCP are disabled until CALLHARBOR_PUBLIC_URL is set")
 	}
 	srv := server.New(logger, assets, routes...)
-	unused := newUnusedConns()
 	httpServer := &http.Server{
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: readHeaderTimeout,
@@ -641,7 +640,6 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
-		ConnState:         unused.hook,
 	}
 
 	// The worker is detached from ctx cancellation: ctx ending starts shutdown,
@@ -688,7 +686,6 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Lis
 		logger:        logger,
 		srv:           srv,
 		httpServer:    httpServer,
-		unused:        unused,
 		serveErr:      serveErr,
 		serveDead:     serveFailure != nil,
 		worker:        worker,
@@ -711,9 +708,6 @@ type shutdownParts struct {
 	logger     *slog.Logger
 	srv        *server.Server
 	httpServer *http.Server
-	// unused closes accepted connections that have sent no request, so an idle
-	// client cannot hold the drain open for the whole deadline.
-	unused     *unusedConns
 	serveErr   chan error
 	serveDead  bool
 	worker     *callworker.Worker
@@ -767,9 +761,6 @@ func shutdown(p shutdownParts) error {
 		p.media.StopMedia()
 	}
 	if !p.serveDead {
-		// Close connections that have not sent a request first, so Shutdown
-		// waits only for requests that are actually in progress.
-		p.unused.closeUnused()
 		if err := p.httpServer.Shutdown(drainCtx); err != nil {
 			drainErr = fmt.Errorf("shutdown: %w", err)
 		}

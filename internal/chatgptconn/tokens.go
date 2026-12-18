@@ -120,11 +120,18 @@ func (s *Service) refreshLocked(ctx context.Context, owner string) (string, erro
 		}
 		return "", voicecall.ErrChatGPTUnavailable
 	case err != nil:
-		// Transient. The rotated token was not issued, so the saved one stays.
+		// Transient. The token endpoint returned no tokens, so nothing was
+		// rotated and the saved refresh token is still valid.
 		return "", voicecall.ErrChatGPTUnavailable
 	}
-	// A refresh-time ID token names the account that owns the new tokens. A
-	// different subject is not this owner's sign-in, so the tokens are dropped.
+	// The token endpoint returned tokens, so they are kept even when the refresh
+	// ID token cannot be verified. The account check then cannot run, and the
+	// subject stays as the saved one. The warning carries no token content.
+	if toks.IDTokenUnverified && s.logger != nil {
+		s.logger.Warn("chatgpt refresh ID token could not be verified; kept the refreshed tokens without an account check", "owner", owner)
+	}
+	// A verified refresh-time ID token that names a different account is not
+	// this owner's sign-in, so the tokens are dropped.
 	if toks.Subject != "" && c.Subject != "" && toks.Subject != c.Subject {
 		return "", s.reauthRequired(ctx, owner, c)
 	}

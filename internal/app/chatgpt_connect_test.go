@@ -47,9 +47,10 @@ func (d *recordingDialer) last(t *testing.T) realtime.Profile {
 	return d.profiles[len(d.profiles)-1]
 }
 
-// startChatGPTApp boots the real app with the ChatGPT provider pointed at the
-// simulator and the live adapter replaced by rec.
-func startChatGPTApp(t *testing.T, simBase string, rec *recordingDialer) *callTestEnv {
+// startChatGPTApp boots the real app on plain HTTP with the given run options.
+// The ChatGPT endpoints and any AI seams come from opts. The app is stopped in
+// cleanup.
+func startChatGPTApp(t *testing.T, opts runOptions) *callTestEnv {
 	t.Helper()
 	// Credentials are sealed with the master key. Without one the sign-in is
 	// refused as unavailable, so the test sets the same test key the other app
@@ -59,17 +60,14 @@ func startChatGPTApp(t *testing.T, simBase string, rec *recordingDialer) *callTe
 	logger := observability.NewLogger(io.Discard, slog.LevelError)
 	ln := listen(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	opts := runOptions{
-		AIDialers: realtime.Dialers{realtime.ProtocolLive: rec.dial},
-		ChatGPT: chatgptOptions{
-			Issuer:      simBase,
-			APIBaseURL:  simBase + "/v1",
-			RedirectURI: "http://127.0.0.1:1455/auth/callback",
-		},
-	}
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, cfg, logger, ln, opts) }()
+	// A private client, not http.DefaultClient: its shared transport would keep
+	// connections across tests. Its idle connections are closed before the app
+	// is cancelled, so shutdown never waits on a connection the client left open.
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{}}
 	t.Cleanup(func() {
+		client.CloseIdleConnections()
 		cancel()
 		select {
 		case err := <-done:
@@ -81,8 +79,8 @@ func startChatGPTApp(t *testing.T, simBase string, rec *recordingDialer) *callTe
 		}
 	})
 	base := "http://" + ln.Addr().String()
-	waitForStatus(t, http.DefaultClient, base+"/readyz", http.StatusOK)
-	return &callTestEnv{t: t, base: base, client: http.DefaultClient}
+	waitForStatus(t, client, base+"/readyz", http.StatusOK)
+	return &callTestEnv{t: t, base: base, client: client}
 }
 
 // chatGPTSignIn runs the paste-back sign-in over REST as the given session.
@@ -160,7 +158,14 @@ func TestChatGPTSignInValidateAndGrantRefusalOverREST(t *testing.T) {
 	simBase := sim.Start()
 	t.Cleanup(sim.Close)
 	rec := &recordingDialer{}
-	env := startChatGPTApp(t, simBase, rec)
+	env := startChatGPTApp(t, runOptions{
+		AIDialers: realtime.Dialers{realtime.ProtocolLive: rec.dial},
+		ChatGPT: chatgptOptions{
+			Issuer:      simBase,
+			APIBaseURL:  simBase + "/v1",
+			RedirectURI: "http://127.0.0.1:1455/auth/callback",
+		},
+	})
 
 	admin := setupAdmin(t, env.client, env.base)
 	alice := createUser(t, admin, "alice")

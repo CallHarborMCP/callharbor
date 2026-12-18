@@ -1,6 +1,7 @@
 package chatgptconn
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -8,8 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/CallHarborMCP/callharbor/internal/chatgpt"
 	"github.com/CallHarborMCP/callharbor/internal/chatgptsim"
 	"github.com/CallHarborMCP/callharbor/internal/identity"
+	"github.com/CallHarborMCP/callharbor/internal/secrets"
 )
 
 const (
@@ -401,5 +404,77 @@ func TestConnectionPendingLimitIsRateLimited(t *testing.T) {
 	rec := c.write(http.MethodPost, RouteAuthorize, "{}")
 	if rec.Code != http.StatusTooManyRequests || errorCode(t, rec) != "rate_limited" {
 		t.Fatalf("over limit = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// exchangeInvalidClient makes the token exchange fail with invalid_client, the
+// provider's answer when this installation's client is misconfigured. The
+// simulator has no such fault and must not be edited, so it is injected here.
+type exchangeInvalidClient struct {
+	Provider
+}
+
+func (exchangeInvalidClient) Exchange(_ context.Context, _ chatgpt.Attempt, _, _ string) (chatgpt.Tokens, chatgpt.Identity, error) {
+	return chatgpt.Tokens{}, chatgpt.Identity{}, chatgpt.ErrInvalidClient
+}
+
+// callbackMessage runs one paste-back callback over HTTP and returns the status,
+// the envelope code and the fixed message.
+func callbackMessage(t *testing.T, c *connHTTP) (int, string, string) {
+	t.Helper()
+	rec := c.write(http.MethodPost, RouteAuthorize, "{}")
+	var a struct {
+		AuthorizationURL string `json:"authorization_url"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil {
+		t.Fatal(err)
+	}
+	cb := c.f.browse(a.AuthorizationURL)
+	rec = c.write(http.MethodPost, RouteCallback, mustJSON(t, map[string]string{"callback_url": cb}))
+	var env struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("callback body %q: %v", rec.Body.String(), err)
+	}
+	return rec.Code, env.Error.Code, env.Error.Message
+}
+
+// A sign-in with no master key says the server's key setup is at fault, and does
+// not say ChatGPT could not be reached.
+func TestCallbackWithoutMasterKeyNamesServerNotProvider(t *testing.T) {
+	c := newConnHTTP(t)
+	c.f.svc.sec = secrets.NewUnkeyedService(c.f.store, c.f.now, func() string { return "x" })
+
+	status, code, msg := callbackMessage(t, c)
+	if status != http.StatusServiceUnavailable || code != "unavailable" {
+		t.Fatalf("callback without master key = %d %s, want 503 unavailable", status, code)
+	}
+	if msg != msgStorage {
+		t.Fatalf("message = %q, want %q", msg, msgStorage)
+	}
+	if strings.Contains(msg, "ChatGPT could not be reached") {
+		t.Fatalf("local storage fault must not blame ChatGPT: %q", msg)
+	}
+}
+
+// invalid_client on sign-in is a fixed server-configuration message, still 503
+// unavailable, and does not claim a provider outage.
+func TestCallbackInvalidClientNamesMisconfiguration(t *testing.T) {
+	c := newConnHTTP(t)
+	c.f.svc.provider = exchangeInvalidClient{Provider: c.f.svc.provider}
+
+	status, code, msg := callbackMessage(t, c)
+	if status != http.StatusServiceUnavailable || code != "unavailable" {
+		t.Fatalf("callback with invalid_client = %d %s, want 503 unavailable", status, code)
+	}
+	if msg != msgMisconfigured {
+		t.Fatalf("message = %q, want %q", msg, msgMisconfigured)
+	}
+	if strings.Contains(msg, "could not be reached") {
+		t.Fatalf("misconfiguration must not read as an outage: %q", msg)
 	}
 }

@@ -2,6 +2,7 @@ package chatgpt_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -33,6 +34,42 @@ func newClient(t *testing.T) (*chatgpt.Client, *chatgptsim.Sim) {
 		t.Fatalf("client: %v", err)
 	}
 	return c, sim
+}
+
+// A discovery document whose issuer differs from the configured one is refused
+// as unavailable, before any sign-in is attempted.
+func TestDiscoveryIssuerMismatchIsUnavailable(t *testing.T) {
+	c, sim := newClient(t)
+	sim.SetDiscoveryIssuer("https://evil.example.test")
+	_, err := c.AuthURL(context.Background(), mustAttempt(t), chatgpt.AuthOptions{HostID: testHost})
+	if !errors.Is(err, chatgpt.ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+}
+
+// Each required endpoint is checked separately. A document without it must not
+// be used.
+func TestDiscoveryMissingEndpointIsUnavailable(t *testing.T) {
+	for _, field := range []string{"authorization_endpoint", "token_endpoint", "revocation_endpoint", "jwks_uri"} {
+		t.Run(field, func(t *testing.T) {
+			c, sim := newClient(t)
+			sim.SetDiscoveryOmit(field)
+			_, err := c.AuthURL(context.Background(), mustAttempt(t), chatgpt.AuthOptions{HostID: testHost})
+			if !errors.Is(err, chatgpt.ErrUnavailable) {
+				t.Fatalf("missing %s: err = %v, want ErrUnavailable", field, err)
+			}
+		})
+	}
+}
+
+// mustAttempt returns a registration attempt for URL-only checks.
+func mustAttempt(t *testing.T) chatgpt.Attempt {
+	t.Helper()
+	a, err := chatgpt.NewAttempt(chatgpt.DynamicClientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
 }
 
 func TestFirstRegistrationAuthURLCarriesAgentHintOnly(t *testing.T) {

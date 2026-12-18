@@ -1,56 +1,14 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
-	"io"
-	"log/slog"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/chatgptsim"
-	"github.com/CallHarborMCP/callharbor/internal/observability"
 	"github.com/CallHarborMCP/callharbor/internal/realtime"
-	"github.com/CallHarborMCP/callharbor/internal/secrets"
 )
-
-// startChatGPTVerifiedApp boots the real app. The ChatGPT issuer is the
-// simulator, and the ChatGPT API base is the loopback live fake's host, so a
-// chatgpt profile's endpoint can name the fake. The live adapter is the
-// production dialer, so the bearer crosses the wire to the fake.
-func startChatGPTVerifiedApp(t *testing.T, sim *chatgptsim.Sim, simBase string, ai *fakeAI) *callTestEnv {
-	t.Helper()
-	t.Setenv(secrets.EnvKey, validKeyB64())
-	cfg := testConfig(t)
-	logger := observability.NewLogger(io.Discard, slog.LevelError)
-	ln := listen(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	opts := runOptions{
-		EndpointPolicy: realtime.EndpointPolicy{AllowPrivate: true},
-		ChatGPT: chatgptOptions{
-			Issuer:      simBase,
-			APIBaseURL:  ai.httpBase() + "/v1",
-			RedirectURI: "http://127.0.0.1:1455/auth/callback",
-		},
-	}
-	done := make(chan error, 1)
-	go func() { done <- run(ctx, cfg, logger, ln, opts) }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Errorf("run = %v", err)
-			}
-		case <-time.After(10 * time.Second):
-			t.Error("run did not return after cancel")
-		}
-	})
-	base := "http://" + ln.Addr().String()
-	waitForStatus(t, http.DefaultClient, base+"/readyz", http.StatusOK)
-	return &callTestEnv{t: t, base: base, client: http.DefaultClient}
-}
 
 // httpBase is the fake's http:// origin. The ChatGPT endpoint rule takes the
 // host and scheme from the API base, so the profile endpoint is built from it.
@@ -79,7 +37,17 @@ func TestChatGPTLiveProfileVerifiesOverProductionDialer(t *testing.T) {
 	ai := newFakeAI(t, realtime.ProtocolLive)
 	ai.acceptBearer = sim.ValidAccessToken
 
-	env := startChatGPTVerifiedApp(t, sim, simBase, ai)
+	// The ChatGPT API base is the loopback live fake's host, so a chatgpt
+	// profile's endpoint can name the fake. The live adapter is the production
+	// dialer, so the bearer crosses the wire to the fake.
+	env := startChatGPTApp(t, runOptions{
+		EndpointPolicy: realtime.EndpointPolicy{AllowPrivate: true},
+		ChatGPT: chatgptOptions{
+			Issuer:      simBase,
+			APIBaseURL:  ai.httpBase() + "/v1",
+			RedirectURI: "http://127.0.0.1:1455/auth/callback",
+		},
+	})
 	admin := setupAdmin(t, env.client, env.base)
 	// A user-owned profile on loopback is endpoint_blocked under the default
 	// administrators policy (TestAIValidatePrivatePolicyByOwner). The fake is

@@ -223,7 +223,7 @@ Choose **Disconnect**, then confirm. CallHarbor always deletes the saved credent
 - `remote_revocation` `unconfirmed`: CallHarbor could not confirm it. Remove CallHarbor from your ChatGPT settings yourself, using the ChatGPT Settings page.
 - `remote_revocation` `not_needed`: there was no connected sign-in to revoke.
 
-After disconnecting, ChatGPT-backed profiles stop working until you connect again. The account identity is kept, so a later reconnect can use the same registration.
+After disconnecting, ChatGPT-backed profiles stop working until you connect again. Disconnect also clears the saved client registration and account identity, so the next sign-in is a fresh registration and may complete with any ChatGPT account. This is a deliberate choice, and it is how an account is switched. CallHarbor keeps one ChatGPT registration per user. The OpenAI guidance on [accounts and sessions](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions) lets an app switch accounts by registering a new one with `client_id=dynamic_agent_client`, and its sign-out step says to retain the account-to-client mapping. CallHarbor does not keep that mapping, so a reconnect after disconnect creates a new registration and may leave an extra entry in your ChatGPT settings.
 
 ### Who can use it
 
