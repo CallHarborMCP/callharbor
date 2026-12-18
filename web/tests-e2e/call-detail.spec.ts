@@ -142,7 +142,7 @@ async function signIn(page: Page, username: string, password: string, role: "use
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByText(`Signed in as ${username} (${role})`)).toBeVisible();
+  await expect(page.getByText(`Signed in as ${username} (${role})`)).toBeAttached();
 }
 
 /**
@@ -160,6 +160,16 @@ async function openCallFromList(page: Page, phone: boolean, callId: string) {
 
 function region(page: Page, name: string): Locator {
   return page.getByRole("region", { name, exact: true });
+}
+
+/**
+ * Opens one of the collapsed secondary disclosures (Brief, Timeline, Technical details) by its heading.
+ * Only the section's own disclosure is matched: the timeline also holds one per event.
+ */
+async function openDisclosure(page: Page, name: string) {
+  const disclosure = region(page, name).locator("xpath=./details");
+  await disclosure.locator("xpath=./summary").click();
+  await expect(disclosure).toHaveAttribute("open", "");
 }
 
 function audioElement(page: Page): Locator {
@@ -225,11 +235,13 @@ function viewportSuite(label: keyof typeof viewports) {
       await signIn(page, aName, password);
       await openCallFromList(page, phone, detail.recorded);
 
-      await expect(region(page, "Brief")).toContainText(detail.brief_end_marker);
       await expect(region(page, "Call facts")).toContainText("cs-CZ");
+      await openDisclosure(page, "Brief");
+      await expect(region(page, "Brief")).toContainText(detail.brief_end_marker);
+      await openDisclosure(page, "Timeline");
       await expect(region(page, "Timeline").locator("li").first()).toBeVisible();
 
-      const outcome = region(page, "Task outcome");
+      const outcome = region(page, "Outcome");
       await expect(outcome).toContainText("Partial success");
       await expect(outcome).toContainText("Some success criteria were met, but not all of them.");
       await expect(outcome.getByRole("link", { name: "Transcript turn 1", exact: true })).toHaveAttribute("href", "#turn-1");
@@ -308,16 +320,21 @@ function viewportSuite(label: keyof typeof viewports) {
 
       const recording = region(page, "Recording");
       await expect(recording).toContainText("Partial recording.");
-      await expect(recording.getByText("agent_playout_estimated", { exact: true })).toBeVisible();
-      await expect(recording.getByText("write_failed", { exact: true })).toBeVisible();
+      // Each flag is shown as its label. Its raw code sits in the recording's "Technical codes" disclosure.
+      await expect(recording.getByText("The assistant's playback time is estimated", { exact: true })).toBeVisible();
+      await expect(recording.getByText("Part of the recording could not be written", { exact: true })).toBeVisible();
+      await recording.getByText("Technical codes", { exact: true }).click();
+      await expect(recording.locator("code", { hasText: /^agent_playout_estimated$/ })).toBeVisible();
+      await expect(recording.locator("code", { hasText: /^write_failed$/ })).toBeVisible();
       await waitForMetadata(audioElement(page));
 
-      const outcome = region(page, "Task outcome");
+      const outcome = region(page, "Outcome");
       await expect(outcome).toContainText("Unknown");
       await expect(outcome).toContainText("There was not enough evidence to decide the outcome.");
-      // The reason is shown as its label and as its raw code.
+      // The reason is shown as its label. Its raw code is in Technical details.
       await expect(outcome.getByText("No transcript was available", { exact: true })).toBeVisible();
-      await expect(outcome.locator("code", { hasText: "transcript_unavailable" })).toBeVisible();
+      await openDisclosure(page, "Technical details");
+      await expect(region(page, "Technical details").locator("code", { hasText: /^transcript_unavailable$/ })).toBeVisible();
     });
 
     test("call without a recording says so, has a failed outcome and no audio", async ({ page }) => {
@@ -328,7 +345,7 @@ function viewportSuite(label: keyof typeof viewports) {
       await expect(region(page, "Recording")).toContainText("Recording was off for this call.");
       await expect(audioElement(page)).toHaveCount(0);
 
-      const outcome = region(page, "Task outcome");
+      const outcome = region(page, "Outcome");
       await expect(outcome).toContainText("Failed");
       await expect(outcome).toContainText("The call did not meet its success criteria.");
 
@@ -341,24 +358,27 @@ function viewportSuite(label: keyof typeof viewports) {
       await signIn(page, aName, password);
       await openCallFromList(page, phone, detail.failed);
 
-      // The call's technical reason sits in Call facts, as label and code.
-      const facts = region(page, "Call facts");
-      await expect(facts).toContainText("Technical reason: Line busy (busy)");
-
-      // The failed outcome lists the busy reason, shown as its label and its code.
-      const outcome = region(page, "Task outcome");
+      // The failed outcome lists the busy reason in words. The summary header shows the failed badge.
+      const outcome = region(page, "Outcome");
       await expect(outcome).toContainText("Failed");
       await expect(outcome.getByText("Line busy", { exact: true })).toBeVisible();
-      await expect(outcome.locator("code", { hasText: /^busy$/ })).toBeVisible();
 
-      // The provider.error event is a Problem row. Its code is the busy code, and
-      // its reason is shown with the same label.
+      // The call's technical reason and the busy code sit in Technical details, as label and code.
+      await openDisclosure(page, "Technical details");
+      const technical = region(page, "Technical details");
+      await expect(technical).toContainText("Line busy");
+      // The busy code appears twice: as the technical reason and in the outcome reason list.
+      await expect(technical.locator("code", { hasText: /^busy$/ }).first()).toBeVisible();
+
+      // The provider.error event is a Problem row, and its reason is shown with the same label.
+      // Its raw codes sit in the event's Technical disclosure.
+      await openDisclosure(page, "Timeline");
       const timeline = region(page, "Timeline");
       const problem = timeline.locator("li.ch-timeline-item--problem").filter({ hasText: "provider.error" });
       await expect(problem).toHaveCount(1);
       await expect(problem).toContainText("Problem:");
-      await expect(problem.locator("code", { hasText: /^busy$/ })).toHaveCount(1);
       await expect(problem).toContainText("Line busy");
+      await expect(problem.locator("code", { hasText: /^busy$/ })).toHaveCount(1);
     });
 
     test("another user gets Call not found, and identical API errors for foreign and missing calls", async ({ page }) => {

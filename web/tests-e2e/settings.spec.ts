@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { chooseNav } from "./visual-session";
 
 // Recording and retention against the real Go server. Each run creates its own
 // user, so no spec order is assumed. The admin maxima come from the server
@@ -58,11 +59,14 @@ async function signIn(page: Page, username: string, password: string) {
   await page.getByLabel("Username", { exact: true }).fill(username);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByText(`Signed in as ${username} (user)`)).toBeVisible();
+  await expect(page.getByText(`Signed in as ${username} (user)`)).toBeAttached();
 }
 
+/** Opens Settings, then its Recording and retention sub-page, where the recording card lives. */
 async function openSettings(page: Page) {
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await chooseNav(page, "Settings");
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Recording and retention", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "Call recording" })).toBeVisible();
 }
 
@@ -250,7 +254,7 @@ for (const width of [
         await expect(page.getByRole("alertdialog")).toHaveCount(0);
       }
 
-      await page.getByRole("button", { name: "AI profiles", exact: true }).click();
+      await chooseNav(page, "AI profiles");
       await expect(page.getByRole("button", { name: "New AI profile", exact: true })).toBeVisible();
       await expectNoHorizontalOverflow(page);
 
@@ -262,7 +266,7 @@ for (const width of [
         await expectNoHorizontalOverflow(page);
 
         await page.getByRole("button", { name: "Cancel", exact: true }).click();
-        await page.getByRole("button", { name: "Settings", exact: true }).click();
+        await openSettings(page);
         await expect(recordingSwitch(page)).toBeVisible();
         await recordingSwitch(page).click();
         const dialog = page.getByRole("alertdialog");
@@ -340,21 +344,66 @@ async function expectModalGeometry(page: Page, viewportWidth: number, viewportHe
 }
 
 /**
- * A control behind the modal must not take a click. The page switch is covered by the scrim, so the element
- * at its centre is not the switch, and a real mouse click there leaves the switch unchecked and disabled.
+ * A control behind the modal must not take a click. Two real hit tests:
+ *  1. The element at the switch's centre is not the switch. At 360px the switch sits wholly inside the
+ *     dialog panel, so the topmost element there is the panel's own Cancel button. A click there closes
+ *     the dialog by design, so the centre cannot be used for the pointer check.
+ *  2. A real pointer click on the scrim, outside the panel, leaves the dialog open and the switch
+ *     unchecked and disabled.
  */
 async function expectBehindModalBlocked(page: Page) {
-  const covered = await recordingSwitch(page).evaluate((element) => {
+  // Real hit tests on the switch's box. Each sample is either on the scrim (the switch is covered there, so
+  // a click cannot reach it) or inside the dialog panel (the panel covers it, so the click would hit that
+  // control). A sample never lands on the switch itself.
+  const sample = await recordingSwitch(page).evaluate((element) => {
     const rect = element.getBoundingClientRect();
-    const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-    return top !== null && !element.contains(top);
+    const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]');
+    const panel = dialog?.getBoundingClientRect();
+    const inPanel = (x: number, y: number) =>
+      panel !== undefined && x >= panel.left && x <= panel.right && y >= panel.top && y <= panel.bottom;
+    const points: { x: number; y: number }[] = [];
+    for (const fx of [0.5, 0.25, 0.75]) {
+      for (const fy of [0.5, 0.25, 0.75]) points.push({ x: rect.left + rect.width * fx, y: rect.top + rect.height * fy });
+    }
+    const onScrim: { x: number; y: number }[] = [];
+    let coveredByPanel = 0;
+    for (const p of points) {
+      const top = document.elementFromPoint(p.x, p.y);
+      if (top === null || element.contains(top)) continue;
+      if (top.classList.contains("ch-modal-backdrop")) onScrim.push(p);
+      else if (dialog !== null && dialog.contains(top) && inPanel(p.x, p.y)) coveredByPanel += 1;
+    }
+    return { onScrim, coveredByPanel, scrimCoversSwitch: onScrim.length > 0 };
   });
-  expect(covered, "the scrim or dialog covers the switch's center").toBe(true);
 
-  // A real pointer click at the switch's centre. The dialog must stay open and the switch must not change.
-  const box = await recordingSwitch(page).boundingBox();
-  expect(box).not.toBeNull();
-  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  // Every sample is either the scrim or the dialog panel. None may be the switch, so the switch is covered.
+  const samples = 9;
+  expect(sample.onScrim.length + sample.coveredByPanel, "each sample over the switch is the scrim or the dialog").toBe(
+    samples,
+  );
+
+  if (sample.scrimCoversSwitch) {
+    // Some of the switch is on the scrim at this width. A real pointer click there is taken by the scrim,
+    // so the dialog stays open and the switch is untouched.
+    const point = sample.onScrim[0];
+    await page.mouse.click(point.x, point.y);
+  } else {
+    // The dialog panel covers the whole switch here, so every sample is inside the dialog. A click on the
+    // panel would press a dialog control by design (Cancel closes it), so it is not used. Assert the
+    // covering element is in the dialog, then click a scrim point outside the panel instead.
+    expect(sample.coveredByPanel, "at this width the dialog panel covers all of the switch").toBe(samples);
+    const scrimPoint = { x: 4, y: 4 };
+    const outside = await page.evaluate(({ x, y }) => {
+      const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]');
+      const top = document.elementFromPoint(x, y);
+      const panel = dialog?.getBoundingClientRect();
+      const offPanel = panel !== undefined && (x < panel.left || x > panel.right || y < panel.top || y > panel.bottom);
+      return offPanel && top !== null && top.classList.contains("ch-modal-backdrop");
+    }, scrimPoint);
+    expect(outside, "a scrim point outside the panel exists at this width").toBe(true);
+    await page.mouse.click(scrimPoint.x, scrimPoint.y);
+  }
+
   await expect(page.getByRole("alertdialog")).toBeVisible();
   await expect(recordingSwitch(page)).not.toBeChecked();
   await expect(recordingSwitch(page)).toBeDisabled();

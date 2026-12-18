@@ -50,6 +50,8 @@ var spaRoutes = []string{
 	"GET /profiles",
 	"GET /apps",
 	"GET /settings",
+	"GET /settings/recording",
+	"GET /settings/sign-in",
 	"GET /admin/users",
 	"GET /admin/policies",
 	"GET /admin/sharing",

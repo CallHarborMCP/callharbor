@@ -39,16 +39,42 @@ export async function openSettingsSettled(page: Page, recording: "on" | "off" = 
   if (recording === "on") await ensureRecordingOn(page);
   else await setRecording(page, false);
   await page.reload();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
-  await expect(page.getByRole("switch", { name: "Record my calls" })).toBeVisible();
+  // The recording switch lives on its own sub-page, so this goes there directly.
+  await settleSettingsPage(page, "/settings/recording", async () => {
+    await expect(page.getByRole("heading", { level: 2, name: "Call recording" })).toBeVisible();
+    await expect(page.getByRole("switch", { name: "Record my calls" })).toBeVisible();
+    await expect(page.getByText("Loading recording setting...")).toHaveCount(0);
+    // The requested state is asserted here, so a capture can never show a state a spec before it left behind.
+    const on = recording === "on";
+    if (on) await expect(page.getByRole("switch", { name: "Record my calls" })).toBeChecked();
+    else await expect(page.getByRole("switch", { name: "Record my calls" })).not.toBeChecked();
+    await expect(page.getByText(on ? "Recording on" : "Recording off", { exact: true })).toBeVisible();
+  });
+}
+
+/**
+ * Opens the Appearance settings page (/settings) and waits until its theme, preset, accent and density
+ * controls are in the document. The recording preference is not part of this page, so no precondition is set.
+ */
+export async function openAppearanceSettled(page: Page) {
+  await settleSettingsPage(page, "/settings", async () => {
+    await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Theme", exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Design preset", exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Accent color", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Appearance", exact: true })).toHaveAttribute("aria-current", "page");
+  });
+}
+
+/**
+ * The shared part of opening a settings sub-page: navigate, wait for the Settings heading and the
+ * page's own checks, then wait for no page to be busy and for animations to finish.
+ */
+async function settleSettingsPage(page: Page, path: string, ready: () => Promise<void>) {
+  await page.goto(path);
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  await ready();
   await expect(page.locator("[aria-busy='true']")).toHaveCount(0);
-  await expect(page.getByText("Loading recording setting...")).toHaveCount(0);
-  // The requested state is asserted here, so a capture can never show a state a spec before it left behind.
-  const on = recording === "on";
-  if (on) await expect(page.getByRole("switch", { name: "Record my calls" })).toBeChecked();
-  else await expect(page.getByRole("switch", { name: "Record my calls" })).not.toBeChecked();
-  await expect(page.getByText(on ? "Recording on" : "Recording off", { exact: true })).toBeVisible();
   await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
 }
 
@@ -242,54 +268,16 @@ export async function captureChecked(
   // A backstop for layout that still changes after the named waits. The named waits in each spec
   // remain the primary guard, so this only catches a change they do not name.
   await waitForStableHeight(page);
-  // On phones the primary navigation is a fixed bar at the bottom of the viewport. In a tall
-  // full-page capture that bar would sit at the first screen's position and cover the content, so
-  // setPhoneNavPosition makes it static for the capture. It does this only when the page is taller
-  // than the viewport. The rule is removed after the capture.
-  const phoneNav = size.width <= 768 && !options.viewportOnly;
-  if (phoneNav) await setPhoneNavPosition(page, "static");
-  try {
-    await expect(page).toHaveScreenshot(`${name}.png`, {
-      fullPage: !options.viewportOnly,
-      animations: "disabled",
-      caret: "hide",
-      scale: "css",
-      maxDiffPixels,
-      // Only values that change between runs are masked, each by its caller: per-run client ids, grant
-      // dates, and the session counts. The recording player is not masked (see checkRecordingPlayer).
-      mask: options.mask ?? [],
-    });
-  } finally {
-    if (phoneNav) await setPhoneNavPosition(page, null);
-  }
-}
-
-/**
- * Sets the phone navigation's position inline, or clears the inline value when given null.
- * Used around any full-page capture at phone width, including the README captures.
- *
- * A static navigation is needed only when the document is taller than the viewport. On a page
- * that fits, the fixed bar covers nothing, so the product's own layout is captured unchanged.
- */
-export async function setPhoneNavPosition(page: Page, value: "static" | null) {
-  await page.evaluate((position) => {
-    const nav = document.querySelector<HTMLElement>(".ch-sidebar");
-    if (!nav) return;
-    if (position === null) {
-      nav.style.removeProperty("position");
-      nav.style.removeProperty("align-self");
-      nav.parentElement?.style.removeProperty("align-content");
-    } else {
-      if (document.documentElement.scrollHeight <= window.innerHeight) return;
-      nav.style.setProperty("position", position, "important");
-      // The shell is a grid that stretches its items to the height of the main column. Once the
-      // navigation is in flow, that stretch makes it as tall as a short page, which leaves an
-      // empty band under its links. align-self keeps it at its own height.
-      nav.style.setProperty("align-self", "start", "important");
-      // The shell's min-height is the viewport, so on a short page its spare height is shared out
-      // between the two grid rows, and the navigation's row grows with it. Packing the rows at the
-      // start keeps the navigation at its own height.
-      nav.parentElement?.style.setProperty("align-content", "start", "important");
-    }
-  }, value);
+  // The phone top bar is sticky and the Menu panel is closed at phone widths, so a full-page capture
+  // needs no adjustment: the bar sits at the top of the page and the panel is not drawn.
+  await expect(page).toHaveScreenshot(`${name}.png`, {
+    fullPage: !options.viewportOnly,
+    animations: "disabled",
+    caret: "hide",
+    scale: "css",
+    maxDiffPixels,
+    // Only values that change between runs are masked, each by its caller: per-run client ids, grant
+    // dates, and the session counts. The recording player is not masked (see checkRecordingPlayer).
+    mask: options.mask ?? [],
+  });
 }

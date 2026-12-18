@@ -121,7 +121,7 @@ async function signIn(page: Page, username: string, password: string) {
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByText(`Signed in as ${username} (user)`)).toBeVisible();
+  await expect(page.getByText(`Signed in as ${username} (user)`)).toBeAttached();
 }
 
 async function selectAllTime(page: Page) {

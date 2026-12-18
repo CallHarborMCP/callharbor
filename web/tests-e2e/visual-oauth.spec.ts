@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page, type Playwright } from "@playwright/test";
 import { captureChecked, expectNoHorizontalScroll, expectNoSeriousA11y, expectViewport, widths } from "./visual-helpers";
 import { OAUTH_USER, visualPassword } from "./visual-fixture";
-import { signIn } from "./visual-session";
+import { chooseNav, expectSignedInAs, signIn } from "./visual-session";
 
 // Visual regression of the main server (4173), which is the only server with OAuth, MCP and
 // OIDC sign-in in the visual matrix. The visual server has no public URL, so OAuth and MCP
@@ -180,8 +180,8 @@ test.describe("OAuth consent and connected apps", () => {
       // next navigation is not aborted by it (the same wait as the deny test in oauth.spec.ts).
       await page.waitForURL(`${CALLBACK_ORIGIN}/**`);
       await page.goto(`${ORIGIN}/`);
-      await expect(page.getByText(`Signed in as ${user.username} (user)`)).toBeVisible();
-      await page.getByRole("button", { name: "Connected apps", exact: true }).click();
+      await expectSignedInAs(page, `${user.username} (user)`);
+      await chooseNav(page, "Connected apps");
       await expect(page.getByRole("heading", { level: 1, name: "Connected apps" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Revoke access" }).first()).toBeVisible();
       await expect(page.locator(".ch-grant-list").getByText("Notes Sync", { exact: true })).toBeVisible();

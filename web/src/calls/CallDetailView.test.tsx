@@ -45,15 +45,18 @@ describe("CallDetailView", () => {
     render(<CallDetailView callId="call_7Q2K9" />);
 
     const facts = await screen.findByRole("region", { name: "Call facts" });
+    expect(within(facts).getByRole("heading", { level: 2, name: "Call facts" })).toBeInTheDocument();
     expect(within(facts).getByText("Dental office")).toBeInTheDocument();
     expect(within(facts).getByText("+14155550111")).toBeInTheDocument();
     expect(within(facts).getByText("2 min 32 s")).toBeInTheDocument();
-    expect(within(facts).getByText("Partial success")).toBeInTheDocument();
-    expect(within(facts).getByText("hangup")).toBeInTheDocument();
-    expect(within(facts).getByText(/Technical reason: Call ended normally/)).toBeInTheDocument();
-    expect(within(facts).queryByText(/^Reason:/)).toBeNull();
+    expect(within(facts).getByText("Partial success", { selector: ".ch-badge" })).toBeInTheDocument();
     expect(within(facts).getByText("Confirmed USD 1.25")).toBeInTheDocument();
     expect(within(facts).getByText("Ended", { selector: ".ch-badge" })).toBeInTheDocument();
+    // Raw codes are not in the summary. They are in Technical details.
+    expect(within(facts).queryByText("hangup")).toBeNull();
+    const technical = screen.getByRole("region", { name: "Technical details" });
+    expect(within(technical).getByText("hangup")).toBeInTheDocument();
+    expect(within(technical).getByText(/Call ended normally/)).toBeInTheDocument();
   });
 
   it("names the page and links back to the calls list", async () => {

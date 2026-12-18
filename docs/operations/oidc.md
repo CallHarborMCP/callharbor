@@ -89,6 +89,7 @@ When OIDC is off, `/api/oidc/providers` returns `[]`. The other OIDC routes retu
 3. The user authenticates at the provider and returns to `/api/oidc/{id}/callback`.
 4. CallHarbor consumes the state first (it works only once), checks the binding cookie, checks the RFC 9207 `iss` parameter, exchanges the code, and verifies the ID token.
 5. If a CallHarbor account is linked to that (issuer, subject), CallHarbor opens a normal session for it, the same session local sign-in creates. The user lands on the page they asked for through `return_to`.
+6. Linking a sign-in method from the account settings returns the user to `/settings`. The web app then moves them to `/settings/sign-in` ("Sign-in methods") and shows the result there.
 
 `return_to` is accepted only as a same-origin relative path. Anything else, including absolute URLs, protocol-relative paths and paths containing backslashes or control characters, becomes `/`.
 

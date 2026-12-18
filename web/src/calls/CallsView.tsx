@@ -3,6 +3,7 @@ import { CALL_QUERY_MAX_RUNES, CallsApiError, listCalls, type Call, type Outcome
 import { OutcomeBadge, TechnicalStatusBadge } from "./CallStatus";
 import {
   costLabel,
+  costVisible,
   durationLabel,
   formatTimestamp,
   OUTCOME_FILTERS,
@@ -207,6 +208,7 @@ export function CallsView({ search }: CallsViewProps) {
             />
             <button type="submit">Search</button>
           </div>
+          <p id={hintId} className="ch-field-hint">Up to {CALL_QUERY_MAX_RUNES} characters. Spaces and dashes in numbers are ignored.</p>
         </div>
         <div className="ch-field">
           <label htmlFor={statusId}>Status</label>
@@ -246,7 +248,6 @@ export function CallsView({ search }: CallsViewProps) {
           <button type="button" className="ch-link-button" onClick={clearFilters}>Clear filters</button>
         ) : null}
       </form>
-      <p id={hintId} className="ch-muted ch-hint">Up to {CALL_QUERY_MAX_RUNES} characters. Numbers match with or without spaces or dashes.</p>
 
       <p role="status" aria-live="polite" className="sr-only">
         {ready?.announcement ?? ""}
@@ -297,13 +298,12 @@ export function CallsView({ search }: CallsViewProps) {
 
 function CallsTable({ calls }: { readonly calls: readonly Call[] }) {
   return (
-    <div className="ch-table-wrap">
+    <div className="ch-table-wrap" role="region" aria-label="Your calls. Scroll sideways to see more." tabIndex={0}>
       <table>
         <caption className="sr-only">Your calls, newest first</caption>
         <thead>
           <tr>
             <th scope="col">Recipient</th>
-            <th scope="col">Number</th>
             <th scope="col">Started</th>
             <th scope="col">Duration</th>
             <th scope="col">Status</th>
@@ -316,17 +316,26 @@ function CallsTable({ calls }: { readonly calls: readonly Call[] }) {
             const started = formatTimestamp(call.created_at);
             return (
               <tr key={call.call_id}>
-                <td>
+                <td className="ch-recipient-cell">
                   <AppLink href={callDetailPath(call.call_id)} className="ch-row-link">
                     {call.recipient ?? "No recipient recorded"}
                   </AppLink>
+                  <span className="ch-row-number ch-nums">{call.to_number}</span>
                 </td>
-                <td className="ch-nums">{call.to_number}</td>
-                <td>{started ? <time dateTime={started.iso}>{started.text}</time> : "Time unknown"}</td>
-                <td>{durationLabel(call.duration_seconds, call.technical_status)}</td>
+                <td className="ch-started-cell">
+                  {started ? (
+                    <time dateTime={started.iso} title={started.text}>
+                      <span className="ch-started-date">{started.date}</span>{" "}
+                      <span className="ch-started-time">{started.time}</span>
+                    </time>
+                  ) : (
+                    "Time unknown"
+                  )}
+                </td>
+                <td className="ch-duration-cell">{durationLabel(call.duration_seconds, call.technical_status)}</td>
                 <td><TechnicalStatusBadge status={call.technical_status} /></td>
                 <td><OutcomeBadge outcome={call.task_outcome} /></td>
-                <td>{costLabel(call.details.cost)}</td>
+                <td className="ch-cost-cell">{costLabel(call.details.cost)}</td>
               </tr>
             );
           })}
@@ -344,16 +353,20 @@ function CallsCards({ calls }: { readonly calls: readonly Call[] }) {
         return (
           <li key={call.call_id} className="ch-card">
             <AppLink href={callDetailPath(call.call_id)} className="ch-card-link">
-              <span className="ch-card-title">{call.recipient ?? "No recipient recorded"}</span>
-              <span className="ch-muted">{call.to_number}</span>
-              <span className="ch-muted">
+              <span className="ch-card-head">
+                <span className="ch-card-title">{call.recipient ?? "No recipient recorded"}</span>
+                <span className="ch-card-number ch-nums">{call.to_number}</span>
+              </span>
+              <span className="ch-card-meta ch-muted">
                 {started ? <time dateTime={started.iso}>{started.text}</time> : "Time unknown"} · {durationLabel(call.duration_seconds, call.technical_status)}
               </span>
-              <span className="ch-badges">
-                <TechnicalStatusBadge status={call.technical_status} />
-                <OutcomeBadge outcome={call.task_outcome} />
+              <span className="ch-card-foot">
+                <span className="ch-badges">
+                  <TechnicalStatusBadge status={call.technical_status} />
+                  <OutcomeBadge outcome={call.task_outcome} />
+                </span>
+                {costVisible(call.details.cost) ? <span className="ch-card-cost ch-nums">{costLabel(call.details.cost)}</span> : null}
               </span>
-              <span className="ch-muted">{costLabel(call.details.cost)}</span>
             </AppLink>
           </li>
         );

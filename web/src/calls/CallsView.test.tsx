@@ -81,7 +81,6 @@ describe("CallsView", () => {
     await screen.findByRole("table", { name: "Your calls, newest first" });
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
       "Recipient",
-      "Number",
       "Started",
       "Duration",
       "Status",
@@ -89,6 +88,14 @@ describe("CallsView", () => {
       "Cost",
     ]);
     expect(screen.getAllByRole("columnheader")[0]).toHaveAttribute("scope", "col");
+    // The number sits under the recipient link, and Started is a date line then a time line.
+    const row = screen.getAllByRole("row")[1] as HTMLElement;
+    expect(within(row).getByText("+14155550111")).toHaveClass("ch-row-number");
+    const started = row.querySelector("time");
+    expect(started?.querySelector(".ch-started-date")?.textContent).toMatch(/Nov 30, 2026/);
+    expect(started?.querySelector(".ch-started-time")?.textContent).toMatch(/\d{1,2}:\d{2}/);
+    // The date and time are separate lines on screen, but their text reads with a space between them.
+    expect(started?.textContent).toMatch(/^Nov 30, 2026 \d{1,2}:\d{2}/);
     expect(document.querySelector(".ch-cards")).toBeNull();
   });
 
@@ -115,9 +122,10 @@ describe("CallsView", () => {
     render(<CallsView search="" />);
 
     const link = await screen.findByRole("link", { name: "No recipient recorded" });
-    const time = within(link.closest("tr") as HTMLElement).getByText(/Nov 30, 2026/);
-    expect(time.tagName).toBe("TIME");
+    const time = within(link.closest("tr") as HTMLElement).getByText(/Nov 30, 2026/).closest("time");
+    expect(time).not.toBeNull();
     expect(time).toHaveAttribute("datetime", "2026-11-30T14:05:00.000Z");
+    expect(time).toHaveAttribute("title", expect.stringMatching(/Nov 30, 2026/));
   });
 
   it("reads filters from the URL and sends them to the server", async () => {
@@ -162,11 +170,35 @@ describe("CallsView", () => {
     replaceSpy.mockRestore();
   });
 
-  it("caps the search input at 100 characters", async () => {
+  it("caps the search input at 100 characters and describes the limit on the input", async () => {
     stubList(() => jsonResponse(200, { calls: [], next_cursor: "" }));
     render(<CallsView search="" />);
 
-    expect(screen.getByLabelText("Search by recipient or number")).toHaveAttribute("maxLength", "100");
+    const input = screen.getByLabelText("Search by recipient or number");
+    expect(input).toHaveAttribute("maxLength", "100");
+    expect(input).toHaveAccessibleDescription("Up to 100 characters. Spaces and dashes in numbers are ignored.");
+  });
+
+  it("omits the cost from a card when the cost is unavailable, and shows it when known", async () => {
+    stubList(() =>
+      jsonResponse(200, {
+        calls: [
+          makeCall("call_known", { details: { ...makeCall("x").details, cost: { status: "known", amount: "0.0112", currency: "USD", source: "provider" } } }),
+          makeCall("call_none", { details: { ...makeCall("y").details, cost: { status: "unavailable", amount: null, currency: null, source: null } } }),
+        ],
+        next_cursor: "",
+      }),
+    );
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({ matches: query === "(max-width: 768px)", media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    );
+    render(<CallsView search="" />);
+
+    const known = (await screen.findByRole("link", { name: /Recipient call_known/ })).closest("li") as HTMLElement;
+    expect(within(known).getByText("Confirmed USD 0.0112")).toBeInTheDocument();
+    const none = screen.getByRole("link", { name: /Recipient call_none/ }).closest("li") as HTMLElement;
+    expect(within(none).queryByText("Unavailable")).not.toBeInTheDocument();
   });
 
   it("applies status and outcome selections immediately", async () => {

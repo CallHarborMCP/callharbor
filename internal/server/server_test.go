@@ -161,6 +161,8 @@ func TestSPAShellServedOnClientRoutes(t *testing.T) {
 		"/profiles",
 		"/apps",
 		"/settings",
+		"/settings/recording",
+		"/settings/sign-in",
 		"/admin/users",
 		"/admin/policies",
 		"/admin/sharing",
@@ -185,7 +187,7 @@ func TestSPAShellServedOnClientRoutes(t *testing.T) {
 
 func TestSPAShellDoesNotCatchUnknownPaths(t *testing.T) {
 	s := newTestServer(t)
-	for _, path := range []string{"/calls/abc/extra", "/callsx", "/admin", "/admin/secrets", "/api/v1/nope"} {
+	for _, path := range []string{"/calls/abc/extra", "/callsx", "/admin", "/admin/secrets", "/settings/x", "/settings/recording/x", "/api/v1/nope"} {
 		if rec := get(t, s.Handler(), path); strings.Contains(rec.Body.String(), "CallHarbor test asset") {
 			t.Errorf("%s: served the SPA shell; only listed routes may", path)
 		}

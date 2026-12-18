@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { captureChecked, openSettingsSettled, waitForRecordingSettled, widths, type WidthName } from "./visual-helpers";
+import { captureChecked, openAppearanceSettled, waitForRecordingSettled, widths, type WidthName } from "./visual-helpers";
 import { readManifest } from "./visual-fixture";
 import { DARK, LIGHT, ensureRecordingOn, openAt, openCalls, openDashboardAllTime } from "./visual-session";
 
@@ -41,7 +41,7 @@ for (const width of WIDTH_NAMES) {
 
     test(`settings light ${width}px`, async ({ page }) => {
       const size = await openAt(page, widths[width], LIGHT);
-      await openSettingsSettled(page);
+      await openAppearanceSettled(page);
       await captureChecked(page, size, `settings-light-${width}`);
     });
 
@@ -49,7 +49,7 @@ for (const width of WIDTH_NAMES) {
     if (width === "390" || width === "1440") {
       test(`settings dark ${width}px`, async ({ page }) => {
         const size = await openAt(page, widths[width], DARK);
-        await openSettingsSettled(page);
+        await openAppearanceSettled(page);
         await captureChecked(page, size, `settings-dark-${width}`);
       });
     }

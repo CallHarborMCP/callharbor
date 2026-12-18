@@ -11,8 +11,11 @@ import {
   LIGHT,
   applyAppearance,
   ensureRecordingOn,
+  expectSignedInAs,
+  menuButton,
   openAdminArea,
   openCalls,
+  openMenuIfPhone,
   setRecording,
   signIn,
   signInAsVisualUser,
@@ -87,21 +90,34 @@ async function createPeerUser(request: APIRequestContext) {
   return { username, password };
 }
 
-/** The sidebar or bottom navigation button with this name. */
+/**
+ * The sidebar button with this name. At phone width the sidebar is the Menu panel, which must be open
+ * before its buttons can be used, so this opens it first. Use the locator only after that.
+ */
 function navButton(page: Page, name: string): Locator {
-  return page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name, exact: true });
+  return page.getByRole("navigation", { name: "Sections", exact: true }).getByRole("button", { name, exact: true });
 }
+
 
 /**
  * Presses Tab until the target is the focused element. It never calls focus() on the
  * target. The loop is capped, so a target that cannot be reached fails the test.
  */
 async function tabTo(page: Page, target: Locator, label: string) {
+  await moveFocusTo(page, target, label, "Tab");
+}
+
+/** Moves focus backwards with Shift+Tab until the target is focused. Reverse focus is checked separately. */
+async function shiftTabTo(page: Page, target: Locator, label: string) {
+  await moveFocusTo(page, target, label, "Shift+Tab");
+}
+
+async function moveFocusTo(page: Page, target: Locator, label: string, key: "Tab" | "Shift+Tab") {
   for (let presses = 0; presses < MAX_TAB_PRESSES; presses += 1) {
     if ((await target.count()) > 0 && (await target.evaluate((el) => el === document.activeElement))) return;
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(key);
   }
-  throw new Error(`${label} was not reached with Tab in ${MAX_TAB_PRESSES} presses`);
+  throw new Error(`${label} was not reached with ${key} in ${MAX_TAB_PRESSES} presses`);
 }
 
 /**
@@ -196,7 +212,7 @@ test.describe("cross-device appearance on the real server", () => {
     try {
       const page = await context.newPage();
       await signInAsVisualUser(page);
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await navButton(page, "Settings").click();
       const put = page.waitForRequest((r) => r.url().endsWith("/api/preferences/appearance") && r.method() === "PUT");
       await page.getByRole("button", { name: "Dark", exact: true }).click();
       const request = await put;
@@ -219,6 +235,7 @@ test.describe("English only under cs-CZ and Europe/Prague", () => {
     await signInAsVisualUser(page);
     await expectEnglishOnly(page);
 
+    await openMenuIfPhone(page);
     await navButton(page, "Dashboard").click();
     await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
     await expectEnglishOnly(page);
@@ -232,11 +249,14 @@ test.describe("English only under cs-CZ and Europe/Prague", () => {
     await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
     await expectEnglishOnly(page);
 
+    await openMenuIfPhone(page);
     await navButton(page, "AI profiles").click();
     await expect(page.getByRole("heading", { level: 1, name: "AI profiles" })).toBeVisible();
     await expectEnglishOnly(page);
 
+    await openMenuIfPhone(page);
     await navButton(page, "Settings").click();
+    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
     await expectEnglishOnly(page);
   });
@@ -266,8 +286,9 @@ test.describe("keyboard-only journey with visible focus", () => {
     await page.keyboard.type(visualPassword("user"));
     await tabTo(page, page.getByRole("button", { name: "Sign in", exact: true }), "sign-in button");
     await page.keyboard.press("Enter");
-    await expect(page.getByText(`Signed in as ${VISUAL_USER} (user)`)).toBeVisible();
+    await expectSignedInAs(page, `${VISUAL_USER} (user)`);
 
+    // The keyboard journey runs at desktop width, where the sidebar is always open.
     const callsHeading = page.getByRole("heading", { level: 1, name: "Calls" });
     await tabTo(page, navButton(page, "Calls"), "Calls navigation button");
     await assertFocusVisible(page);
@@ -304,6 +325,7 @@ test.describe("touch navigation and target sizes on a phone", () => {
   test("tap moves through Calls, a call, back and Settings, and controls meet 44 by 44", async ({ page }) => {
     await signInAsVisualUser(page);
 
+    await menuButton(page).tap();
     await navButton(page, "Calls").tap();
     await expect(page.getByRole("heading", { level: 1, name: "Calls" })).toBeVisible();
     await expectTouchTargets(page, "calls");
@@ -313,9 +335,14 @@ test.describe("touch navigation and target sizes on a phone", () => {
     await page.getByRole("link", { name: "Back to calls", exact: true }).tap();
     await expect(page.getByRole("heading", { level: 1, name: "Calls" })).toBeVisible();
 
+    await menuButton(page).tap();
     await navButton(page, "Settings").tap();
+    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
-    // Measure only once the recording setting has loaded, so its switch and text have their final size.
+    // The recording switch is on its own sub-page. Measure only once its setting has loaded, so the
+    // switch and text have their final size.
+    await page.getByRole("navigation", { name: "Settings sections", exact: true }).getByRole("link", { name: "Recording and retention", exact: true }).tap();
+    await expect(page.getByRole("heading", { level: 2, name: "Call recording" })).toBeVisible();
     await expect(page.getByRole("switch", { name: "Record my calls" })).toBeVisible();
     await expect(page.locator("[aria-busy='true']")).toHaveCount(0);
     await expect(page.getByText("Loading recording setting...")).toHaveCount(0);
@@ -323,28 +350,61 @@ test.describe("touch navigation and target sizes on a phone", () => {
   });
 });
 
-// WCAG 2.4.11 (Focus Not Obscured, minimum, AA). At phone widths the primary navigation is a fixed bar
-// at the bottom of the viewport. The browser scrolls a focused control into view, but only to the
-// viewport's edge, so a control can end up under the bar. These tests press Tab to a control in the
-// middle of a page and assert that its box does not overlap the bar.
-test.describe("focus is not obscured by the phone bottom bar", () => {
+// The phone top bar is sticky, so a focused control scrolled under it would be hidden. Scrolling
+// keeps focus visible below it: these tests press Tab to a control in the middle of a page and assert
+// that its box does not overlap the top bar (WCAG 2.4.11 Focus Not Obscured, minimum).
+test.describe("focus is not obscured by the phone top bar", () => {
   for (const width of [390, 768] as const) {
     test.describe(`at ${width}px`, () => {
-      test.use({ viewport: { width, height: width === 390 ? WIDTH_PHONE.height : 1024 }, timezoneId: "UTC", locale: "en-US" });
+      // A short viewport at 768px makes the Settings page scroll, so reverse focus has a link to bring back under the bar.
+      test.use({ viewport: { width, height: width === 390 ? WIDTH_PHONE.height : 600 }, timezoneId: "UTC", locale: "en-US" });
 
-      test("Tab to the recording switch in Settings is not under the bottom bar", async ({ page }) => {
+      test("Tab to the recording switch in Settings is not under the top bar", async ({ page }) => {
         await signInAsVisualUser(page);
         try {
           await openSettingsSettled(page, "off");
           await tabTo(page, page.getByRole("switch", { name: "Record my calls" }), "recording switch");
-          await expectNotUnderBottomBar(page, "recording switch");
+          await expectNotUnderTopBar(page, "recording switch");
         } finally {
           // The seeder leaves recording on, and openSettingsSettled turns it off. Restore it for later specs.
           await setRecording(page, true);
         }
       });
 
-      test("Tab to a transcript timestamp on a recorded call is not under the bottom bar", async ({ page }) => {
+      // The page must scroll for this to test anything: a link that fits above the fold is never under the
+      // bar. The scroll range is asserted before the check relies on it.
+      test("Shift+Tab back to a control above the switch is not under the top bar", async ({ page }) => {
+        await signInAsVisualUser(page);
+        try {
+          await openSettingsSettled(page, "off");
+          // Forward to the switch first, so the page is scrolled to it. Then reverse focus back up the page.
+          await tabTo(page, page.getByRole("switch", { name: "Record my calls" }), "recording switch");
+          const above = page.getByRole("navigation", { name: "Settings sections", exact: true }).getByRole("link", { name: "Recording and retention", exact: true });
+          // Put the link at the very top of the viewport, where the sticky bar covers it, so Shift+Tab has to
+          // scroll it clear. Without scroll padding the browser would stop it at the top edge, under the bar.
+          const linkTop = await above.evaluate((link) => link.getBoundingClientRect().top + window.scrollY);
+          await page.evaluate((y) => window.scrollTo(0, y), linkTop);
+          const measured = await above.evaluate((link) => {
+            const bar = document.querySelector<HTMLElement>(".ch-topbar");
+            const l = link.getBoundingClientRect();
+            return {
+              linkTop: Math.round(l.top),
+              linkBottom: Math.round(l.bottom),
+              barBottom: bar ? Math.round(bar.getBoundingClientRect().bottom) : -1,
+              maxScrollY: Math.round(document.documentElement.scrollHeight - window.innerHeight),
+            };
+          });
+          expect(measured.maxScrollY, `precondition: the page scrolls at ${width}px, measured ${JSON.stringify(measured)}`).toBeGreaterThan(0);
+          const hiddenBeforeShiftTab = measured.barBottom >= 0 && measured.linkBottom > 0 && measured.linkTop < measured.barBottom;
+          expect(hiddenBeforeShiftTab, `precondition: the link is under the top bar before Shift+Tab, measured ${JSON.stringify(measured)}`).toBe(true);
+          await shiftTabTo(page, above, "Recording and retention link");
+          await expectNotUnderTopBar(page, "Recording and retention link reached with Shift+Tab");
+        } finally {
+          await setRecording(page, true);
+        }
+      });
+
+      test("Tab to a transcript timestamp on a recorded call is not under the top bar", async ({ page }) => {
         const recorded = readManifest().owners[0].showcase?.recorded;
         if (!recorded) throw new Error("showcase manifest names no recorded call");
         await signInAsVisualUser(page);
@@ -353,45 +413,20 @@ test.describe("focus is not obscured by the phone bottom bar", () => {
         await expect(page.getByRole("heading", { level: 2, name: "Transcript" })).toBeVisible();
         await waitForRecordingSettled(page);
         await tabTo(page, page.locator("button.ch-seek").first(), "first transcript timestamp");
-        await expectNotUnderBottomBar(page, "transcript timestamp");
+        await expectNotUnderTopBar(page, "transcript timestamp");
       });
     });
-  }
-
-  // The scroll padding must be at least as tall as the bar, or a focused control can still sit under it.
-  // Covers both navigations: the administrator has the extra "Administration" item.
-  for (const width of [320, 390, 768] as const) {
-    for (const role of ["user", "administrator"] as const) {
-      test(`scroll padding clears the bottom bar at ${width}px as ${role}`, async ({ page }) => {
-        await page.setViewportSize({ width, height: 844 });
-        if (role === "user") {
-          await signInAsVisualUser(page);
-        } else {
-          await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
-          await expect(navButton(page, "Administration")).toBeVisible();
-        }
-        await expect(page.locator(".ch-sidebar")).toBeVisible();
-        const measured = await page.evaluate(() => ({
-          barHeight: document.querySelector<HTMLElement>(".ch-sidebar")!.getBoundingClientRect().height,
-          scrollPaddingBottom: parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom),
-        }));
-        expect(
-          measured.barHeight,
-          `bottom bar height ${measured.barHeight}px must not exceed html scroll-padding-bottom ${measured.scrollPaddingBottom}px`,
-        ).toBeLessThanOrEqual(measured.scrollPaddingBottom);
-      });
-    }
   }
 });
 
 /**
- * Fails when the focused element's box overlaps the phone bottom bar (`.ch-sidebar`). Both boxes are
+ * Fails when the focused element's box overlaps the phone top bar (`.ch-topbar`). Both boxes are
  * viewport coordinates, so the check is on what the user can see at the moment of focus.
  */
-async function expectNotUnderBottomBar(page: Page, label: string) {
+async function expectNotUnderTopBar(page: Page, label: string) {
   const boxes = await page.evaluate(() => {
     const focused = document.activeElement as HTMLElement | null;
-    const bar = document.querySelector<HTMLElement>(".ch-sidebar");
+    const bar = document.querySelector<HTMLElement>(".ch-topbar");
     if (!focused || !bar) return null;
     const f = focused.getBoundingClientRect();
     const b = bar.getBoundingClientRect();
@@ -400,11 +435,246 @@ async function expectNotUnderBottomBar(page: Page, label: string) {
       bar: { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right) },
     };
   });
-  expect(boxes, `${label}: a focused element and the bottom bar exist`).not.toBeNull();
+  expect(boxes, `${label}: a focused element and the top bar exist`).not.toBeNull();
   const { focused, bar } = boxes!;
   const overlaps = focused.top < bar.bottom && focused.bottom > bar.top && focused.left < bar.right && focused.right > bar.left;
-  expect(overlaps, `${label} is under the bottom bar: focused ${JSON.stringify(focused)}, bar ${JSON.stringify(bar)}`).toBe(false);
+  expect(overlaps, `${label} is under the top bar: focused ${JSON.stringify(focused)}, bar ${JSON.stringify(bar)}`).toBe(false);
 }
+
+// The phone Menu is a disclosure: Menu opens the panel, Escape closes it and returns focus to Menu.
+test.describe("phone Menu disclosure", () => {
+  test.use({ viewport: WIDTH_PHONE, isMobile: true, hasTouch: true, timezoneId: "UTC", locale: "en-US" });
+
+  test("Menu opens the navigation, Escape closes it and returns focus to Menu", async ({ page }) => {
+    await signInAsVisualUser(page);
+    const menu = menuButton(page);
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("navigation", { name: "Sections", exact: true })).toBeHidden();
+
+    await menu.tap();
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("navigation", { name: "Sections", exact: true })).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(menu).toBeFocused();
+  });
+
+  // WCAG 2.4.11: the open Menu panel is fixed over the page, so Tab past its last control must not leave
+  // focus under it. Focus leaving the panel closes the Menu and keeps focus on the element it reached.
+  // The administrator's panel is taller (the admin group), so it is checked too.
+  for (const role of ["user", "administrator"] as const) {
+    test(`Tab past the last Menu control closes the Menu and keeps focus visible at 390px, as ${role}`, async ({ page }) => {
+      if (role === "user") await signInAsVisualUser(page);
+      else await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+      const menu = menuButton(page);
+      await menu.tap();
+      await expect(menu).toHaveAttribute("aria-expanded", "true");
+
+      // Sign out is the last focusable control in the panel. Focus it, then Tab past it.
+      await page.getByRole("button", { name: "Sign out", exact: true }).focus();
+      await page.keyboard.press("Tab");
+
+      await expect(menu).toHaveAttribute("aria-expanded", "false");
+      const inView = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        if (!el || el === document.body) return { exists: false, inViewport: false };
+        const r = el.getBoundingClientRect();
+        return { exists: true, inViewport: r.top >= 0 && r.bottom <= window.innerHeight && r.left >= 0 && r.right <= window.innerWidth };
+      });
+      expect(inView.exists, "a control holds focus after Tab").toBe(true);
+      expect(inView.inViewport, "the focused control is inside the viewport").toBe(true);
+      await expectNotUnderTopBar(page, `focus after Tab past Sign out, as ${role}`);
+    });
+  }
+
+  test("the top bar and the Menu panel fit at 320px with no horizontal scroll", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 720 });
+    await signInAsVisualUser(page);
+    await menuButton(page).click();
+    await expect(page.getByRole("navigation", { name: "Sections", exact: true })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+  });
+
+  test("the Menu opens in view after scrolling to the bottom of Calls, and its own content scrolls", async ({ page }) => {
+    await signInAsVisualUser(page);
+    await openCalls(page);
+    // Scroll the page so the sticky bar is the only thing at the top. The Menu panel must still open in view.
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const scrolled = await page.evaluate(() => window.scrollY);
+    expect(scrolled, "the Calls page scrolls at 390px, so the check below means something").toBeGreaterThan(0);
+
+    const menu = menuButton(page);
+    await menu.tap();
+    const sections = page.getByRole("navigation", { name: "Sections", exact: true });
+    await expect(sections).toBeInViewport();
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+
+    // A panel taller than the viewport scrolls itself, so its last item (the account block's Sign out) is reachable.
+    // At 390x844 the whole panel fits, so the test first makes it taller than the viewport by a short viewport,
+    // then checks that its own scroll range carries the account block's Sign out into view.
+    await page.setViewportSize({ width: 390, height: 420 });
+    await expect(sections).toBeInViewport();
+    const panel = page.locator("#primary-navigation");
+    const panelScrolls = await panel.evaluate((el) => el.scrollHeight > el.clientHeight);
+    expect(panelScrolls, "the Menu panel is taller than the viewport at 390x420").toBe(true);
+    await panel.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(panel.getByRole("button", { name: "Sign out", exact: true })).toBeInViewport();
+  });
+
+  // The sticky bar must fit inside the scroll padding, or a control scrolled into view is still under it.
+  // Each width and role gets its own page, so one sign-in cannot carry into the next measurement.
+  for (const width of [320, 390, 768] as const) {
+    test(`the top bar fits the scroll padding at ${width}px, as user and as administrator`, async ({ browser }) => {
+      const context = await browser.newContext({ viewport: { width, height: 700 }, isMobile: width < 768, hasTouch: width < 768 });
+      const page = await context.newPage();
+      try {
+        const measure = () =>
+          page.evaluate(() => ({
+            bar: document.querySelector<HTMLElement>(".ch-topbar")!.getBoundingClientRect().height,
+            padding: parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop),
+          }));
+        await signInAsVisualUser(page);
+        const user = await measure();
+        expect(user.padding, `scroll-padding-top is set at ${width}px`).toBeGreaterThan(0);
+        expect(user.bar, `top bar height at ${width}px as user (${JSON.stringify(user)})`).toBeLessThanOrEqual(user.padding);
+
+        await context.clearCookies();
+        await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+        const admin = await measure();
+        expect(admin.bar, `top bar height at ${width}px as administrator (${JSON.stringify(admin)})`).toBeLessThanOrEqual(admin.padding);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test.describe("desktop sidebar stays reachable", () => {
+  test.use({ viewport: WIDTH_DESKTOP, timezoneId: "UTC", locale: "en-US" });
+
+  test("on a long Calls page at 1440x900 the sidebar stays in view and Sign out is reachable", async ({ page }) => {
+    await signInAsVisualUser(page);
+    await openCalls(page);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const scrolled = await page.evaluate(() => window.scrollY);
+    expect(scrolled, "the Calls page scrolls at 1440x900").toBeGreaterThan(0);
+
+    const signOut = page.getByRole("button", { name: "Sign out", exact: true });
+    await expect(signOut).toBeInViewport();
+
+    // The inner column is the part that sticks. It is the viewport's height or less, so it never runs past the
+    // bottom of the window, and the account block sits inside it.
+    const column = await page.locator(".ch-sidebar-inner").boundingBox();
+    expect(column?.height ?? Infinity, "sticky column height is at most the viewport height").toBeLessThanOrEqual(WIDTH_DESKTOP.height);
+
+    // The surface is the outer aside, the grid track. It must run the full height of the shell, so it never ends
+    // in a bare strip beside a long main column. Compare it with the main column, the tallest track on a long page.
+    const surface = await page.locator(".ch-sidebar").boundingBox();
+    const main = await page.locator(".ch-main").boundingBox();
+    expect(main, "main column is rendered").not.toBeNull();
+    expect(surface?.height ?? 0, "sidebar surface spans the main column's height").toBeGreaterThanOrEqual((main?.height ?? 0) - 1);
+    const surfaceEnd = (surface?.y ?? 0) + (surface?.height ?? 0);
+    const mainEnd = (main?.y ?? 0) + (main?.height ?? 0);
+    expect(surfaceEnd, "sidebar surface reaches the bottom of the main column").toBeGreaterThanOrEqual(mainEnd - 1);
+  });
+
+  test("at 1024px the page does not scroll sideways, and the sidebar's content is reachable", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 700 });
+    await signInAsVisualUser(page);
+    await openCalls(page);
+    await expectNoHorizontalScroll(page);
+    const signOut = page.getByRole("button", { name: "Sign out", exact: true });
+    await signOut.scrollIntoViewIfNeeded();
+    await expect(signOut).toBeInViewport();
+  });
+
+  // The calls table at 1024 fits its wrapper with no sideways scroll, every name breaks only between words, and the
+  // Started and Cost cells stay within two lines so each row stays compact.
+  test("at 1024px the calls table fits without sideways scroll and keeps names whole", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 700 });
+    await signInAsVisualUser(page);
+    await openCalls(page);
+    const wrap = page.locator(".ch-table-wrap").first();
+    const measured = await wrap.evaluate((el) => {
+      const table = el.querySelector<HTMLTableElement>("table");
+      const links = Array.from(el.querySelectorAll<HTMLElement>(".ch-row-link"));
+      const anywhere = links.filter((a) => getComputedStyle(a).overflowWrap === "anywhere").length;
+      const linkOverflow = links.filter((a) => a.scrollWidth > a.clientWidth + 1).length;
+      // Lines are counted from where each text box starts, not from the cell's height: the row stretches to its
+      // tallest cell (the outcome badges), so a cell's own height says nothing about its line count.
+      const lines = (cell: HTMLElement) => {
+        const tops = new Set<number>();
+        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent?.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const rect of Array.from(range.getClientRects())) tops.add(Math.round(rect.top));
+        }
+        return tops.size;
+      };
+      const started = Array.from(el.querySelectorAll<HTMLElement>("td.ch-started-cell"));
+      const cost = Array.from(el.querySelectorAll<HTMLElement>("td.ch-cost-cell"));
+      return {
+        links: links.length,
+        anywhere,
+        linkOverflow,
+        wrapperScroll: el.scrollWidth,
+        wrapperClient: el.clientWidth,
+        tableWidth: table?.getBoundingClientRect().width ?? -1,
+        maxStartedLines: Math.max(0, ...started.map(lines)),
+        maxCostLines: Math.max(0, ...cost.map(lines)),
+      };
+    });
+    expect(measured.links, "the calls table has rows at 1024px").toBeGreaterThan(0);
+    expect(measured.anywhere, "no recipient link uses overflow-wrap: anywhere").toBe(0);
+    expect(measured.linkOverflow, `no recipient link overflows its own box: ${JSON.stringify(measured)}`).toBe(0);
+    expect(measured.wrapperScroll, `the table is no wider than its wrapper at 1024px: ${JSON.stringify(measured)}`).toBeLessThanOrEqual(measured.wrapperClient);
+    expect(measured.maxStartedLines, `Started is at most two lines: ${JSON.stringify(measured)}`).toBeLessThanOrEqual(2);
+    expect(measured.maxCostLines, `Cost is at most two lines: ${JSON.stringify(measured)}`).toBeLessThanOrEqual(2);
+    await expectNoHorizontalScroll(page);
+  });
+
+  // Administration users at 1024: every per-row action is visible inside the row, none is clipped, and the
+  // 44px target rule holds for each.
+  test("admin users at 1024px show every row action in full, each at least 44px", async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1024, height: 900 }, timezoneId: "UTC", locale: "en-US" });
+    const page = await context.newPage();
+    try {
+      await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+      await openAdminArea(page, "Users");
+      const resetButtons = page.getByRole("button", { name: /^Reset password for / });
+      const count = await resetButtons.count();
+      expect(count, "the users table lists at least one row with Reset password").toBeGreaterThan(0);
+      // The table wrapper scrolls sideways, so a button pushed past its edge is clipped without leaving the viewport.
+      // Compare each button with the wrapper's visible box, not only the window.
+      for (let i = 0; i < count; i += 1) {
+        const button = resetButtons.nth(i);
+        await expect(button, `Reset password row ${i} is visible`).toBeVisible();
+        const clip = await button.evaluate((el) => {
+          const wrap = el.closest<HTMLElement>(".ch-table-wrap");
+          const b = el.getBoundingClientRect();
+          const w = wrap?.getBoundingClientRect();
+          return {
+            left: Math.round(b.left),
+            right: Math.round(b.right),
+            height: Math.round(b.height),
+            wrapLeft: w ? Math.round(w.left) : -1,
+            wrapRight: w ? Math.round(w.right) : -1,
+          };
+        });
+        expect(clip.left >= clip.wrapLeft - 1 && clip.right <= clip.wrapRight + 1, `Reset password row ${i} is inside its table wrapper: ${JSON.stringify(clip)}`).toBe(true);
+        expect(clip.height, `Reset password row ${i} is at least 44px tall`).toBeGreaterThanOrEqual(44);
+      }
+      await expectNoHorizontalScroll(page);
+    } finally {
+      await context.close();
+    }
+  });
+});
 
 /** Asserts the focused element has a visible outline or box-shadow, which is the design system's focus ring. */
 async function assertFocusVisible(page: Page) {

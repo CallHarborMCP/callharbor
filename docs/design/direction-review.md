@@ -67,7 +67,7 @@ None of these weaknesses reverse the decision. The ones in B support it: B's lay
 
 - **Appearance controls:** present in production. `visual-screens.spec.ts/settings-light-*.png` shows the theme, preset, accent, density and preview controls.
 - **Admin layout:** present in production. `visual-admin.spec.ts/admin-users-*.png` and `admin-audit-*.png` show the user list with actions, the create-user form and the filtered audit log.
-- **Phone header:** still open. At phone widths production shows the navigation and the "Signed in as" line, but no "CallHarbor" app name (for example `settings-light-320.png`). Whether phones should show the app name is a design question for the DEV-32 review. This review does not decide it.
+- **Phone header:** resolved by #208. Phones show a top app bar with the CallHarbor name and a Menu button.
 
 ## Decision
 

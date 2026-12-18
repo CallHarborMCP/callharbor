@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { captureChecked, expectNoHorizontalScroll, expectViewport, waitForRecordingSettled } from "./visual-helpers";
 import { ROOT_USERNAME, VISUAL_USER, readManifest, visualPassword } from "./visual-fixture";
-import { LIGHT, applyAppearance, openCalls, openDashboardAllTime, signIn, signInAsVisualUser } from "./visual-session";
+import { LIGHT, applyAppearance, chooseNav, openCalls, openDashboardAllTime, signIn, signInAsVisualUser } from "./visual-session";
 
 // Browser zoom, simulated as a smaller CSS viewport at a higher device scale factor.
 // A 200% zoom on a 1280 by 800 display is a 640 by 400 CSS viewport at device scale 2, and a
@@ -19,8 +19,16 @@ const ZOOMS = {
 
 type ZoomName = keyof typeof ZOOMS;
 
-/** The Sections navigation must be visible, scrolling into view if the zoomed layout pushed it away. */
+/**
+ * The navigation must be reachable: the Sections list is visible, or at phone width the Menu button
+ * is, so the list can be opened from it. The sticky top bar stays at the top while the page scrolls.
+ */
 async function expectSectionsReachable(page: Page) {
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  if (await menu.isVisible()) {
+    await expect(menu).toBeVisible();
+    return;
+  }
   const nav = page.getByRole("navigation", { name: "Sections", exact: true });
   await nav.scrollIntoViewIfNeeded();
   await expect(nav).toBeVisible();
@@ -91,7 +99,8 @@ for (const zoom of [200, 400] as const) {
 
     test(`settings reflow at ${zoom}% zoom`, async ({ page }) => {
       await signInAtZoom(page, zoom);
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await chooseNav(page, "Settings");
+      await expect(page.getByRole("heading", { level: 1, name: "Settings", exact: true })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Appearance", exact: true }).first()).toBeVisible();
       await expectNoHorizontalScroll(page);
       await expectSectionsReachable(page);
@@ -100,7 +109,7 @@ for (const zoom of [200, 400] as const) {
     test(`admin users reflow at ${zoom}% zoom`, async ({ page }) => {
       await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
       await expectViewport(page, ZOOMS[zoom].viewport.width, ZOOMS[zoom].viewport.height);
-      await page.getByRole("navigation", { name: "Sections", exact: true }).getByRole("button", { name: "Administration", exact: true }).click();
+      await chooseNav(page, "Administration");
       await page.getByRole("navigation", { name: "Administration sections" }).getByRole("link", { name: "Users", exact: true }).click();
       await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
       await expectNoHorizontalScroll(page);

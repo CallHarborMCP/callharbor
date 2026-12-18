@@ -172,6 +172,47 @@ describe("DashboardView", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/v1/call-stats", expect.anything()));
   });
 
+  it("lists only technical states that have calls, inside a collapsed technical status section", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith("/api/v1/call-stats")) return jsonResponse(200, stats());
+        return jsonResponse(200, { calls: [], next_cursor: "" });
+      }),
+    );
+    render(<DashboardView />);
+
+    const heading = await screen.findByRole("heading", { name: "Technical status" });
+    const details = heading.closest("details") as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    // The fixture has only ended (9) and failed (3) calls, so the zero states are not listed.
+    expect(within(details).getByText("Ended")).toBeInTheDocument();
+    expect(within(details).getByText("Failed")).toBeInTheDocument();
+    expect(within(details).queryByText("Queued")).not.toBeInTheDocument();
+    expect(within(details).queryByText("Ringing")).not.toBeInTheDocument();
+  });
+
+  it("hides the breakdown panels when the window has no calls, and keeps the recent list", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith("/api/v1/call-stats")) {
+          return jsonResponse(200, stats({ total_calls: 0, connected_calls: 0, task_outcome: zeroOutcomes, technical_status: zeroStatuses, cost: { confirmed: [], estimated: [], unavailable_calls: 0 } }));
+        }
+        return jsonResponse(200, { calls: [], next_cursor: "" });
+      }),
+    );
+    render(<DashboardView />);
+
+    expect(await screen.findByText("No calls yet. Calls placed through MCP or the API appear here.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Task outcomes" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Technical status" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Cost" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Recent calls" })).toBeInTheDocument();
+  });
+
   it("shows the empty state for a new account", async () => {
     vi.stubGlobal(
       "fetch",

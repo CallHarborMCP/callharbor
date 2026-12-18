@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { VISUAL_USER, visualPassword } from "./visual-fixture";
 
 // Sign-in and appearance helpers for the visual projects. Appearance is stored per
@@ -26,12 +26,41 @@ export async function signIn(page: Page, username: string, password: string, rol
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByText(`Signed in as ${username} (${role})`)).toBeVisible();
+  await expectSignedInAs(page, `${username} (${role})`);
 }
 
 /** Signs the visual user in through the real sign-in form. */
 export async function signInAsVisualUser(page: Page) {
   await signIn(page, VISUAL_USER, visualPassword("user"), "user");
+}
+
+/**
+ * Waits for the account text. At phone width the account block is inside the closed Menu panel, so
+ * the text is attached to the page but not visible. The check is therefore on attachment, not visibility.
+ */
+export async function expectSignedInAs(page: Page, who: string) {
+  await expect(page.getByText(`Signed in as ${who}`)).toBeAttached();
+}
+
+/** The phone Menu button. It exists only at phone and tablet widths. */
+export function menuButton(page: Page): Locator {
+  return page.getByRole("button", { name: "Menu", exact: true });
+}
+
+/**
+ * Opens the phone Menu when it is closed. At desktop widths the Menu button is hidden and the
+ * sidebar is always open, so this does nothing there.
+ */
+export async function openMenuIfPhone(page: Page) {
+  const menu = menuButton(page);
+  if (!(await menu.isVisible())) return;
+  if ((await menu.getAttribute("aria-expanded")) !== "true") await menu.click();
+}
+
+/** Chooses a sidebar destination by its name, opening the phone Menu first when it is needed. */
+export async function chooseNav(page: Page, name: string) {
+  await openMenuIfPhone(page);
+  await page.getByRole("navigation", { name: "Sections", exact: true }).getByRole("button", { name, exact: true }).click();
 }
 
 /**
@@ -50,7 +79,7 @@ export async function applyAppearance(page: Page, appearance: Appearance, signed
   });
   expect(saved.status(), "save appearance").toBe(200);
   await page.reload();
-  await expect(page.getByText(signedInText)).toBeVisible();
+  await expect(page.getByText(signedInText)).toBeAttached();
 }
 
 /**
@@ -87,7 +116,7 @@ export async function ensureRecordingOn(page: Page) {
  * that window is computed from the live server clock, so its rows drift.
  */
 export async function openDashboardAllTime(page: Page) {
-  await page.getByRole("button", { name: "Dashboard", exact: true }).click();
+  await chooseNav(page, "Dashboard");
   await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
   const window = page.getByRole("group", { name: "Time window" });
   await window.getByRole("button", { name: "All time", exact: true }).click();
@@ -96,14 +125,14 @@ export async function openDashboardAllTime(page: Page) {
 
 /** Opens the Calls screen and waits until its first row is in the document. */
 export async function openCalls(page: Page) {
-  await page.getByRole("button", { name: "Calls", exact: true }).click();
+  await chooseNav(page, "Calls");
   await expect(page.getByRole("heading", { level: 1, name: "Calls" })).toBeVisible();
   await expect(page.locator(".ch-row-link, .ch-card-link").first()).toBeAttached();
 }
 
 /** Opens one administration area from the Administration navigation. */
 export async function openAdminArea(page: Page, label: string) {
-  await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Administration", exact: true }).click();
+  await chooseNav(page, "Administration");
   await page.getByRole("navigation", { name: "Administration sections" }).getByRole("link", { name: label, exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: label })).toBeVisible();
 }

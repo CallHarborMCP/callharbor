@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { captureChecked, openSettingsSettled, waitForRecordingSettled, widths } from "./visual-helpers";
+import { captureChecked, openAppearanceSettled, waitForRecordingSettled, widths } from "./visual-helpers";
 import { VISUAL_USER, readManifest } from "./visual-fixture";
 import { DARK, LIGHT, applyAppearance, ensureRecordingOn, openCalls, openDashboardAllTime, signInAsVisualUser, type Appearance } from "./visual-session";
 
@@ -41,7 +41,7 @@ async function openScreen(page: Page, screen: Screen): Promise<string | undefine
     return undefined;
   }
   if (screen === "settings") {
-    await openSettingsSettled(page);
+    await openAppearanceSettled(page);
     return undefined;
   }
   const recorded = readManifest().owners[0].showcase?.recorded;
@@ -66,8 +66,8 @@ for (const image of images) {
     await applyAppearance(page, image.appearance, `Signed in as ${VISUAL_USER} (user)`);
     const callId = await openScreen(page, image.screen);
 
-    // The shared capture path runs the viewport, overflow and axe checks, makes the phone
-    // navigation static for a full-page capture, and compares against docs/assets/screenshots.
+    // The shared capture path runs the viewport, overflow and axe checks, and compares against
+    // docs/assets/screenshots. The phone Menu is closed, so the capture needs no navigation change.
     // README images are never masked: the call detail's player is filled by playback and checked instead.
     await captureChecked(page, size, image.file.replace(/\.png$/, ""), { callId });
   });

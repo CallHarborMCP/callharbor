@@ -68,26 +68,50 @@ input:not([type="checkbox"]):not([type="radio"]) {
 .ch-skip:focus { top: var(--space-2); }
 
 .ch-shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+/* The phone top app bar. Desktop shows the sidebar brand instead, so the bar is hidden there. */
+.ch-topbar { display: none; }
 
+/* The sidebar is the grid track. Its surface and border stretch the full height of the shell, so the
+ * column never ends in a bare strip. Its content is the inner column, which stays in view on desktop. */
 .ch-sidebar {
   background: var(--surface);
   border-right: 1px solid var(--line);
+}
+/* Desktop: the inner column sticks to the top of the viewport while the main column scrolls. Its height is
+ * the viewport at most, and it scrolls itself when its content is taller, so the account block and Sign
+ * out stay reachable. The dvh line is the fallback for browsers without dynamic viewport units. */
+.ch-sidebar-inner {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
+  overflow-y: auto;
   padding: var(--space-4) var(--space-3);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
 }
 .ch-brand { font-weight: 700; padding: 0 var(--space-2); letter-spacing: -0.01em; }
+
+/* Navigation groups: a label, then its destinations. Each group after the first is divided from the one above. */
+.ch-nav-group + .ch-nav-group { border-top: 1px solid var(--line); padding-top: var(--space-3); }
+.ch-nav-group-label { margin: 0 0 var(--space-1); padding-inline: var(--space-2); font-size: 0.8rem; font-weight: 600; color: var(--muted); }
 .ch-nav ul { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-1); }
-.ch-nav button { width: 100%; text-align: left; border-color: transparent; background: transparent; }
+.ch-nav button { width: 100%; min-height: var(--control-min); text-align: left; border-color: transparent; background: transparent; }
 .ch-nav button[aria-current="page"] {
   background: var(--accent-soft);
   color: var(--accent-ink);
   font-weight: 600;
 }
 
+/* The signed-in account, pinned to the bottom of the sidebar. */
+.ch-account { margin-top: auto; display: grid; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.ch-account p { margin: 0; overflow-wrap: anywhere; }
+.ch-account button { justify-self: start; }
+
 .ch-main { padding: var(--space-6); min-width: 0; }
-.ch-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-6); }
 .ch-muted { color: var(--muted); }
 
 .ch-panel {
@@ -139,8 +163,6 @@ input:not([type="checkbox"]):not([type="radio"]) {
 .ch-status { color: var(--ok); }
 .ch-alert { color: var(--fail); font-weight: 600; }
 
-.ch-bottom-nav { display: none; }
-
 .ch-table-wrap {
   overflow-x: auto;
   background: var(--surface);
@@ -155,33 +177,54 @@ th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
+/* Phone and tablet (768px and below): a sticky top app bar with a Menu disclosure. The panel holds the
+   same grouped navigation and the account block, one column, so no label wraps onto a second row. */
 @media (max-width: 768px) {
-  .ch-shell { grid-template-columns: minmax(0, 1fr); }
-  .ch-sidebar {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: 100%;
-    min-width: 0;
-    flex-direction: row;
-    padding: var(--space-1);
-    gap: 0;
-    border-right: none;
-    border-top: 1px solid var(--line);
+  /* Rows take their content's height. The grid would otherwise stretch the top bar on a short page. */
+  .ch-shell { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .ch-topbar {
+    position: sticky;
+    top: 0;
     z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-4);
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
   }
-  .ch-brand { display: none; }
-  /* Six sections in a 3 x 2 grid: whole labels, 44px+ targets, no sideways scroll at 320px. */
-  .ch-nav { flex: 1; min-width: 0; }
-  .ch-nav ul { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
-  .ch-nav li { display: flex; min-width: 0; }
-  .ch-nav button { text-align: center; white-space: normal; line-height: 1.15; padding-block: 0.3rem; min-width: 0; font-size: 0.85rem; }
-  /* Clears the fixed bottom bar. Equals 7rem at --phone-nav-height 6.5rem, so full-page captures are unchanged. */
-  .ch-main { padding: var(--space-4) var(--space-4) calc(var(--phone-nav-height) + var(--space-2)); }
-  /* A control focused with Tab is scrolled only to the viewport's bottom edge, which is under the fixed bar.
-     Scroll padding keeps it clear of the bar (WCAG 2.4.11). */
-  html { scroll-padding-bottom: calc(var(--phone-nav-height) + var(--space-3)); }
+  .ch-topbar button { min-height: var(--control-min); }
+  /* Focus scrolling stops below the sticky bar, so a control that Tab or Shift+Tab reaches is not hidden under it (WCAG 2.4.11). */
+  html { scroll-padding-top: var(--topbar-height); }
+  /* The open Menu panel is pinned under the sticky bar, whatever the scroll position. It fills the space
+   * below the bar and scrolls itself when taller. z-index 6 keeps it above page content and below the
+   * modal backdrop (20). The closed panel is not displayed. */
+  .ch-sidebar {
+    display: none;
+    position: fixed;
+    top: var(--topbar-height);
+    inset-inline: 0;
+    z-index: 6;
+    height: auto;
+    max-height: calc(100vh - var(--topbar-height));
+    max-height: calc(100dvh - var(--topbar-height));
+    overflow-y: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .ch-sidebar[data-open="true"] { display: block; }
+  /* On phone the panel is the scroller, so the inner column is plain flow with the panel's padding. */
+  .ch-sidebar-inner {
+    position: static;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding: var(--space-3) var(--space-4);
+  }
+  .ch-sidebar .ch-brand { display: none; }
+  .ch-account { margin-top: 0; }
+  .ch-main { padding: var(--space-4); }
 }
 
 @media (max-width: 360px) {
@@ -294,10 +337,6 @@ h2[tabindex="-1"]:focus { outline: none; }
   .ch-grant-confirm { grid-column: 1 / -1; }
 }
 
-@media (max-width: 768px) {
-  .ch-nav button { font-size: 0.8rem; padding-inline: var(--space-2); }
-}
-
 @media (max-width: 360px) {
   .ch-consent-page { padding-inline: var(--space-2); }
   .ch-consent-card { padding: var(--space-4); }
@@ -313,7 +352,6 @@ h2[tabindex="-1"]:focus { outline: none; }
  * Signed-in shell, dashboard and call history. Colors come from tokens only.
  * ------------------------------------------------------------------------- */
 
-.ch-header { justify-content: flex-end; }
 .ch-section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); }
 .ch-section-head h2 { margin: 0; }
 .ch-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-4); }
@@ -351,6 +389,72 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-stat-label { color: var(--muted); font-size: 0.85rem; font-weight: 600; }
 .ch-stat-value { font-size: 1.8rem; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .ch-stat-note { color: var(--muted); font-size: 0.82rem; }
+
+/* Dashboard: one compact KPI strip, outcome and cost panels beside recent calls from 960px,
+   and technical states in a collapsed disclosure. Scoped to .ch-dashboard, so the diagnostics
+   screen, which shares .ch-stat and .ch-counts, keeps its own sizing. */
+.ch-dashboard .ch-stat-grid.ch-kpis {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.ch-dashboard .ch-kpis .ch-stat { border: none; border-radius: 0; padding: var(--space-3) var(--space-4); gap: 0.15rem; }
+.ch-dashboard .ch-kpis .ch-stat + .ch-stat { border-left: 1px solid var(--line); }
+.ch-dashboard .ch-kpis .ch-stat-value { font-size: 1.5rem; }
+.ch-dashboard .ch-kpis .ch-stat-note { overflow-wrap: anywhere; }
+
+.ch-dash-grid { display: grid; gap: var(--space-4); min-width: 0; margin-block-end: var(--space-4); }
+.ch-dash-grid > .ch-panel,
+.ch-dash-side > .ch-panel { margin-bottom: 0; }
+.ch-dash-side { display: grid; gap: var(--space-4); align-content: start; min-width: 0; }
+/* Outcome and status labels such as "Pending assessment" stay on one line: two columns in the side panel, one on phones. */
+.ch-dashboard .ch-counts { gap: var(--space-1) var(--space-3); grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
+.ch-dashboard .ch-cost-group { padding: var(--space-2) 0; }
+.ch-cost-note { font-size: 0.85rem; margin: var(--space-2) 0 0; }
+
+/* One disclosure style for every collapsed panel: the heading and a Show/Hide cue share one row, and the
+   native marker is hidden. The cue sits on the summary, not the heading, so the region's accessible name
+   stays the heading text. */
+.ch-disclosure details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--control-min);
+  padding-block: var(--space-1);
+  cursor: pointer;
+  border-radius: var(--radius-md);
+  list-style: none;
+}
+.ch-disclosure details > summary::-webkit-details-marker { display: none; }
+.ch-disclosure details > summary::after { content: "Show"; flex: none; font-size: 0.85rem; font-weight: 600; color: var(--accent-ink); }
+.ch-disclosure details[open] > summary::after { content: "Hide"; }
+.ch-disclosure details > summary:focus-visible { outline: var(--focus-ring-width) solid var(--focus); outline-offset: 2px; }
+.ch-disclosure summary h2 { margin: 0; }
+.ch-disclosure details[open] > summary { margin-bottom: var(--space-3); }
+
+@media (min-width: 960px) {
+  .ch-dash-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; }
+  .ch-dash-grid > :only-child { grid-column: 1 / -1; }
+}
+
+/* Phone: each headline figure is one row, its label and note on the left and its value on the right. */
+@media (max-width: 768px) {
+  .ch-dashboard .ch-stat-grid.ch-kpis { grid-template-columns: minmax(0, 1fr); }
+  .ch-dashboard .ch-kpis .ch-stat {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-3);
+    align-items: center;
+    padding: var(--space-3) var(--space-4);
+  }
+  .ch-dashboard .ch-kpis .ch-stat-label { grid-column: 1; grid-row: 1; }
+  .ch-dashboard .ch-kpis .ch-stat-note { grid-column: 1; grid-row: 2; }
+  .ch-dashboard .ch-kpis .ch-stat-value { grid-column: 2; grid-row: 1 / span 2; }
+  .ch-dashboard .ch-kpis .ch-stat + .ch-stat { border-left: none; border-top: 1px solid var(--line); }
+}
 
 /* Count lists for outcomes and technical statuses. */
 .ch-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--space-2) var(--space-3); margin: 0; }
@@ -408,7 +512,9 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-recent-name { font-weight: 600; overflow-wrap: anywhere; }
 
 /* Filters. Inputs reuse the global control sizing. */
-.ch-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); margin-bottom: var(--space-1); }
+/* Start-aligned: every label, input, select and the Search button share one top line. The search hint hangs below
+   the search field, so it does not push the selects down. */
+.ch-filters { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-3); margin-bottom: var(--space-1); }
 .ch-field { display: grid; gap: var(--space-1); min-width: 0; }
 .ch-field label { font-size: 0.85rem; color: var(--muted); font-weight: 600; }
 .ch-field select { width: 100%; max-width: 100%; min-width: 0; min-height: var(--control-min); padding: 0.45rem 0.7rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
@@ -416,6 +522,7 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-search-row { display: flex; gap: var(--space-2); }
 .ch-search-row input { flex: 1 1 auto; min-width: 0; width: 100%; }
 .ch-filters .ch-link-button { align-self: center; }
+.ch-field--search .ch-field-hint { margin-top: 0; }
 .ch-load-more { display: flex; justify-content: center; padding: var(--space-4) 0 0; }
 
 /* Table on desktop; the same content as cards on phones. */
@@ -428,11 +535,29 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-table-wrap td { font-size: 0.92rem; }
 .ch-table-wrap th { white-space: nowrap; }
 .ch-table-wrap td:nth-child(n+4) { white-space: nowrap; }
+/* Table cells that hold text or actions may wrap at word boundaries, so a column is never clipped at 1024px.
+ * Names break only between words. The Started date and time stay on one line each (nowrap below). The
+ * duration cell is nowrap too, through its own class, so "Not connected" is one line at every width. */
+.ch-table-wrap td.ch-recipient-cell,
+.ch-table-wrap td.ch-cost-cell,
+.ch-table-wrap td.ch-actions-cell { white-space: normal; }
+.ch-table-wrap td.ch-duration-cell { white-space: nowrap; }
+/* A recipient name breaks only between words; anywhere-breaking split "Brightside" mid-word. */
+.ch-table-wrap .ch-row-link { overflow-wrap: normal; word-break: normal; }
+/* The number sits under the recipient, as on the phone cards. */
+.ch-table-wrap .ch-row-number { display: block; color: var(--muted); font-size: 0.85rem; }
+/* Started is at most two lines: the date, then the time. Each part stays on one line. */
+.ch-table-wrap td.ch-started-cell { white-space: normal; }
+.ch-table-wrap .ch-started-date,
+.ch-table-wrap .ch-started-time { display: block; white-space: nowrap; }
+.ch-table-wrap .ch-started-time { color: var(--muted); font-size: 0.85rem; }
 .ch-row-link { color: var(--accent); font-weight: 600; text-decoration: none; min-height: var(--control-min); display: inline-flex; align-items: center; overflow-wrap: anywhere; }
 .ch-row-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 .ch-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
 .ch-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+/* Phone card: recipient and number on one line, time and duration on the next, then badges with the
+   cost on the same row. The whole card is the link, so the target is the full card. */
 .ch-card-link {
   display: grid;
   gap: var(--space-1);
@@ -443,8 +568,13 @@ h2[tabindex="-1"]:focus { outline: none; }
   border-radius: var(--radius-lg);
 }
 .ch-card-link:hover .ch-card-title { text-decoration: underline; text-underline-offset: 3px; }
-.ch-card-title { font-weight: 600; overflow-wrap: anywhere; }
-.ch-card .ch-badges { margin-top: var(--space-1); }
+.ch-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-2); min-width: 0; }
+.ch-card-title { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.ch-card-number { color: var(--muted); font-size: 0.85rem; }
+.ch-card-meta { font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.ch-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-2); margin-top: var(--space-1); min-width: 0; }
+.ch-card-cost { font-size: 0.85rem; color: var(--muted); }
+.ch-card .ch-badges { margin-top: 0; }
 
 /* Call detail facts. */
 .ch-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-3) var(--space-4); margin: 0; }
@@ -470,7 +600,6 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-detail-section ul { margin: 0; padding-left: 1.25rem; }
 .ch-outcome-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); margin-bottom: var(--space-2); overflow-wrap: anywhere; }
 .ch-outcome-block { display: grid; gap: var(--space-2); padding-top: var(--space-3); margin-top: var(--space-3); border-top: 1px solid var(--line); }
-.ch-outcome-facts { margin-top: var(--space-3); }
 .ch-reason-list,
 .ch-evidence-list { list-style: none; padding: 0; display: grid; gap: var(--space-2); }
 .ch-evidence-item,
@@ -522,30 +651,28 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-timeline-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-2); min-width: 0; }
 .ch-timeline-label { font-weight: 600; overflow-wrap: anywhere; }
 .ch-problem-mark { color: var(--fail); }
-.ch-timeline-kind { font-size: 0.78rem; color: var(--muted); }
-.ch-timeline-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
 .ch-timeline-reason { margin: 0; font-size: 0.9rem; overflow-wrap: anywhere; }
-.ch-timeline-detail { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; font-size: 0.85rem; }
-.ch-timeline-detail > div { display: flex; gap: var(--space-1); min-width: 0; }
-.ch-timeline-detail dt { color: var(--muted); }
-.ch-timeline-detail dt::after { content: ":"; }
-.ch-timeline-detail dd { margin: 0; overflow-wrap: anywhere; }
 
 /* Transcript. Speaker, time and seek control sit on one row; text keeps its line breaks. */
-.ch-turns { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-3); }
+/* Each turn is a compact row. The speaker label names the speaker; the rule on the left is a second cue. */
+.ch-turns { list-style: none; padding: 0; margin: 0; display: grid; gap: 0; }
 .ch-turn {
   display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  gap: 0.2rem;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--line);
+  border-top: 1px solid var(--line);
   min-width: 0;
 }
-.ch-turn:focus { outline: none; box-shadow: inset 3px 0 0 var(--focus); background: var(--accent-soft); }
+.ch-turns > li:first-child { border-top: none; }
+.ch-turn--assistant { border-left-color: var(--accent); }
+.ch-turn--recipient { border-left-color: var(--muted); }
+.ch-turn--system { border-left-style: dashed; }
+.ch-turn:focus { outline: none; background: var(--accent-soft); }
 .ch-turn:focus-visible { outline: var(--focus-ring-width) solid var(--focus); outline-offset: 2px; }
 .ch-turn-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-variant-numeric: tabular-nums; }
 .ch-turn-speaker { font-weight: 600; }
-.ch-turn-time { font-size: 0.88rem; }
+.ch-turn-time { font-size: 0.88rem; color: var(--muted); }
 .ch-seek {
   min-height: var(--control-min);
   min-width: var(--control-min);
@@ -556,10 +683,8 @@ h2[tabindex="-1"]:focus { outline: none; }
   text-underline-offset: 3px;
 }
 .ch-turn-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
-.ch-turn-notes { display: grid; gap: var(--space-1); font-size: 0.86rem; }
 .ch-turn-note { margin: 0; overflow-wrap: anywhere; }
 .ch-fidelity { font-weight: 600; }
-.ch-turn-flags { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.15rem; color: var(--muted); }
 
 /* Partial transcript turns: a text badge, same shape as the other badges. */
 .ch-badge--partial { color: var(--warn); border-color: var(--warn); }
@@ -571,6 +696,31 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-recording-download { margin: 0; }
 .ch-recording-download a { color: var(--accent); font-weight: 600; text-underline-offset: 3px; display: inline-flex; align-items: center; min-height: var(--control-min); }
 
+/* The conversation section: compact turn rows, so it can take the full main column. */
+.ch-transcript { min-width: 0; }
+
+/* Summary header: recipient as the title, then number, badges and facts. */
+.ch-call-header { display: grid; gap: var(--space-2); min-width: 0; }
+.ch-call-recipient { margin: 0; font-size: 1.25rem; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+.ch-call-number { margin: 0; font-size: 0.92rem; }
+.ch-call-header .ch-badges { margin: 0; }
+.ch-call-facts { margin-top: var(--space-1); }
+.ch-call-header .ch-hint { margin: 0; }
+
+/* Secondary sections (brief, timeline, technical details) are collapsed by default. Their disclosure style is
+   shared with the dashboard's technical status, in .ch-disclosure above. */
+
+/* Technical details: raw codes, labelled. Monospace codes wrap inside their column. */
+.ch-technical-facts { gap: var(--space-2) var(--space-3); }
+.ch-technical-block { display: grid; gap: var(--space-1); padding-top: var(--space-3); margin-top: var(--space-3); border-top: 1px solid var(--line); min-width: 0; }
+.ch-technical-block h3 { font-size: 0.9rem; font-weight: 600; margin: 0; }
+.ch-code-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-1); overflow-wrap: anywhere; font-size: 0.88rem; }
+.ch-event-technical { margin-top: var(--space-1); }
+.ch-event-technical > summary { min-height: var(--control-min); display: inline-flex; align-items: center; cursor: pointer; color: var(--accent-ink); font-weight: 600; font-size: 0.88rem; }
+.ch-event-technical > summary:focus-visible { outline: var(--focus-ring-width) solid var(--focus); outline-offset: 2px; }
+.ch-event-facts { margin-top: var(--space-2); font-size: 0.88rem; }
+.ch-timeline-time { font-variant-numeric: tabular-nums; font-size: 0.88rem; color: var(--muted); }
+
 @media (min-width: 960px) {
   .ch-detail-layout { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
 }
@@ -581,10 +731,8 @@ h2[tabindex="-1"]:focus { outline: none; }
   .ch-timeline-item { padding-left: var(--space-2); }
 }
 
-/* Phone and tablet layout: the bottom bar, 44px targets, no horizontal page scroll. */
+/* Phone and tablet layout: 44px targets, no horizontal page scroll. */
 @media (max-width: 768px) {
-  .ch-nav button { min-height: var(--control-min); }
-  .ch-header { justify-content: space-between; }
   .ch-filters { gap: var(--space-2); }
   .ch-field--search { flex-basis: 100%; }
   .ch-filters > .ch-field:not(.ch-field--search) { flex: 1 1 calc(50% - var(--space-2)); }
@@ -700,6 +848,10 @@ textarea {
 .ch-profile-facts dd { margin: 0; overflow-wrap: anywhere; }
 .ch-profile-reason { margin: 0; font-size: 0.9rem; }
 .ch-profile-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+/* Administration users: the per-row password reset opens inside its table cell or card, at a readable width. */
+.ch-row-reset { max-width: 28rem; margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+/* Create user: its own panel below the users list, at a bounded width so the inputs do not span the page. */
+.ch-create-user { max-width: 36rem; margin-top: var(--space-4); }
 
 /* Modal dialog: a fixed backdrop covers the viewport, and the panel is itself fixed and centered.
  * With inset 0 and auto margins, a fixed panel centers on both axes; height: fit-content keeps it
@@ -824,14 +976,3 @@ textarea {
 /* Content access and diagnostics roots: a grid child may shrink, so wide content cannot widen the page. */
 .ch-content-access, .ch-diagnostics { min-width: 0; display: grid; gap: var(--space-4); }
 
-/* The Administration item sits below a divider in the sidebar. Its full label is always shown. */
-.ch-nav li.ch-nav-admin { border-top: 1px solid var(--line); padding-top: var(--space-1); }
-@media (max-width: 768px) {
-  .ch-nav li.ch-nav-admin { border-top: none; padding-top: 0; }
-}
-/* The label is one word. Phone cells are about 100px at 320px, so below 340px the font steps down
-   to keep "Administration" on one line. admin.spec.ts asserts that it stays on one line at every width.
-   The button sizing comes from the phone bottom-bar `.ch-nav button` rule. */
-@media (max-width: 340px) {
-  .ch-nav li.ch-nav-admin button { font-size: 0.75rem; }
-}

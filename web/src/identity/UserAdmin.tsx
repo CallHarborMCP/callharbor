@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, USERNAME_PATTERN } from "./api";
 import { unlinkUserOIDC } from "./oidc";
 import { createUser, listUsers, resetPassword, updateUser, UserAdminError, type ManagedUser, type Role } from "./users";
@@ -64,7 +64,8 @@ export function UserAdmin({ csrfToken, currentUserId }: UserAdminProps) {
     };
   }, [reloadKey]);
 
-  async function run(action: () => Promise<void>, success: string) {
+  /** Runs a change and reports whether it succeeded, so a row can close its form only after success. */
+  async function run(action: () => Promise<void>, success: string): Promise<boolean> {
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -72,8 +73,10 @@ export function UserAdmin({ csrfToken, currentUserId }: UserAdminProps) {
       await action();
       setNotice(success);
       setReloadKey((key) => key + 1);
+      return true;
     } catch (caught) {
       setError(describe(caught));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -177,7 +180,7 @@ interface UserRowProps {
   readonly confirming: boolean;
   readonly onChangeRole: (role: Role) => void;
   readonly onToggleActive: () => void;
-  readonly onResetPassword: (password: string) => void;
+  readonly onResetPassword: (password: string) => Promise<boolean>;
   readonly onUnlinkSSO: () => void;
   readonly onStartRevoke: () => void;
   readonly onCancelRevoke: () => void;
@@ -198,13 +201,17 @@ function UserRow({
   onCancelRevoke,
   onConfirmRevoke,
 }: UserRowProps) {
+  const [resetOpen, setResetOpen] = useState(false);
   const [password, setPassword] = useState("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const revokeTrigger = useRef<HTMLButtonElement>(null);
+  const resetTrigger = useRef<HTMLButtonElement>(null);
+  const resetInput = useRef<HTMLInputElement>(null);
   const wasConfirming = useRef(false);
   const nextRole: Role = user.role === "admin" ? "user" : "admin";
   const status = user.active ? "Active" : "Deactivated";
   const selfHintId = `self-hint-${user.id}`;
+  const resetPanelId = `reset-${user.id}`;
 
   // Escape or Keep access closes the confirm; focus returns to the trigger that opened it.
   useEffect(() => {
@@ -212,15 +219,41 @@ function UserRow({
     wasConfirming.current = confirming;
   }, [confirming]);
 
-  function handleReset(event: FormEvent<HTMLFormElement>) {
+  // Opening the reset form moves focus to its field. Closing it returns focus to the disclosure button.
+  // The return happens after the commit, because the button is disabled while a save is running.
+  const returnResetFocus = useRef(false);
+  useEffect(() => {
+    if (resetOpen) {
+      resetInput.current?.focus();
+    } else if (returnResetFocus.current) {
+      returnResetFocus.current = false;
+      resetTrigger.current?.focus();
+    }
+  }, [resetOpen]);
+
+  function closeReset() {
+    returnResetFocus.current = true;
+    setResetOpen(false);
+    setPassword("");
+    setPasswordError(null);
+  }
+
+  async function handleReset(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
       setPasswordError(`Password must be ${MIN_PASSWORD_LENGTH} to ${MAX_PASSWORD_LENGTH} characters.`);
       return;
     }
     setPasswordError(null);
-    onResetPassword(password);
-    setPassword("");
+    // Only a successful reset closes the form; a failure keeps the typed value so it can be retried.
+    if (await onResetPassword(password)) closeReset();
+  }
+
+  function handleResetKeyDown(event: KeyboardEvent<HTMLFormElement>) {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      closeReset();
+    }
   }
 
   const actions = (
@@ -261,6 +294,17 @@ function UserRow({
             Revoke sessions and app access
           </button>
         )}
+        <button
+          ref={resetTrigger}
+          type="button"
+          aria-label={`Reset password for ${user.username}`}
+          aria-expanded={resetOpen}
+          aria-controls={resetPanelId}
+          disabled={disabled}
+          onClick={() => setResetOpen((open) => !open)}
+        >
+          Reset password
+        </button>
       </div>
       {isSelf ? (
         <p id={selfHintId} className="ch-field-hint">
@@ -278,21 +322,35 @@ function UserRow({
           onCancel={onCancelRevoke}
         />
       ) : null}
-      <form className="ch-form" onSubmit={handleReset} noValidate>
-        <div className="ch-field">
-          <label htmlFor={`reset-${user.id}`}>New password for {user.username}</label>
-          <input
-            id={`reset-${user.id}`}
-            type="password"
-            autoComplete="new-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            aria-describedby={passwordError ? `reset-${user.id}-error` : undefined}
-          />
-        </div>
-        <button type="submit" disabled={disabled}>Reset password</button>
-        {passwordError ? <p id={`reset-${user.id}-error`} role="alert">{passwordError}</p> : null}
-      </form>
+      {resetOpen ? (
+        <form id={resetPanelId} className="ch-form ch-row-reset" onSubmit={handleReset} onKeyDown={handleResetKeyDown} noValidate>
+          <div className="ch-field">
+            <label htmlFor={`${resetPanelId}-input`}>New password for {user.username}</label>
+            <input
+              id={`${resetPanelId}-input`}
+              ref={resetInput}
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              aria-describedby={passwordError ? `${resetPanelId}-error` : undefined}
+            />
+          </div>
+          {passwordError ? (
+            <p id={`${resetPanelId}-error`} role="alert" className="ch-field-error">
+              {passwordError}
+            </p>
+          ) : null}
+          <div className="ch-form-actions">
+            <button type="submit" disabled={disabled}>
+              Save password
+            </button>
+            <button type="button" className="ch-button-secondary" onClick={closeReset} disabled={disabled}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : null}
     </>
   );
 
@@ -336,7 +394,7 @@ function UserRow({
       </td>
       <td>{sessions}</td>
       <td>{apps}</td>
-      <td>{actions}</td>
+      <td className="ch-actions-cell">{actions}</td>
     </tr>
   );
 }
@@ -369,7 +427,7 @@ function CreateUserForm({ disabled, onCreate }: CreateUserFormProps) {
   }
 
   return (
-    <section aria-labelledby="create-user-heading">
+    <section aria-labelledby="create-user-heading" className="ch-panel ch-create-user">
       <h2 id="create-user-heading">Create user</h2>
       <form className="ch-form" onSubmit={handleSubmit} noValidate>
         <div className="ch-field">

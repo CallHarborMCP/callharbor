@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { chooseNav } from "./visual-session";
 
 const user = { id: "user-1", username: "alice", role: "user" };
 const admin = { id: "admin-1", username: "root", role: "admin" };
@@ -34,8 +35,9 @@ async function mockApi(page: Page, who: typeof user | typeof admin = user, store
 
 async function openSettings(page: Page) {
   await page.goto("/");
-  await expect(page.getByText("Signed in as alice (user)")).toBeVisible();
-  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByText("Signed in as alice (user)")).toBeAttached();
+  await chooseNav(page, "Settings");
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Appearance" })).toBeVisible();
 }
 
@@ -155,15 +157,37 @@ test.describe("appearance settings", () => {
     });
   }
 
-  test("phone width uses a bottom navigation bar and desktop uses a sidebar", async ({ page }) => {
+  test("phone width uses a top app bar with a Menu, and desktop uses a sidebar", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 800 });
     await openSettings(page);
-    const phoneBox = await page.getByRole("navigation", { name: "Sections" }).boundingBox();
-    expect(phoneBox?.y ?? 0).toBeGreaterThan(700);
+    // The top bar is at the top of the viewport, and the Menu panel is closed until Menu is used.
+    const topBox = await page.locator(".ch-topbar").boundingBox();
+    expect(topBox?.y ?? 999).toBeLessThan(1);
+    await expect(page.getByRole("navigation", { name: "Sections", exact: true })).toBeHidden();
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    const desktopBox = await page.getByRole("navigation", { name: "Sections" }).boundingBox();
-    expect(desktopBox?.x ?? 999).toBeLessThan(40);
-    expect(desktopBox?.y ?? 999).toBeLessThan(100);
+    await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeHidden();
+    // The sidebar is a column to the left of the main content, and its first destination sits in it.
+    // Compare against the sidebar and the main column directly, so the check does not depend on a y value.
+    const sidebar = await page.locator(".ch-sidebar").boundingBox();
+    const main = await page.locator(".ch-main").boundingBox();
+    const dashboard = await page.getByRole("navigation", { name: "Sections", exact: true }).getByRole("button", { name: "Dashboard", exact: true }).boundingBox();
+    expect(sidebar, "sidebar is rendered at desktop width").not.toBeNull();
+    expect(main, "main column is rendered at desktop width").not.toBeNull();
+    expect(dashboard, "Dashboard item is rendered at desktop width").not.toBeNull();
+    expect(sidebar!.x, "sidebar starts at the left edge").toBeLessThanOrEqual(1);
+    expect(dashboard!.x + dashboard!.width, "Dashboard lies inside the sidebar's columns").toBeLessThanOrEqual(sidebar!.x + sidebar!.width);
+    expect(main!.x, "main content starts to the right of the sidebar").toBeGreaterThanOrEqual(sidebar!.x + sidebar!.width);
+    // Dashboard is the first destination, so it sits below the sidebar's padding and its brand line, and
+    // above the Calls group. Measure those, so the bound follows the layout rather than a constant.
+    const above = await page.evaluate(() => {
+      const sidebarEl = document.querySelector<HTMLElement>(".ch-sidebar")!;
+      const brand = sidebarEl.querySelector<HTMLElement>(".ch-brand");
+      const brandBottom = brand ? brand.getBoundingClientRect().bottom : sidebarEl.getBoundingClientRect().top;
+      const firstGroupTop = sidebarEl.querySelector<HTMLElement>(".ch-nav-group")!.getBoundingClientRect().top;
+      return { brandBottom, firstGroupTop };
+    });
+    expect(dashboard!.y, "Dashboard is below the brand line").toBeGreaterThanOrEqual(above.brandBottom);
+    expect(dashboard!.y, "Dashboard is inside the first navigation group").toBeGreaterThanOrEqual(above.firstGroupTop);
   });
 });

@@ -104,7 +104,7 @@ async function signIn(page: Page, username: string, password: string) {
   await page.getByLabel("Username", { exact: true }).fill(username);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByText(`Signed in as ${username} (user)`)).toBeVisible();
+  await expect(page.getByText(`Signed in as ${username} (user)`)).toBeAttached();
 }
 
 async function openProfiles(page: Page) {
