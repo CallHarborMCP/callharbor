@@ -100,7 +100,7 @@ Each AI voice profile has these fields. The API key and the header values are wr
 
 ## ChatGPT credentials
 
-A user who signs in with ChatGPT has one secret with the purpose `chatgpt_credentials`. Its plaintext is a JSON object holding the `access_token`, `refresh_token` and `id_token`. It is sealed with the same master key and AES-256-GCM as every other secret, and it is never returned by any API.
+A user who signs in with ChatGPT has one secret with the purpose `chatgpt_credentials`. Its plaintext is a JSON object holding the `access_token` and `refresh_token`. The ID token is not stored: nothing reads it, and the account is identified by the subject kept on the connection. It is sealed with the same master key and AES-256-GCM as every other secret, and it is never returned by any API.
 
 - **Size bound.** One `chatgpt_credentials` value may be up to **16384 bytes**. Every other purpose is limited to 4096 bytes.
 - **Not creatable through the API.** `POST /api/secrets` refuses the purpose with `400 invalid_input`. Only the ChatGPT connection service writes it.

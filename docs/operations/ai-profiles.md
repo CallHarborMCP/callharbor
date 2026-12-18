@@ -195,7 +195,7 @@ Rules for the sign-in:
 - Each attempt can be used once. A pasted address that was already used, does not match the attempt, or carries `error=access_denied` is refused. Start a new sign-in.
 - The server holds the attempt's secret values. Only the sign-in state is in the authorization URL.
 - No more than **5** sign-ins can be waiting per owner. A sixth start returns `429 rate_limited`.
-- A sign-in that returns a different ChatGPT account from the one already connected is refused with `409 conflict`. Sign in with the connected account, or disconnect first.
+- A sign-in that returns a different ChatGPT account from the one already connected is refused with `409 conflict` and the message "This is a different ChatGPT account. Disconnect first to switch accounts." A reauthorization from `reauth_required` or `plan_usage_disabled` keeps the same rule. After an explicit disconnect, the next sign-in starts a fresh registration and may complete with any account.
 
 The status shows one of these states:
 

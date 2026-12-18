@@ -14,14 +14,16 @@ import (
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 )
 
-// Tokens are the credentials returned by an exchange or a refresh.
+// Tokens are the credentials returned by an exchange or a refresh. Subject is
+// the verified subject of the ID token when one was returned; it is empty when
+// the refresh response carried no ID token. The ID token itself is not kept.
 type Tokens struct {
 	AccessToken  string
 	RefreshToken string
-	IDToken      string
 	TokenType    string
 	ExpiresAt    time.Time
 	Scopes       []string
+	Subject      string
 }
 
 // Identity is the verified subject of the ID token. Only Subject identifies
@@ -31,8 +33,10 @@ type Identity struct {
 	Email   string
 }
 
-// signingAlgorithms is the pinned ID token signature policy.
-var signingAlgorithms = []string{"RS256", "ES256", "PS256"}
+// signingAlgorithms is the pinned ID token signature policy. RS256 only: it is
+// the one algorithm discovery advertises for the issuer, so the policy does not
+// accept any other algorithm the library might support.
+var signingAlgorithms = []string{"RS256"}
 
 // tokenResponse is the provider's token document.
 type tokenResponse struct {
@@ -75,7 +79,7 @@ func (c *Client) Exchange(ctx context.Context, a Attempt, issuedClientID, code s
 		return Tokens{}, Identity{}, err
 	}
 	toks := tr.tokens(time.Now())
-	toks.IDToken = tr.IDToken
+	toks.Subject = claims.Subject
 	return toks, Identity{Subject: claims.Subject, Email: claims.Email}, nil
 }
 
@@ -103,10 +107,11 @@ func (c *Client) Refresh(ctx context.Context, issuedClientID, refreshToken strin
 	}
 	toks := tr.tokens(time.Now())
 	if tr.IDToken != "" {
-		if _, err := c.verifyIDToken(ctx, tr.IDToken, issuedClientID, ""); err != nil {
+		claims, err := c.verifyIDToken(ctx, tr.IDToken, issuedClientID, "")
+		if err != nil {
 			return Tokens{}, err
 		}
-		toks.IDToken = tr.IDToken
+		toks.Subject = claims.Subject
 	}
 	return toks, nil
 }

@@ -130,7 +130,7 @@ describe("ChatGPT connection API client", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(409, { error: { code: "something_new" } })));
     const conflict = await listChatGPTModels().catch((error: unknown) => error);
     expect((conflict as ChatGPTError).code).toBe("conflict");
-    expect(describeChatGPTError(conflict)).toMatch(/different from the one/);
+    expect(describeChatGPTError(conflict)).toMatch(/This is a different ChatGPT account\. Disconnect first to switch accounts\./);
 
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(500, { error: { code: "internal" } })));
     const internal = await listChatGPTModels().catch((error: unknown) => error);

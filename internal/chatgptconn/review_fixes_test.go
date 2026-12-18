@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/chatgpt"
 	"github.com/CallHarborMCP/callharbor/internal/chatgptsim"
@@ -374,5 +375,41 @@ func TestModels401AfterRefreshInsideCallDoesNotClobber(t *testing.T) {
 	}
 	if row := f.connection(); row.Status != storage.ChatGPTStatusConnected {
 		t.Fatalf("row = %+v, want still connected after an in-call refresh", row)
+	}
+}
+
+// A request waiting for the owner lock must return when its own context ends,
+// not when the holder finishes. The holder here stands in for a provider call
+// that is still running. The waiter is cancelled, and it must return at once
+// with the transient error and without changing the connection.
+func TestLockWaiterReturnsWhenItsContextEnds(t *testing.T) {
+	f := newFixture(t)
+	f.signIn()
+	before := f.connection()
+
+	unlock, ok := f.svc.locks.lock(f.ctx, f.owner)
+	if !ok {
+		t.Fatal("could not take the owner lock")
+	}
+	defer unlock()
+
+	ctx, cancel := context.WithCancel(f.ctx)
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := f.svc.Disconnect(ctx, f.owner, "owner")
+		done <- err
+	}()
+	cancel()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("cancelled waiter = %v, want ErrUnavailable", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled waiter stayed blocked behind the lock holder")
+	}
+	if after := f.connection(); after.Status != before.Status || after.CredentialsSecretID != before.CredentialsSecretID {
+		t.Fatalf("cancelled waiter changed the connection: %+v -> %+v", before, after)
 	}
 }

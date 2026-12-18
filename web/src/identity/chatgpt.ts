@@ -48,7 +48,7 @@ export class ChatGPTError extends Error {
 
 const MESSAGES: Readonly<Record<string, string>> = {
   invalid_input: "That sign-in could not be completed. Start again.",
-  conflict: "This ChatGPT account is different from the one this installation was connected to. Sign in with the original account, or disconnect first.",
+  conflict: "This is a different ChatGPT account. Disconnect first to switch accounts.",
   rate_limited: "Too many sign-in attempts. Wait a few minutes, then try again.",
   unavailable: "ChatGPT could not be reached right now. Try again in a moment.",
   unauthenticated: "Your session ended. Sign in again.",

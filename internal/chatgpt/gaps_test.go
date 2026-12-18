@@ -117,8 +117,8 @@ func TestRefreshIDTokenWithoutNonceIsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("refresh with nonce-less ID token: %v", err)
 	}
-	if next.IDToken == "" {
-		t.Fatal("refresh did not return the ID token")
+	if next.Subject == "" {
+		t.Fatal("refresh did not return the verified subject")
 	}
 }
 

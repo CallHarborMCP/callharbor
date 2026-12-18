@@ -72,7 +72,7 @@ func TestExchangeSucceedsAndReturnsVerifiedIdentity(t *testing.T) {
 	if !chatgpt.HasPlanUsage(toks.Scopes) {
 		t.Fatalf("plan usage scope missing: %v", toks.Scopes)
 	}
-	if toks.AccessToken == "" || toks.RefreshToken == "" || toks.IDToken == "" || toks.ExpiresAt.IsZero() {
+	if toks.AccessToken == "" || toks.RefreshToken == "" || toks.Subject == "" || toks.ExpiresAt.IsZero() {
 		t.Fatalf("tokens incomplete")
 	}
 	if !sim.ValidAccessToken(toks.AccessToken) {
@@ -292,7 +292,7 @@ func TestErrorsNeverEchoTokens(t *testing.T) {
 	if err != nil {
 		t.Fatalf("exchange: %v", err)
 	}
-	secrets := []string{toks.AccessToken, toks.RefreshToken, toks.IDToken, cb.Code}
+	secrets := []string{toks.AccessToken, toks.RefreshToken, cb.Code}
 	var errs []error
 	_, _, e := c.Exchange(context.Background(), a, cb.ClientID, cb.Code)
 	errs = append(errs, e)

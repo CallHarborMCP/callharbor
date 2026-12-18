@@ -156,7 +156,7 @@ describe("ChatGPTConnection", () => {
     fireEvent.change(await screen.findByLabelText("Callback address"), { target: { value: "http://127.0.0.1:1455/auth/callback?state=s" } });
     fireEvent.click(screen.getByRole("button", { name: "Finish sign-in" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/different from the one this installation was connected to/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/This is a different ChatGPT account\. Disconnect first to switch accounts\./);
   });
 
   it("ends the attempt on a 503 and returns to Continue with ChatGPT, because the server already consumed it", async () => {

@@ -31,7 +31,10 @@ type Authorization struct {
 // saved account email. Each start stores one pending attempt. The server keeps
 // the nonce and PKCE verifier. Only the hash of the state is stored.
 func (s *Service) Authorize(ctx context.Context, owner, actor string) (Authorization, error) {
-	unlock := s.locks.lock(owner)
+	unlock, ok := s.locks.lock(ctx, owner)
+	if !ok {
+		return Authorization{}, ErrUnavailable
+	}
 	defer unlock()
 
 	now := s.now()
@@ -91,11 +94,14 @@ func (s *Service) Callback(ctx context.Context, owner, actor, raw string) (Conne
 	if errors.Is(err, chatgpt.ErrAccessDenied) {
 		// The user refused. Spend the attempt for this state, if any, so it
 		// cannot be used later, then stop.
-		unlock := s.locks.lock(owner)
-		if cb.State != "" {
-			_, _ = s.store.ConsumeChatGPTAuthAttempt(ctx, stateHash(cb.State), owner, s.stamp(s.now()))
+		// A cancelled waiter skips the spend. The attempt then expires on its
+		// own TTL, and nothing else is changed.
+		if unlock, ok := s.locks.lock(ctx, owner); ok {
+			if cb.State != "" {
+				_, _ = s.store.ConsumeChatGPTAuthAttempt(ctx, stateHash(cb.State), owner, s.stamp(s.now()))
+			}
+			unlock()
 		}
-		unlock()
 		s.auditFailed(ctx, owner, actor, reasonInvalidCallback)
 		return Connection{}, ErrInvalidCallback
 	}
@@ -107,7 +113,10 @@ func (s *Service) Callback(ctx context.Context, owner, actor, raw string) (Conne
 		return Connection{}, err
 	}
 
-	unlock := s.locks.lock(owner)
+	unlock, ok := s.locks.lock(ctx, owner)
+	if !ok {
+		return Connection{}, ErrUnavailable
+	}
 	defer unlock()
 	conn, reason, err := s.completeSignIn(ctx, owner, actor, cb)
 	if err != nil {

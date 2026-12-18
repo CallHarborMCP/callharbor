@@ -26,7 +26,10 @@ func (s *Service) AccessToken(ctx context.Context, owner string) (string, error)
 	if tok, ok, err := s.usableToken(ctx, owner, now, false); err != nil || ok {
 		return tok, err
 	}
-	unlock := s.locks.lock(owner)
+	unlock, ok := s.locks.lock(ctx, owner)
+	if !ok {
+		return "", voicecall.ErrChatGPTUnavailable
+	}
 	defer unlock()
 	// Re-read under the lock: another caller may have refreshed while this one
 	// waited.
@@ -120,26 +123,66 @@ func (s *Service) refreshLocked(ctx context.Context, owner string) (string, erro
 		// Transient. The rotated token was not issued, so the saved one stays.
 		return "", voicecall.ErrChatGPTUnavailable
 	}
-	if err := s.storeRefreshed(ctx, owner, c, toks); err != nil {
-		return "", voicecall.ErrChatGPTUnavailable
+	// A refresh-time ID token names the account that owns the new tokens. A
+	// different subject is not this owner's sign-in, so the tokens are dropped.
+	if toks.Subject != "" && c.Subject != "" && toks.Subject != c.Subject {
+		return "", s.reauthRequired(ctx, owner, c)
+	}
+	kept, err := s.storeRefreshed(ctx, owner, c, toks)
+	if err != nil {
+		// The rotated tokens were issued, but they could not be kept. One retry
+		// covers a transient store fault. If the write still fails, the saved
+		// refresh token is already invalid at the provider, so the owner must
+		// sign in again. Nothing is refreshed twice.
+		kept, err = s.storeRefreshed(ctx, owner, c, toks)
+		if err != nil {
+			if s.logger != nil {
+				s.logger.Error("chatgpt refreshed credentials could not be stored; sign-in must be repeated", "owner", owner)
+			}
+			return "", s.reauthRequired(ctx, owner, c)
+		}
+	}
+	// A refresh that dropped plan usage stored plan_usage_disabled. The new token
+	// must not be used for inference then; the owner must sign in again.
+	if !kept {
+		return "", voicecall.ErrChatGPTReauthRequired
 	}
 	return toks.AccessToken, nil
 }
 
-// storeRefreshed replaces the access token, refresh token and expiry together.
-// The rotated refresh token is written in place, so the connection keeps the
-// same secret id and the foreign key is unaffected.
-func (s *Service) storeRefreshed(ctx context.Context, owner string, c storage.ChatGPTConnection, toks chatgpt.Tokens) error {
+// storeRefreshed replaces the access token, refresh token, expiry and granted
+// scopes together. The rotated refresh token is written in place, so the
+// connection keeps the same secret id and the foreign key is unaffected.
+//
+// kept reports whether the refreshed grant still has plan usage. When it does
+// not, the row moves to plan_usage_disabled, the change is audited, and kept is
+// false. The caller then must not use the new access token.
+//
+// The scope list is the granted one. A refresh response without a scope field
+// keeps the scopes already stored, since nothing was reported as dropped.
+func (s *Service) storeRefreshed(ctx context.Context, owner string, c storage.ChatGPTConnection, toks chatgpt.Tokens) (bool, error) {
 	plain, err := encodeCredentials(toks)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := s.sec.Replace(ctx, owner, c.CredentialsSecretID, secrets.PurposeChatGPTCredentials, plain); err != nil {
-		return err
+		return false, err
 	}
 	c.AccessExpiresAt = s.stamp(toks.ExpiresAt)
 	c.UpdatedAt = s.stamp(s.now())
-	return s.store.UpsertChatGPTConnection(ctx, c, nil)
+	if len(toks.Scopes) > 0 {
+		c.Scopes = strings.Join(toks.Scopes, " ")
+	}
+	if !chatgpt.HasPlanUsage(splitScopes(c.Scopes)) {
+		c.Status = storage.ChatGPTStatusPlanUsageDisabled
+		audit := &storage.AuditEvent{
+			OccurredAt: s.stamp(s.now()), ActorUserID: owner, ActorRole: "system", TargetUserID: owner,
+			Action: "chatgpt_connection.plan_usage_disabled", ResourceType: "chatgpt_connection", ResourceID: owner,
+			Outcome: "success", DetailJSON: "{}",
+		}
+		return false, s.store.UpsertChatGPTConnection(ctx, c, audit)
+	}
+	return true, s.store.UpsertChatGPTConnection(ctx, c, nil)
 }
 
 // reauthRequired marks the connection as needing sign-in again. The row drops its
@@ -171,5 +214,5 @@ func splitScopes(s string) []string {
 
 // encodeCredentials is the plaintext of a credential secret for toks.
 func encodeCredentials(t chatgpt.Tokens) ([]byte, error) {
-	return json.Marshal(credentials{AccessToken: t.AccessToken, RefreshToken: t.RefreshToken, IDToken: t.IDToken}) // #nosec G117 -- plaintext sealed by secrets.Service (AES-GCM); never logged or returned
+	return json.Marshal(credentials{AccessToken: t.AccessToken, RefreshToken: t.RefreshToken}) // #nosec G117 -- plaintext sealed by secrets.Service (AES-GCM); never logged or returned
 }

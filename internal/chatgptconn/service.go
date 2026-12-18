@@ -126,7 +126,7 @@ func New(cfg Config) (*Service, error) {
 	}
 	return &Service{
 		store: cfg.Store, sec: cfg.Secrets, provider: cfg.Provider, redirectURI: cfg.RedirectURI,
-		now: now, logger: cfg.Logger, locks: ownerLocks{m: map[string]*sync.Mutex{}},
+		now: now, logger: cfg.Logger, locks: ownerLocks{m: map[string]chan struct{}{}},
 	}, nil
 }
 
@@ -171,28 +171,37 @@ func viewOf(c storage.ChatGPTConnection) Connection {
 // mutex per owner who has used ChatGPT, which is bounded by the user count.
 type ownerLocks struct {
 	mu sync.Mutex
-	m  map[string]*sync.Mutex
+	m  map[string]chan struct{}
 }
 
-// lock takes the owner's lock and returns the function that releases it.
-func (l *ownerLocks) lock(owner string) func() {
+// lock takes the owner's lock and returns the function that releases it. A
+// waiter gives up when ctx ends: a request whose client has gone, or whose
+// deadline passed, must not keep its handler alive behind another request's
+// provider call. The lock is a one-slot channel, so the wait can select on
+// ctx.Done(). ok is false when ctx ended first; the returned function is then
+// nil and nothing is held.
+func (l *ownerLocks) lock(ctx context.Context, owner string) (func(), bool) {
 	l.mu.Lock()
-	m := l.m[owner]
-	if m == nil {
-		m = &sync.Mutex{}
-		l.m[owner] = m
+	slot := l.m[owner]
+	if slot == nil {
+		slot = make(chan struct{}, 1)
+		l.m[owner] = slot
 	}
 	l.mu.Unlock()
-	m.Lock()
-	return m.Unlock
+	select {
+	case slot <- struct{}{}:
+		return func() { <-slot }, true
+	case <-ctx.Done():
+		return nil, false
+	}
 }
 
 // credentials is the plaintext of a chatgpt_credentials secret. It never leaves
-// this package.
+// this package. The ID token is not kept: nothing reads it, since there is no
+// id_token_hint, and the subject is stored on the connection row.
 type credentials struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
-	IDToken      string `json:"id_token,omitempty"`
 }
 
 // stamp formats a time in the storage layout.

@@ -36,7 +36,10 @@ type ModelList struct {
 // the one refused, so the caller gets a transient error and the next call uses
 // the fresh token instead of forcing a sign-in.
 func (s *Service) refusedToken(ctx context.Context, owner string, used storage.ChatGPTConnection) error {
-	unlock := s.locks.lock(owner)
+	unlock, ok := s.locks.lock(ctx, owner)
+	if !ok {
+		return ErrUnavailable
+	}
 	defer unlock()
 	c, err := s.store.GetChatGPTConnection(ctx, owner)
 	if err != nil {

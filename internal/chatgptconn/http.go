@@ -28,7 +28,7 @@ const (
 	msgInvalidBody      = "The request body is not valid JSON for this route."
 	msgUnsupportedMedia = "The request must be sent as application/json."
 	msgInvalidCallback  = "The pasted ChatGPT link is not valid for this sign-in. Start again and paste the full link from the browser."
-	msgConflict         = "This ChatGPT account is not the one connected here. Sign in with the connected account, or disconnect first."
+	msgConflict         = "This is a different ChatGPT account. Disconnect first to switch accounts."
 	msgRateLimited      = "Too many ChatGPT sign-ins are waiting. Finish or wait for them, then try again."
 	msgNotConnected     = "ChatGPT is not connected. Connect it first."
 	msgReauth           = "ChatGPT sign-in has expired. Sign in again."

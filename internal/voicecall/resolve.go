@@ -23,11 +23,12 @@ var ErrNoAPIKey = errors.New("voicecall: ai profile has no api key")
 // ChatGPT failure classes. A chatgpt profile has no key to fall back to, so
 // each of these fails the call setup the way a missing key does.
 var (
-	// ErrChatGPTNotConnected reports an owner with no usable ChatGPT sign-in:
-	// never connected, disconnected, or connected without plan usage.
+	// ErrChatGPTNotConnected reports an owner with no ChatGPT sign-in at all:
+	// never connected, or disconnected.
 	ErrChatGPTNotConnected = errors.New("voicecall: chatgpt is not connected")
-	// ErrChatGPTReauthRequired reports saved ChatGPT credentials that can no
-	// longer be used. The owner must sign in again.
+	// ErrChatGPTReauthRequired reports a ChatGPT sign-in that can no longer be
+	// used: saved credentials that failed, or a sign-in without plan usage
+	// (plan_usage_disabled). The owner must sign in again.
 	ErrChatGPTReauthRequired = errors.New("voicecall: chatgpt sign-in must be repeated")
 	// ErrChatGPTUnavailable reports a token refresh that failed for a reason
 	// other than the credentials. The credentials are kept.
