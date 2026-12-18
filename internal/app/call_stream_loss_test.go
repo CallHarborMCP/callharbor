@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/realtime"
 	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx"
 	"github.com/CallHarborMCP/callharbor/internal/telephony/telnyx/telnyxfake"
+	"github.com/coder/websocket"
 )
 
 // streamLossGrace is the grace the stream-loss tests run with. The production
@@ -164,6 +167,90 @@ func TestStreamFailedBeforeMediaEndsLiveCallOnce(t *testing.T) {
 	}
 	if reason := callReason(t, env, h, callID); reason != "media_failed" {
 		t.Fatalf("outcome_reason_code = %q, want media_failed", reason)
+	}
+	assertHangupCountAfterGrace(t, tel, trigger, streamLossGrace, 1)
+}
+
+// streamStopHold is how long the AI handshake is held in the stop-during-setup
+// test. It is far longer than the stream's close should take, so a stream that
+// waited for setup would still be open at the bound.
+const streamStopHold = 3 * time.Second
+
+// TestStopDuringAISetupEndsLiveCallAsMediaFailed covers a Telnyx stop that
+// arrives while the AI handshake is still pending (#232). The stop cancels the
+// setup ctx, so the stream closes at once, without waiting for the held
+// handshake. The setup is then not recorded as an AI failure. The live leg
+// is ended after the stream-loss grace, with one hangup and media_failed.
+func TestStopDuringAISetupEndsLiveCallAsMediaFailed(t *testing.T) {
+	const ctl = "v3:ctl-stopsetup"
+	tel := newFakeTelnyx(t, ctl)
+	ai := newFakeAI(t, realtime.ProtocolLive)
+	ai.setSetupReplyDelay(streamStopHold)
+	// Errors are captured, so the test can require that the failed setup is
+	// never written as an AI failure attempt.
+	var logs syncBuffer
+	env := startCallAppFull(t, tel, nil, nil, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelError})), 0, 0, realtime.EndpointPolicy{AllowPrivate: true}, streamLossGrace)
+	h := env.admin.headers(true)
+	tpID := createTelephonyFixture(t, env, h)
+	createAIFixture(t, env, h, realtime.ProtocolLive, ai.endpoint())
+	callID := createCallWithCap(t, env, h, tpID, "stopsetup-1", streamLossCapSeconds)
+	tel.waitDials(t, 1)
+	env.signedWebhook(callID, "call.initiated", "stopsetup-ini", ctl)
+	env.signedWebhook(callID, "call.answered", "stopsetup-ans", ctl)
+	mediaConn, err := env.signedMediaDial(env.dialedStreamURL())
+	if err != nil {
+		t.Fatalf("media dial: %v", err)
+	}
+	defer func() { _ = mediaConn.Close() }()
+
+	// Start binds the stream and begins setup. The fake records the instructions
+	// before it holds the setup reply, so the first provider event means the
+	// handshake is in flight. The stop is sent only then. A stop sent earlier
+	// would cancel setup before the bind, and the failure path would not run.
+	sendStart(t, mediaConn, ctl)
+	if got := waitEvents(t, ai, 1); !strings.HasPrefix(got[0], aiEventInstructions+":") {
+		t.Fatalf("first provider event = %q, want the held handshake to start", got[0])
+	}
+	stop, err := json.Marshal(map[string]any{"event": "stop", "sequence_number": "2", "stream_id": "s1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trigger := time.Now()
+	if err := mediaConn.Send(context.Background(), stop); err != nil {
+		t.Fatalf("send stop: %v", err)
+	}
+
+	// The stream must close while the handshake is still held. A stream that
+	// waited for setup would stay open until the hold ended.
+	ctx, cancel := context.WithTimeout(context.Background(), streamStopHold/2)
+	defer cancel()
+	_, rerr := mediaConn.Recv(ctx)
+	if rerr == nil {
+		t.Fatal("media stream stayed open while the AI handshake was held")
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("media stream did not close before the deadline: %v", rerr)
+	}
+	if websocket.CloseStatus(rerr) != websocket.StatusNormalClosure {
+		t.Fatalf("media stream closed with %v, want a normal closure for stop", rerr)
+	}
+	if elapsed := time.Since(trigger); elapsed >= streamStopHold {
+		t.Fatalf("stream closed after %v, not before the %v handshake hold", elapsed, streamStopHold)
+	}
+
+	// The stop is a stream loss on a live leg, so the grace ends the call once.
+	waitTechnicalStatus(t, env, h, callID, "ending")
+	waitHangups(t, tel, 1)
+	if got := tel.hangupsSeen(); len(got) != 1 || got[0] != ctl+"|"+legHangupCommandID(callID) {
+		t.Fatalf("hangups = %v, want one for %s", got, ctl)
+	}
+	if reason := callReason(t, env, h, callID); reason != "media_failed" {
+		t.Fatalf("outcome_reason_code = %q, want media_failed (not an AI setup failure)", reason)
+	}
+	// A cancelled setup must not try to record ai_dial_failed. Such a write runs
+	// on the cancelled ctx and fails, so its error would be logged here.
+	if msg := logs.String(); strings.Contains(msg, "could not end call locally") {
+		t.Fatalf("a cancelled setup attempted an AI failure write:\n%s", msg)
 	}
 	assertHangupCountAfterGrace(t, tel, trigger, streamLossGrace, 1)
 }

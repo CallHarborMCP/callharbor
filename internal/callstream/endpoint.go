@@ -114,6 +114,15 @@ func (m *Media) Handler() http.Handler {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		// Frames that could not be replayed before the AI session was ready are
+		// reported by count only. The audio and its content are never logged,
+		// and discarded audio never reaches the recorder or transcript.
+		ep.OnPreReadyDiscard = func(media, other int) {
+			if m.Logger == nil {
+				return
+			}
+			m.Logger.Warn("caller media dropped while the AI session started", "call_id", callID, "media_frames", media, "other_frames", other)
+		}
 		// The connection is tracked from before the upgrade until its frame
 		// loop returns. Shutdown cancels connCtx, which ends the loop and closes
 		// the socket whether or not a start frame has arrived yet.
@@ -553,9 +562,12 @@ func (s *stoppingSink) Close() error {
 // hangup. This runs on a setup path, which the frame loop may cancel during
 // shutdown. During shutdown the local end is skipped, matching the run
 // goroutine: HangupLive ends every live leg, and a reason written now would not
-// be true.
+// be true. A setup cancelled by the stream ending (a Telnyx stop or a client
+// disconnect) is not an AI failure either: its ctx is done, so the local end is
+// skipped and the error reaches scheduleSetupLoss, whose grace check ends the
+// leg only if Telnyx still reports it live.
 func (m *Media) failSetup(ctx context.Context, callID, reason string) {
-	if m.sessions.stopping() {
+	if m.sessions.stopping() || ctx.Err() != nil {
 		return
 	}
 	m.endLocally(ctx, callID, reason)
