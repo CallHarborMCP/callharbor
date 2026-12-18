@@ -173,6 +173,11 @@ describe("error and status messages", () => {
     expect(connectivityReasonMessage("mystery")).toBe("The connection check failed.");
   });
 
+  it("explains the ChatGPT account reasons in English", () => {
+    expect(connectivityReasonMessage("chatgpt_not_connected")).toBe("Connect your ChatGPT account first.");
+    expect(connectivityReasonMessage("chatgpt_reauth_required")).toBe("Sign in with ChatGPT again.");
+  });
+
   it("labels each connectivity state", () => {
     expect(connectivityBadge("verified")).toBe("Verified");
     expect(connectivityBadge("failed")).toBe("Failed");

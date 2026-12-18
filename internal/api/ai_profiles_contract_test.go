@@ -33,7 +33,7 @@ func aiContractFixture(t *testing.T) (*http.ServeMux, *http.Cookie, string) {
 	}
 	mux := http.NewServeMux()
 	ai := aiprofile.NewHandler(idHandler, store, nil, nil, now)
-	NewHandler(idHandler, service.New(store), nil, nil).WithAIProfiles(ai.V1Handlers()).Register(mux)
+	NewHandler(idHandler, service.New(store), nil, nil).WithAIProfiles(ai.V1Handlers()).WithChatGPT(stubChatGPT()).Register(mux)
 
 	sess, err := idSvc.Login(ctx, "root", testPassword, "203.0.113.7")
 	if err != nil {

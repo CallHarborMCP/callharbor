@@ -151,7 +151,8 @@ func (h *Handler) setInstallationDefault(w http.ResponseWriter, r *http.Request)
 	}
 	err := h.store.SetInstallationAIDefault(r.Context(), body.ProfileID, now, audit)
 	switch {
-	case errors.Is(err, storage.ErrAIProfileNotFound), errors.Is(err, storage.ErrAIDefaultNotAdminOwned):
+	case errors.Is(err, storage.ErrAIProfileNotFound), errors.Is(err, storage.ErrAIDefaultNotAdminOwned),
+		errors.Is(err, storage.ErrAIProfileNotShareable):
 		auditDenied(r.Context(), h.store, h.now, p, action, resourceType, "", "")
 		writeError(w, http.StatusBadRequest, "invalid_input", msgDefaultInvalid)
 		return

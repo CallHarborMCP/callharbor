@@ -99,7 +99,7 @@ func newFixtureWithPlanned(t *testing.T, planned ...Route) *fixture {
 		WithAdminContent(store)
 	// Production mounts the identity routes beside the v1 routes (app.go).
 	idHandler.Register(f.mux)
-	NewHandler(idHandler, svc, telSvc, nil).WithAIProfiles(stubAIProfiles()).WithPlannedRoutes(planned...).Register(f.mux)
+	NewHandler(idHandler, svc, telSvc, nil).WithAIProfiles(stubAIProfiles()).WithChatGPT(stubChatGPT()).WithPlannedRoutes(planned...).Register(f.mux)
 	return f
 }
 

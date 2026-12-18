@@ -51,6 +51,28 @@ var ErrAIProfileInUse = errors.New("storage: ai profile is referenced by calls")
 // same owner.
 var ErrAIProfileConflict = errors.New("storage: ai profile name already exists")
 
+// Credential sources. api_key is the bearer in api_secret_id. chatgpt is the
+// profile owner's ChatGPT access token, which is never shared with a grantee.
+const (
+	AICredentialAPIKey  = "api_key"
+	AICredentialChatGPT = "chatgpt"
+)
+
+// Model sources. manual is typed by the user. discovered was picked from the
+// ChatGPT model catalog. Any model string is allowed either way.
+const (
+	AIModelManual     = "manual"
+	AIModelDiscovered = "discovered"
+)
+
+// ErrAIProfileNotShareable reports an attempt to grant a ChatGPT profile or to
+// make it the installation default. Its credential is the owner's alone.
+var ErrAIProfileNotShareable = errors.New("storage: chatgpt ai profile cannot be shared")
+
+// ErrAIProfileShared reports a switch to a ChatGPT credential while the profile
+// still has grants or is the installation default.
+var ErrAIProfileShared = errors.New("storage: ai profile is shared; remove grants and the installation default first")
+
 // Connectivity values stored on an AI profile. They match the telephony set.
 const (
 	AIConnectivityUnknown  = "unknown"
@@ -86,6 +108,12 @@ type AIProfile struct {
 	// from a plaintext api_key. Only such a secret is deleted when the profile
 	// stops referencing it. A key bound through api_secret_id is never owned.
 	APIKeyOwned bool
+	// CredentialSource is AICredentialAPIKey or AICredentialChatGPT. Empty
+	// means api_key on write.
+	CredentialSource string
+	// ModelSource is AIModelManual or AIModelDiscovered. Empty means manual on
+	// write.
+	ModelSource string
 }
 
 // ValidateAIProfile fails closed on an unknown protocol or an endpoint that
@@ -141,6 +169,25 @@ func validateAIProfile(p AIProfile) error {
 	}
 	if _, err := realtime.ValidateHeaders(p.Headers); err != nil {
 		return err
+	}
+	switch p.ModelSource {
+	case "", AIModelManual, AIModelDiscovered:
+	default:
+		return fmt.Errorf("unsupported model source %q", p.ModelSource)
+	}
+	switch p.CredentialSource {
+	case "", AICredentialAPIKey:
+	case AICredentialChatGPT:
+		// The ChatGPT token is sent only on the documented Live WebSocket
+		// protocol, and only with the owner's own key slot left empty.
+		if p.Protocol != AIProtocolLive {
+			return errors.New("chatgpt credentials require the live_ws protocol")
+		}
+		if p.APISecretID != "" {
+			return errors.New("chatgpt credentials cannot be combined with an api key")
+		}
+	default:
+		return fmt.Errorf("unsupported credential source %q", p.CredentialSource)
 	}
 	return nil
 }

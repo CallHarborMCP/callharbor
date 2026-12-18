@@ -2,6 +2,10 @@ import { ownValue } from "../lib/ownKey";
 
 export type AIProtocol = "realtime_ws" | "live_ws";
 export type ConnectivityStatus = "unknown" | "verified" | "failed";
+/** "chatgpt" profiles use the owner's ChatGPT account instead of a stored API key. */
+export type CredentialSource = "api_key" | "chatgpt";
+/** "discovered" means the model was picked from the ChatGPT account's list. */
+export type ModelSource = "manual" | "discovered";
 
 export const PROTOCOL_LABELS: Record<AIProtocol, string> = {
   realtime_ws: "Realtime (WebSocket)",
@@ -32,6 +36,8 @@ export interface AIProfile {
   readonly voice: string;
   readonly instructions: string;
   readonly has_api_key: boolean;
+  readonly credential_source: CredentialSource;
+  readonly model_source: ModelSource;
   readonly header_names: readonly string[];
   readonly handshake_timeout_seconds: number;
   readonly is_default: boolean;
@@ -66,6 +72,10 @@ export interface AIProfileWrite {
   readonly api_key?: string;
   readonly api_secret_id?: null;
   readonly headers?: Readonly<Record<string, string>>;
+  /** Omitted on create means api_key; omitted on update keeps the stored value. */
+  readonly credential_source?: CredentialSource;
+  /** Omitted on create means manual; omitted on update keeps the stored value. */
+  readonly model_source?: ModelSource;
 }
 
 export interface ValidationResult {
@@ -86,6 +96,8 @@ const REASON_MESSAGES: Readonly<Record<string, string>> = {
   protocol_mismatch: "The endpoint speaks a different protocol from the one this profile selects.",
   capability_mismatch: "The endpoint cannot meet the audio requirements of this protocol.",
   provider_rejected: "The provider rejected the session during startup.",
+  chatgpt_not_connected: "Connect your ChatGPT account first.",
+  chatgpt_reauth_required: "Sign in with ChatGPT again.",
 };
 
 /** The status badge text. */

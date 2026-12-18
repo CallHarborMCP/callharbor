@@ -20,6 +20,8 @@ const stored: AIProfile = {
   voice: "marin",
   instructions: "Greet the caller.",
   has_api_key: true,
+  credential_source: "api_key",
+  model_source: "manual",
   header_names: ["X-Team"],
   handshake_timeout_seconds: 12,
   is_default: true,

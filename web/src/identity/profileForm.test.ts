@@ -34,6 +34,8 @@ const stored: AIProfile = {
   voice: "marin",
   instructions: "Greet the caller.",
   has_api_key: true,
+  credential_source: "api_key",
+  model_source: "manual",
   header_names: ["X-Team"],
   handshake_timeout_seconds: 12,
   is_default: true,
@@ -162,6 +164,8 @@ describe("buildWrite", () => {
       instructions: "Be brief.",
       handshake_timeout_seconds: 10,
       headers: {},
+      credential_source: "api_key",
+      model_source: "manual",
     });
     expect(write).not.toHaveProperty("id");
     expect(write).not.toHaveProperty("api_key");
@@ -205,5 +209,25 @@ describe("buildWrite", () => {
     expect(draft).toMatchObject({ name: "Stored", protocol: "realtime_ws", timeout: "12", apiKey: "", removeKey: false, headers: null });
     expect(JSON.stringify(draft)).not.toMatch(/sk-|secret/i);
     expect(buildWrite(draft)).not.toHaveProperty("api_key");
+  });
+
+  it("writes a ChatGPT profile as live_ws with no key fields, even when a key was typed earlier", () => {
+    const write = buildWrite({
+      ...valid,
+      protocol: "realtime_ws",
+      credentialSource: "chatgpt",
+      modelSource: "discovered",
+      apiKey: "sk-typed-then-switched",
+      removeKey: true,
+    });
+    expect(write).toMatchObject({ protocol: "live_ws", credential_source: "chatgpt", model_source: "discovered" });
+    expect(write).not.toHaveProperty("api_key");
+    expect(write).not.toHaveProperty("api_secret_id");
+    expect(JSON.stringify(write)).not.toContain("sk-typed-then-switched");
+  });
+
+  it("sends an API key profile's credential_source and keeps the stored key rules", () => {
+    const write = buildWrite({ ...valid, credentialSource: "api_key", modelSource: "manual", apiKey: "sk-live-9" });
+    expect(write).toMatchObject({ credential_source: "api_key", model_source: "manual", api_key: "sk-live-9" });
   });
 });

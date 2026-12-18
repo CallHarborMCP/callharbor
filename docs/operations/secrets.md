@@ -1,6 +1,6 @@
 # Secrets and the master key
 
-CallHarbor stores user telephony and AI API keys encrypted at rest. Each secret is sealed with AES-256-GCM under one **master key** that you supply. The master key is never stored in the database, never logged and never returned by any API. This guide documents only behavior that exists in the current code.
+CallHarbor stores user telephony and AI API keys, and each user's ChatGPT sign-in tokens, encrypted at rest. Each secret is sealed with AES-256-GCM under one **master key** that you supply. The master key is never stored in the database, never logged and never returned by any API. This guide documents only behavior that exists in the current code.
 
 ## Key management: what you must do
 
@@ -98,6 +98,20 @@ Each AI voice profile has these fields. The API key and the header values are wr
 | `api_key` | write-only | The provider key, sent on create or update. It is sealed with the master key under the purpose `ai_api_key` and is never returned. Responses report only `has_api_key`. |
 | `api_secret_id` | reference | Points to an existing `ai_api_key` secret you own. Responses do not return it. The key value is never in the profile. |
 
+## ChatGPT credentials
+
+A user who signs in with ChatGPT has one secret with the purpose `chatgpt_credentials`. Its plaintext is a JSON object holding the `access_token`, `refresh_token` and `id_token`. It is sealed with the same master key and AES-256-GCM as every other secret, and it is never returned by any API.
+
+- **Size bound.** One `chatgpt_credentials` value may be up to **16384 bytes**. Every other purpose is limited to 4096 bytes.
+- **Not creatable through the API.** `POST /api/secrets` refuses the purpose with `400 invalid_input`. Only the ChatGPT connection service writes it.
+- **Never an AI key.** It cannot be bound as an `ai_api_key`, so an AI profile cannot use it as a key. A `chatgpt` AI profile reads it only through the owner's ChatGPT connection.
+- **Owner only.** It belongs to one user. A grant never shares it.
+- **Replaced on refresh.** A successful token refresh replaces the whole credential value in place, so the access token, the rotated refresh token and the expiry change together.
+- **Deleted when the sign-in ends.** Disconnecting deletes the secret. So does a refresh that the provider rejects for good, which moves the connection to `reauth_required`. Local state is cleared even when the remote revocation is not confirmed.
+- **Covered by key rotation and backup.** `rotate-key` re-encrypts it with the other secret rows, and `backup` includes it. A backup holding it needs the master key that encrypted it, as with any other secret. See [Backup](#backup) and [Rotation](#rotation).
+
+`GET /api/secrets` lists metadata for every secret you own, including a `chatgpt_credentials` row. The row shows only `id`, `name`, `purpose` and the timestamps, never the tokens. To remove the stored sign-in, disconnect the ChatGPT account in the web UI or with `DELETE /api/v1/chatgpt-connection`. See [ChatGPT account](ai-profiles.md#chatgpt-account-sign-in-with-chatgpt) and [api.md](api.md#chatgpt-account).
+
 The same rule covers AI key values and header values: they are write-only. A profile read returns `has_api_key` and the sorted `header_names`, never a value. Replacing or clearing a key deletes the old secret when nothing else references it. Details and the full field list: [ai-profiles.md](ai-profiles.md).
 
 ### Custom headers are not secret
@@ -115,7 +129,7 @@ A self-hosted gateway on a private network is allowed only when the operator lis
 ## What the API will never do
 
 - No endpoint returns a stored secret value. `GET /api/secrets` returns metadata only (id, name, purpose, timestamps).
-- Secrets are created with `POST /api/secrets` and require the session CSRF token.
+- Secrets are created with `POST /api/secrets` and require the session CSRF token. That route accepts only the telephony purposes and `ai_api_key`. A `chatgpt_credentials` purpose is refused, so a ChatGPT sign-in can only be created through the ChatGPT connection routes.
 - AI profile headers are not encrypted. Their values are write-only: reads return only the header names. Keep credentials out of them.
 - AI provider key values are never returned. Validation reports fixed reason codes and never provider error text.
 - Users can only see and use their own secrets. Another user's secret id returns not-found.

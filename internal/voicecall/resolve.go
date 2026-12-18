@@ -20,6 +20,27 @@ import (
 // call is never started without a key, and a key is never sent in clear.
 var ErrNoAPIKey = errors.New("voicecall: ai profile has no api key")
 
+// ChatGPT failure classes. A chatgpt profile has no key to fall back to, so
+// each of these fails the call setup the way a missing key does.
+var (
+	// ErrChatGPTNotConnected reports an owner with no usable ChatGPT sign-in:
+	// never connected, disconnected, or connected without plan usage.
+	ErrChatGPTNotConnected = errors.New("voicecall: chatgpt is not connected")
+	// ErrChatGPTReauthRequired reports saved ChatGPT credentials that can no
+	// longer be used. The owner must sign in again.
+	ErrChatGPTReauthRequired = errors.New("voicecall: chatgpt sign-in must be repeated")
+	// ErrChatGPTUnavailable reports a token refresh that failed for a reason
+	// other than the credentials. The credentials are kept.
+	ErrChatGPTUnavailable = errors.New("voicecall: chatgpt is unavailable")
+)
+
+// ChatGPTTokens returns a usable ChatGPT access token for the owner, refreshing
+// it first when it is near expiry. It returns one of the ErrChatGPT sentinels
+// when no token can be used.
+type ChatGPTTokens interface {
+	AccessToken(ctx context.Context, owner string) (string, error)
+}
+
 // ProfileStore loads an AI profile for its owner, and resolves a profile the
 // user may use through a grant. The grant path returns only a profile whose
 // owner is an active admin and whose grantee is active, right now.
@@ -53,6 +74,9 @@ type Resolver struct {
 	// private is nil when no setting store is wired. The configured policy then
 	// applies unchanged, as it did before per-owner rules existed.
 	private PrivateEndpointStore
+	// chatgpt supplies the owner's ChatGPT access token for chatgpt profiles.
+	// nil means ChatGPT is not configured, so every chatgpt profile is refused.
+	chatgpt ChatGPTTokens
 }
 
 // NewResolver builds a resolver. format is the provider wire format. policy
@@ -79,25 +103,40 @@ func (r *Resolver) WithPrivateEndpointStore(p PrivateEndpointStore) *Resolver {
 	return r
 }
 
+// WithChatGPT sets the source of ChatGPT access tokens for chatgpt profiles.
+func (r *Resolver) WithChatGPT(t ChatGPTTokens) *Resolver {
+	r.chatgpt = t
+	return r
+}
+
 // Resolve returns the provider profile for callerID's use of AI profile
 // profileID. The caller may use the owner's own profile, or a profile granted to
 // them. A profile the caller cannot use is storage.ErrAIProfileNotFound. The key
 // is the profile owner's, so a grantee never receives a key of their own or a
 // key of an unrelated owner. ErrNoAPIKey is returned when no key is bound.
+//
+// A chatgpt profile is the owner's alone. Its bearer is the owner's ChatGPT
+// access token, and a caller other than the owner gets not found. There is no
+// API key fallback and no model substitution.
 func (r *Resolver) Resolve(ctx context.Context, callerID, profileID string) (realtime.Profile, error) {
 	p, ownerID, err := r.lookup(ctx, callerID, profileID)
 	if err != nil {
 		return realtime.Profile{}, err
 	}
-	if p.APISecretID == "" {
-		return realtime.Profile{}, ErrNoAPIKey
-	}
-	key, err := r.secrets.Resolve(ctx, ownerID, p.APISecretID, secrets.PurposeAIAPIKey)
-	if err != nil {
-		if errors.Is(err, secrets.ErrNotFound) {
-			return realtime.Profile{}, ErrNoAPIKey
+	var key []byte
+	if p.CredentialSource == storage.AICredentialChatGPT {
+		if callerID != ownerID {
+			return realtime.Profile{}, storage.ErrAIProfileNotFound
 		}
-		return realtime.Profile{}, fmt.Errorf("voicecall: resolve api key: %w", err)
+		key, err = r.chatGPTToken(ctx, ownerID)
+		if err != nil {
+			return realtime.Profile{}, err
+		}
+	} else {
+		key, err = r.apiKey(ctx, ownerID, p)
+		if err != nil {
+			return realtime.Profile{}, err
+		}
 	}
 	policy, err := r.endpointPolicy(ctx, ownerID)
 	if err != nil {
@@ -121,6 +160,39 @@ func (r *Resolver) Resolve(ctx context.Context, callerID, profileID string) (rea
 		HTTPClient:       policy.HTTPClientWithTimeout(timeout),
 		HandshakeTimeout: timeout,
 	}, nil
+}
+
+// apiKey returns the owner's API key for an api_key profile. A profile with no
+// key bound, or with a key that no longer exists, reports ErrNoAPIKey.
+func (r *Resolver) apiKey(ctx context.Context, ownerID string, p storage.AIProfile) ([]byte, error) {
+	if p.APISecretID == "" {
+		return nil, ErrNoAPIKey
+	}
+	key, err := r.secrets.Resolve(ctx, ownerID, p.APISecretID, secrets.PurposeAIAPIKey)
+	if err != nil {
+		if errors.Is(err, secrets.ErrNotFound) {
+			return nil, ErrNoAPIKey
+		}
+		return nil, fmt.Errorf("voicecall: resolve api key: %w", err)
+	}
+	return key, nil
+}
+
+// chatGPTToken returns the owner's ChatGPT access token. Without a token source
+// the profile cannot be used, so the call fails setup with the same class as
+// any other missing credential.
+func (r *Resolver) chatGPTToken(ctx context.Context, ownerID string) ([]byte, error) {
+	if r.chatgpt == nil {
+		return nil, ErrChatGPTNotConnected
+	}
+	tok, err := r.chatgpt.AccessToken(ctx, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	if tok == "" {
+		return nil, ErrChatGPTNotConnected
+	}
+	return []byte(tok), nil
 }
 
 // lookup finds the profile the caller may use. The caller's own profile is

@@ -36,7 +36,8 @@ var ErrAIProfileGrantNotFound = errors.New("storage: ai profile grant not found"
 const usableAIPredicate = `(
 	(p.owner_user_id = ? AND EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND u.active = 1))
 	OR (
-		EXISTS (SELECT 1 FROM ai_profile_grants g
+		p.credential_source = 'api_key'
+		AND EXISTS (SELECT 1 FROM ai_profile_grants g
 			WHERE g.profile_id = p.id AND g.grantee_user_id = ?)
 		AND EXISTS (SELECT 1 FROM users me WHERE me.id = ? AND me.active = 1)
 		AND EXISTS (SELECT 1 FROM users owner
@@ -54,7 +55,8 @@ const usableAISelect = `SELECT ` + aiProfileColumnsP + `,
 // aiProfileColumnsP qualifies aiProfileColumns for queries that alias ai_profiles as p.
 const aiProfileColumnsP = `p.id, p.owner_user_id, p.name, p.protocol, p.endpoint_url, p.model, p.voice, p.instructions,
 	p.headers_json, p.api_secret_id, p.created_at, p.updated_at, p.is_default, p.connectivity_status,
-	p.connectivity_reason, COALESCE(p.connectivity_checked_at, ''), p.handshake_timeout_seconds, p.api_key_owned`
+	p.connectivity_reason, COALESCE(p.connectivity_checked_at, ''), p.handshake_timeout_seconds, p.api_key_owned,
+	p.credential_source, p.model_source`
 
 // UsableAIProfile is an AI profile the user may place calls with, with how the
 // user holds it. The embedded profile carries secret references, so callers
@@ -71,7 +73,7 @@ func scanUsableAI(r rowScanner) (UsableAIProfile, error) {
 	var u UsableAIProfile
 	err := r.Scan(&u.ID, &u.OwnerUserID, &u.Name, &proto, &u.EndpointURL, &u.Model, &u.Voice, &u.Instructions,
 		&hdr, &secret, &u.CreatedAt, &u.UpdatedAt, &isDefault, &u.ConnectivityStatus, &u.ConnectivityReason,
-		&u.ConnectivityCheckedAt, &u.HandshakeTimeoutSeconds, &keyOwned, &u.Access)
+		&u.ConnectivityCheckedAt, &u.HandshakeTimeoutSeconds, &keyOwned, &u.CredentialSource, &u.ModelSource, &u.Access)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return UsableAIProfile{}, err
@@ -135,14 +137,26 @@ func (s *Store) ResolveUsableAIProfile(ctx context.Context, userID, profileID st
 // UpsertAIProfileGrant grants granteeUserID use of an AI profile. The caller
 // has already checked that the grantor is the owner and an admin.
 func (s *Store) UpsertAIProfileGrant(ctx context.Context, g AIProfileGrant) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO ai_profile_grants
-		(profile_id, grantee_user_id, granted_by_user_id, created_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT (profile_id, grantee_user_id) DO NOTHING`,
-		g.ProfileID, g.GranteeUserID, g.GrantedByUserID, g.CreatedAt)
-	if err != nil {
-		return fmt.Errorf("storage: grant ai profile: %w", err)
-	}
-	return nil
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		var source string
+		if err := tx.QueryRowContext(ctx, "SELECT credential_source FROM ai_profiles WHERE id = ?", g.ProfileID).Scan(&source); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrAIProfileNotFound
+			}
+			return fmt.Errorf("storage: read ai profile for grant: %w", err)
+		}
+		if source != AICredentialAPIKey {
+			return ErrAIProfileNotShareable
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO ai_profile_grants
+			(profile_id, grantee_user_id, granted_by_user_id, created_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT (profile_id, grantee_user_id) DO NOTHING`,
+			g.ProfileID, g.GranteeUserID, g.GrantedByUserID, g.CreatedAt)
+		if err != nil {
+			return fmt.Errorf("storage: grant ai profile: %w", err)
+		}
+		return nil
+	})
 }
 
 // DeleteAIProfileGrant removes one grant. A missing grant returns
@@ -240,6 +254,13 @@ func (s *Store) SetInstallationAIDefault(ctx context.Context, profileID *string,
 			}
 			if err != nil {
 				return fmt.Errorf("storage: read ai profile: %w", err)
+			}
+			var source string
+			if err := tx.QueryRowContext(ctx, "SELECT credential_source FROM ai_profiles WHERE id = ?", *profileID).Scan(&source); err != nil {
+				return fmt.Errorf("storage: read ai profile source: %w", err)
+			}
+			if source != AICredentialAPIKey {
+				return ErrAIProfileNotShareable
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
 				ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
