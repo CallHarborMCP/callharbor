@@ -688,6 +688,8 @@ Only a successful hangup and a cross-owner refusal write a `call.hangup` audit r
 A `404` for a missing call, an invalid `call_id`, a missing scope, and a CSRF
 refusal write none. See the [calls guide](calls-telnyx.md#emergency-hangup).
 
+The web app's call detail view shows call information only and has no hang-up control; end calls through the REST route or MCP.
+
 ## Call policy
 
 Each user's effective call policy combines the installation settings with an
