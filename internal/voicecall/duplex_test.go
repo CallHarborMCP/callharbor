@@ -313,10 +313,13 @@ type dxHandle struct {
 	// result receives the voice.Result of the run, so a test can assert the
 	// outcome (for example UsageConfirmed after a provider close).
 	result chan voice.Result
+	// setupErr receives an AI setup failure, so a test fails with that error
+	// rather than waiting for ready. It is buffered so the factory never blocks.
+	setupErr chan error
 }
 
 func newDxHandle() *dxHandle {
-	return &dxHandle{ready: make(chan struct{}), dtmf: make(chan string, 4), sinkDone: make(chan struct{}), result: make(chan voice.Result, 1)}
+	return &dxHandle{ready: make(chan struct{}), dtmf: make(chan string, 4), sinkDone: make(chan struct{}), result: make(chan voice.Result, 1), setupErr: make(chan error, 1)}
 }
 
 // dxSync sends a DTMF frame and waits until CallHarbor has processed it.
@@ -374,6 +377,14 @@ func dxStartWith(t *testing.T, connect func(ctx context.Context) (realtime.Sessi
 	errs := make(chan error, 1)
 	stopRunFn := stopRun
 
+	// ready is closed when setup succeeds and setupErr receives a failure. Both
+	// are shared with the handle when a test passes one, and local otherwise, so
+	// every caller waits for setup to finish before it sends caller audio.
+	ready, setupErr := make(chan struct{}), make(chan error, 1)
+	if h != nil {
+		ready, setupErr = h.ready, h.setupErr
+	}
+
 	var me *telnyx.MediaEndpoint
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		me.ServeHTTP(w, r)
@@ -394,7 +405,6 @@ func dxStartWith(t *testing.T, connect func(ctx context.Context) (realtime.Sessi
 		if h != nil {
 			h.bridge = b
 			sink.OnDTMF = func(d string) { h.dtmf <- d }
-			close(h.ready)
 		}
 		ab, err := voicecall.NewAudioBridge(sink)
 		if err != nil {
@@ -402,6 +412,7 @@ func dxStartWith(t *testing.T, connect func(ctx context.Context) (realtime.Sessi
 		}
 		sess, err := connect(runCtx)
 		if err != nil {
+			setupErr <- err
 			return nil, err
 		}
 		go func() {
@@ -415,6 +426,11 @@ func dxStartWith(t *testing.T, connect func(ctx context.Context) (realtime.Sessi
 			}
 			errs <- err
 		}()
+		// Ready means setup is complete: the session is connected and the run is
+		// running. It is closed only here, on success, so a test waiting on it
+		// sees the sink as ready and never a half-built one. A failed connect
+		// returns an error through the factory and is reported by the test.
+		close(ready)
 		if h != nil && h.stopOnClose {
 			return &dxStopSink{BridgeSink: sink, stop: stopRunFn, done: h.sinkDone}, nil
 		}
@@ -435,12 +451,12 @@ func dxStartWith(t *testing.T, connect func(ctx context.Context) (realtime.Sessi
 	if err := s.Send(ctx, []byte(start)); err != nil {
 		t.Fatal(err)
 	}
-	if h != nil {
-		select {
-		case <-h.ready:
-		case <-ctx.Done():
-			t.Fatal("media stream never bound a bridge")
-		}
+	select {
+	case <-ready:
+	case err := <-setupErr:
+		t.Fatalf("AI session setup failed: %v", err)
+	case <-ctx.Done():
+		t.Fatal("AI session setup never completed")
 	}
 	return s, errs, ctx, stopRunFn
 }

@@ -31,8 +31,11 @@ type MediaSink interface {
 }
 
 // SinkFactory creates the sink for a stream after its start frame validates.
-// ctx is the stream's frame-loop context: it ends when the stream ends or the
-// connection is cancelled, so setup work can stop with the connection.
+// It runs on its own goroutine, so the frame loop keeps reading while setup
+// (store reads, AI dial) is pending. ctx ends when the stream ends, the
+// connection is cancelled, or the frame loop otherwise returns, so setup work
+// stops with the stream. A sink returned after the loop has returned is closed
+// by the endpoint.
 type SinkFactory func(ctx context.Context, start Frame, send Send) (MediaSink, error)
 
 // MediaEndpoint serves the Telnyx bidirectional media WebSocket. Every upgrade
@@ -42,6 +45,14 @@ type MediaEndpoint struct {
 	verifier  *Verifier
 	streamURL string
 	newSink   SinkFactory
+	// OnPreReadyDiscard, when set, is called once with the number of inbound
+	// media frames and of other frames (DTMF and non-fatal error frames) that
+	// were queued while the sink was still being set up and were dropped without
+	// being replayed. A frame is dropped when the queue overflows, or when the
+	// stream ends or setup fails before the queue is replayed. The hook is called
+	// only when at least one of the two counts is nonzero. Set it before
+	// ServeHTTP runs.
+	OnPreReadyDiscard func(media, other int)
 }
 
 // NewMediaEndpoint constructs the endpoint.
@@ -53,7 +64,20 @@ func NewMediaEndpoint(v *Verifier, streamURL string, newSink SinkFactory) (*Medi
 }
 
 // ServeHTTP authenticates the upgrade and runs the frame loop until Telnyx
-// stops the stream, the client disconnects, or a frame is invalid.
+// stops the stream, the client disconnects, the connection is cancelled, or a
+// frame is invalid.
+//
+// Frames are read on a dedicated goroutine and handed to the loop one at a
+// time over an unbuffered channel, so at most one frame waits for the loop. The
+// start frame's sink is built on its own goroutine, so the loop keeps reading
+// while setup (store reads and the AI dial) is pending. Frames that arrive
+// before the sink is ready are held in a short bounded queue of the most recent
+// frames (see MaxPreReadyFrames) and replayed in arrival order once the sink is
+// installed. Older frames beyond the bound are dropped and reported through
+// OnPreReadyDiscard. The first inbound media frame of the replay anchors the
+// timeline. A stop, a disconnect, a setup failure or a shutdown ends the stream
+// at once, even while setup is pending, and the queued frames are dropped and
+// reported.
 func (e *MediaEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := e.verifier.VerifyMediaHandshake(r.Header, e.streamURL); err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -64,75 +88,99 @@ func (e *MediaEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.SetReadLimit(MaxMediaFrame)
-	ctx := r.Context()
-	send := func(ctx context.Context, msg []byte) error {
+	loopCtx, cancel := context.WithCancel(r.Context())
+	s := &mediaStream{ep: e, conn: c, ctx: loopCtx, cancel: cancel, stop: make(chan struct{})}
+	s.send = func(ctx context.Context, msg []byte) error {
 		return c.Write(ctx, websocket.MessageText, msg)
 	}
-	var sink MediaSink
-	var reorder *inboundReorder
-	defer func() {
-		if sink != nil {
-			_ = sink.Close()
-		}
-		_ = c.CloseNow()
-	}()
+	defer s.finish()
+	frames := s.readFrames(r.Context())
 	for {
-		typ, b, err := c.Read(ctx)
-		if err != nil {
-			return
-		}
-		if typ != websocket.MessageText {
-			releaseSink(&sink)
-			_ = c.Close(websocket.StatusUnsupportedData, "binary frames are not part of the Telnyx media contract")
-			return
-		}
-		f, err := ParseFrame(b)
-		if err != nil {
-			releaseSink(&sink)
-			_ = c.Close(websocket.StatusPolicyViolation, "invalid media frame")
-			return
-		}
-		if f.Event == FrameStart && reorder == nil && sink == nil {
-			// Created before dispatch: the sink is built from the start frame,
-			// and the first inbound frame anchors the timeline.
-			reorder = newInboundReorder(f.Format)
-		}
-		if f.Event == FrameMedia && f.Track == "inbound" && sink != nil && reorder != nil {
-			var err error
-			for _, g := range reorder.push(f) {
-				if err = dispatch(ctx, &sink, g, send, e.newSink); err != nil {
-					break
+		// A finished setup takes priority over the next frame. The result is
+		// taken without blocking first, so a sink that is ready is installed
+		// before any later frame is handled, and the pre-ready window ends as
+		// soon as the factory returns. setupRes is buffered, so the setup
+		// goroutine never waits on this receive.
+		if s.setupPending() {
+			select {
+			case res := <-s.setupRes:
+				if s.setupFinished(res) {
+					return
 				}
+				continue
+			default:
 			}
-			if err != nil {
-				releaseSink(&sink)
-				_ = c.Close(websocket.StatusPolicyViolation, err.Error())
+		}
+		select {
+		case rr, ok := <-frames:
+			if !ok {
 				return
 			}
-			continue
-		}
-		if f.Event == FrameStop && reorder != nil {
-			// Stop releases buffered frames in order before the stream ends.
-			// Their dispatch errors are not reported: the stream is ending.
-			for _, g := range reorder.flushInbound() {
-				if err := dispatch(ctx, &sink, g, send, e.newSink); err != nil {
-					break
-				}
-			}
-		}
-		if err := dispatch(ctx, &sink, f, send, e.newSink); err != nil {
-			// The sink is released before any close handshake. The handshake
-			// waits for the peer's close reply, and a stopped or fatal stream
-			// must end the leg at once, not after that wait.
-			releaseSink(&sink)
-			if errors.Is(err, errStop) {
-				_ = c.Close(websocket.StatusNormalClosure, "stream stopped")
+			if rr.status != 0 {
+				s.fail(rr.status, rr.reason)
 				return
 			}
-			_ = c.Close(websocket.StatusPolicyViolation, err.Error())
+			if s.frame(rr.f) {
+				return
+			}
+		case res := <-s.setupRes:
+			if s.setupFinished(res) {
+				return
+			}
+		case <-loopCtx.Done():
 			return
 		}
 	}
+}
+
+// readResult is one item from the reader goroutine: a frame, or the close
+// status for a frame that makes the stream invalid. A read error ends the
+// reader without a result.
+type readResult struct {
+	f      Frame
+	status websocket.StatusCode
+	reason string
+}
+
+// readFrames starts the reader goroutine. It closes the returned channel when
+// a read fails or after it sends a close result. The read uses readCtx, not the
+// loop context: cancelling a read context can close the connection before a
+// close frame is sent. finish closes s.stop and the connection, which unblocks
+// a pending read or send.
+func (s *mediaStream) readFrames(readCtx context.Context) <-chan readResult {
+	out := make(chan readResult)
+	s.readerDone = make(chan struct{})
+	go func() {
+		defer close(s.readerDone)
+		defer close(out)
+		for {
+			typ, b, err := s.conn.Read(readCtx)
+			if err != nil {
+				return
+			}
+			var rr readResult
+			switch {
+			case typ != websocket.MessageText:
+				rr = readResult{status: websocket.StatusUnsupportedData, reason: "binary frames are not part of the Telnyx media contract"}
+			default:
+				f, perr := ParseFrame(b)
+				if perr != nil {
+					rr = readResult{status: websocket.StatusPolicyViolation, reason: "invalid media frame"}
+				} else {
+					rr = readResult{f: f}
+				}
+			}
+			select {
+			case out <- rr:
+			case <-s.stop:
+				return
+			}
+			if rr.status != 0 {
+				return
+			}
+		}
+	}()
+	return out
 }
 
 var errStop = errors.New("telnyx: stream stopped")
@@ -146,6 +194,24 @@ var errStop = errors.New("telnyx: stream stopped")
 // releases everything buffered in order. A gap longer than the bound is treated
 // as loss.
 const MaxInboundReorder = 3
+
+// MaxPreReadyFrames bounds how many frames are held while the AI session is
+// still being set up. At Telnyx's 20 ms cadence, 10 frames is about 200 ms of
+// caller audio, so the replay keeps the caller's most recent words (for example
+// "Hello?") and the recording and AI timelines stay about 200 ms apart. Older
+// frames beyond the bound are dropped and counted through OnPreReadyDiscard. The
+// trade-off is deliberate: a longer queue would replay stale speech into the
+// AI, and a shorter one would lose the start of an utterance. The bound is well
+// below the voicecall caller queue (64 frames), so the replay burst cannot by
+// itself trigger ErrStreamBackpressure.
+const MaxPreReadyFrames = 10
+
+// MaxPreReadyBytes bounds the summed payload bytes held in the pre-ready queue.
+// It is 10 frames of the largest supported format at 20 ms: L16 at 16 kHz is
+// 640 bytes per frame, so 10 frames is 6400 bytes. The byte bound matters only
+// when frames are larger than the cadence suggests. Frames are dropped from the
+// oldest end until both bounds hold.
+const MaxPreReadyBytes = 10 * 640
 
 // inboundResyncSamples is how far behind the expected timeline a frame may be
 // and still count as a late or duplicate frame. Further behind is a candidate
@@ -272,47 +338,300 @@ func (r *inboundReorder) flushInbound() []Frame {
 	return out
 }
 
-// releaseSink closes the sink once and clears it, so the deferred cleanup and
-// any early path cannot close it twice.
-func releaseSink(sink *MediaSink) {
-	if *sink != nil {
-		_ = (*sink).Close()
-		*sink = nil
+// mediaStream is the state of one media connection, owned by the ServeHTTP
+// loop. The reader goroutine only sends on its channel, and the setup goroutine
+// only sends one result on setupRes.
+type mediaStream struct {
+	ep   *MediaEndpoint
+	conn *websocket.Conn
+	send Send
+	// ctx ends setup. cancel ends it early, when the stream is closing.
+	ctx    context.Context
+	cancel context.CancelFunc
+	// stop is closed by finish, so a reader blocked on a send returns.
+	stop chan struct{}
+	// readerDone is closed when the reader goroutine has returned.
+	readerDone chan struct{}
+	// setupRes carries the sink factory's result. It is nil until a valid start
+	// frame arrives. setupExited is closed when the setup goroutine returns.
+	setupRes    chan setupResult
+	setupExited chan struct{}
+	// sink is set once setup succeeds, and ready is true from then on.
+	sink  MediaSink
+	ready bool
+	// reorder restores RTP order once the sink is ready.
+	reorder *inboundReorder
+	// queue holds the frames that arrived before the sink was ready, in arrival
+	// order, bounded by MaxPreReadyFrames and MaxPreReadyBytes. queuedBytes is
+	// the summed payload size of queue.
+	queue       []Frame
+	queuedBytes int
+	// droppedMedia and droppedOther count queued frames that were dropped and
+	// never replayed: on overflow, or when a stop or failure ended the stream
+	// while setup was pending.
+	droppedMedia, droppedOther int
+	reported                   bool
+}
+
+type setupResult struct {
+	sink MediaSink
+	err  error
+}
+
+// frame handles one frame from the reader. It reports whether the stream ended.
+func (s *mediaStream) frame(f Frame) bool {
+	switch {
+	case s.ready:
+		return s.postReady(f)
+	case s.setupRes == nil:
+		return s.beforeStart(f)
+	default:
+		return s.preReady(f)
 	}
 }
 
-func dispatch(ctx context.Context, sink *MediaSink, f Frame, send Send, newSink SinkFactory) error {
+// beforeStart handles frames before the start frame. Connected is ignored, and
+// anything else is a frame-order violation.
+func (s *mediaStream) beforeStart(f Frame) bool {
+	switch f.Event {
+	case FrameConnected:
+		return false
+	case FrameStart:
+		s.startSetup(f)
+		return false
+	}
+	return s.endErr(fmt.Errorf("%w: %s before start", ErrFrameOrder, f.Event))
+}
+
+// startSetup builds the sink on its own goroutine, with the stream's context,
+// so the loop keeps reading. The result channel is buffered, so the goroutine
+// never blocks on it.
+func (s *mediaStream) startSetup(start Frame) {
+	s.reorder = newInboundReorder(start.Format)
+	res := make(chan setupResult, 1)
+	exited := make(chan struct{})
+	s.setupRes, s.setupExited = res, exited
+	send := s.send
+	go func() {
+		defer close(exited)
+		sink, err := s.ep.newSink(s.ctx, start, send)
+		res <- setupResult{sink: sink, err: err}
+	}()
+}
+
+// setupPending reports whether a start frame has begun setup and the sink is not
+// installed yet. Setup is then the only thing whose result can arrive, so the
+// loop checks setupRes first.
+func (s *mediaStream) setupPending() bool {
+	return s.setupRes != nil && !s.ready
+}
+
+// setupFinished takes the sink factory's result. A failure ends the stream at
+// once, even when no more frames arrive, and the queued frames are dropped and
+// reported. A success installs the sink, reports any overflow drops, and
+// replays the queue in arrival order through the same paths as live frames.
+func (s *mediaStream) setupFinished(res setupResult) bool {
+	if res.err == nil && res.sink == nil {
+		res.err = errors.New("telnyx: sink factory returned no sink")
+	}
+	if res.err != nil {
+		s.dropQueue()
+		s.reportDiscarded()
+		return s.endErr(res.err)
+	}
+	s.sink, s.ready = res.sink, true
+	ended := s.replay()
+	s.reportDiscarded()
+	return ended
+}
+
+// replay dispatches the pre-ready queue, in arrival order, to the ready sink.
+// It reports whether the stream ended, for example on a dispatch error. Frames
+// still queued after such an error are dropped and counted.
+func (s *mediaStream) replay() bool {
+	queued := s.queue
+	s.queue, s.queuedBytes = nil, 0
+	for i, f := range queued {
+		if s.postReady(f) {
+			for _, g := range queued[i+1:] {
+				s.countDrop(g)
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// preReady handles frames while the sink is being set up. Media, DTMF and
+// non-fatal error frames are queued in arrival order (see MaxPreReadyFrames).
+// A fatal error frame ends the stream as BridgeSink.Error would. Stop ends the
+// stream normally. A second start, or a mark (none exists before outbound
+// audio), is a frame-order violation.
+func (s *mediaStream) preReady(f Frame) bool {
+	switch f.Event {
+	case FrameConnected:
+		return false
+	case FrameMedia, FrameDTMF:
+		s.enqueue(f)
+		return false
+	case FrameError:
+		if FatalStreamError(f.ErrCode) {
+			return s.endErr(fmt.Errorf("%w: telnyx error %d", ErrStreamFatal, f.ErrCode))
+		}
+		s.enqueue(f)
+		return false
+	case FrameStop:
+		return s.endErr(errStop)
+	case FrameStart:
+		return s.endErr(fmt.Errorf("%w: duplicate start", ErrFrameOrder))
+	}
+	return s.endErr(fmt.Errorf("%w: %s during setup", ErrFrameOrder, f.Event))
+}
+
+// enqueue appends f to the pre-ready queue and drops the oldest frames until
+// both bounds hold. A single frame larger than MaxPreReadyBytes is dropped at
+// once, so the queue never exceeds either bound.
+func (s *mediaStream) enqueue(f Frame) {
+	s.queue = append(s.queue, f)
+	s.queuedBytes += len(f.Payload)
+	for len(s.queue) > MaxPreReadyFrames || s.queuedBytes > MaxPreReadyBytes {
+		old := s.queue[0]
+		s.queue = append(s.queue[:0], s.queue[1:]...)
+		s.queuedBytes -= len(old.Payload)
+		s.countDrop(old)
+	}
+}
+
+// dropQueue drops everything still queued and counts it. It runs when setup
+// fails, or when the stream ends before setup succeeds.
+func (s *mediaStream) dropQueue() {
+	for _, f := range s.queue {
+		s.countDrop(f)
+	}
+	s.queue, s.queuedBytes = nil, 0
+}
+
+// countDrop records one dropped queued frame by kind.
+func (s *mediaStream) countDrop(f Frame) {
+	if f.Event == FrameMedia {
+		s.droppedMedia++
+		return
+	}
+	s.droppedOther++
+}
+
+// postReady dispatches a frame to the sink, in the order the reorder state
+// releases inbound media.
+func (s *mediaStream) postReady(f Frame) bool {
+	if f.Event == FrameMedia && f.Track == "inbound" {
+		var err error
+		for _, g := range s.reorder.push(f) {
+			if err = dispatch(s.sink, g); err != nil {
+				break
+			}
+		}
+		if err != nil {
+			return s.endErr(err)
+		}
+		return false
+	}
+	if f.Event == FrameStop {
+		// Stop releases buffered frames in order before the stream ends.
+		// Their dispatch errors are not reported: the stream is ending.
+		for _, g := range s.reorder.flushInbound() {
+			if err := dispatch(s.sink, g); err != nil {
+				break
+			}
+		}
+	}
+	if err := dispatch(s.sink, f); err != nil {
+		return s.endErr(err)
+	}
+	return false
+}
+
+// endErr ends the stream for err: a stop closes normally, and any other error
+// closes with a policy violation carrying the error.
+func (s *mediaStream) endErr(err error) bool {
+	if errors.Is(err, errStop) {
+		return s.fail(websocket.StatusNormalClosure, "stream stopped")
+	}
+	return s.fail(websocket.StatusPolicyViolation, err.Error())
+}
+
+// fail ends the stream with a close status. The sink is released before the
+// close handshake, which waits for the peer's reply: a stream that is ending
+// must end its leg at once, not after that wait. It always reports true.
+func (s *mediaStream) fail(status websocket.StatusCode, reason string) bool {
+	s.cancel()
+	s.releaseSink()
+	s.dropQueue()
+	s.reportDiscarded()
+	_ = s.conn.Close(status, reason)
+	return true
+}
+
+// reportDiscarded reports, once, the queued frames that were dropped and never
+// replayed. It reports nothing when no frame was dropped.
+func (s *mediaStream) reportDiscarded() {
+	if s.reported || s.droppedMedia+s.droppedOther == 0 {
+		return
+	}
+	s.reported = true
+	if s.ep.OnPreReadyDiscard != nil {
+		s.ep.OnPreReadyDiscard(s.droppedMedia, s.droppedOther)
+	}
+}
+
+// finish ends the stream on every loop exit. It cancels setup and waits for the
+// setup goroutine. A sink that setup produced but the loop never installed is
+// closed here, exactly once. Then it closes the socket and waits for the reader.
+func (s *mediaStream) finish() {
+	s.cancel()
+	close(s.stop)
+	if s.setupExited != nil {
+		<-s.setupExited
+		select {
+		case res := <-s.setupRes:
+			if res.sink != nil {
+				_ = res.sink.Close()
+			}
+		default:
+		}
+	}
+	s.releaseSink()
+	s.dropQueue()
+	s.reportDiscarded()
+	_ = s.conn.CloseNow()
+	if s.readerDone != nil {
+		<-s.readerDone
+	}
+}
+
+// releaseSink closes the sink once and clears it, so no path can close it twice.
+func (s *mediaStream) releaseSink() {
+	if s.sink != nil {
+		_ = s.sink.Close()
+		s.sink = nil
+	}
+}
+
+func dispatch(sink MediaSink, f Frame) error {
 	switch f.Event {
 	case FrameConnected:
 		return nil
 	case FrameStart:
-		if *sink != nil {
-			return fmt.Errorf("%w: duplicate start", ErrFrameOrder)
-		}
-		s, err := newSink(ctx, f, send)
-		if err != nil {
-			return err
-		}
-		*sink = s
-		return nil
+		return fmt.Errorf("%w: duplicate start", ErrFrameOrder)
 	case FrameStop:
-		if *sink == nil {
-			return fmt.Errorf("%w: stop before start", ErrFrameOrder)
-		}
 		return errStop
-	}
-	if *sink == nil {
-		return fmt.Errorf("%w: %s before start", ErrFrameOrder, f.Event)
-	}
-	switch f.Event {
 	case FrameMedia:
-		return (*sink).Media(f)
+		return sink.Media(f)
 	case FrameMark:
-		return (*sink).Mark(f.MarkName)
+		return sink.Mark(f.MarkName)
 	case FrameDTMF:
-		return (*sink).DTMF(f.Digit)
+		return sink.DTMF(f.Digit)
 	case FrameError:
-		return (*sink).Error(f)
+		return sink.Error(f)
 	}
 	return fmt.Errorf("%w: unhandled event %q", ErrInvalidFrame, f.Event)
 }

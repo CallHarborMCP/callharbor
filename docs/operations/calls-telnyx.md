@@ -224,8 +224,26 @@ Error frames are logged with the call id, code and title only. Codes 100003,
 the stream continues. Code 100002 and any unrecognized code are fatal: the
 stream closes and the grace above applies.
 
+While the AI session is still starting, the stream keeps reading. Caller audio
+and DTMF that arrive in that window are held in a short queue of the most recent
+frames (`MaxPreReadyFrames`, 10 frames, about 200 ms of audio at Telnyx's 20 ms
+cadence, and at most 6400 bytes) and replayed to the AI in arrival order once the
+session is ready. Older frames beyond that bound are dropped. Dropped frames are
+never sent to the AI, the recorder or the transcript. Replayed frames are the
+same audio the sink would have received live, and they are handled in the same
+order. When frames are dropped, or when the stream ends before setup completes,
+the server logs a warning with the call id and the number of dropped media and
+other frames. No audio or content is logged. A stop, a disconnect or a setup
+failure during the start ends the stream at once, and it does not wait for the
+AI session to finish starting. A setup cancelled by the stream ending is not
+recorded as an AI failure.
+
 The behaviour above is verified by tests against the local fake Telnyx. It is
-not yet verified against live Telnyx traffic.
+not yet verified against live Telnyx traffic. The responsiveness of the media
+socket during a slow AI handshake is verified with an emulator that holds the
+handshake for 6 seconds. Whether real Telnyx tolerates the startup window, how it
+treats a media socket that is slow to answer pings, and how many caller frames it
+sends before the AI session is ready are live-unverified.
 
 ### Emergency hangup
 

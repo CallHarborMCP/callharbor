@@ -361,6 +361,10 @@ type fakeAI struct {
 	// A task report must never make the model speak, so this stays zero for
 	// report cases.
 	plainResponses int
+	// setupReplyDelay holds the session setup reply (session.updated or
+	// session.started) for this long, to model a slow AI handshake. It is zero
+	// for every other test, so their timing is unchanged.
+	setupReplyDelay time.Duration
 }
 
 // outOfBandRequests returns the out-of-band response.create messages recorded.
@@ -534,12 +538,14 @@ func (f *fakeAI) handle(ctx context.Context, c *websocket.Conn, m map[string]any
 		sess, _ := m["session"].(map[string]any)
 		f.recordInstructions(sess)
 		out, _ := json.Marshal(map[string]any{"type": "session.updated", "event_id": "evt_upd", "session": sess})
+		f.holdSetupReply(ctx)
 		_ = c.Write(ctx, websocket.MessageText, out)
 	case "session.start": // live_ws setup
 		sess, _ := m["session"].(map[string]any)
 		f.recordInstructions(sess)
 		sess["id"], sess["status"] = "live_fake", "active"
 		out, _ := json.Marshal(map[string]any{"type": "session.started", "event_id": "evt_s", "client_event_id": "ch_session_start", "session": sess})
+		f.holdSetupReply(ctx)
 		_ = c.Write(ctx, websocket.MessageText, out)
 	case "input_audio_buffer.append", "session.input_audio.append":
 		f.record(aiEventAudio)
@@ -554,6 +560,32 @@ func (f *fakeAI) handle(ctx context.Context, c *websocket.Conn, m map[string]any
 		// acknowledgement before dropping the socket. A fake that never answers
 		// makes each close wait the full graceful timeout.
 		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"session.closed","event_id":"evt_closed","client_event_id":"ch_close","reason":"close_requested"}`))
+	}
+}
+
+// setSetupReplyDelay sets how long setup replies are held. Tests call it
+// before the call dials, so the handshake is slow from its first message.
+func (f *fakeAI) setSetupReplyDelay(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.setupReplyDelay = d
+}
+
+// holdSetupReply waits setupReplyDelay before a setup reply is written. It
+// returns early when the connection's ctx ends, so a dropped session does not
+// hold a goroutine. The delay is a timer, not CPU work.
+func (f *fakeAI) holdSetupReply(ctx context.Context) {
+	f.mu.Lock()
+	d := f.setupReplyDelay
+	f.mu.Unlock()
+	if d <= 0 {
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-ctx.Done():
 	}
 }
 
