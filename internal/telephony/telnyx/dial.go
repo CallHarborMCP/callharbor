@@ -108,8 +108,10 @@ func BuildDialRequest(p DialParams) (DialRequest, error) {
 	if p.TimeLimit != 0 && (p.TimeLimit < 30 || p.TimeLimit > 14400) {
 		return DialRequest{}, fmt.Errorf("%w: time_limit_secs must be 30..14400 (upstream maximum 43200)", ErrInvalidDial)
 	}
-	if p.TimeoutSecs < 0 {
-		return DialRequest{}, fmt.Errorf("%w: timeout_secs negative", ErrInvalidDial)
+	// 0 means omitted, so Telnyx applies its default of 30. Otherwise the
+	// upstream contract bounds timeout_secs to 5..600.
+	if p.TimeoutSecs != 0 && (p.TimeoutSecs < 5 || p.TimeoutSecs > 600) {
+		return DialRequest{}, fmt.Errorf("%w: timeout_secs must be 5..600", ErrInvalidDial)
 	}
 	r := DialRequest{
 		ConnectionID:     p.ConnectionID,
@@ -129,8 +131,11 @@ func BuildDialRequest(p DialParams) (DialRequest, error) {
 		StreamBidirectionalMode:         "rtp",
 		StreamBidirectionalCodec:        string(p.Codec.Encoding),
 		StreamBidirectionalSamplingRate: p.Codec.SampleRate,
-		// Default "opposite" targets a leg that does not exist on a single
-		// outbound API call (reported by team-telnyx/realtime-ai-demo).
+		// CallHarbor sends "self" explicitly rather than relying on the
+		// upstream default (currently "self" in the pinned contract). An
+		// earlier third-party report (team-telnyx/realtime-ai-demo, historical,
+		// unverified here) said "opposite" targets a leg that does not exist on
+		// a single outbound API call.
 		StreamBidirectionalTargetLegs:  "self",
 		StreamAuthToken:                p.StreamAuthToken,
 		StreamEstablishBeforeOriginate: true,

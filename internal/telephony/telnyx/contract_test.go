@@ -3,8 +3,10 @@ package telnyx
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -206,6 +208,35 @@ func TestBuildDialRequestRejectsInvalid(t *testing.T) {
 			mut(&p)
 			if _, err := BuildDialRequest(p); err == nil {
 				t.Fatal("accepted invalid dial parameters")
+			}
+		})
+	}
+}
+
+// TestBuildDialRequestTimeoutSecsBounds covers the upstream 5..600 range. Zero
+// is the omit sentinel: it is accepted, passed through, and left out of the body.
+func TestBuildDialRequestTimeoutSecsBounds(t *testing.T) {
+	cases := map[int]bool{-1: false, 0: true, 4: false, 5: true, 600: true, 601: false}
+	for secs, wantOK := range cases {
+		t.Run(strconv.Itoa(secs), func(t *testing.T) {
+			p := validDial()
+			p.TimeoutSecs = secs
+			r, err := BuildDialRequest(p)
+			if !wantOK {
+				if !errors.Is(err, ErrInvalidDial) {
+					t.Fatalf("timeout_secs=%d: err = %v, want ErrInvalidDial", secs, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("timeout_secs=%d rejected: %v", secs, err)
+			}
+			if r.TimeoutSecs != secs {
+				t.Fatalf("DialRequest.TimeoutSecs = %d, want %d", r.TimeoutSecs, secs)
+			}
+			b, _ := json.Marshal(r)
+			if has := strings.Contains(string(b), `"timeout_secs"`); has != (secs != 0) {
+				t.Fatalf("timeout_secs present=%v for %d in %s", has, secs, b)
 			}
 		})
 	}
