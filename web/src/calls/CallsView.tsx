@@ -298,13 +298,12 @@ export function CallsView({ search }: CallsViewProps) {
 
 function CallsTable({ calls }: { readonly calls: readonly Call[] }) {
   return (
-    <div className="ch-table-wrap">
+    <div className="ch-table-wrap" role="region" aria-label="Your calls. Scroll sideways to see more." tabIndex={0}>
       <table>
         <caption className="sr-only">Your calls, newest first</caption>
         <thead>
           <tr>
             <th scope="col">Recipient</th>
-            <th scope="col">Number</th>
             <th scope="col">Started</th>
             <th scope="col">Duration</th>
             <th scope="col">Status</th>
@@ -317,17 +316,26 @@ function CallsTable({ calls }: { readonly calls: readonly Call[] }) {
             const started = formatTimestamp(call.created_at);
             return (
               <tr key={call.call_id}>
-                <td>
+                <td className="ch-recipient-cell">
                   <AppLink href={callDetailPath(call.call_id)} className="ch-row-link">
                     {call.recipient ?? "No recipient recorded"}
                   </AppLink>
+                  <span className="ch-row-number ch-nums">{call.to_number}</span>
                 </td>
-                <td className="ch-nums">{call.to_number}</td>
-                <td>{started ? <time dateTime={started.iso}>{started.text}</time> : "Time unknown"}</td>
+                <td className="ch-started-cell">
+                  {started ? (
+                    <time dateTime={started.iso} title={started.text}>
+                      <span className="ch-started-date">{started.date}</span>
+                      <span className="ch-started-time">{started.time}</span>
+                    </time>
+                  ) : (
+                    "Time unknown"
+                  )}
+                </td>
                 <td>{durationLabel(call.duration_seconds, call.technical_status)}</td>
                 <td><TechnicalStatusBadge status={call.technical_status} /></td>
                 <td><OutcomeBadge outcome={call.task_outcome} /></td>
-                <td>{costLabel(call.details.cost)}</td>
+                <td className="ch-cost-cell">{costLabel(call.details.cost)}</td>
               </tr>
             );
           })}

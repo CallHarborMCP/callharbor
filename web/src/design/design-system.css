@@ -71,9 +71,23 @@ input:not([type="checkbox"]):not([type="radio"]) {
 /* The phone top app bar. Desktop shows the sidebar brand instead, so the bar is hidden there. */
 .ch-topbar { display: none; }
 
+/* The sidebar is the grid track. Its surface and border stretch the full height of the shell, so the
+ * column never ends in a bare strip. Its content is the inner column, which stays in view on desktop. */
 .ch-sidebar {
   background: var(--surface);
   border-right: 1px solid var(--line);
+}
+/* Desktop: the inner column sticks to the top of the viewport while the main column scrolls. Its height is
+ * the viewport at most, and it scrolls itself when its content is taller, so the account block and Sign
+ * out stay reachable. The dvh line is the fallback for browsers without dynamic viewport units. */
+.ch-sidebar-inner {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
+  overflow-y: auto;
   padding: var(--space-4) var(--space-3);
   display: flex;
   flex-direction: column;
@@ -183,9 +197,32 @@ th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
   .ch-topbar button { min-height: var(--control-min); }
   /* Focus scrolling stops below the sticky bar, so a control that Tab or Shift+Tab reaches is not hidden under it (WCAG 2.4.11). */
   html { scroll-padding-top: var(--topbar-height); }
-  .ch-sidebar { display: none; border-right: none; border-bottom: 1px solid var(--line); padding: var(--space-3) var(--space-4); }
-  .ch-sidebar[data-open="true"] { display: flex; }
-  .ch-sidebar > .ch-brand { display: none; }
+  /* The open Menu panel is pinned under the sticky bar, whatever the scroll position. It fills the space
+   * below the bar and scrolls itself when taller. z-index 6 keeps it above page content and below the
+   * modal backdrop (20). The closed panel is not displayed. */
+  .ch-sidebar {
+    display: none;
+    position: fixed;
+    top: var(--topbar-height);
+    inset-inline: 0;
+    z-index: 6;
+    height: auto;
+    max-height: calc(100vh - var(--topbar-height));
+    max-height: calc(100dvh - var(--topbar-height));
+    overflow-y: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .ch-sidebar[data-open="true"] { display: block; }
+  /* On phone the panel is the scroller, so the inner column is plain flow with the panel's padding. */
+  .ch-sidebar-inner {
+    position: static;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding: var(--space-3) var(--space-4);
+  }
+  .ch-sidebar .ch-brand { display: none; }
   .ch-account { margin-top: 0; }
   .ch-main { padding: var(--space-4); }
 }
@@ -369,7 +406,7 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-dashboard .ch-kpis .ch-stat-value { font-size: 1.5rem; }
 .ch-dashboard .ch-kpis .ch-stat-note { overflow-wrap: anywhere; }
 
-.ch-dash-grid { display: grid; gap: var(--space-4); min-width: 0; }
+.ch-dash-grid { display: grid; gap: var(--space-4); min-width: 0; margin-block-end: var(--space-4); }
 .ch-dash-grid > .ch-panel,
 .ch-dash-side > .ch-panel { margin-bottom: 0; }
 .ch-dash-side { display: grid; gap: var(--space-4); align-content: start; min-width: 0; }
@@ -498,6 +535,20 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-table-wrap td { font-size: 0.92rem; }
 .ch-table-wrap th { white-space: nowrap; }
 .ch-table-wrap td:nth-child(n+4) { white-space: nowrap; }
+/* Table cells that hold text or actions may wrap at word boundaries, so a column is never clipped at 1024px.
+ * Names break only between words. The date, time and duration stay on one line (nowrap above). */
+.ch-table-wrap td.ch-recipient-cell,
+.ch-table-wrap td.ch-cost-cell,
+.ch-table-wrap td.ch-actions-cell { white-space: normal; }
+/* A recipient name breaks only between words; anywhere-breaking split "Brightside" mid-word. */
+.ch-table-wrap .ch-row-link { overflow-wrap: normal; word-break: normal; }
+/* The number sits under the recipient, as on the phone cards. */
+.ch-table-wrap .ch-row-number { display: block; color: var(--muted); font-size: 0.85rem; }
+/* Started is at most two lines: the date, then the time. Each part stays on one line. */
+.ch-table-wrap td.ch-started-cell { white-space: normal; }
+.ch-table-wrap .ch-started-date,
+.ch-table-wrap .ch-started-time { display: block; white-space: nowrap; }
+.ch-table-wrap .ch-started-time { color: var(--muted); font-size: 0.85rem; }
 .ch-row-link { color: var(--accent); font-weight: 600; text-decoration: none; min-height: var(--control-min); display: inline-flex; align-items: center; overflow-wrap: anywhere; }
 .ch-row-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
@@ -547,7 +598,6 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-detail-section ul { margin: 0; padding-left: 1.25rem; }
 .ch-outcome-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); margin-bottom: var(--space-2); overflow-wrap: anywhere; }
 .ch-outcome-block { display: grid; gap: var(--space-2); padding-top: var(--space-3); margin-top: var(--space-3); border-top: 1px solid var(--line); }
-.ch-outcome-facts { margin-top: var(--space-3); }
 .ch-reason-list,
 .ch-evidence-list { list-style: none; padding: 0; display: grid; gap: var(--space-2); }
 .ch-evidence-item,
@@ -599,14 +649,7 @@ h2[tabindex="-1"]:focus { outline: none; }
 .ch-timeline-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-2); min-width: 0; }
 .ch-timeline-label { font-weight: 600; overflow-wrap: anywhere; }
 .ch-problem-mark { color: var(--fail); }
-.ch-timeline-kind { font-size: 0.78rem; color: var(--muted); }
-.ch-timeline-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
 .ch-timeline-reason { margin: 0; font-size: 0.9rem; overflow-wrap: anywhere; }
-.ch-timeline-detail { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; font-size: 0.85rem; }
-.ch-timeline-detail > div { display: flex; gap: var(--space-1); min-width: 0; }
-.ch-timeline-detail dt { color: var(--muted); }
-.ch-timeline-detail dt::after { content: ":"; }
-.ch-timeline-detail dd { margin: 0; overflow-wrap: anywhere; }
 
 /* Transcript. Speaker, time and seek control sit on one row; text keeps its line breaks. */
 /* Each turn is a compact row. The speaker label names the speaker; the rule on the left is a second cue. */

@@ -81,7 +81,6 @@ describe("CallsView", () => {
     await screen.findByRole("table", { name: "Your calls, newest first" });
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
       "Recipient",
-      "Number",
       "Started",
       "Duration",
       "Status",
@@ -89,6 +88,12 @@ describe("CallsView", () => {
       "Cost",
     ]);
     expect(screen.getAllByRole("columnheader")[0]).toHaveAttribute("scope", "col");
+    // The number sits under the recipient link, and Started is a date line then a time line.
+    const row = screen.getAllByRole("row")[1] as HTMLElement;
+    expect(within(row).getByText("+14155550111")).toHaveClass("ch-row-number");
+    const started = row.querySelector("time");
+    expect(started?.querySelector(".ch-started-date")?.textContent).toMatch(/Nov 30, 2026/);
+    expect(started?.querySelector(".ch-started-time")?.textContent).toMatch(/\d{1,2}:\d{2}/);
     expect(document.querySelector(".ch-cards")).toBeNull();
   });
 
@@ -115,9 +120,10 @@ describe("CallsView", () => {
     render(<CallsView search="" />);
 
     const link = await screen.findByRole("link", { name: "No recipient recorded" });
-    const time = within(link.closest("tr") as HTMLElement).getByText(/Nov 30, 2026/);
-    expect(time.tagName).toBe("TIME");
+    const time = within(link.closest("tr") as HTMLElement).getByText(/Nov 30, 2026/).closest("time");
+    expect(time).not.toBeNull();
     expect(time).toHaveAttribute("datetime", "2026-11-30T14:05:00.000Z");
+    expect(time).toHaveAttribute("title", expect.stringMatching(/Nov 30, 2026/));
   });
 
   it("reads filters from the URL and sends them to the server", async () => {

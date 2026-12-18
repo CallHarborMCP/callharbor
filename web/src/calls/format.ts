@@ -77,6 +77,10 @@ export function durationLabel(seconds: number | null, status: TechnicalStatus): 
 export interface FormattedTime {
   /** Human text in en-US, in the viewer's local time zone. */
   readonly text: string;
+  /** The date part alone, for example "Nov 30, 2026". Tables show it on its own line. */
+  readonly date: string;
+  /** The time part alone, for example "10:03 AM". Tables show it on its own line. */
+  readonly time: string;
   /** UTC ISO 8601 string for the datetime attribute of a time element. */
   readonly iso: string;
 }
@@ -88,6 +92,8 @@ const timeFormatter = new Intl.DateTimeFormat("en-US", {
   hour: "numeric",
   minute: "2-digit",
 });
+const dateFormatter = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", day: "numeric" });
+const clockFormatter = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
 
 /**
  * Formats a server timestamp for display. Returns null when the value is
@@ -97,7 +103,12 @@ export function formatTimestamp(value: string | null | undefined): FormattedTime
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  return { text: timeFormatter.format(date), iso: date.toISOString() };
+  return {
+    text: timeFormatter.format(date),
+    date: dateFormatter.format(date),
+    time: clockFormatter.format(date),
+    iso: date.toISOString(),
+  };
 }
 
 /**

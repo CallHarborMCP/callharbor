@@ -356,7 +356,8 @@ test.describe("touch navigation and target sizes on a phone", () => {
 test.describe("focus is not obscured by the phone top bar", () => {
   for (const width of [390, 768] as const) {
     test.describe(`at ${width}px`, () => {
-      test.use({ viewport: { width, height: WIDTH_PHONE.height }, timezoneId: "UTC", locale: "en-US" });
+      // A short viewport at 768px makes the Settings page scroll, so reverse focus has a link to bring back under the bar.
+      test.use({ viewport: { width, height: width === 390 ? WIDTH_PHONE.height : 600 }, timezoneId: "UTC", locale: "en-US" });
 
       test("Tab to the recording switch in Settings is not under the top bar", async ({ page }) => {
         await signInAsVisualUser(page);
@@ -370,11 +371,9 @@ test.describe("focus is not obscured by the phone top bar", () => {
         }
       });
 
-      // This needs a page that scrolls. At 768x844 the Settings page fits without scrolling, so the link is
-      // never under the bar and the check would pass without testing anything. The test therefore only runs
-      // where the page has a scroll range, and asserts that range before relying on it.
+      // The page must scroll for this to test anything: a link that fits above the fold is never under the
+      // bar. The scroll range is asserted before the check relies on it.
       test("Shift+Tab back to a control above the switch is not under the top bar", async ({ page }) => {
-        test.skip(width !== 390, "the Settings page at this width does not scroll, so no link can be obscured by reverse focus");
         await signInAsVisualUser(page);
         try {
           await openSettingsSettled(page, "off");
@@ -467,6 +466,185 @@ test.describe("phone Menu disclosure", () => {
     await menuButton(page).click();
     await expect(page.getByRole("navigation", { name: "Sections", exact: true })).toBeVisible();
     await expectNoHorizontalScroll(page);
+  });
+
+  test("the Menu opens in view after scrolling to the bottom of Calls, and its own content scrolls", async ({ page }) => {
+    await signInAsVisualUser(page);
+    await openCalls(page);
+    // Scroll the page so the sticky bar is the only thing at the top. The Menu panel must still open in view.
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const scrolled = await page.evaluate(() => window.scrollY);
+    expect(scrolled, "the Calls page scrolls at 390px, so the check below means something").toBeGreaterThan(0);
+
+    const menu = menuButton(page);
+    await menu.tap();
+    const sections = page.getByRole("navigation", { name: "Sections", exact: true });
+    await expect(sections).toBeInViewport();
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+
+    // A panel taller than the viewport scrolls itself, so its last item (the account block's Sign out) is reachable.
+    // At 390x844 the whole panel fits, so the test first makes it taller than the viewport by a short viewport,
+    // then checks that its own scroll range carries the account block's Sign out into view.
+    await page.setViewportSize({ width: 390, height: 420 });
+    await expect(sections).toBeInViewport();
+    const panel = page.locator("#primary-navigation");
+    const panelScrolls = await panel.evaluate((el) => el.scrollHeight > el.clientHeight);
+    expect(panelScrolls, "the Menu panel is taller than the viewport at 390x420").toBe(true);
+    await panel.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(panel.getByRole("button", { name: "Sign out", exact: true })).toBeInViewport();
+  });
+
+  // The sticky bar must fit inside the scroll padding, or a control scrolled into view is still under it.
+  // Each width and role gets its own page, so one sign-in cannot carry into the next measurement.
+  for (const width of [320, 390, 768] as const) {
+    test(`the top bar fits the scroll padding at ${width}px, as user and as administrator`, async ({ browser }) => {
+      const context = await browser.newContext({ viewport: { width, height: 700 }, isMobile: width < 768, hasTouch: width < 768 });
+      const page = await context.newPage();
+      try {
+        const measure = () =>
+          page.evaluate(() => ({
+            bar: document.querySelector<HTMLElement>(".ch-topbar")!.getBoundingClientRect().height,
+            padding: parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop),
+          }));
+        await signInAsVisualUser(page);
+        const user = await measure();
+        expect(user.padding, `scroll-padding-top is set at ${width}px`).toBeGreaterThan(0);
+        expect(user.bar, `top bar height at ${width}px as user (${JSON.stringify(user)})`).toBeLessThanOrEqual(user.padding);
+
+        await context.clearCookies();
+        await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+        const admin = await measure();
+        expect(admin.bar, `top bar height at ${width}px as administrator (${JSON.stringify(admin)})`).toBeLessThanOrEqual(admin.padding);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test.describe("desktop sidebar stays reachable", () => {
+  test.use({ viewport: WIDTH_DESKTOP, timezoneId: "UTC", locale: "en-US" });
+
+  test("on a long Calls page at 1440x900 the sidebar stays in view and Sign out is reachable", async ({ page }) => {
+    await signInAsVisualUser(page);
+    await openCalls(page);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const scrolled = await page.evaluate(() => window.scrollY);
+    expect(scrolled, "the Calls page scrolls at 1440x900").toBeGreaterThan(0);
+
+    const signOut = page.getByRole("button", { name: "Sign out", exact: true });
+    await expect(signOut).toBeInViewport();
+
+    // The inner column is the part that sticks. It is the viewport's height or less, so it never runs past the
+    // bottom of the window, and the account block sits inside it.
+    const column = await page.locator(".ch-sidebar-inner").boundingBox();
+    expect(column?.height ?? Infinity, "sticky column height is at most the viewport height").toBeLessThanOrEqual(WIDTH_DESKTOP.height);
+
+    // The surface is the outer aside, the grid track. It must run the full height of the shell, so it never ends
+    // in a bare strip beside a long main column. Compare it with the main column, the tallest track on a long page.
+    const surface = await page.locator(".ch-sidebar").boundingBox();
+    const main = await page.locator(".ch-main").boundingBox();
+    expect(main, "main column is rendered").not.toBeNull();
+    expect(surface?.height ?? 0, "sidebar surface spans the main column's height").toBeGreaterThanOrEqual((main?.height ?? 0) - 1);
+    const surfaceEnd = (surface?.y ?? 0) + (surface?.height ?? 0);
+    const mainEnd = (main?.y ?? 0) + (main?.height ?? 0);
+    expect(surfaceEnd, "sidebar surface reaches the bottom of the main column").toBeGreaterThanOrEqual(mainEnd - 1);
+  });
+
+  test("at 1024px the page does not scroll sideways, and the sidebar's content is reachable", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 700 });
+    await signInAsVisualUser(page);
+    await openCalls(page);
+    await expectNoHorizontalScroll(page);
+    const signOut = page.getByRole("button", { name: "Sign out", exact: true });
+    await signOut.scrollIntoViewIfNeeded();
+    await expect(signOut).toBeInViewport();
+  });
+
+  // The calls table at 1024 fits its wrapper with no sideways scroll, every name breaks only between words, and the
+  // Started and Cost cells stay within two lines so each row stays compact.
+  test("at 1024px the calls table fits without sideways scroll and keeps names whole", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 700 });
+    await signInAsVisualUser(page);
+    await openCalls(page);
+    const wrap = page.locator(".ch-table-wrap").first();
+    const measured = await wrap.evaluate((el) => {
+      const table = el.querySelector<HTMLTableElement>("table");
+      const links = Array.from(el.querySelectorAll<HTMLElement>(".ch-row-link"));
+      const anywhere = links.filter((a) => getComputedStyle(a).overflowWrap === "anywhere").length;
+      const linkOverflow = links.filter((a) => a.scrollWidth > a.clientWidth + 1).length;
+      // Lines are counted from where each text box starts, not from the cell's height: the row stretches to its
+      // tallest cell (the outcome badges), so a cell's own height says nothing about its line count.
+      const lines = (cell: HTMLElement) => {
+        const tops = new Set<number>();
+        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent?.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const rect of Array.from(range.getClientRects())) tops.add(Math.round(rect.top));
+        }
+        return tops.size;
+      };
+      const started = Array.from(el.querySelectorAll<HTMLElement>("td.ch-started-cell"));
+      const cost = Array.from(el.querySelectorAll<HTMLElement>("td.ch-cost-cell"));
+      return {
+        links: links.length,
+        anywhere,
+        linkOverflow,
+        wrapperScroll: el.scrollWidth,
+        wrapperClient: el.clientWidth,
+        tableWidth: table?.getBoundingClientRect().width ?? -1,
+        maxStartedLines: Math.max(0, ...started.map(lines)),
+        maxCostLines: Math.max(0, ...cost.map(lines)),
+      };
+    });
+    expect(measured.links, "the calls table has rows at 1024px").toBeGreaterThan(0);
+    expect(measured.anywhere, "no recipient link uses overflow-wrap: anywhere").toBe(0);
+    expect(measured.linkOverflow, `no recipient link overflows its own box: ${JSON.stringify(measured)}`).toBe(0);
+    expect(measured.wrapperScroll, `the table is no wider than its wrapper at 1024px: ${JSON.stringify(measured)}`).toBeLessThanOrEqual(measured.wrapperClient);
+    expect(measured.maxStartedLines, `Started is at most two lines: ${JSON.stringify(measured)}`).toBeLessThanOrEqual(2);
+    expect(measured.maxCostLines, `Cost is at most two lines: ${JSON.stringify(measured)}`).toBeLessThanOrEqual(2);
+    await expectNoHorizontalScroll(page);
+  });
+
+  // Administration users at 1024: every per-row action is visible inside the row, none is clipped, and the
+  // 44px target rule holds for each.
+  test("admin users at 1024px show every row action in full, each at least 44px", async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1024, height: 900 }, timezoneId: "UTC", locale: "en-US" });
+    const page = await context.newPage();
+    try {
+      await signIn(page, ROOT_USERNAME, visualPassword("root"), "administrator");
+      await openAdminArea(page, "Users");
+      const resetButtons = page.getByRole("button", { name: /^Reset password for / });
+      const count = await resetButtons.count();
+      expect(count, "the users table lists at least one row with Reset password").toBeGreaterThan(0);
+      // The table wrapper scrolls sideways, so a button pushed past its edge is clipped without leaving the viewport.
+      // Compare each button with the wrapper's visible box, not only the window.
+      for (let i = 0; i < count; i += 1) {
+        const button = resetButtons.nth(i);
+        await expect(button, `Reset password row ${i} is visible`).toBeVisible();
+        const clip = await button.evaluate((el) => {
+          const wrap = el.closest<HTMLElement>(".ch-table-wrap");
+          const b = el.getBoundingClientRect();
+          const w = wrap?.getBoundingClientRect();
+          return {
+            left: Math.round(b.left),
+            right: Math.round(b.right),
+            height: Math.round(b.height),
+            wrapLeft: w ? Math.round(w.left) : -1,
+            wrapRight: w ? Math.round(w.right) : -1,
+          };
+        });
+        expect(clip.left >= clip.wrapLeft - 1 && clip.right <= clip.wrapRight + 1, `Reset password row ${i} is inside its table wrapper: ${JSON.stringify(clip)}`).toBe(true);
+        expect(clip.height, `Reset password row ${i} is at least 44px tall`).toBeGreaterThanOrEqual(44);
+      }
+      await expectNoHorizontalScroll(page);
+    } finally {
+      await context.close();
+    }
   });
 });
 

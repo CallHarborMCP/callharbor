@@ -191,11 +191,12 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
     setMenuOpen(false);
   }
 
-  // While the phone Menu is open, Escape closes it and returns focus to the Menu button.
+  // While the phone Menu is open, Escape closes it and returns focus to the Menu button. An Escape that a
+  // focused control already handled (for example a modal's Cancel) is left alone.
   useEffect(() => {
     if (!menuIsOpen) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       setMenuOpen(false);
       menuButtonRef.current?.focus();
     }
@@ -295,21 +296,25 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
       </header>
 
       {/* Unnamed on purpose: the Sections navigation inside is the one labelled landmark here. */}
+      {/* The outer aside is the grid track: its surface and border run the full height of the shell. The inner
+          column is the part that stays in view on desktop and scrolls itself when it is taller than the viewport. */}
       <aside id={MENU_PANEL_ID} className="ch-sidebar" data-open={menuIsOpen ? "true" : "false"}>
-        <div className="ch-brand">CallHarbor</div>
-        <nav className="ch-nav" aria-label="Sections">
-          {NAV_GROUPS.map(renderGroup)}
-          {/* Administrators only. A user never receives this group, so it cannot be tabbed to. */}
-          {isAdmin ? renderGroup(ADMIN_GROUP) : null}
-        </nav>
-        <div className="ch-account">
-          <p className="ch-muted">
-            Signed in as {session.user.username} ({isAdmin ? "administrator" : "user"})
-          </p>
-          <button type="button" onClick={handleLogout} disabled={busy}>
-            {busy ? "Signing out..." : "Sign out"}
-          </button>
-          {error ? <p role="alert" className="ch-alert">{error}</p> : null}
+        <div className="ch-sidebar-inner">
+          <div className="ch-brand">CallHarbor</div>
+          <nav className="ch-nav" aria-label="Sections">
+            {NAV_GROUPS.map(renderGroup)}
+            {/* Administrators only. A user never receives this group, so it cannot be tabbed to. */}
+            {isAdmin ? renderGroup(ADMIN_GROUP) : null}
+          </nav>
+          <div className="ch-account">
+            <p className="ch-muted">
+              Signed in as {session.user.username} ({isAdmin ? "administrator" : "user"})
+            </p>
+            <button type="button" onClick={handleLogout} disabled={busy}>
+              {busy ? "Signing out..." : "Sign out"}
+            </button>
+            {error ? <p role="alert" className="ch-alert">{error}</p> : null}
+          </div>
         </div>
       </aside>
 

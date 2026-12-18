@@ -398,6 +398,21 @@ describe("AppShell", () => {
       expect(menu).toHaveFocus();
     });
 
+    it("leaves an Escape that another handler already prevented to that handler, so the Menu stays open", () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      const menu = screen.getByRole("button", { name: "Menu" });
+      fireEvent.click(menu);
+      // A dialog that handles Escape calls preventDefault first. The shell must not also act on it.
+      const handled = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      handled.preventDefault();
+      document.dispatchEvent(handled);
+
+      expect(menu).toHaveAttribute("aria-expanded", "true");
+    });
+
     it("closes after a destination is chosen", () => {
       stubApi();
       setPath("/");

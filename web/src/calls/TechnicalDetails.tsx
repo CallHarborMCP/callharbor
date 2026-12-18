@@ -41,7 +41,9 @@ export function TechnicalDetails({ call, brief }: TechnicalDetailsProps) {
           </div>
           <div>
             <dt>Task outcome code</dt>
-            <dd>{call.task_outcome ?? "pending"}</dd>
+            <dd>
+              <code>{call.task_outcome ?? "pending"}</code>
+            </dd>
           </div>
           {assessment !== null ? (
             <div>

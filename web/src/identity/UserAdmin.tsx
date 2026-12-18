@@ -394,7 +394,7 @@ function UserRow({
       </td>
       <td>{sessions}</td>
       <td>{apps}</td>
-      <td>{actions}</td>
+      <td className="ch-actions-cell">{actions}</td>
     </tr>
   );
 }
