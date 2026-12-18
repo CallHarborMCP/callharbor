@@ -35,20 +35,15 @@ These are Playwright captures of the production build with synthetic showcase da
 
 ## Install with Docker Compose
 
-> **No release is published yet**, so there is no release image to install. The primary path, once a release exists, is the [published-release install](docs/operations/docker.md#clean-install-published-release). It needs no Git checkout, Go or Node, and it pins a digest-verified image. Until then, use the source build below.
+The primary path installs a published release: stable `vX.Y.Z` GitHub Release assets and a digest-pinned image. It needs no Git checkout, Go or Node. Building from source is the alternative for development and unreleased revisions.
 
-**Requirements:** a trusted Linux host with local rootful Docker Engine 28+, the Compose plugin, Git, Bash, OpenSSL, curl and `sudo`. The release install also needs `sha256sum` and [GitHub CLI](https://cli.github.com/) (`gh`) for attestation checks. Calls and remote MCP also need a public HTTPS hostname and a separately operated reverse proxy. The service binds to loopback; do not expose port 8080 directly.
+**Requirements:** a trusted Linux host with local rootful Docker Engine 28+, the Compose plugin, Bash, curl, OpenSSL and `sudo`. The release install also needs `sha256sum` and [GitHub CLI](https://cli.github.com/) (`gh`) for attestation checks. The source build also needs Git. Calls and remote MCP also need a public HTTPS hostname and a separately operated reverse proxy. The service binds to loopback; do not expose port 8080 directly.
 
-**Source-build quickstart** (for a new installation only):
+**Published-release quickstart** (for a new installation only):
 
-1. Clone the repository and check out the revision you intend to deploy:
+1. Choose a stable `vX.Y.Z` release from the [GitHub Releases](https://github.com/CallHarborMCP/callharbor/releases) page. Do not invent a version. [`/releases/latest`](https://github.com/CallHarborMCP/callharbor/releases/latest) opens the most recent one.
 
-   ```sh
-   git clone https://github.com/CallHarborMCP/callharbor.git
-   cd callharbor
-   ```
-
-2. Run the guarded **clean-install (source build)** block from the [Docker guide](docs/operations/docker.md#clean-install-source-build), verbatim. It refuses to run over an existing installation, builds the image if it is missing, creates `.env`, the master key and the backup directory, and starts Compose.
+2. Run the guarded **download-and-verify** block, then the guarded **clean-install (published release)** block, from the [Docker guide](docs/operations/docker.md#clean-install-published-release). In the first block, set `REL` to your chosen version and change nothing else. The first block downloads the release's `compose.yaml`, `example.env`, `INSTALL.txt` and `SHA256SUMS`, verifies their attestations and checksums and the image attestation for the digest pinned in `example.env`, and copies `compose.yaml` and `example.env` into `~/callharbor` only if all checks pass. Then run the second block from `~/callharbor`. It refuses to run over an existing installation, creates the master key, the backup directory and `.env`, and starts Compose.
 
 3. Check the service on the host:
 
@@ -73,9 +68,16 @@ These are Playwright captures of the production build with synthetic showcase da
 
 Back up the master key (`CALLHARBOR_MASTER_KEY_PATH`) separately: without it, encrypted secrets and recordings are unrecoverable. See [secrets](docs/operations/secrets.md) and [backup and restore](docs/operations/backup-restore.md).
 
+**Alternative: build from source** (for development and unreleased revisions, new installation only). Clone the repository and check out the revision you intend to deploy, then run the guarded **clean-install (source build)** block from the [Docker guide](docs/operations/docker.md#clean-install-source-build), verbatim. It refuses to run over an existing installation, builds the image locally, creates `.env`, the master key and the backup directory, and starts Compose. Then continue with the health checks, first-admin setup and reverse-proxy steps above.
+
+```sh
+git clone https://github.com/CallHarborMCP/callharbor.git
+cd callharbor
+```
+
 ## Status and limitations
 
-- **No release has been published.** There are no release images or version tags yet. Do not assume a `latest` image exists.
+- **Releases are stable only.** Releases are published as stable `vX.Y.Z` GitHub Releases with images in `ghcr.io/callharbormcp/callharbor` for `linux/amd64` and `linux/arm64`. Pin the digest from the release's `example.env`; do not rely on the `latest` tag.
 - **Tests use simulators.** Automated tests run against independent Telnyx and voice-provider simulators and make no paid calls.
 - **Not verified:** real Telnyx and voice-provider compatibility, call quality, and a hosted ChatGPT connection.
 - **Calls need** your own Telnyx account and a compatible voice WebSocket endpoint, explicitly selected as Realtime or GPT-Live. Telnyx carrier and subscription charges still apply. There is no separately billed AI API.

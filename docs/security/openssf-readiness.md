@@ -133,8 +133,8 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `documentation_roadmap` | MUST | Met | docs/roadmap.md Direction paragraph: intent for the next year, with planned changes tracked as GitHub issues and non-goals listed (no itemized plan, dates or versions) |
 | `documentation_architecture` | MUST | Met | docs/architecture.md |
 | `documentation_security` | MUST | Met | docs/security/overview.md, docs/security/threat-model.md |
-| `documentation_quick_start` | MUST | Met | README.md Docker Compose quickstart (source-build clean install); docs/operations/docker.md |
-| `documentation_current` | MUST | Met | README.md and docs/ describe the pre-release state, including no published release |
+| `documentation_quick_start` | MUST | Met | README.md Docker Compose quickstart (published-release clean install, source build as the alternative); docs/operations/docker.md |
+| `documentation_current` | MUST | Met | README.md and docs/ describe the published-release Compose install as primary and the source build as the alternative. They make no claim that a release exists; release-dependent items stay Pre-release |
 | `documentation_achievements` | MUST | Owner | No Best Practices badge is registered or awarded, so there is no badge link to add. README links the OpenSSF Scorecard badge, which is not a Best Practices badge. Linking an awarded badge is an owner action |
 | `accessibility_best_practices` | SHOULD | Met | axe checks in web/tests-e2e (admin, calls, call-detail, appearance, oauth); .agents/UX.md |
 | `internationalization` | SHOULD | N/A | Public docs and UI are English; call speech language is a product setting |
