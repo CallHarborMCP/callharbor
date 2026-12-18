@@ -104,11 +104,20 @@ function navButton(page: Page, name: string): Locator {
  * target. The loop is capped, so a target that cannot be reached fails the test.
  */
 async function tabTo(page: Page, target: Locator, label: string) {
+  await moveFocusTo(page, target, label, "Tab");
+}
+
+/** Moves focus backwards with Shift+Tab until the target is focused. Reverse focus is checked separately. */
+async function shiftTabTo(page: Page, target: Locator, label: string) {
+  await moveFocusTo(page, target, label, "Shift+Tab");
+}
+
+async function moveFocusTo(page: Page, target: Locator, label: string, key: "Tab" | "Shift+Tab") {
   for (let presses = 0; presses < MAX_TAB_PRESSES; presses += 1) {
     if ((await target.count()) > 0 && (await target.evaluate((el) => el === document.activeElement))) return;
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(key);
   }
-  throw new Error(`${label} was not reached with Tab in ${MAX_TAB_PRESSES} presses`);
+  throw new Error(`${label} was not reached with ${key} in ${MAX_TAB_PRESSES} presses`);
 }
 
 /**
@@ -347,7 +356,7 @@ test.describe("touch navigation and target sizes on a phone", () => {
 test.describe("focus is not obscured by the phone top bar", () => {
   for (const width of [390, 768] as const) {
     test.describe(`at ${width}px`, () => {
-      test.use({ viewport: { width, height: width === 390 ? WIDTH_PHONE.height : 1024 }, timezoneId: "UTC", locale: "en-US" });
+      test.use({ viewport: { width, height: WIDTH_PHONE.height }, timezoneId: "UTC", locale: "en-US" });
 
       test("Tab to the recording switch in Settings is not under the top bar", async ({ page }) => {
         await signInAsVisualUser(page);
@@ -357,6 +366,41 @@ test.describe("focus is not obscured by the phone top bar", () => {
           await expectNotUnderTopBar(page, "recording switch");
         } finally {
           // The seeder leaves recording on, and openSettingsSettled turns it off. Restore it for later specs.
+          await setRecording(page, true);
+        }
+      });
+
+      // This needs a page that scrolls. At 768x844 the Settings page fits without scrolling, so the link is
+      // never under the bar and the check would pass without testing anything. The test therefore only runs
+      // where the page has a scroll range, and asserts that range before relying on it.
+      test("Shift+Tab back to a control above the switch is not under the top bar", async ({ page }) => {
+        test.skip(width !== 390, "the Settings page at this width does not scroll, so no link can be obscured by reverse focus");
+        await signInAsVisualUser(page);
+        try {
+          await openSettingsSettled(page, "off");
+          // Forward to the switch first, so the page is scrolled to it. Then reverse focus back up the page.
+          await tabTo(page, page.getByRole("switch", { name: "Record my calls" }), "recording switch");
+          const above = page.getByRole("navigation", { name: "Settings sections", exact: true }).getByRole("link", { name: "Recording and retention", exact: true });
+          // Put the link at the very top of the viewport, where the sticky bar covers it, so Shift+Tab has to
+          // scroll it clear. Without scroll padding the browser would stop it at the top edge, under the bar.
+          const linkTop = await above.evaluate((link) => link.getBoundingClientRect().top + window.scrollY);
+          await page.evaluate((y) => window.scrollTo(0, y), linkTop);
+          const measured = await above.evaluate((link) => {
+            const bar = document.querySelector<HTMLElement>(".ch-topbar");
+            const l = link.getBoundingClientRect();
+            return {
+              linkTop: Math.round(l.top),
+              linkBottom: Math.round(l.bottom),
+              barBottom: bar ? Math.round(bar.getBoundingClientRect().bottom) : -1,
+              maxScrollY: Math.round(document.documentElement.scrollHeight - window.innerHeight),
+            };
+          });
+          expect(measured.maxScrollY, `precondition: the page scrolls at ${width}px, measured ${JSON.stringify(measured)}`).toBeGreaterThan(0);
+          const hiddenBeforeShiftTab = measured.barBottom >= 0 && measured.linkBottom > 0 && measured.linkTop < measured.barBottom;
+          expect(hiddenBeforeShiftTab, `precondition: the link is under the top bar before Shift+Tab, measured ${JSON.stringify(measured)}`).toBe(true);
+          await shiftTabTo(page, above, "Recording and retention link");
+          await expectNotUnderTopBar(page, "Recording and retention link reached with Shift+Tab");
+        } finally {
           await setRecording(page, true);
         }
       });

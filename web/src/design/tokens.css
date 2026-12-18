@@ -12,6 +12,9 @@
   --radius-md: 8px;
   --radius-lg: 12px;
   --control-min: 44px;
+  /* The phone top app bar's full box: its padding, its 44px Menu button and its bottom border. Focus
+   * scrolling at phone widths uses it, so a control scrolled into view is not hidden under the sticky bar. */
+  --topbar-height: calc(2 * var(--space-2) + var(--control-min) + 1px);
   --row-pad-y: 0.7rem;
   --row-pad-x: 0.9rem;
   --motion-fast: 120ms;

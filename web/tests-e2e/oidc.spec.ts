@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { chooseNav } from "./visual-session";
+import { chooseNav, expectSignedInAs } from "./visual-session";
 
 // The OIDC scenario runs in a real browser against the main server, which is
 // configured with the test simulator on port 4175 (see playwright.config.ts).
@@ -46,7 +46,7 @@ test.describe.serial("OIDC sign-in alongside local sign-in", () => {
     const admin = await adminContext.newPage();
     await admin.goto("/");
     await signInLocally(admin, ROOT_USERNAME, ROOT_PASSWORD);
-    await expect(admin.getByText("Signed in as root (administrator)")).toBeVisible();
+    await expectSignedInAs(admin, "root (administrator)");
     // Users lives under Administration (design D1), so open that item and then its Users area.
     await chooseNav(admin, "Administration");
     await admin.getByRole("navigation", { name: "Administration sections" }).getByRole("link", { name: "Users", exact: true }).click();
@@ -61,7 +61,7 @@ test.describe.serial("OIDC sign-in alongside local sign-in", () => {
     const user = await userContext.newPage();
     await user.goto("/");
     await signInLocally(user, USERNAME, PASSWORD);
-    await expect(user.getByText(`Signed in as ${USERNAME} (user)`)).toBeVisible();
+    await expectSignedInAs(user, `${USERNAME} (user)`);
 
     await user.goto(`${ORIGIN}/settings/sign-in`);
     const methods = user.getByRole("region", { name: "Sign-in methods" });
@@ -86,7 +86,7 @@ test.describe.serial("OIDC sign-in alongside local sign-in", () => {
 
     await page.getByRole("link", { name: "Continue with Sim" }).click();
     await approveAtProvider(page, "oidc-user-subject");
-    await expect(page.getByText(`Signed in as ${USERNAME} (user)`)).toBeVisible();
+    await expectSignedInAs(page, `${USERNAME} (user)`);
 
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByRole("heading", { name: SIGN_IN_HEADING })).toBeVisible();

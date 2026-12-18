@@ -508,7 +508,8 @@ for (const width of [
         }
         // The Administration item is in the Administration group of the sidebar, which is the Menu panel on phones.
         await openMenuIfPhone(page);
-        const adminItem = page.getByRole("group", { name: "Administration" });
+        // The administration group is unnamed so "Administration" is announced once: select its item in Sections.
+        const adminItem = page.getByRole("navigation", { name: "Sections", exact: true }).locator("li").filter({ has: page.getByRole("button", { name: "Administration", exact: true }) });
         if (width.viewport.width === 360) {
           // Six destinations for an administrator: Dashboard, Calls, AI profiles, Connected apps, Settings and Administration.
           await expect(page.getByRole("navigation", { name: "Sections" }).locator("li")).toHaveCount(6);

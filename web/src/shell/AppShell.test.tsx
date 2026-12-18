@@ -265,6 +265,26 @@ describe("AppShell", () => {
       );
     });
 
+    it("shows Administration and the restricted message, not a call, for a non-admin on an admin call address", () => {
+      const fetchMock = stubApi();
+      setPath("/admin/content/calls/call_1");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      expect(screen.getByRole("heading", { level: 1, name: "Administration" })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Call details" })).not.toBeInTheDocument();
+      expect(screen.getByText("This page is available to administrators only.")).toBeInTheDocument();
+      expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContainEqual(expect.stringContaining("call_1"));
+    });
+
+    it("gives an administrator on an admin call address the call heading, with the content access view", () => {
+      stubApi();
+      setPath("/admin/content/calls/call_1");
+      render(<AppShell session={adminSession} onSignedOut={() => {}} />);
+
+      expect(screen.getByRole("heading", { level: 1, name: "Call details" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Content access" })).toHaveAttribute("aria-current", "page");
+    });
+
     it("shows the call detail view for /calls/{id}", async () => {
       stubApi({
         "/api/v1/calls/call_1": () => jsonResponse(404, { error: { code: "not_found" } }),
@@ -311,6 +331,20 @@ describe("AppShell", () => {
       expect(window.location.pathname).toBe("/settings/x");
     });
 
+    it("moves a successful link result from /settings?oidc_linked=1 to /settings/sign-in and shows it there", async () => {
+      // Sign-in methods render only when a provider is configured or the account is linked, so offer one.
+      stubApi({ "/api/oidc/providers": () => jsonResponse(200, [{ id: "corp", display_name: "Corp SSO" }]) });
+      setPath("/settings?oidc_linked=1");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      await waitFor(() => expect(window.location.pathname).toBe("/settings/sign-in"));
+      // SignInMethods shows the result once and clears the flag from the URL, so no query remains.
+      expect(await screen.findByText("Sign-in method linked to your account.")).toBeInTheDocument();
+      expect(window.location.search).toBe("");
+      expect(screen.getByRole("link", { name: "Sign-in methods" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    });
+
     it("moves an OIDC result flag from /settings to the sign-in page, where it is shown", async () => {
       stubApi();
       setPath("/settings?oidc_error=denied");
@@ -323,6 +357,20 @@ describe("AppShell", () => {
   });
 
   describe("phone Menu disclosure", () => {
+    // The Menu is a phone-only disclosure. jsdom has no matchMedia, which reads as desktop, so report phone width.
+    beforeEach(() => {
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches: query === "(max-width: 768px)",
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }));
+    });
+
     it("opens the navigation from the Menu button and reports it as expanded", () => {
       stubApi();
       setPath("/");
@@ -363,6 +411,60 @@ describe("AppShell", () => {
       expect(menu).toHaveAttribute("aria-expanded", "false");
     });
 
+    it("closes the Menu when the view changes, for example after back or forward", () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      const menu = screen.getByRole("button", { name: "Menu" });
+      fireEvent.click(menu);
+      expect(menu).toHaveAttribute("aria-expanded", "true");
+
+      act(() => {
+        window.history.replaceState(null, "", "/calls");
+        window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+      });
+      expect(menu).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("closes the Menu when the viewport becomes desktop, and does not reopen it when returning to phone", () => {
+      const listeners: (() => void)[] = [];
+      let phone = true;
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        get matches() {
+          return query === "(max-width: 768px)" ? phone : false;
+        },
+        media: query,
+        onchange: null,
+        addEventListener: (_: string, cb: () => void) => listeners.push(cb),
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }));
+      stubApi();
+      setPath("/");
+      render(<AppShell session={userSession} onSignedOut={() => {}} />);
+
+      const menu = screen.getByRole("button", { name: "Menu" });
+      fireEvent.click(menu);
+      expect(menu).toHaveAttribute("aria-expanded", "true");
+
+      // The Menu button stays in the tree (CSS hides it on desktop), so check its state, not its presence.
+      act(() => {
+        phone = false;
+        listeners.forEach((cb) => cb());
+      });
+      expect(screen.getByRole("button", { name: "Menu" })).toHaveAttribute("aria-expanded", "false");
+      expect(document.getElementById("primary-navigation")).toHaveAttribute("data-open", "false");
+
+      act(() => {
+        phone = true;
+        listeners.forEach((cb) => cb());
+      });
+      expect(screen.getByRole("button", { name: "Menu" })).toHaveAttribute("aria-expanded", "false");
+    });
+
     it("keeps the account block and the grouped navigation inside the panel", () => {
       stubApi();
       setPath("/");
@@ -374,7 +476,22 @@ describe("AppShell", () => {
       expect(within(panel as HTMLElement).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
       expect(within(panel as HTMLElement).getByRole("group", { name: "Calls" })).toBeInTheDocument();
       expect(within(panel as HTMLElement).getByRole("group", { name: "Configuration" })).toBeInTheDocument();
-      expect(within(panel as HTMLElement).getByRole("group", { name: "Administration" })).toBeInTheDocument();
+      // The administration item is in the list, but its group is unnamed, so "Administration" is announced once.
+      expect(within(panel as HTMLElement).queryByRole("group", { name: "Administration" })).not.toBeInTheDocument();
+      expect(within(panel as HTMLElement).getByRole("button", { name: "Administration" })).toBeInTheDocument();
+    });
+
+    it("names no complementary landmark, so the Sections navigation is the only labelled landmark in the shell", () => {
+      stubApi();
+      setPath("/");
+      render(<AppShell session={adminSession} onSignedOut={() => {}} />);
+
+      // The panel element is an aside with no name, so it cannot collide with the Sections navigation.
+      const panel = document.getElementById("primary-navigation");
+      expect(panel?.tagName).toBe("ASIDE");
+      expect(panel).not.toHaveAttribute("aria-label");
+      expect(panel).not.toHaveAttribute("aria-labelledby");
+      expect(screen.getByRole("navigation", { name: "Sections" })).toBeInTheDocument();
     });
   });
 

@@ -66,8 +66,8 @@ for (const image of images) {
     await applyAppearance(page, image.appearance, `Signed in as ${VISUAL_USER} (user)`);
     const callId = await openScreen(page, image.screen);
 
-    // The shared capture path runs the viewport, overflow and axe checks, makes the phone
-    // navigation static for a full-page capture, and compares against docs/assets/screenshots.
+    // The shared capture path runs the viewport, overflow and axe checks, and compares against
+    // docs/assets/screenshots. The phone Menu is closed, so the capture needs no navigation change.
     // README images are never masked: the call detail's player is filled by playback and checked instead.
     await captureChecked(page, size, image.file.replace(/\.png$/, ""), { callId });
   });

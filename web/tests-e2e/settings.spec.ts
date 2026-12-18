@@ -352,25 +352,58 @@ async function expectModalGeometry(page: Page, viewportWidth: number, viewportHe
  *     unchecked and disabled.
  */
 async function expectBehindModalBlocked(page: Page) {
-  const atCentre = await recordingSwitch(page).evaluate((element) => {
+  // Real hit tests on the switch's box. Each sample is either on the scrim (the switch is covered there, so
+  // a click cannot reach it) or inside the dialog panel (the panel covers it, so the click would hit that
+  // control). A sample never lands on the switch itself.
+  const sample = await recordingSwitch(page).evaluate((element) => {
     const rect = element.getBoundingClientRect();
-    const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-    return top !== null && !element.contains(top);
-  });
-  expect(atCentre, "something other than the switch is topmost at the switch's centre").toBe(true);
-
-  // (4, 4) is on the scrim, outside the panel at every required width. Verify it before clicking.
-  const scrimPoint = { x: 4, y: 4 };
-  const hit = await page.evaluate(({ x, y }) => {
     const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]');
-    const top = document.elementFromPoint(x, y);
     const panel = dialog?.getBoundingClientRect();
-    const outsidePanel = panel !== undefined && (x < panel.left || x > panel.right || y < panel.top || y > panel.bottom);
-    return { outsidePanel, onScrim: top?.classList.contains("ch-modal-backdrop") === true };
-  }, scrimPoint);
-  expect(hit.outsidePanel && hit.onScrim, "the scrim point is outside the panel and on the scrim").toBe(true);
+    const inPanel = (x: number, y: number) =>
+      panel !== undefined && x >= panel.left && x <= panel.right && y >= panel.top && y <= panel.bottom;
+    const points: { x: number; y: number }[] = [];
+    for (const fx of [0.5, 0.25, 0.75]) {
+      for (const fy of [0.5, 0.25, 0.75]) points.push({ x: rect.left + rect.width * fx, y: rect.top + rect.height * fy });
+    }
+    const onScrim: { x: number; y: number }[] = [];
+    let coveredByPanel = 0;
+    for (const p of points) {
+      const top = document.elementFromPoint(p.x, p.y);
+      if (top === null || element.contains(top)) continue;
+      if (top.classList.contains("ch-modal-backdrop")) onScrim.push(p);
+      else if (dialog !== null && dialog.contains(top) && inPanel(p.x, p.y)) coveredByPanel += 1;
+    }
+    return { onScrim, coveredByPanel, scrimCoversSwitch: onScrim.length > 0 };
+  });
 
-  await page.mouse.click(scrimPoint.x, scrimPoint.y);
+  // Every sample is either the scrim or the dialog panel. None may be the switch, so the switch is covered.
+  const samples = 9;
+  expect(sample.onScrim.length + sample.coveredByPanel, "each sample over the switch is the scrim or the dialog").toBe(
+    samples,
+  );
+
+  if (sample.scrimCoversSwitch) {
+    // Some of the switch is on the scrim at this width. A real pointer click there is taken by the scrim,
+    // so the dialog stays open and the switch is untouched.
+    const point = sample.onScrim[0];
+    await page.mouse.click(point.x, point.y);
+  } else {
+    // The dialog panel covers the whole switch here, so every sample is inside the dialog. A click on the
+    // panel would press a dialog control by design (Cancel closes it), so it is not used. Assert the
+    // covering element is in the dialog, then click a scrim point outside the panel instead.
+    expect(sample.coveredByPanel, "at this width the dialog panel covers all of the switch").toBe(samples);
+    const scrimPoint = { x: 4, y: 4 };
+    const outside = await page.evaluate(({ x, y }) => {
+      const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]');
+      const top = document.elementFromPoint(x, y);
+      const panel = dialog?.getBoundingClientRect();
+      const offPanel = panel !== undefined && (x < panel.left || x > panel.right || y < panel.top || y > panel.bottom);
+      return offPanel && top !== null && top.classList.contains("ch-modal-backdrop");
+    }, scrimPoint);
+    expect(outside, "a scrim point outside the panel exists at this width").toBe(true);
+    await page.mouse.click(scrimPoint.x, scrimPoint.y);
+  }
+
   await expect(page.getByRole("alertdialog")).toBeVisible();
   await expect(recordingSwitch(page)).not.toBeChecked();
   await expect(recordingSwitch(page)).toBeDisabled();

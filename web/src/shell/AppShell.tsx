@@ -13,6 +13,7 @@ import { AdminScreen, AdminSubnav } from "../admin/AdminAreas";
 import { ADMIN_AREA_LABELS, ADMIN_RESTRICTED_MESSAGE } from "../admin/adminAreas";
 import { AppLink } from "./AppLink";
 import { navigate, redirectLocation } from "./navigation";
+import { PHONE_QUERY, useMediaQuery } from "./useMediaQuery";
 import {
   adminPath,
   callsPath,
@@ -117,14 +118,20 @@ function adminAreaOf(route: Route): AdminArea | null {
   return null;
 }
 
-/** The one h1 for each view. The call detail view has its own title. Settings keeps "Settings" and names the page in its sub-navigation. */
+/**
+ * The one h1 for each view. Every admin address is checked before the call detail title, so a
+ * non-administrator on /admin/content/calls/{id} sees the Administration heading and the restricted
+ * message, not a call they may not open. Settings keeps "Settings" and names the page in its sub-navigation.
+ */
 function viewHeading(route: Route, isAdmin: boolean): string {
   if (route.section === "not-found") return "Page not found";
+  if (route.section === "admin") {
+    if (!isAdmin) return "Administration";
+    if (route.callId !== null) return "Call details";
+    return ADMIN_AREA_LABELS[route.area];
+  }
+  if (route.section === "users") return isAdmin ? ADMIN_AREA_LABELS.users : "Administration";
   if (route.section === "calls" && route.callId !== null) return "Call details";
-  if (route.section === "admin" && route.callId !== null) return "Call details";
-  const area = adminAreaOf(route);
-  if (area !== null) return isAdmin ? ADMIN_AREA_LABELS[area] : "Administration";
-  if (route.section === "admin") return "Administration";
   return HEADINGS[route.section];
 }
 
@@ -171,9 +178,22 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
     if (oidcFlagOnSettingsRoot) redirectLocation(`${settingsPath("sign-in")}?${search}`);
   }, [oidcFlagOnSettingsRoot, search]);
 
+  // The Menu is a phone disclosure. It closes when the view changes (back, forward or a link), and when
+  // the viewport becomes desktop, where the sidebar is always open and the Menu button is hidden.
+  // A closed Menu holds no Escape listener.
+  const phone = useMediaQuery(PHONE_QUERY);
+  const menuIsOpen = menuOpen && phone;
+  // Reset during render, when the route or the viewport differs from the last render, so the Menu closes
+  // without an effect that sets state.
+  const [menuScope, setMenuScope] = useState({ route, phone });
+  if (menuScope.route !== route || menuScope.phone !== phone) {
+    setMenuScope({ route, phone });
+    setMenuOpen(false);
+  }
+
   // While the phone Menu is open, Escape closes it and returns focus to the Menu button.
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuIsOpen) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       setMenuOpen(false);
@@ -181,7 +201,7 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [menuOpen]);
+  }, [menuIsOpen]);
 
   async function handleLogout() {
     setBusy(true);
@@ -219,25 +239,36 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
 
   function renderGroup(group: NavGroup) {
     const labelId = `ch-nav-${group.id}`;
+    // The administration group has one item, also called "Administration". A group heading or a group
+    // name would announce the same word twice, so that group is a plain list with no heading and no name.
+    if (group.id === ADMIN_GROUP.id) {
+      return (
+        <div key={group.id} className="ch-nav-group">
+          <ul>{group.items.map(renderItem)}</ul>
+        </div>
+      );
+    }
     return (
       <div key={group.id} className="ch-nav-group" role="group" aria-labelledby={labelId}>
         <p id={labelId} className="ch-nav-group-label">
           {group.label}
         </p>
-        <ul>
-          {group.items.map((item) => (
-            <li key={item.section}>
-              <button
-                type="button"
-                aria-current={isCurrent(item) ? "page" : undefined}
-                onClick={onDestinationClick(item.path)}
-              >
-                {item.label}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <ul>{group.items.map(renderItem)}</ul>
       </div>
+    );
+  }
+
+  function renderItem(item: NavItem) {
+    return (
+      <li key={item.section}>
+        <button
+          type="button"
+          aria-current={isCurrent(item) ? "page" : undefined}
+          onClick={onDestinationClick(item.path)}
+        >
+          {item.label}
+        </button>
+      </li>
     );
   }
 
@@ -255,7 +286,7 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
         <button
           ref={menuButtonRef}
           type="button"
-          aria-expanded={menuOpen}
+          aria-expanded={menuIsOpen}
           aria-controls={MENU_PANEL_ID}
           onClick={() => setMenuOpen((open) => !open)}
         >
@@ -263,7 +294,8 @@ export function AppShell({ session, onSignedOut }: AppShellProps) {
         </button>
       </header>
 
-      <aside id={MENU_PANEL_ID} className="ch-sidebar" aria-label="Primary" data-open={menuOpen ? "true" : "false"}>
+      {/* Unnamed on purpose: the Sections navigation inside is the one labelled landmark here. */}
+      <aside id={MENU_PANEL_ID} className="ch-sidebar" data-open={menuIsOpen ? "true" : "false"}>
         <div className="ch-brand">CallHarbor</div>
         <nav className="ch-nav" aria-label="Sections">
           {NAV_GROUPS.map(renderGroup)}

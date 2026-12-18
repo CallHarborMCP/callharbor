@@ -181,6 +181,8 @@ th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
     border-bottom: 1px solid var(--line);
   }
   .ch-topbar button { min-height: var(--control-min); }
+  /* Focus scrolling stops below the sticky bar, so a control that Tab or Shift+Tab reaches is not hidden under it (WCAG 2.4.11). */
+  html { scroll-padding-top: var(--topbar-height); }
   .ch-sidebar { display: none; border-right: none; border-bottom: 1px solid var(--line); padding: var(--space-3) var(--space-4); }
   .ch-sidebar[data-open="true"] { display: flex; }
   .ch-sidebar > .ch-brand { display: none; }
@@ -623,10 +625,8 @@ h2[tabindex="-1"]:focus { outline: none; }
   text-underline-offset: 3px;
 }
 .ch-turn-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
-.ch-turn-notes { display: grid; gap: var(--space-1); font-size: 0.86rem; }
 .ch-turn-note { margin: 0; overflow-wrap: anywhere; }
 .ch-fidelity { font-weight: 600; }
-.ch-turn-flags { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.15rem; color: var(--muted); }
 
 /* Partial transcript turns: a text badge, same shape as the other badges. */
 .ch-badge--partial { color: var(--warn); border-color: var(--warn); }

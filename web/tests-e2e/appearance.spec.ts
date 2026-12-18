@@ -167,8 +167,27 @@ test.describe("appearance settings", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeHidden();
-    const desktopBox = await page.getByRole("navigation", { name: "Sections", exact: true }).boundingBox();
-    expect(desktopBox?.x ?? 999).toBeLessThan(40);
-    expect(desktopBox?.y ?? 999).toBeLessThan(200);
+    // The sidebar is a column to the left of the main content, and its first destination sits in it.
+    // Compare against the sidebar and the main column directly, so the check does not depend on a y value.
+    const sidebar = await page.locator(".ch-sidebar").boundingBox();
+    const main = await page.locator(".ch-main").boundingBox();
+    const dashboard = await page.getByRole("navigation", { name: "Sections", exact: true }).getByRole("button", { name: "Dashboard", exact: true }).boundingBox();
+    expect(sidebar, "sidebar is rendered at desktop width").not.toBeNull();
+    expect(main, "main column is rendered at desktop width").not.toBeNull();
+    expect(dashboard, "Dashboard item is rendered at desktop width").not.toBeNull();
+    expect(sidebar!.x, "sidebar starts at the left edge").toBeLessThanOrEqual(1);
+    expect(dashboard!.x + dashboard!.width, "Dashboard lies inside the sidebar's columns").toBeLessThanOrEqual(sidebar!.x + sidebar!.width);
+    expect(main!.x, "main content starts to the right of the sidebar").toBeGreaterThanOrEqual(sidebar!.x + sidebar!.width);
+    // Dashboard is the first destination, so it sits below the sidebar's padding and its brand line, and
+    // above the Calls group. Measure those, so the bound follows the layout rather than a constant.
+    const above = await page.evaluate(() => {
+      const sidebarEl = document.querySelector<HTMLElement>(".ch-sidebar")!;
+      const brand = sidebarEl.querySelector<HTMLElement>(".ch-brand");
+      const brandBottom = brand ? brand.getBoundingClientRect().bottom : sidebarEl.getBoundingClientRect().top;
+      const firstGroupTop = sidebarEl.querySelector<HTMLElement>(".ch-nav-group")!.getBoundingClientRect().top;
+      return { brandBottom, firstGroupTop };
+    });
+    expect(dashboard!.y, "Dashboard is below the brand line").toBeGreaterThanOrEqual(above.brandBottom);
+    expect(dashboard!.y, "Dashboard is inside the first navigation group").toBeGreaterThanOrEqual(above.firstGroupTop);
   });
 });
