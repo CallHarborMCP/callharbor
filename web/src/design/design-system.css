@@ -796,6 +796,10 @@ textarea {
 .ch-profile-facts dd { margin: 0; overflow-wrap: anywhere; }
 .ch-profile-reason { margin: 0; font-size: 0.9rem; }
 .ch-profile-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+/* Administration users: the per-row password reset opens inside its table cell or card, at a readable width. */
+.ch-row-reset { max-width: 28rem; margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+/* Create user: its own panel below the users list, at a bounded width so the inputs do not span the page. */
+.ch-create-user { max-width: 36rem; margin-top: var(--space-4); }
 
 /* Modal dialog: a fixed backdrop covers the viewport, and the panel is itself fixed and centered.
  * With inset 0 and auto margins, a fixed panel centers on both axes; height: fit-content keeps it

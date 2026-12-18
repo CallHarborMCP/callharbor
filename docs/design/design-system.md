@@ -47,6 +47,10 @@ Preferences follow the account across devices. A theme, preset, accent or densit
 - `ch-subnav`: the area links. Wraps, never scrolls sideways. Two per row at 360px and narrower.
 - `ch-limit-field` and `ch-limit-cap`: a limit input with its installation cap beside it. Two columns from 560px; one column below.
 - `ch-choice-list` and `ch-choice`: radio option cards. The selected card is outlined and tinted, so colour is not the only cue.
+- Users (`UserAdmin`): each row shows its role, status, counts and the actions Make admin/Make user, Deactivate/Activate, Unlink SSO and Revoke sessions and app access. Password reset is not open in the row. A "Reset password" button reveals a form with a "New password for {user}" field and Save password / Cancel. Opening focuses the field. Escape or Cancel closes the form, clears the typed value and returns focus to the button. A failed save keeps the form open with the value. A successful save closes it. The disclosure has `aria-expanded` and `aria-controls`.
+- `ch-row-reset`: the row's reset form, capped at 28rem, with a top rule separating it from the actions.
+- `ch-create-user`: the Create user form in its own `ch-panel`, capped at 36rem. It sits below the users list, so its inputs do not span the page.
+- Confirmations for destructive actions and the self-role note are unchanged: the "You cannot change your own role or status" note and the revoke confirm keep their wording and focus behaviour.
 - `ch-table-wrap:focus-visible`: the focus ring for a scrolling table wrapper, which takes keyboard focus.
 - `ch-badge--outcome-denied`: the audit "Denied" outcome. The text carries the meaning, not the colour.
 - `ch-diagnostics-panels`: the diagnostics detail panels. One column on phones, two from 768px.

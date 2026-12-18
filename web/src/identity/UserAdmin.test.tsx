@@ -127,17 +127,68 @@ describe("UserAdmin", () => {
     expect(screen.queryByText(/Linked to SSO/)).not.toBeInTheDocument();
   });
 
-  it("validates a reset password before calling the server", async () => {
+  it("keeps the reset form closed until its disclosure opens it, and validates before calling the server", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(200, { users: [alice] }));
     vi.stubGlobal("fetch", fetchMock);
     render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
 
-    const input = await screen.findByLabelText("New password for alice");
+    const disclosure = await screen.findByRole("button", { name: "Reset password for alice" });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByLabelText("New password for alice")).toBeNull();
+
+    fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    const input = screen.getByLabelText("New password for alice");
+    expect(input).toHaveFocus();
     fireEvent.change(input, { target: { value: "short" } });
-    fireEvent.click(screen.getByRole("button", { name: "Reset password" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save password" }));
 
     expect(await screen.findByText("Password must be 12 to 1024 characters.")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the reset form with Cancel or Escape, clears the typed value and returns focus to the disclosure", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(200, { users: [alice] })));
+    render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
+
+    const disclosure = await screen.findByRole("button", { name: "Reset password for alice" });
+    fireEvent.click(disclosure);
+    fireEvent.change(screen.getByLabelText("New password for alice"), { target: { value: "partly typed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByLabelText("New password for alice")).toBeNull();
+    expect(disclosure).toHaveFocus();
+
+    fireEvent.click(disclosure);
+    expect(screen.getByLabelText("New password for alice")).toHaveValue("");
+    fireEvent.keyDown(screen.getByLabelText("New password for alice"), { key: "Escape" });
+    expect(screen.queryByLabelText("New password for alice")).toBeNull();
+    expect(disclosure).toHaveFocus();
+  });
+
+  it("resets a password, closes the form on success and keeps it open with the value on failure", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { users: [alice] }))
+      .mockResolvedValueOnce(jsonResponse(500, { error: { code: "internal" } }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse(200, { users: [alice] }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
+
+    const disclosure = await screen.findByRole("button", { name: "Reset password for alice" });
+    fireEvent.click(disclosure);
+    fireEvent.change(screen.getByLabelText("New password for alice"), { target: { value: "correct horse battery" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save password" }));
+
+    expect(await screen.findByText("Something went wrong. Try again.")).toBeInTheDocument();
+    expect(screen.getByLabelText("New password for alice")).toHaveValue("correct horse battery");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save password" }));
+    expect(await screen.findByText("Password reset for alice. Their sessions were revoked.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("New password for alice")).toBeNull();
+    expect(disclosure).toHaveFocus();
+    expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ password: "correct horse battery" }) });
   });
 
   it("validates the new user form before calling the server", async () => {
