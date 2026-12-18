@@ -40,17 +40,41 @@ export async function openSettingsSettled(page: Page, recording: "on" | "off" = 
   else await setRecording(page, false);
   await page.reload();
   // The recording switch lives on its own sub-page, so this goes there directly.
-  await page.goto("/settings/recording");
+  await settleSettingsPage(page, "/settings/recording", async () => {
+    await expect(page.getByRole("heading", { level: 2, name: "Call recording" })).toBeVisible();
+    await expect(page.getByRole("switch", { name: "Record my calls" })).toBeVisible();
+    await expect(page.getByText("Loading recording setting...")).toHaveCount(0);
+    // The requested state is asserted here, so a capture can never show a state a spec before it left behind.
+    const on = recording === "on";
+    if (on) await expect(page.getByRole("switch", { name: "Record my calls" })).toBeChecked();
+    else await expect(page.getByRole("switch", { name: "Record my calls" })).not.toBeChecked();
+    await expect(page.getByText(on ? "Recording on" : "Recording off", { exact: true })).toBeVisible();
+  });
+}
+
+/**
+ * Opens the Appearance settings page (/settings) and waits until its theme, preset, accent and density
+ * controls are in the document. The recording preference is not part of this page, so no precondition is set.
+ */
+export async function openAppearanceSettled(page: Page) {
+  await settleSettingsPage(page, "/settings", async () => {
+    await expect(page.getByRole("heading", { level: 2, name: "Appearance" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Theme", exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Design preset", exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Accent color", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Appearance", exact: true })).toHaveAttribute("aria-current", "page");
+  });
+}
+
+/**
+ * The shared part of opening a settings sub-page: navigate, wait for the Settings heading and the
+ * page's own checks, then wait for no page to be busy and for animations to finish.
+ */
+async function settleSettingsPage(page: Page, path: string, ready: () => Promise<void>) {
+  await page.goto(path);
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "Call recording" })).toBeVisible();
-  await expect(page.getByRole("switch", { name: "Record my calls" })).toBeVisible();
+  await ready();
   await expect(page.locator("[aria-busy='true']")).toHaveCount(0);
-  await expect(page.getByText("Loading recording setting...")).toHaveCount(0);
-  // The requested state is asserted here, so a capture can never show a state a spec before it left behind.
-  const on = recording === "on";
-  if (on) await expect(page.getByRole("switch", { name: "Record my calls" })).toBeChecked();
-  else await expect(page.getByRole("switch", { name: "Record my calls" })).not.toBeChecked();
-  await expect(page.getByText(on ? "Recording on" : "Recording off", { exact: true })).toBeVisible();
   await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
 }
 

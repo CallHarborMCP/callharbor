@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { captureChecked, openSettingsSettled, waitForRecordingSettled, widths } from "./visual-helpers";
+import { captureChecked, openAppearanceSettled, waitForRecordingSettled, widths } from "./visual-helpers";
 import { VISUAL_USER, readManifest } from "./visual-fixture";
 import { DARK, LIGHT, applyAppearance, ensureRecordingOn, openCalls, openDashboardAllTime, signInAsVisualUser, type Appearance } from "./visual-session";
 
@@ -41,7 +41,7 @@ async function openScreen(page: Page, screen: Screen): Promise<string | undefine
     return undefined;
   }
   if (screen === "settings") {
-    await openSettingsSettled(page);
+    await openAppearanceSettled(page);
     return undefined;
   }
   const recorded = readManifest().owners[0].showcase?.recorded;
