@@ -205,7 +205,7 @@ Then run `docker compose up -d` (no `--build`, and do not overwrite the old tag)
 
 ### Published releases
 
-Release images are at `ghcr.io/callharbormcp/callharbor`. Each release has an annotated `vX.Y.Z` git tag, a GitHub Release and four assets (`compose.yaml`, `example.env`, `INSTALL.txt`, `SHA256SUMS`), and the image is published for `linux/amd64` and `linux/arm64` with GitHub artifact attestations. The publication contract is [`.agents/RELEASE_QUALITY.md`](../../.agents/RELEASE_QUALITY.md). To install one, see the [published-release install](#clean-install-published-release).
+Release images are at `ghcr.io/callharbormcp/callharbor`. Each release has an annotated `vX.Y.Z` git tag, a GitHub Release with four installation assets (`compose.yaml`, `example.env`, `INSTALL.txt`, `SHA256SUMS`) and a `release-provenance.intoto.jsonl` file carrying their Sigstore build provenance, and the image is published for `linux/amd64` and `linux/arm64` with GitHub artifact attestations. For releases with the provenance file, download it alongside the installation assets and add `--bundle release-provenance.intoto.jsonl` to the file attestation command to verify from the published bundle. The image verification is unchanged. The publication contract is [`.agents/RELEASE_QUALITY.md`](../../.agents/RELEASE_QUALITY.md). To install one, see the [published-release install](#clean-install-published-release).
 
 Choose a version:
 
