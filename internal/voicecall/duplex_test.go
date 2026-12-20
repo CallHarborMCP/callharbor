@@ -96,6 +96,9 @@ type dxRealtime struct {
 	// oobCancel receives one value when the targeted cancel of the out-of-band
 	// response arrives.
 	oobCancel chan struct{}
+	// inbound, when non-nil, counts the caller-audio appends this fake reads, so a
+	// gated feeder can wait on provider progress.
+	inbound *dxInboundReads
 }
 
 type dxTruncate struct {
@@ -164,6 +167,7 @@ func (p *dxRealtime) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				p.t.Errorf("provider got bad base64: %v", err)
 				return
 			}
+			p.inbound.recordRead()
 			if !heard && dxLoud(frame) {
 				heard = true
 				p.started <- time.Now()
@@ -780,6 +784,9 @@ type dxLive struct {
 	dropped chan *websocket.Conn
 	// tailSent counts tail chunks written, so a test can wait for them.
 	tailSent int
+	// inbound, when non-nil, counts the caller-audio appends this fake reads, so a
+	// gated feeder can wait on provider progress.
+	inbound *dxInboundReads
 	// early, when set, is a reply sent inside the barge-in turn (index 1) after a
 	// quiet gap, before that turn's end edge. It is written once, after
 	// earlyAfter silent frames of the turn, followed by evt_early_sentinel. It is
@@ -913,6 +920,7 @@ func (p *dxLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				p.t.Errorf("provider got bad base64: %v", err)
 				return
 			}
+			p.inbound.recordRead()
 			if dxLoud(frame) {
 				silent = 0
 				if !inSpeech {
