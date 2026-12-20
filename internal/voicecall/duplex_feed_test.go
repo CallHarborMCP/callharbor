@@ -20,48 +20,107 @@ const dxFeedPace = 20 * time.Millisecond
 // arrives while inbound audio is already flowing.
 const dxFeedWarm = 25
 
-// dxFeedWrite bounds one feeder write, so a stalled stream cannot hang stop.
+// dxFeedWrite bounds one feeder write and one stall waiting for the provider to
+// read, so a stalled stream or provider cannot hang stop.
 const dxFeedWrite = time.Second
 
 // dxFeedSeqBase keeps feeder sequence numbers clear of the scripted frames,
 // which count up from 1.
 const dxFeedSeqBase = 1_000_000
 
+// dxFeedWindow bounds how many gated frames may be written but not yet read by
+// the provider. Every such frame is somewhere in CallHarbor's inbound path (the
+// Telnyx read channel, the media reorder buffer, or the caller queue), so at
+// most dxFeedWindow frames can occupy the 64-frame callerQueue. The queue
+// therefore never fills and no append fails with ErrStreamBackpressure.
+const dxFeedWindow = 8
+
+// dxInboundReads counts the caller-audio appends a provider fake has read. Each
+// read wakes a gated feeder, so the feeder waits on the provider's progress
+// rather than on the clock.
+type dxInboundReads struct {
+	n    atomic.Int64
+	tick chan struct{}
+}
+
+func newDxInboundReads() *dxInboundReads {
+	return &dxInboundReads{tick: make(chan struct{}, 1)}
+}
+
+// recordRead counts one caller-audio append the provider has read. A nil
+// receiver records nothing, so a fake without a gate needs no branch.
+func (r *dxInboundReads) recordRead() {
+	if r == nil {
+		return
+	}
+	r.n.Add(1)
+	select {
+	case r.tick <- struct{}{}:
+	default:
+	}
+}
+
 // dxFeeder streams inbound frames on one Telnyx stream, as Telnyx does for the
 // whole call. The websocket connection documents every method except Read as
 // safe for concurrent use, so the feeder runs beside the test's own sends.
 //
-// Back-to-back feeding (pace zero) is bounded to one frame in flight: a single
-// goroutine writes synchronously, and each Send returns only once the socket
-// has accepted the frame, so the feeder never queues frames of its own. How
-// many frames the server has read but not yet processed is not observable from
-// the test, so no numeric bound on the server's queue is claimed here.
+// A gated feeder writes a frame only while fewer than dxFeedWindow of its frames
+// are unread by the provider. Each frame then sits in CallHarbor's pipeline
+// (the media endpoint's reorder buffer, the caller queue, or the append in
+// progress) only until the provider reads it, so the caller queue holds at most
+// dxFeedWindow of them. A paced feeder keeps the real-time cadence.
 type dxFeeder struct {
 	ctx     context.Context
 	s       *telnyxfake.Stream
 	payload []byte
-	seq     atomic.Int64
-	mu      sync.Mutex
-	cond    *sync.Cond
-	sent    int
-	exited  bool
-	stopCh  chan struct{}
-	once    sync.Once
-	done    chan struct{}
+	// reads, when non-nil, gates the feed on the provider's reads. base is the
+	// provider's read count when the feed started, so only this feed's frames
+	// count against the window.
+	reads *dxInboundReads
+	base  int64
+	seq   atomic.Int64
+	mu    sync.Mutex
+	cond  *sync.Cond
+	sent  int
+	// exited is set when the feed goroutine returns.
+	exited bool
+	stopCh chan struct{}
+	once   sync.Once
+	done   chan struct{}
 }
 
-// startDxFeeder streams frames carrying payload until stop is called, ctx ends,
-// or a write fails (for example when the stream closes). pace is the gap
-// between frames; zero sends back to back, so frames queue on the uplink.
+// startDxFeeder streams frames carrying payload at the real-time pace until
+// stop is called, ctx ends, or a write fails (for example when the stream
+// closes).
 func startDxFeeder(t *testing.T, ctx context.Context, s *telnyxfake.Stream, pace time.Duration, payload []byte) *dxFeeder {
 	t.Helper()
-	f := &dxFeeder{ctx: ctx, s: s, payload: payload, stopCh: make(chan struct{}), done: make(chan struct{})}
-	f.seq.Store(dxFeedSeqBase)
-	f.cond = sync.NewCond(&f.mu)
+	f := newDxFeeder(ctx, s, payload, nil)
 	go f.run(pace)
 	return f
 }
 
+// startGatedDxFeeder streams frames carrying payload as fast as the provider
+// reads them, with at most dxFeedWindow of them unread. reads is the counter
+// the test gave the provider fake.
+func startGatedDxFeeder(t *testing.T, ctx context.Context, s *telnyxfake.Stream, payload []byte, reads *dxInboundReads) *dxFeeder {
+	t.Helper()
+	f := newDxFeeder(ctx, s, payload, reads)
+	go f.run(0)
+	return f
+}
+
+func newDxFeeder(ctx context.Context, s *telnyxfake.Stream, payload []byte, reads *dxInboundReads) *dxFeeder {
+	f := &dxFeeder{ctx: ctx, s: s, payload: payload, reads: reads, stopCh: make(chan struct{}), done: make(chan struct{})}
+	if reads != nil {
+		f.base = reads.n.Load()
+	}
+	f.seq.Store(dxFeedSeqBase)
+	f.cond = sync.NewCond(&f.mu)
+	return f
+}
+
+// run writes frames until the feed ends. A paced feed (pace > 0) waits one tick
+// per frame. A gated feed (pace zero, reads set) waits for the window instead.
 func (f *dxFeeder) run(pace time.Duration) {
 	defer func() {
 		f.mu.Lock()
@@ -76,6 +135,7 @@ func (f *dxFeeder) run(pace time.Duration) {
 		defer t.Stop()
 		tick = t.C
 	}
+	written := 0
 	for {
 		select {
 		case <-f.stopCh:
@@ -93,17 +153,40 @@ func (f *dxFeeder) run(pace time.Duration) {
 			case <-tick:
 			}
 		}
+		if f.reads != nil && !f.awaitWindow(written) {
+			return
+		}
 		wctx, cancel := context.WithTimeout(f.ctx, dxFeedWrite)
 		err := f.s.Send(wctx, dxInboundFrame(f.payload, int(f.seq.Add(1))))
 		cancel()
 		if err != nil {
 			return
 		}
+		written++
 		f.mu.Lock()
 		f.sent++
 		f.cond.Broadcast()
 		f.mu.Unlock()
 	}
+}
+
+// awaitWindow blocks until fewer than dxFeedWindow of the feed's written frames
+// are unread by the provider. It reports false when the feed must end: stop was
+// called, ctx ended, or the provider read nothing for dxFeedWrite. A stall
+// therefore fails the test rather than hanging it.
+func (f *dxFeeder) awaitWindow(written int) bool {
+	for written-int(f.reads.n.Load()-f.base) >= dxFeedWindow {
+		select {
+		case <-f.reads.tick:
+		case <-f.stopCh:
+			return false
+		case <-f.ctx.Done():
+			return false
+		case <-time.After(dxFeedWrite):
+			return false
+		}
+	}
+	return true
 }
 
 // awaitSent blocks until n frames have been written or the feeder has exited,
@@ -143,16 +226,17 @@ func dxInboundFrame(payload []byte, seq int) []byte {
 }
 
 // dxStopWithInboundAudio sends the Telnyx stop frame while the caller is still
-// speaking. The stop tests stream caller-speech tone, not silence, and send it
-// back to back so frames queue on the uplink at the stop. Tone keeps the
+// speaking. The stop tests stream caller-speech tone, not silence. The feed
+// runs gated by reads, so once dxFeedWarm frames are written, the stop arrives
+// with up to dxFeedWindow frames still unread by the provider. Tone keeps the
 // barge-in turn open through the stop, which is the scenario under test: a stop
 // mid-barge-in. Silence would end that turn before the stop, reopen the
 // anonymous gate, and let the pinned stale cut-reply audio reach the stream
 // before the stop. The silence tests use silence because they need the caller
 // to stop speaking.
-func dxStopWithInboundAudio(t *testing.T, s *telnyxfake.Stream, ctx context.Context) {
+func dxStopWithInboundAudio(t *testing.T, s *telnyxfake.Stream, ctx context.Context, reads *dxInboundReads) {
 	t.Helper()
-	feed := startDxFeeder(t, ctx, s, 0, dxTone())
+	feed := startGatedDxFeeder(t, ctx, s, dxTone(), reads)
 	if !feed.awaitSent(dxFeedWarm) {
 		feed.stop()
 		t.Fatal("inbound tone feed ended before the stop")

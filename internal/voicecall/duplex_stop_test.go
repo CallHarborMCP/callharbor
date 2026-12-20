@@ -167,6 +167,7 @@ func dxAwaitStopped(t *testing.T, s *telnyxfake.Stream, errs <-chan error, provi
 // and no media may follow the stop. The stale cut-item deltas the provider
 // streams at the onset are gated and never reach Telnyx.
 func TestDuplexRealtimeStopMidBargeIn(t *testing.T) {
+	reads := newDxInboundReads()
 	prov := &dxRealtime{
 		t:       t,
 		agent:   dxChunks(50, 1),
@@ -174,6 +175,7 @@ func TestDuplexRealtimeStopMidBargeIn(t *testing.T) {
 		started: make(chan time.Time, 1),
 		truncs:  make(chan dxTruncate, 4),
 		closed:  make(chan struct{}, 1),
+		inbound: reads,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(prov.ServeHTTP))
 	t.Cleanup(srv.Close)
@@ -208,7 +210,7 @@ func TestDuplexRealtimeStopMidBargeIn(t *testing.T) {
 
 	// The caller hangs up while the cut is in progress. Inbound audio keeps
 	// flowing up to the stop, as Telnyx streams it.
-	dxStopWithInboundAudio(t, s, ctx)
+	dxStopWithInboundAudio(t, s, ctx, reads)
 	if err := dxAwaitStopped(t, s, errs, prov.closed, h, ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("run ended with %v, want context.Canceled after Telnyx stop", err)
 	}
@@ -220,6 +222,7 @@ func TestDuplexRealtimeStopMidBargeIn(t *testing.T) {
 // No media may follow the stop, and no truncate or cancel may be sent.
 func TestDuplexLiveStopMidBargeIn(t *testing.T) {
 	turn0 := dxChunks(20, 1)
+	reads := newDxInboundReads()
 	prov := &dxLive{
 		t:       t,
 		turns:   [][][]byte{turn0},
@@ -228,6 +231,7 @@ func TestDuplexLiveStopMidBargeIn(t *testing.T) {
 		closed:  make(chan struct{}, 1),
 		turnEnd: make(chan int, 8),
 		speech:  make(chan time.Time, 4),
+		inbound: reads,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(prov.ServeHTTP))
 	t.Cleanup(srv.Close)
@@ -271,7 +275,7 @@ func TestDuplexLiveStopMidBargeIn(t *testing.T) {
 
 	// The caller hangs up while the cut is in progress. Telnyx keeps streaming
 	// inbound audio up to the stop, so the stop is sent while the feed runs.
-	dxStopWithInboundAudio(t, s, ctx)
+	dxStopWithInboundAudio(t, s, ctx, reads)
 	// The stop must end the run with a clean provider close: nil, session.close
 	// sent before the connection ends, and no append after session.close.
 	err := dxAwaitStopped(t, s, errs, prov.closed, h, ctx)
