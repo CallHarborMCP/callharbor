@@ -55,6 +55,11 @@ func TestMediaStreamSurvivesLateEchoesOfTrimmedMarks(t *testing.T) {
 		// built is closed when the sink factory has built the sink, so the
 		// test waits for the start frame to be handled, not for a sleep.
 		built = make(chan *telnyx.BridgeSink, 1)
+		// installed closes on the first ToProvider call. The endpoint calls it
+		// only for a frame dispatched to the installed sink, so it marks setup
+		// done. Building the sink is not enough: the loop installs it later.
+		installed   = make(chan struct{})
+		installOnce sync.Once
 	)
 	v, err := telnyx.NewVerifier(pub, telnyx.DefaultTolerance, time.Now)
 	if err != nil {
@@ -90,7 +95,10 @@ func TestMediaStreamSurvivesLateEchoesOfTrimmedMarks(t *testing.T) {
 			return nil, err
 		}
 		s.SetClock(clock.Now)
-		s.ToProvider = func([]byte) error { return nil }
+		s.ToProvider = func([]byte) error {
+			installOnce.Do(func() { close(installed) })
+			return nil
+		}
 		built <- s
 		return s, nil
 	})
@@ -107,6 +115,11 @@ func TestMediaStreamSurvivesLateEchoesOfTrimmedMarks(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	if err := s.Send(ctx, startFrame(t)); err != nil {
+		t.Fatal(err)
+	}
+	// One caller frame, so the install barrier above is reached: it is queued
+	// while setup is pending and replayed to the sink once it is installed.
+	if err := s.Send(ctx, endpointMediaAt(t, []byte{0xff}, 0)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -134,6 +147,13 @@ func TestMediaStreamSurvivesLateEchoesOfTrimmedMarks(t *testing.T) {
 	markMu.Unlock()
 	if len(issued) != chunks {
 		t.Fatalf("issued %d marks, want %d", len(issued), chunks)
+	}
+	// A mark echo sent while setup is pending is a frame-order violation, so
+	// wait until the sink is installed before any echo is sent.
+	select {
+	case <-installed:
+	case <-ctx.Done():
+		t.Fatal("stream sink never installed")
 	}
 
 	// Every chunk finishes and its echo is long overdue: the marks expire, and

@@ -304,7 +304,6 @@ func dxStart(t *testing.T, connect func(ctx context.Context) (realtime.Session, 
 // after every earlier echo has been classified.
 type dxHandle struct {
 	bridge *voicebridge.Bridge
-	ready  chan struct{}
 	dtmf   chan string
 	// stopOnClose makes closing the Telnyx stream cancel the run (production
 	// callstream behaviour). Without it the sink's Close is a no-op.
@@ -314,13 +313,18 @@ type dxHandle struct {
 	// outcome (for example UsageConfirmed after a provider close).
 	result chan voice.Result
 	// setupErr receives an AI setup failure, so a test fails with that error
-	// rather than waiting for ready. It is buffered so the factory never blocks.
+	// rather than waiting for the install barrier. It is buffered so the
+	// factory never blocks.
 	setupErr chan error
 }
 
 func newDxHandle() *dxHandle {
-	return &dxHandle{ready: make(chan struct{}), dtmf: make(chan string, 4), sinkDone: make(chan struct{}), result: make(chan voice.Result, 1), setupErr: make(chan error, 1)}
+	return &dxHandle{dtmf: make(chan string, 4), sinkDone: make(chan struct{}), result: make(chan voice.Result, 1), setupErr: make(chan error, 1)}
 }
+
+// dxPrimeDigit is the DTMF digit of the priming frame that dxStartWith sends
+// right after start. No test sends it, so it is never forwarded to dxHandle.
+const dxPrimeDigit = "#"
 
 // dxSync sends a DTMF frame and waits until CallHarbor has processed it.
 func dxSync(t *testing.T, s *telnyxfake.Stream, ctx context.Context, h *dxHandle, seq *int) {
@@ -377,12 +381,14 @@ func dxStartWith(t *testing.T, connect func(ctx context.Context) (realtime.Sessi
 	errs := make(chan error, 1)
 	stopRunFn := stopRun
 
-	// ready is closed when setup succeeds and setupErr receives a failure. Both
-	// are shared with the handle when a test passes one, and local otherwise, so
-	// every caller waits for setup to finish before it sends caller audio.
-	ready, setupErr := make(chan struct{}), make(chan error, 1)
+	// primed is closed by the priming frame's DTMF replay. The endpoint replays
+	// that frame only after it has installed the sink, so the replay is the
+	// install barrier. setupErr receives a setup failure. Both are local unless
+	// the test passes a handle, and every caller waits on them before it sends
+	// caller audio.
+	primed, setupErr := make(chan struct{}, 1), make(chan error, 1)
 	if h != nil {
-		ready, setupErr = h.ready, h.setupErr
+		setupErr = h.setupErr
 	}
 
 	var me *telnyx.MediaEndpoint
@@ -404,7 +410,15 @@ func dxStartWith(t *testing.T, connect func(ctx context.Context) (realtime.Sessi
 		sink.SetClock(clk.Now)
 		if h != nil {
 			h.bridge = b
-			sink.OnDTMF = func(d string) { h.dtmf <- d }
+		}
+		sink.OnDTMF = func(d string) {
+			if d == dxPrimeDigit {
+				primed <- struct{}{}
+				return
+			}
+			if h != nil {
+				h.dtmf <- d
+			}
 		}
 		ab, err := voicecall.NewAudioBridge(sink)
 		if err != nil {
@@ -426,11 +440,10 @@ func dxStartWith(t *testing.T, connect func(ctx context.Context) (realtime.Sessi
 			}
 			errs <- err
 		}()
-		// Ready means setup is complete: the session is connected and the run is
-		// running. It is closed only here, on success, so a test waiting on it
-		// sees the sink as ready and never a half-built one. A failed connect
-		// returns an error through the factory and is reported by the test.
-		close(ready)
+		// The factory has connected the session and started the run, but the
+		// endpoint loop has not installed the sink yet. The caller waits on the
+		// priming replay (see primed above) before it sends anything else. A
+		// failed connect returns an error here and is reported through setupErr.
 		if h != nil && h.stopOnClose {
 			return &dxStopSink{BridgeSink: sink, stop: stopRunFn, done: h.sinkDone}, nil
 		}
@@ -451,8 +464,15 @@ func dxStartWith(t *testing.T, connect func(ctx context.Context) (realtime.Sessi
 	if err := s.Send(ctx, []byte(start)); err != nil {
 		t.Fatal(err)
 	}
+	// The priming frame is the only frame queued while setup is pending, so it
+	// cannot overflow the pre-ready queue. It changes no caller audio, timing or
+	// ledger state, and it is consumed by primed rather than forwarded to h.dtmf.
+	prime := fmt.Sprintf(`{"event":"dtmf","stream_id":"dx-1","sequence_number":"2","dtmf":{"digit":"%s"}}`, dxPrimeDigit)
+	if err := s.Send(ctx, []byte(prime)); err != nil {
+		t.Fatal(err)
+	}
 	select {
-	case <-ready:
+	case <-primed:
 	case err := <-setupErr:
 		t.Fatalf("AI session setup failed: %v", err)
 	case <-ctx.Done():
