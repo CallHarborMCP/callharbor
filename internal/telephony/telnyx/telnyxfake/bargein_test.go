@@ -427,6 +427,11 @@ func runBargeIn(t *testing.T, leg audio.Format, connect func(ctx context.Context
 		if err != nil {
 			return nil, err
 		}
+		// The sink clock is frozen, so the pre-cut chunk is still playing when
+		// the cut arrives. On the wall clock, scheduling delay between the
+		// provider audio and the cut lets the 20 ms chunk finish first.
+		clk := &stepClock{t: time.Now()}
+		s.SetClock(clk.Now)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		p, err := connect(ctx, leg)
