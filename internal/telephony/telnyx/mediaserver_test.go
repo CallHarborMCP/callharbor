@@ -167,15 +167,22 @@ func TestMediaEndpointBridgesCallerAudioAndEvents(t *testing.T) {
 		startFrame(t),
 		endpointMedia(t, "inbound", pcmu),
 		mustJSON(t, map[string]any{"event": "dtmf", "stream_id": "s1", "dtmf": map[string]any{"digit": "5"}}),
-		mustJSON(t, map[string]any{"event": "error", "stream_id": "s1", "payload": map[string]any{"code": 40010, "title": "t"}}),
-		mustJSON(t, map[string]any{"event": "stop", "stream_id": "s1"}),
 	} {
 		if err := s.Send(ctx, f); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// The DTMF is the last queued frame, so its replay means the sink is
+	// installed and the queue has been replayed. A stop or fatal error sent
+	// while setup is pending would end the stream and drop the queue by design.
+	awaitDTMFReplayed(t, h, "5")
+	// Code 40010 is fatal, so it closes the stream when it is dispatched after
+	// setup. It is sent only now, so it is not handled as a pre-ready error.
+	if err := s.Send(ctx, mustJSON(t, map[string]any{"event": "error", "stream_id": "s1", "payload": map[string]any{"code": 40010, "title": "t"}})); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Recv(ctx); err == nil {
-		t.Fatal("server should close the stream after stop")
+		t.Fatal("server should close the stream after the fatal error frame")
 	}
 
 	h.rec.mu.Lock()

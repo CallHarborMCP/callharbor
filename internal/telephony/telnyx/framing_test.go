@@ -130,6 +130,10 @@ func TestInboundReorderedAndDuplicateFramesReachProviderInOrder(t *testing.T) {
 		mu     sync.Mutex
 		inputs [][]byte
 	)
+	// installed closes on the first ToProvider call. That call is a replayed or
+	// live media frame dispatched to the installed sink, so it marks setup done.
+	installed := make(chan struct{})
+	var installOnce sync.Once
 	v, err := telnyx.NewVerifier(pub, telnyx.DefaultTolerance, time.Now)
 	if err != nil {
 		t.Fatal(err)
@@ -148,6 +152,7 @@ func TestInboundReorderedAndDuplicateFramesReachProviderInOrder(t *testing.T) {
 			return nil, err
 		}
 		s.ToProvider = func(p []byte) error {
+			installOnce.Do(func() { close(installed) })
 			mu.Lock()
 			defer mu.Unlock()
 			inputs = append(inputs, append([]byte(nil), p...))
@@ -181,6 +186,13 @@ func TestInboundReorderedAndDuplicateFramesReachProviderInOrder(t *testing.T) {
 		if err := s.Send(ctx, rtpFrame(t, uint32(160*idx), frames[idx])); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// A stop sent while setup is pending drops the queued frames by design, so
+	// wait until the sink is installed and the queue has been replayed.
+	select {
+	case <-installed:
+	case <-ctx.Done():
+		t.Fatal("stream sink never installed")
 	}
 	if err := s.Send(ctx, mustJSON(t, map[string]any{"event": "stop", "stream_id": "s1"})); err != nil {
 		t.Fatal(err)

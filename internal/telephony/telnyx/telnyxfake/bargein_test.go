@@ -186,6 +186,7 @@ func runBargeInStreaming(t *testing.T, leg audio.Format, localTurns bool, expect
 		marked     chan struct{}
 		processed  chan struct{}
 		speechEnds *atomic.Int64
+		installed  chan struct{}
 	}
 	ready := make(chan cutHandle, 1)
 	var me *telnyx.MediaEndpoint
@@ -211,8 +212,15 @@ func runBargeInStreaming(t *testing.T, leg audio.Format, localTurns bool, expect
 		if err != nil {
 			return nil, err
 		}
-		s.ToProvider = func(in []byte) error { return p.AppendAudio(context.Background(), in) }
-		h := cutHandle{sink: s, bridge: b, marked: make(chan struct{}, 4), processed: make(chan struct{}, 32), speechEnds: &atomic.Int64{}}
+		// ToProvider runs only for a media frame that the endpoint dispatches to
+		// the installed sink, so its first call marks installation.
+		installed := make(chan struct{})
+		var installOnce sync.Once
+		s.ToProvider = func(in []byte) error {
+			installOnce.Do(func() { close(installed) })
+			return p.AppendAudio(context.Background(), in)
+		}
+		h := cutHandle{sink: s, bridge: b, marked: make(chan struct{}, 4), processed: make(chan struct{}, 32), speechEnds: &atomic.Int64{}, installed: installed}
 		if localTurns {
 			// Mirrors voicecall.AudioBridge → voice.pumpSpeech: only an end edge reopens.
 			s.OnCallerSpeech = func(ev telnyx.SpeechEvent) {
@@ -264,6 +272,9 @@ func runBargeInStreaming(t *testing.T, leg audio.Format, localTurns bool, expect
 	case <-ctx.Done():
 		t.Fatal("stream sink never created")
 	}
+	// The caller frame above is replayed only once the sink is installed. Wait
+	// for that, so the cut below happens after the pre-cut caller frame.
+	awaitInstalled(t, ctx, h.installed)
 
 	recv := func() string {
 		b, err := s.Recv(ctx)
@@ -372,6 +383,18 @@ func runBargeInStreaming(t *testing.T, leg audio.Format, localTurns bool, expect
 	}
 }
 
+// awaitInstalled blocks until the endpoint has installed the sink, as signalled
+// by its first dispatched media frame. It is a happens-before barrier, not a
+// sleep.
+func awaitInstalled(t *testing.T, ctx context.Context, installed <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-installed:
+	case <-ctx.Done():
+		t.Fatal("stream sink never installed")
+	}
+}
+
 func runBargeIn(t *testing.T, leg audio.Format, connect func(ctx context.Context, leg audio.Format) (providerSession, error)) {
 	t.Helper()
 	priv, pub := newKeys(t)
@@ -382,9 +405,10 @@ func runBargeIn(t *testing.T, leg audio.Format, connect func(ctx context.Context
 	}
 
 	type cutHandle struct {
-		sink   *telnyx.BridgeSink
-		bridge *voicebridge.Bridge
-		marked chan struct{}
+		sink      *telnyx.BridgeSink
+		bridge    *voicebridge.Bridge
+		marked    chan struct{}
+		installed chan struct{}
 	}
 	ready := make(chan cutHandle, 1)
 	var me *telnyx.MediaEndpoint
@@ -409,8 +433,15 @@ func runBargeIn(t *testing.T, leg audio.Format, connect func(ctx context.Context
 		if err != nil {
 			return nil, err
 		}
-		s.ToProvider = func(in []byte) error { return p.AppendAudio(context.Background(), in) }
-		h := cutHandle{sink: s, bridge: b, marked: make(chan struct{}, 4)}
+		// ToProvider runs only for a media frame that the endpoint dispatches to
+		// the installed sink, so its first call marks installation.
+		installed := make(chan struct{})
+		var installOnce sync.Once
+		s.ToProvider = func(in []byte) error {
+			installOnce.Do(func() { close(installed) })
+			return p.AppendAudio(context.Background(), in)
+		}
+		h := cutHandle{sink: s, bridge: b, marked: make(chan struct{}, 4), installed: installed}
 		go func() {
 			for {
 				ev, err := p.Next(context.Background())
@@ -451,6 +482,9 @@ func runBargeIn(t *testing.T, leg audio.Format, connect func(ctx context.Context
 	case <-ctx.Done():
 		t.Fatal("stream sink never created")
 	}
+	// The mark echo below is a client frame. Sent while setup is pending, it is
+	// a frame-order violation, so wait until the sink is installed.
+	awaitInstalled(t, ctx, h.installed)
 
 	recv := func() string {
 		b, err := s.Recv(ctx)
