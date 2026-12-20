@@ -1,6 +1,6 @@
 [tools]
 go = "1.27.5"
-node = "26.15.0"
+node = "26.15.1"
 "aqua:golangci/golangci-lint" = "2.16.0"
 "aqua:securego/gosec" = "2.30.0"
 "aqua:gitleaks/gitleaks" = "8.30.1"
