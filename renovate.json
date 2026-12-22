@@ -15,9 +15,15 @@
   "automerge": false,
   "packageRules": [
     {
-      "description": "Playwright client and browser image move together: the container must match @playwright/test (web/tests-e2e/browser.Dockerfile).",
+      "description": "Playwright client and browser image should move together: the container must match @playwright/test (web/tests-e2e/browser.Dockerfile). minimumGroupSize 2 holds the branch while npm is inside minimumReleaseAge. Not atomic: if a second Playwright release lands inside minimumReleaseAge, the group PR can pair the older aged npm version with the newer image, and browser-e2e fails until the newer npm ages and Renovate updates the branch. An npm-only update (for example a vulnerability alert) inherits minimumGroupSize 2 and waits under 'Group Size Not Met' on the Dependency Dashboard.",
       "matchPackageNames": ["@playwright/test", "mcr.microsoft.com/playwright"],
-      "groupName": "playwright"
+      "groupName": "playwright",
+      "minimumGroupSize": 2
+    },
+    {
+      "description": "Renovate provides no release timestamp for mcr.microsoft.com tags, so the image would stay pending and block the playwright group. Its age is not gated here: minimumGroupSize holds an image-only update until npm joins it, and it can pair with an older aged npm version (see the playwright group rule).",
+      "matchPackageNames": ["mcr.microsoft.com/playwright"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
       "description": "Workaround for https://github.com/renovatebot/renovate/issues/45236: applies to tag+digest Docker Hub pins, whose age is enforced at lookup via the tag's Docker Hub tag_last_pushed. Known limitation: if the Docker Hub tag API is unavailable and Renovate falls back to registry tags without a timestamp, the update is not age-gated. Remove once that upstream issue is fixed.",
