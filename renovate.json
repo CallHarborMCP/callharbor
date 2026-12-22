@@ -15,13 +15,13 @@
   "automerge": false,
   "packageRules": [
     {
-      "description": "Playwright client and browser image move together: the container must match @playwright/test (web/tests-e2e/browser.Dockerfile). minimumGroupSize: while npm is inside minimumReleaseAge, Renovate drops it from the branch and the branch (with the image) waits, so the image normally ships only with an npm version that has passed the age gate.",
+      "description": "Playwright client and browser image should move together: the container must match @playwright/test (web/tests-e2e/browser.Dockerfile). minimumGroupSize 2 holds the branch while npm is inside minimumReleaseAge. Not atomic: if a second Playwright release lands inside minimumReleaseAge, the group PR can pair the older aged npm version with the newer image, and browser-e2e fails until the newer npm ages and Renovate updates the branch. An npm-only update (for example a vulnerability alert) inherits minimumGroupSize 2 and waits under 'Group Size Not Met' on the Dependency Dashboard.",
       "matchPackageNames": ["@playwright/test", "mcr.microsoft.com/playwright"],
       "groupName": "playwright",
       "minimumGroupSize": 2
     },
     {
-      "description": "Renovate provides no release timestamp for mcr.microsoft.com tags, so the image would stay pending and block the playwright group. Its age is not gated here: minimumGroupSize holds an image-only update until the age-gated npm update joins it in the playwright group, or until someone approves the group on the Dependency Dashboard.",
+      "description": "Renovate provides no release timestamp for mcr.microsoft.com tags, so the image would stay pending and block the playwright group. Its age is not gated here: minimumGroupSize holds an image-only update until npm joins it, and it can pair with an older aged npm version (see the playwright group rule).",
       "matchPackageNames": ["mcr.microsoft.com/playwright"],
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
