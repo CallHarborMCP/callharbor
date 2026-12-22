@@ -36,7 +36,7 @@ The visual server has no public URL, so OAuth and MCP routes do not exist on it.
 
 ## The browser container
 
-Visual projects render in the pinned image `mcr.microsoft.com/playwright`, so screenshots match on any host. `web/tests-e2e/browser.Dockerfile` holds the one `FROM` line that names the image. Renovate tracks that file and groups it with `@playwright/test` under the `playwright` group.
+Visual projects render in the pinned image `mcr.microsoft.com/playwright`, so screenshots match on any host. `web/tests-e2e/browser.Dockerfile` holds the one `FROM` line that names the image. Renovate tracks that file and groups it with `@playwright/test` under the `playwright` group. Renovate has no release timestamp for Microsoft tags, so it does not age-gate the image. The image normally moves only with an npm version that has passed the 3-day `minimumReleaseAge`.
 
 `web/tests-e2e/browser-server.sh` starts the container in the foreground with `docker run --name`, a unique per-run name, `--network host`, `--init`, `--rm`, and a read-only mount of `web/node_modules`. Playwright connects to it over `ws://127.0.0.1:4180/`. The script's EXIT trap removes the container by name when the script exits normally. A killed run may not reach the trap, so `--rm` (the container is removed when it stops) and the unique per-run name are the backstop. A leftover container from a killed run is removed by `docker rm` if you need to clear it by hand.
 
