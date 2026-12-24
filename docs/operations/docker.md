@@ -201,6 +201,7 @@ For a source-build upgrade (for published releases see [Published releases](#pub
   set -euo pipefail
   NEW_REV=vX.Y.Z   # replace with the tag or commit you are installing
   git fetch --tags origin
+  if ! git diff --quiet HEAD -- compose.yaml; then echo 'compose.yaml in this checkout is modified (an earlier rollback may have left it); see the paragraph below the block. Not built.' >&2; exit 1; fi
   git switch --detach "$NEW_REV"
   NEW_TAG="callharbor:src-$(git rev-parse HEAD)"
   if grep -qF "$NEW_TAG" .env; then echo 'This revision is already installed; stop.' >&2; exit 1; fi
@@ -209,7 +210,7 @@ For a source-build upgrade (for published releases see [Published releases](#pub
 )
 ```
 
-If `git switch` refuses because an earlier rollback left a changed `compose.yaml`, save a copy outside the checkout, run `git restore compose.yaml`, and run the block again.
+If the block stops because an earlier rollback left a changed `compose.yaml`, save a copy outside the checkout (for example `cp compose.yaml "$(mktemp "$HOME/compose.yaml.XXXXXX")"`), run `git restore compose.yaml`, and run the block again.
 
 3. Start the new image. The block writes `upgrade-started` into the record first, so the record can then be used only for a rollback:
 
@@ -220,8 +221,14 @@ If `git switch` refuses because an earlier rollback left a changed `compose.yaml
   NEW_TAG=callharbor:src-REVISION   # the image printed by step 2
   if [[ ! -s "$RECORD/backup-name" || ! -f "$RECORD/.env" || ! -f "$RECORD/compose.yaml" ]]; then echo "Record $RECORD is incomplete; stop." >&2; exit 1; fi
   docker image inspect "$NEW_TAG" >/dev/null
-  sed -i "s|^CALLHARBOR_IMAGE=.*|CALLHARBOR_IMAGE=$NEW_TAG|" .env
-  if [[ "$(docker compose config --images callharbor)" != "$NEW_TAG" ]]; then echo 'Compose would not start the new image; check .env, exported variables and compose.override.yaml. Not started.' >&2; exit 1; fi
+  if grep -qF "$NEW_TAG" "$RECORD/.env"; then echo "Record $RECORD already names $NEW_TAG; use the record of the old revision. Not started." >&2; exit 1; fi
+  # Check the effective image on a copy first, so a refusal leaves .env unchanged.
+  TMP_ENV=$(mktemp .env.XXXXXX)
+  cp -p .env "$TMP_ENV"
+  sed -i "s|^CALLHARBOR_IMAGE=.*|CALLHARBOR_IMAGE=$NEW_TAG|" "$TMP_ENV"
+  EFFECTIVE_IMAGE=$(docker compose --env-file "$TMP_ENV" config --images callharbor)
+  if ! grep -Fqx "$NEW_TAG" <<< "$EFFECTIVE_IMAGE"; then rm -f "$TMP_ENV"; echo 'Compose would not start the new image; check .env, exported variables and compose.override.yaml. Not started.' >&2; exit 1; fi
+  mv "$TMP_ENV" .env
   : > "$RECORD/upgrade-started"
   docker compose up -d
 )

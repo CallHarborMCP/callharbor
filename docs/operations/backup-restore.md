@@ -237,8 +237,8 @@ Choose a release **newer** than the installed one. An older release would be an 
     exit 1
   fi
 
-  if grep -qE '^[[:space:]]*export[[:space:]]|^[[:space:]]+[A-Z_]|^[A-Z0-9_]+[[:space:]]+=' .env; then
-    echo 'Write every setting in .env as KEY=value, without export or spaces around the name; stop.' >&2
+  if grep -qE '^[[:space:]]*export[[:space:]]|^[[:space:]]+[A-Z_]|^[A-Z0-9_]+[[:space:]]+=|^[A-Z0-9_]+[[:space:]]*:' .env; then
+    echo 'Write every setting in .env as KEY=value (no export, spaces or ":" after the name); stop.' >&2
     exit 1
   fi
 
@@ -246,8 +246,8 @@ Choose a release **newer** than the installed one. An older release would be an 
   docker compose config --quiet
   FILES=(-f "$STAGE/compose.yaml")
   if [[ -e compose.override.yaml ]]; then FILES+=(-f compose.override.yaml); fi
-  EFFECTIVE_IMAGE=$(CALLHARBOR_IMAGE="$IMAGE_REF" docker compose --project-directory "$INSTALL" --env-file .env "${FILES[@]}" config --images callharbor)
-  if [[ "$EFFECTIVE_IMAGE" != "$IMAGE_REF" ]]; then
+  EFFECTIVE_IMAGE=$(CALLHARBOR_IMAGE="$IMAGE_REF" docker compose --project-directory "$INSTALL" --env-file "$STAGE/example.env" --env-file .env "${FILES[@]}" config --images callharbor)
+  if ! grep -Fqx "$IMAGE_REF" <<< "$EFFECTIVE_IMAGE"; then
     echo 'compose.override.yaml sets its own image, so the new release would not run; remove that setting. Stop.' >&2
     exit 1
   fi
@@ -287,10 +287,9 @@ Choose a release **newer** than the installed one. An older release would be an 
   # Apply the release configuration. Keep the installed .env values and paths.
   cp "$STAGE/compose.yaml" compose.yaml
   sed -i "s|^CALLHARBOR_IMAGE=.*|CALLHARBOR_IMAGE=$IMAGE_REF|" .env
-  [[ -z "$(tail -c1 .env)" ]] || printf '\n' >> .env   # keep appended keys on their own lines
   while IFS= read -r line; do
     key=${line%%=*}
-    grep -q "^$key=" .env || printf '%s\n' "$line" >> .env
+    grep -q "^$key=" .env || sed -i "\$a $line" .env   # in place, so the mode is kept; adds a missing final newline
   done < <(grep -E '^[A-Z_][A-Z0-9_]*=' "$STAGE/example.env")
 
   docker compose config --quiet
@@ -429,11 +428,10 @@ Block C stops the upgraded service before the restore. If block C fails, the ins
   TMP_ENV=$(mktemp "$INSTALL/.env.XXXXXX")
   cp -p "$RECORD/compose.yaml" "$TMP_COMPOSE"
   cp -p "$RECORD/.env" "$TMP_ENV"
-  [[ -z "$(tail -c1 "$TMP_ENV")" ]] || printf '\n' >> "$TMP_ENV"   # a missing final newline would merge lines
   if grep -q '^CALLHARBOR_DATA_VOLUME=' "$TMP_ENV"; then
     sed -i "s|^CALLHARBOR_DATA_VOLUME=.*|CALLHARBOR_DATA_VOLUME=$NEW_VOLUME|" "$TMP_ENV"
   else
-    printf 'CALLHARBOR_DATA_VOLUME=%s\n' "$NEW_VOLUME" >> "$TMP_ENV"
+    sed -i "\$a CALLHARBOR_DATA_VOLUME=$NEW_VOLUME" "$TMP_ENV"   # in place, so the mode is kept; adds a missing final newline
   fi
   RUNTIME_ENV=$(sed -n 's/^CALLHARBOR_OPTIONAL_ENV_FILE=//p' "$TMP_ENV")
   if [[ -n "$RUNTIME_ENV" && ! -f "$RECORD/runtime.env" ]]; then
@@ -444,8 +442,8 @@ Block C stops the upgraded service before the restore. If block C fails, the ins
   TMP_RUNTIME=""
   if [[ -n "$RUNTIME_ENV" ]]; then
     TMP_RUNTIME=$(mktemp "$(dirname "$RUNTIME_ENV")/.runtime.env.XXXXXX")
-    grep -vE '^[[:space:]]*(export[[:space:]]+)?CALLHARBOR_(PUBLIC_URL|OIDC_CONFIG_FILE)[[:space:]]*=' "$RECORD/runtime.env" > "$TMP_RUNTIME" || true
-    chmod --reference="$RECORD/runtime.env" "$TMP_RUNTIME"
+    cp -p "$RECORD/runtime.env" "$TMP_RUNTIME"   # keeps the recorded mode and owner
+    sed -i -E '/^[[:space:]]*(export[[:space:]]+)?CALLHARBOR_(PUBLIC_URL|OIDC_CONFIG_FILE)[[:space:]]*=/d' "$TMP_RUNTIME"
   fi
 
   # Move aside any override added after the upgrade (any Compose override name).
@@ -506,8 +504,7 @@ Then verify locally: sign in with an existing standalone account, and confirm th
   RUNTIME_ENV=$(sed -n 's/^CALLHARBOR_OPTIONAL_ENV_FILE=//p' .env)
   if [[ -n "$RUNTIME_ENV" && -e "$RECORD/runtime.env" ]]; then
     TMP_RUNTIME=$(mktemp "$(dirname "$RUNTIME_ENV")/.runtime.env.XXXXXX")
-    cp "$RECORD/runtime.env" "$TMP_RUNTIME"
-    chmod --reference="$RECORD/runtime.env" "$TMP_RUNTIME"
+    cp -p "$RECORD/runtime.env" "$TMP_RUNTIME"
     mv "$TMP_RUNTIME" "$RUNTIME_ENV"
   fi
 
