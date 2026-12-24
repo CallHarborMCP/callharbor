@@ -213,7 +213,7 @@ Choose a version:
 - Version tags (`vX.Y.Z`) are immutable. Do not use `latest`; it is not a version pin.
 - Nothing updates automatically. Compose pulls an image only when that exact reference is missing locally, and it never refreshes an existing one.
 
-To upgrade an installed published release, follow [Upgrades](backup-restore.md#upgrades). To roll back, follow [Rollback](backup-restore.md#rollback).
+To upgrade an installed published release, follow [Upgrades](backup-restore.md#upgrades), and choose a release newer than the installed one; the upgrade does not downgrade. To roll back, follow [Rollback](backup-restore.md#rollback).
 
 ## Subcommands
 
