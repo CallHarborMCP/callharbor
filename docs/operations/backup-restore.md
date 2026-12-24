@@ -203,7 +203,7 @@ Choose a release **newer** than the installed one. An older release would be an 
 )
 ```
 
-**Block B upgrades the installation. It causes downtime.** Before you run it, close public ingress at your reverse proxy, and let live calls finish first: stopping the service ends them. Keep ingress closed until the sign-in check below passes. A rollback restores the backup taken during the upgrade, so anything written after that backup is lost. Set `STAGE` to the path printed by block A, then run it from any directory. It refuses if you have exported `CALLHARBOR_*` or `COMPOSE_*` variables in the shell, because those override `.env`. This procedure does not support `COMPOSE_` settings in `.env`, and block B refuses one. It saves a rollback record outside the install directory, stops the service, takes an offline backup with the current image, and then applies the release configuration. It never copies the master key.
+**Block B upgrades the installation. It causes downtime.** Before you run it, close public ingress at your reverse proxy, and let queued and live calls finish first: stopping the service ends live calls, and queued calls can be dialled when the new version starts. Keep ingress closed until the sign-in check below passes. A rollback restores the backup taken during the upgrade, so anything written after that backup is lost. Set `STAGE` to the path printed by block A, then run it from any directory. It refuses if you have exported `CALLHARBOR_*` or `COMPOSE_*` variables in the shell, because those override `.env`. This procedure does not support `COMPOSE_` settings in `.env`, and block B refuses one. It saves a rollback record outside the install directory, stops the service, takes an offline backup with the current image, and then applies the release configuration. It never copies the master key file.
 
 ```bash
 (
@@ -237,8 +237,20 @@ Choose a release **newer** than the installed one. An older release would be an 
     exit 1
   fi
 
-  # Check the existing installation before stopping it.
+  if grep -qE '^[[:space:]]*export[[:space:]]|^[[:space:]]+[A-Z_]|^[A-Z0-9_]+[[:space:]]+=' .env; then
+    echo 'Write every setting in .env as KEY=value, without export or spaces around the name; stop.' >&2
+    exit 1
+  fi
+
+  # Check the existing installation, and the release file with your override, before stopping anything.
   docker compose config --quiet
+  FILES=(-f "$STAGE/compose.yaml")
+  if [[ -e compose.override.yaml ]]; then FILES+=(-f compose.override.yaml); fi
+  EFFECTIVE_IMAGE=$(CALLHARBOR_IMAGE="$IMAGE_REF" docker compose --project-directory "$INSTALL" --env-file .env "${FILES[@]}" config --images callharbor)
+  if [[ "$EFFECTIVE_IMAGE" != "$IMAGE_REF" ]]; then
+    echo 'compose.override.yaml sets its own image, so the new release would not run; remove that setting. Stop.' >&2
+    exit 1
+  fi
   # After a failed run, a new record would save the half-changed configuration as the "previous" one.
   if grep -qF "$IMAGE_REF" .env || [[ -z "$(docker compose ps --status running -q callharbor)" ]]; then
     echo 'The installed .env already names this release, or the service is not running. If an earlier run of block B failed, do not repeat it: follow "If block B stopped" below with the record that run printed. Not started.' >&2
@@ -297,9 +309,9 @@ Choose a release **newer** than the installed one. An older release would be an 
 )
 ```
 
-Then sign in locally with an existing standalone account, at the address `docker compose port callharbor 8080` prints, and confirm your data is present. Reopen public ingress only after this check passes.
+Then sign in locally with an existing standalone account, at `http://localhost:<port>` with the port that `docker compose port callharbor 8080` prints, and confirm your data is present. Reopen public ingress only after this check passes.
 
-The record directory holds the pre-upgrade `compose.yaml`, `.env`, any `compose.override.yaml`, the runtime settings file, and the backup name. It never holds the master key. Keep the record, the previous image reference, the backup and the master key until the upgrade is confirmed. Copy the backup off-host, because later backups prune backups older than `CALLHARBOR_BACKUP_RETENTION_DAYS`.
+The record directory holds the pre-upgrade `compose.yaml`, `.env`, any `compose.override.yaml`, the runtime settings file, and the backup name. It does not copy the master key file. If you set the key itself as `CALLHARBOR_MASTER_KEY` in the runtime settings file, the record contains it, so protect the record like the key. Keep the record, the previous image reference, the backup and the master key until the upgrade is confirmed. Copy the backup off-host, because later backups prune backups older than `CALLHARBOR_BACKUP_RETENTION_DAYS`.
 
 **If block B stopped with an error after it printed a rollback record, do not run it again and do not start the service by hand.** Use that record with one of the two recoveries below. Block B refuses to run while the service is stopped or `.env` already names the target release, because a second record would save the changed configuration as the previous one. If it stopped before it printed a record, nothing has changed: fix the reported problem and run it again.
 
@@ -315,16 +327,18 @@ The record directory holds the pre-upgrade `compose.yaml`, `.env`, any `compose.
     echo "$RECORD/upgrade-started exists: the new version may have started. Do not run this snippet; use the Rollback section." >&2
     exit 1
   fi
+  if [[ -e "$RECORD/recovered" ]]; then echo "$RECORD was already used for a recovery; use the record of the latest block B run. Stop." >&2; exit 1; fi
   EXPORTED=$(env | grep -E '^(CALLHARBOR|COMPOSE)_' | cut -d= -f1 || true)
   if [[ -n "$EXPORTED" ]]; then echo "Unset these exported variables first: $(tr '\n' ' ' <<< "$EXPORTED")" >&2; exit 1; fi
   cd "$INSTALL"
   cp -p "$RECORD/compose.yaml" "$RECORD/.env" .
   docker compose config --quiet
   docker compose up -d
+  : > "$RECORD/recovered"   # a later upgrade makes its own record
 )
 ```
 
-If the marker is absent, the new version never ran on the data volume, so no data restore is needed. The backup and key are unchanged. The snippet writes nothing to the record. If its own `up -d` fails, check the error and run the snippet again; it is safe to repeat while the marker is absent. After the snippet's `up -d` succeeds, run `docker compose port callharbor 8080` in the install directory, check `curl -fsS http://<address>/readyz`, and sign in locally as in the block B check. Reopen public ingress only after that.
+If the marker is absent, the new version never ran on the data volume, so no data restore is needed. The backup and key are unchanged. If the snippet's own `up -d` fails, check the error and run the snippet again. After it succeeds, it marks the record as used and refuses it from then on, because a later upgrade makes its own record. After the snippet's `up -d` succeeds, run `docker compose port callharbor 8080` in the install directory, check `curl -fsS http://<address>/readyz`, and sign in locally as in the block B check. Reopen public ingress only after that.
 
 **If block B stops after the marker was written**, including when its own `docker compose up -d` fails, treat the new version as possibly started, because it may already have migrated the database. Use the rollback below, which restores the backup into a new volume. Never start the old image on the upgraded volume.
 
@@ -452,7 +466,7 @@ Block C stops the upgraded service before the restore. If block C fails, the ins
   docker compose config --quiet
   EFFECTIVE=$(docker compose config)
   if grep -qE 'CALLHARBOR_(PUBLIC_URL|OIDC_CONFIG_FILE)' <<< "$EFFECTIVE"; then
-    echo 'The effective configuration still sets CALLHARBOR_PUBLIC_URL or CALLHARBOR_OIDC_CONFIG_FILE. If that comes from compose.override.yaml in the record, edit the copy in the record, not the live file, because Block D copies the record back over the live file. Keep a copy of the original, then run block D again. After Block D succeeds and before Block E, put the original back as compose.override.yaml in the install directory, so the start in Block E applies it. Not started.' >&2
+    echo 'The effective configuration still sets CALLHARBOR_PUBLIC_URL or CALLHARBOR_OIDC_CONFIG_FILE. Not started. Do not start the service by hand or run block E. Remove the setting from compose.override.yaml or compose.yaml in the record, not from the live file, because block D copies the record over it. Keep a copy of the original file, then run block D again. After block D succeeds and before block E, put the original file back in the install directory.' >&2
     exit 1
   fi
   docker compose up -d
@@ -512,7 +526,7 @@ Then verify locally: sign in with an existing standalone account, and confirm th
 
 Reopen public ingress yourself after this block passes and the review above is complete.
 
-**Source build.** Block B needs a published release, so a source build uses its own record, made in the order given in [Image selection and published releases](docker.md#image-selection-and-published-releases). Make it while the old revision is still checked out, before you check out the new one: after the checkout, the `compose.yaml` in the checkout is the new one, so a later record would not roll back. Stop the service and take the backup with the `stop` and `run ... backup` steps of the [offline form](#offline-with-the-server-stopped), but not its final `start`. Keep the service stopped until the new tag starts, so no writes fall between the backup and the upgrade. Then, in a new private directory outside the install directory (`RECORD=$(mktemp -d "$HOME/callharbor-rollback-record.XXXXXX")` with `umask 077`), copy `compose.yaml`, `.env`, `compose.override.yaml` (only if it exists) and the runtime settings file as `runtime.env`, and write the backup name to `$RECORD/backup-name`. Blocks C, D and E read these names. Confirm the old tag still exists with `docker image inspect <old-tag> --format '{{.Id}}'`. The recorded `.env` names the old tag, because you copy it before you change `CALLHARBOR_IMAGE`, and D restores that line. If your checkout is not `$HOME/callharbor`, set `INSTALL` to its path at the top of each of blocks C, D and E.
+**Source build.** Block B needs a published release, so a source build uses its own record, made in the order given in [Image selection and published releases](docker.md#image-selection-and-published-releases). Make it while the old revision is still checked out, before you check out the new one: after the checkout, the `compose.yaml` in the checkout is the new one, so a later record would not roll back. Stop the service and take the backup with the `stop` and `run ... backup` steps of the [offline form](#offline-with-the-server-stopped), but not its final `start`. Keep the service stopped until the new tag starts, so no writes fall between the backup and the upgrade. Then, in a new private directory outside the install directory (`RECORD=$(mktemp -d "$HOME/callharbor-rollback-record.XXXXXX")` with `umask 077`), copy `compose.yaml`, `.env`, `compose.override.yaml` (only if it exists) and the runtime settings file as `runtime.env`, and write the backup name to `$RECORD/backup-name`. Blocks C, D and E read these names. The start step in docker.md writes `upgrade-started` into the record before it starts the new tag; without that file, the recovery snippet above cannot tell that the new version may have run. Confirm the old tag still exists with `docker image inspect <old-tag> --format '{{.Id}}'`. The recorded `.env` names the old tag, because you copy it before you change `CALLHARBOR_IMAGE`, and D restores that line. If your checkout is not `$HOME/callharbor`, set `INSTALL` to its path at the top of the recovery snippet and of each of blocks C, D and E.
 
 Cleanup: block C leaves a `ch-restore-<UTC>_default` network. After the restored service is verified, remove it with `docker compose -p <project> down`, where `<project>` is the printed volume name without its `-data` suffix (for example `ch-restore-20261224t164128z`). Do not add `-v`, because that would remove the restored volume. Check the restored volume still exists with `docker volume inspect <volume>`. Keep the upgraded volume until the restored instance has run for as long as you need, then remove it with `docker volume rm` only after confirming you no longer need it. Keep the previous image, the record, the backup and the master key until then.
 
