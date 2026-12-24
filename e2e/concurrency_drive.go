@@ -260,3 +260,6 @@ func waitStreamHas(ctx context.Context, c *concurrentCall, timeout time.Duration
 		}
 	}
 }
+
+// perfSpeechFrames is the loud caller prefix of a perf call. The rest is quiet.
+const perfSpeechFrames = 25

@@ -266,14 +266,6 @@ func waitStatus(t *testing.T, sess *mcp.ClientSession, callID, want string) {
 	}
 }
 
-// getCallByID reads a call through MCP get_call for any call id.
-func getCallByID(t *testing.T, sess *mcp.ClientSession, callID string) callView {
-	t.Helper()
-	var v callView
-	mustJSON(t, callTool(t, sess, "get_call", map[string]any{"call_id": callID}), &v)
-	return v
-}
-
 // transcriptByID reads every transcript page for any call id through MCP.
 func transcriptByID(t *testing.T, sess *mcp.ClientSession, callID string) []transcriptTurn {
 	t.Helper()

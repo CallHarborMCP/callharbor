@@ -74,3 +74,39 @@ func optInRecording(t *testing.T, s *Session) {
 		map[string]any{"enabled": true, "acknowledged": true})
 	expectStatus(t, "recording opt-in", status, http.StatusOK, body)
 }
+
+// simLabel maps an API protocol name onto the voice simulator's connection label.
+func simLabel(protocol string) string {
+	if protocol == "live_ws" {
+		return "live"
+	}
+	return "realtime"
+}
+
+// voiceBase is the control base URL of the simulator that serves a protocol.
+func voiceBase(cfg Config, protocol string) string {
+	if protocol == "live_ws" {
+		return cfg.LiveURL
+	}
+	return cfg.RealtimeURL
+}
+
+// simEndpoint is the AI profile endpoint for a protocol: the WebSocket URL the
+// app dials on the internal network, which the probe validated for each mode.
+func simEndpoint(protocol string) string {
+	if protocol == "live_ws" {
+		return "wss://live-sim/v1/live/sessions"
+	}
+	return "wss://realtime-sim/v1/realtime"
+}
+
+// readPublicFile reads a public file from the secrets volume. Only the
+// certificate and the webhook public key are public; they are not secrets.
+func readPublicFile(t *testing.T, name string) string {
+	t.Helper()
+	v, err := readKey("/run/secrets/" + name)
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return v
+}
