@@ -22,12 +22,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # Only lint needs history: gitleaks git scans the log. No stage reads tags or runs gh.
-          # Strings, not numbers: 0 is falsy, so `cond && 0 || 1` would give 1 for lint too.
-          fetch-depth: ${{ matrix.stage == 'lint' && '0' || '1' }}
+          # Full history for lint (gitleaks git scans the log) and candidate (verify-release-artifacts.sh
+          # checks tag ancestry against origin/main). Strings, not numbers: 0 is falsy in `cond && 0 || 1`.
+          fetch-depth: ${{ (matrix.stage == 'lint' || matrix.stage == 'candidate') && '0' || '1' }}
       - uses: jdx/mise-action@v5
       - name: Run verification stage
+        if: matrix.stage != 'candidate'
         run: mise exec -- bash scripts/verify-local.sh --full --stage ${{ matrix.stage }}
+      # The candidate stage reads the published releases through gh. Only this step receives the token.
+      - name: Run candidate stage
+        if: matrix.stage == 'candidate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mise exec -- bash scripts/verify-local.sh --full --stage candidate
       - name: Upload Go coverage artifact
         if: success() && matrix.stage == 'go-test'
         uses: actions/upload-artifact@v7
@@ -56,7 +63,9 @@ jobs:
       # Feature PRs must add actual reproducible product tests to verify-local.sh.
       # Telnyx calls and paid AI are never used in CI.
 
-  # Native arm64 candidate: build, package and smoke-test without push, GHCR login or secrets.
+  # Native arm64 candidate: the same candidate stage as the verify matrix, on a native arm64 runner.
+  # Needs the release history (select-release.sh reads the published releases through gh) and GH_TOKEN for
+  # gh; the stage uses no mise tools. Only the candidate step receives the token.
   arm64-candidate:
     name: arm64-candidate
     runs-on: ubuntu-26.04-arm
@@ -66,20 +75,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Build native arm64 candidate
+      - name: Run the candidate stage (native arm64)
         env:
-          CANDIDATE_TAG: callharbor:ci-arm64-${{ github.run_id }}
-        run: docker build --build-arg "VERSION=candidate-$(git rev-parse --short=12 HEAD)" -t "$CANDIDATE_TAG" .
-      - name: Package and smoke-test candidate
-        env:
-          CANDIDATE_TAG: callharbor:ci-arm64-${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/callharbor-arm64.XXXXXX")"
-          trap 'docker image rm -f "$CANDIDATE_TAG" >/dev/null 2>&1 || true; rm -rf "$dir"' EXIT
-          bash scripts/release-package.sh "$CANDIDATE_TAG" "$dir/package"
-          bash scripts/release-smoke.sh "$CANDIDATE_TAG" "$dir/package" --previous "$CANDIDATE_TAG"
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/verify-local.sh --full --stage candidate
 
   # Single required check context (branch protection): fails unless every job succeeded.
   required:
