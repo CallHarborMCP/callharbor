@@ -191,17 +191,52 @@ An invalid value stops the container at startup with a message that names the va
 
 ## Image selection and published releases
 
-For a source-build upgrade (for published releases see [Published releases](#published-releases)), keep the old tag and choose a new unique tag for the checkout being built:
+For a source-build upgrade (for published releases see [Published releases](#published-releases)), keep the old tag and choose a new unique tag for the revision being built. Do the steps in this order. The rollback record must be saved while the old revision is checked out: after the checkout, the `compose.yaml` in the checkout is the new one.
 
-```sh
-OLD_TAG=$(sed -n 's/^CALLHARBOR_IMAGE=//p' .env)
-NEW_TAG="callharbor:src-$(git rev-parse HEAD)"
-docker build -t "$NEW_TAG" .
-printf '\nPrevious image: %s\nNew image: %s\n' "$OLD_TAG" "$NEW_TAG"
-# After taking a backup, update CALLHARBOR_IMAGE in .env to NEW_TAG.
+1. With the old revision still checked out, stop the service and take the offline backup ([offline form](backup-restore.md#offline-with-the-server-stopped)). Then save the rollback record as described in the "Source build" paragraph at the end of [Rollback](backup-restore.md#rollback). Do not start the service again before step 3.
+2. Check out the new revision and build it. The service stays stopped during the build, so the build is part of the downtime:
+
+```bash
+(
+  set -euo pipefail
+  NEW_REV=vX.Y.Z   # replace with the tag or commit you are installing
+  git fetch --tags origin
+  if ! git diff --quiet HEAD -- compose.yaml; then echo 'compose.yaml in this checkout is modified (an earlier rollback may have left it); see the paragraph below the block. Not built.' >&2; exit 1; fi
+  git switch --detach "$NEW_REV"
+  NEW_TAG="callharbor:src-$(git rev-parse HEAD)"
+  if grep -qF "$NEW_TAG" .env; then echo 'This revision is already installed; stop.' >&2; exit 1; fi
+  docker build -t "$NEW_TAG" .
+  printf '\nNew image: %s\n' "$NEW_TAG"
+)
 ```
 
-Then run `docker compose up -d` (no `--build`, and do not overwrite the old tag). Rollback requires restoring the pre-upgrade backup into a fresh volume, setting `CALLHARBOR_IMAGE` back to the exact `OLD_TAG`, and `CALLHARBOR_DATA_VOLUME` to the new volume before starting; keep the upgraded volume intact. See [backup-restore.md](backup-restore.md).
+If the block stops because an earlier rollback left a changed `compose.yaml`, save a copy outside the checkout (for example `cp compose.yaml "$(mktemp "$HOME/compose.yaml.XXXXXX")"`), run `git restore compose.yaml`, and run the block again.
+
+3. Start the new image. The block writes `upgrade-started` into the record first, so the record can then be used only for a rollback:
+
+```bash
+(
+  set -euo pipefail
+  RECORD=/absolute/path/to/callharbor-rollback-record.XXXXXX   # the record from step 1
+  NEW_TAG=callharbor:src-REVISION   # the image printed by step 2
+  if [[ ! -s "$RECORD/backup-name" || ! -f "$RECORD/.env" || ! -f "$RECORD/compose.yaml" ]]; then echo "Record $RECORD is incomplete; stop." >&2; exit 1; fi
+  docker image inspect "$NEW_TAG" >/dev/null
+  if grep -qF "$NEW_TAG" "$RECORD/.env"; then echo "Record $RECORD already names $NEW_TAG; use the record of the old revision. Not started." >&2; exit 1; fi
+  # Check the effective image on a copy first, so a refusal leaves .env unchanged.
+  TMP_ENV=$(mktemp .env.XXXXXX)
+  cp -p .env "$TMP_ENV"
+  sed -i "s|^CALLHARBOR_IMAGE=.*|CALLHARBOR_IMAGE=$NEW_TAG|" "$TMP_ENV"
+  EFFECTIVE_IMAGE=$(docker compose --env-file "$TMP_ENV" config --images callharbor)
+  if ! grep -Fqx "$NEW_TAG" <<< "$EFFECTIVE_IMAGE"; then rm -f "$TMP_ENV"; echo 'Compose would not start the new image; check .env, exported variables and compose.override.yaml. Not started.' >&2; exit 1; fi
+  mv "$TMP_ENV" .env
+  : > "$RECORD/upgrade-started"
+  docker compose up -d
+)
+```
+
+Then check `/readyz` and sign in locally before you reopen ingress.
+
+To roll back, follow [Rollback](backup-restore.md#rollback): restore the backup into a new volume, and keep the upgraded volume. Do not run the old tag on the upgraded volume.
 
 ### Published releases
 
@@ -213,7 +248,7 @@ Choose a version:
 - Version tags (`vX.Y.Z`) are immutable. Do not use `latest`; it is not a version pin.
 - Nothing updates automatically. Compose pulls an image only when that exact reference is missing locally, and it never refreshes an existing one.
 
-To upgrade to a published release, follow the [Upgrades](backup-restore.md#upgrades) steps: take a backup, record the current `CALLHARBOR_IMAGE` value as the rollback image and keep it, stage and verify the new release's assets with the download-and-verify block above, leaving out its existing-install check and the final `mkdir`/`cp` into `~/callharbor`, then in the install directory `~/callharbor` compare the staged `compose.yaml` with the installed one and copy it over if it changed, carry over any new settings from the staged `example.env` into `.env` (keep your paths), set `CALLHARBOR_IMAGE` to the new digest in `.env`, and run `docker compose up -d` from `~/callharbor` on the same data volume. To roll back, use the [Rollback](backup-restore.md#rollback) procedure with the saved old reference.
+To upgrade an installed published release, follow [Upgrades](backup-restore.md#upgrades), and choose a release newer than the installed one; the upgrade does not downgrade. To roll back, follow [Rollback](backup-restore.md#rollback).
 
 ## Subcommands
 

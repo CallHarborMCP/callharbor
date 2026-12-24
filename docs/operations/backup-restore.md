@@ -2,7 +2,7 @@
 
 This guide covers backing up a CallHarbor data directory, restoring it, upgrading the image and rolling back. The master key is not part of a backup. Keep an access-controlled key copy off-host and separate from off-host backups; both are required for recovery. See [secrets.md](secrets.md).
 
-The examples use the root Compose topology from [docker.md](docker.md): service `callharbor`, data volume `callharbor-data`, a locally built revision-tagged image, a host key path readable by UID 65532, and a host backup directory mounted at `/backups`. Restrict both key and backup paths, preserve the key unchanged, and move/copy backups off-host. Commands use values in `.env` and require that install setup first.
+The examples use the root Compose topology from [docker.md](docker.md): service `callharbor`, data volume `callharbor-data`, an image reference from `.env` (a pinned published digest, or a locally built source tag), a host key path readable by UID 65532, and a host backup directory mounted at `/backups`. Restrict both key and backup paths, preserve the key unchanged, and move/copy backups off-host. Commands use values in `.env` and require that install setup first.
 
 ## What a backup contains
 
@@ -163,22 +163,369 @@ A routine drill can run beside production without stopping or replacing its cont
 
 ## Upgrades
 
-1. Take a backup of the current version, as above.
-2. Choose the new `CALLHARBOR_IMAGE` reference. For a source build, use a new tag containing the full source revision and build it with `docker build -t "$NEW_TAG" .` as in [docker.md](docker.md#image-selection-and-published-releases). For a published release, use its digest reference (`ghcr.io/callharbormcp/callharbor@sha256:<digest>`) from the release's `example.env`; see [docker.md](docker.md#published-releases). Never retag or prune the previous image; for a source build, record its image ID with `docker image inspect "$OLD_TAG" --format '{{.Id}}'`, and for a published release, keep the old digest reference.
-3. After taking the backup, update `CALLHARBOR_IMAGE` in `.env` to the new tag and run `docker compose up -d` on the same data volume. Compose pulls a published image only when that exact reference is missing locally, and it never builds: a source-build tag must already exist. Migrations run at startup before the listener opens.
-4. Check `GET /readyz` and sign in. Tags can be moved by an operator; do not overwrite a tag retained for rollback, and verify its image ID before using it.
+This section upgrades a published release. For a source build, see [Image selection and published releases](docker.md#image-selection-and-published-releases). Choose the target `vX.Y.Z` from [GitHub Releases](https://github.com/CallHarborMCP/callharbor/releases) and read its release notes before you start. Upgrading keeps the same data volume and master key. It keeps the runtime settings file as it is, so if `CALLHARBOR_PUBLIC_URL` is set, call workers run after the upgrade as they did before it.
+
+Choose a release **newer** than the installed one. An older release would be an in-place downgrade, which the upgrade does not support; use the rollback for a return to an earlier version.
+
+**Block A stages and verifies the release. It needs no downtime and changes nothing installed.** It prints the `STAGE` path, which block B needs.
+
+```bash
+(
+  set -euo pipefail
+  REL=vX.Y.Z   # replace with the published stable release you are upgrading to
+  INSTALL="$HOME/callharbor"
+  ATTEST=(--repo CallHarborMCP/callharbor --signer-workflow CallHarborMCP/callharbor/.github/workflows/release.yml --source-ref "refs/tags/$REL")
+  STAGE=$(mktemp -d "$HOME/callharbor-release.XXXXXX")/$REL
+  mkdir "$STAGE" && cd "$STAGE"
+  for f in compose.yaml example.env INSTALL.txt SHA256SUMS; do
+    curl -fsSLO "https://github.com/CallHarborMCP/callharbor/releases/download/$REL/$f"
+  done
+  gh attestation verify SHA256SUMS "${ATTEST[@]}" >/dev/null
+  sha256sum -c SHA256SUMS
+  IMAGE_REF=$(sed -n 's/^CALLHARBOR_IMAGE=//p' example.env)
+  if [[ ! "$IMAGE_REF" =~ ^ghcr\.io/callharbormcp/callharbor@sha256:[0-9a-f]{64}$ ]]; then
+    echo 'example.env does not pin a ghcr.io/callharbormcp/callharbor digest; stop.' >&2
+    exit 1
+  fi
+  gh attestation verify "oci://$IMAGE_REF" "${ATTEST[@]}" >/dev/null
+  docker pull "$IMAGE_REF" >/dev/null   # fetch the image before any downtime
+  if [[ ! -f "$INSTALL/compose.yaml" || ! -f "$INSTALL/.env" ]]; then
+    echo "No installation in $INSTALL; use the clean install instead." >&2
+    exit 1
+  fi
+  echo '--- compose.yaml: installed (-) versus staged (+); no output means no change'
+  diff -u "$INSTALL/compose.yaml" compose.yaml || true
+  echo '--- keys in the staged example.env that the installed .env does not have'
+  comm -13 \
+    <(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$INSTALL/.env" | sort) \
+    <(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' example.env | sort)
+  printf 'Verified %s (%s); staged in %s\n' "$REL" "$IMAGE_REF" "$STAGE"
+)
+```
+
+**Block B upgrades the installation. It causes downtime.** Before you run it, close public ingress at your reverse proxy, and let queued and live calls finish first: stopping the service ends live calls, and queued calls can be dialled when the new version starts. Keep ingress closed until the sign-in check below passes. A rollback restores the backup taken during the upgrade, so anything written after that backup is lost. Set `STAGE` to the path printed by block A, then run it from any directory. It refuses if you have exported `CALLHARBOR_*` or `COMPOSE_*` variables in the shell, because those override `.env`. This procedure does not support `COMPOSE_` settings in `.env`, and block B refuses one. It saves a rollback record outside the install directory, stops the service, takes an offline backup with the current image, and then applies the release configuration. It never copies the master key file.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  STAGE=/absolute/path/from/block-A/vX.Y.Z   # the STAGE path printed by block A
+  INSTALL="$HOME/callharbor"
+
+  EXPORTED=$(env | grep -E '^(CALLHARBOR|COMPOSE)_' | cut -d= -f1 || true)
+  if [[ -n "$EXPORTED" ]]; then
+    echo "Unset these exported variables first: $(tr '\n' ' ' <<< "$EXPORTED")" >&2
+    exit 1
+  fi
+
+  # Check the staged files again, before any change.
+  cd "$STAGE"
+  sha256sum -c SHA256SUMS
+  IMAGE_REF=$(sed -n 's/^CALLHARBOR_IMAGE=//p' example.env)
+  if [[ ! "$IMAGE_REF" =~ ^ghcr\.io/callharbormcp/callharbor@sha256:[0-9a-f]{64}$ ]]; then
+    echo 'Staged example.env does not pin a valid digest; stop.' >&2
+    exit 1
+  fi
+
+  # Refuse before downtime: other Compose file names and COMPOSE_FILE bypass this procedure.
+  cd "$INSTALL"
+  for other in compose.override.yml docker-compose.override.yml docker-compose.override.yaml; do
+    if [[ -e "$other" ]]; then echo "Rename $other (Compose would load it); stop." >&2; exit 1; fi
+  done
+  if grep -qE '^[[:space:]]*(export[[:space:]]+)?COMPOSE_' .env; then
+    echo 'The installed .env sets a COMPOSE_ variable. This procedure does not support COMPOSE_ settings in .env. Not started.' >&2
+    exit 1
+  fi
+
+  if grep -qE '^[[:space:]]*export[[:space:]]|^[[:space:]]+[A-Z_]|^[A-Z0-9_]+[[:space:]]+=|^[A-Z0-9_]+[[:space:]]*:' .env; then
+    echo 'Write every setting in .env as KEY=value (no export, spaces or ":" after the name); stop.' >&2
+    exit 1
+  fi
+
+  # Check the existing installation, and the release file with your override, before stopping anything.
+  docker compose config --quiet
+  FILES=(-f "$STAGE/compose.yaml")
+  if [[ -e compose.override.yaml ]]; then FILES+=(-f compose.override.yaml); fi
+  EFFECTIVE_IMAGE=$(CALLHARBOR_IMAGE="$IMAGE_REF" docker compose --project-directory "$INSTALL" --env-file "$STAGE/example.env" --env-file .env "${FILES[@]}" config --images callharbor)
+  if ! grep -Fqx "$IMAGE_REF" <<< "$EFFECTIVE_IMAGE"; then
+    echo 'compose.override.yaml sets its own image, so the new release would not run; remove that setting. Stop.' >&2
+    exit 1
+  fi
+  # After a failed run, a new record would save the half-changed configuration as the "previous" one.
+  if grep -qF "$IMAGE_REF" .env || [[ -z "$(docker compose ps --status running -q callharbor)" ]]; then
+    echo 'The installed .env already names this release, or the service is not running. If an earlier run of block B failed, do not repeat it: follow "If block B stopped" below with the record that run printed. Not started.' >&2
+    exit 1
+  fi
+  BACKUP_PATH=$(sed -n 's/^CALLHARBOR_BACKUP_PATH=//p' .env)
+  RUNTIME_ENV=$(sed -n 's/^CALLHARBOR_OPTIONAL_ENV_FILE=//p' .env)
+  if [[ -z "$BACKUP_PATH" ]] || ! sudo test -d "$BACKUP_PATH"; then
+    echo 'CALLHARBOR_BACKUP_PATH in .env must be the unquoted path of an existing directory; stop.' >&2
+    exit 1
+  fi
+  if [[ -n "$RUNTIME_ENV" && ! -f "$RUNTIME_ENV" ]]; then
+    echo 'CALLHARBOR_OPTIONAL_ENV_FILE in .env must be empty or the unquoted path of an existing file; stop.' >&2
+    exit 1
+  fi
+
+  # Save the rollback record: the current configuration, not the key.
+  RECORD=$(mktemp -d "$HOME/callharbor-rollback-record.XXXXXX")
+  echo "Rollback record: $RECORD"   # printed now, so it is known if a later step fails
+  cp -p compose.yaml .env "$RECORD/"
+  if [[ -e compose.override.yaml ]]; then cp -p compose.override.yaml "$RECORD/"; fi
+  if [[ -n "$RUNTIME_ENV" ]]; then cp -p "$RUNTIME_ENV" "$RECORD/runtime.env"; fi
+
+  # Offline backup with the current image, before the configuration changes.
+  docker compose stop callharbor
+  BACKUP_JSON=$(docker compose run --rm --no-deps callharbor backup --out /backups)
+  BACKUP_NAME=$(sed -n 's/.*"backup":"\([^"]*\)".*/\1/p' <<< "$BACKUP_JSON")
+  if [[ "$BACKUP_NAME" != callharbor-backup-* ]] || ! sudo test -f "$BACKUP_PATH/$BACKUP_NAME/manifest.json"; then
+    echo 'Backup not found; the service is stopped on the previous configuration.' >&2
+    exit 1
+  fi
+  printf '%s\n' "$BACKUP_NAME" > "$RECORD/backup-name"
+
+  # Apply the release configuration. Keep the installed .env values and paths.
+  cp "$STAGE/compose.yaml" compose.yaml
+  sed -i "s|^CALLHARBOR_IMAGE=.*|CALLHARBOR_IMAGE=$IMAGE_REF|" .env
+  while IFS= read -r line; do
+    key=${line%%=*}
+    grep -q "^$key=" .env || sed -i "\$a $line" .env   # in place, so the mode is kept; adds a missing final newline
+  done < <(grep -E '^[A-Z_][A-Z0-9_]*=' "$STAGE/example.env")
+
+  docker compose config --quiet
+  # Marker before any chance of starting the new version: if it exists, the snippet below must not run.
+  : > "$RECORD/upgrade-started"
+  docker compose up -d
+
+  # Wait for readiness on the address Compose publishes; do not assume port 8080 on the host.
+  ADDR=$(docker compose port callharbor 8080)
+  for _ in $(seq 1 60); do
+    curl -fsS "http://$ADDR/readyz" >/dev/null 2>&1 && break
+    sleep 2
+  done
+  curl -fsS "http://$ADDR/readyz" >/dev/null
+  printf 'Upgraded to %s; backup %s; rollback record: %s\n' "$IMAGE_REF" "$BACKUP_NAME" "$RECORD"
+)
+```
+
+Then sign in locally with an existing standalone account, at `http://localhost:<port>` with the port that `docker compose port callharbor 8080` prints, and confirm your data is present. Reopen public ingress only after this check passes.
+
+The record directory holds the pre-upgrade `compose.yaml`, `.env`, any `compose.override.yaml`, the runtime settings file, and the backup name. It does not copy the master key file. If you set the key itself as `CALLHARBOR_MASTER_KEY` in the runtime settings file, the record contains it, so protect the record like the key. Keep the record, the previous image reference, the backup and the master key until the upgrade is confirmed. Copy the backup off-host, because later backups prune backups older than `CALLHARBOR_BACKUP_RETENTION_DAYS`.
+
+**If block B stopped with an error after it printed a rollback record, do not run it again and do not start the service by hand.** Use that record with one of the two recoveries below. Block B refuses to run while the service is stopped or `.env` already names the target release, because a second record would save the changed configuration as the previous one. If it stopped before it printed a record, nothing has changed: fix the reported problem and run it again.
+
+**If block B stopped before it started the new version**, put back the saved configuration and start it. Block B writes the file `upgrade-started` into the record immediately before its `docker compose up -d`. If that file exists, the new version may have started, even if it has already exited, so this snippet must not run. Use the rollback below instead. The snippet refuses in that case. It also refuses without a complete record. Set `RECORD` to the directory block B printed:
+
+```bash
+(
+  set -euo pipefail
+  RECORD=/absolute/path/from/block-B/callharbor-rollback-record.XXXXXX   # printed by block B
+  INSTALL="$HOME/callharbor"
+  [[ -f "$RECORD/compose.yaml" && -f "$RECORD/.env" ]] || { echo "No saved configuration in $RECORD; stop." >&2; exit 1; }
+  if [[ -e "$RECORD/upgrade-started" ]]; then
+    echo "$RECORD/upgrade-started exists: the new version may have started. Do not run this snippet; use the Rollback section." >&2
+    exit 1
+  fi
+  if [[ -e "$RECORD/recovered" ]]; then echo "$RECORD was already used for a recovery; use the record of the latest block B run. Stop." >&2; exit 1; fi
+  EXPORTED=$(env | grep -E '^(CALLHARBOR|COMPOSE)_' | cut -d= -f1 || true)
+  if [[ -n "$EXPORTED" ]]; then echo "Unset these exported variables first: $(tr '\n' ' ' <<< "$EXPORTED")" >&2; exit 1; fi
+  cd "$INSTALL"
+  cp -p "$RECORD/compose.yaml" "$RECORD/.env" .
+  docker compose config --quiet
+  docker compose up -d
+  : > "$RECORD/recovered"   # a later upgrade makes its own record
+)
+```
+
+If the marker is absent, the new version never ran on the data volume, so no data restore is needed. The backup and key are unchanged. If the snippet's own `up -d` fails, check the error and run the snippet again. After it succeeds, it marks the record as used and refuses it from then on, because a later upgrade makes its own record. After the snippet's `up -d` succeeds, run `docker compose port callharbor 8080` in the install directory, check `curl -fsS http://<address>/readyz`, and sign in locally as in the block B check. Reopen public ingress only after that.
+
+**If block B stops after the marker was written**, including when its own `docker compose up -d` fails, treat the new version as possibly started, because it may already have migrated the database. Use the rollback below, which restores the backup into a new volume. Never start the old image on the upgraded volume.
+
+Local edits to `compose.yaml` are replaced by the release file. Put local Compose changes in an override file, such as `compose.override.yaml` in the install directory. The upgrade keeps it. The previous `compose.yaml` is in the record. Files that an override mounts, such as the OIDC JSON file, are yours to keep; the upgrade does not copy or change them.
 
 ## Rollback
 
-Down-migrations do not run automatically. The previous binary refuses a database with a newer schema, and it refuses a backup with a newer schema on restore. Rollback is a restore to a fresh volume, not in-place image downgrade:
+Down-migrations do not run automatically. The previous binary refuses a database with a newer schema, and it refuses a backup with a newer schema on restore. Rollback is a restore to a fresh volume, not an in-place downgrade. Do not start the previous image on the upgraded volume, even if the schema looks compatible.
 
-1. Stop the new service and retain its volume unchanged. Verify the saved previous image tag still has its recorded image ID; never retag/prune it.
-2. In `.env`, set `CALLHARBOR_IMAGE` to the saved previous revision tag. Leave `CALLHARBOR_DATA_VOLUME` as it is for now. The restore block reads `CALLHARBOR_IMAGE` from `.env`, so the restore runs with the previous binary.
-3. Restore the pre-upgrade backup with the keyed restore block in [Restoring](#restoring), unchanged. It creates its own fresh `ch-restore-<UTC>-data` volume and prints its name. Do not create the volume by hand, and do not change `CALLHARBOR_DATA_VOLUME` yet.
-4. Only after step 3 succeeds, set `CALLHARBOR_DATA_VOLUME` in `.env` to the volume name the restore printed. Setting it earlier would make `docker compose up -d` attach an empty volume, which starts an uninitialized instance.
-5. Close public ingress. Remove `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE` from the runtime env file, keep its retention settings, then run `docker compose up -d`. Check readiness and sign in locally with an existing standalone account, as in [Restoring](#restoring), before enabling public ingress or providers. Keep the prior volumes and both images until recovery is confirmed.
+Roll back only when the new version has started on the data volume and must be reverted. If the new version never started, put the saved configuration back, as described under "If block B stops", and restore no data.
 
-The AI profile grants schema (migration 0015) cannot be rolled back in place: its down migration refuses while any call uses an AI profile granted to a user other than the call's owner, so rolling back means restoring the backup taken before the upgrade.
+Rollback loses everything written after the backup, in every table and recording: calls, transcripts, recordings, users and settings. That data stays in the upgraded volume, which you keep.
+
+The rollback needs the master key that was in use when the backup was taken. If you rotated the key after the upgrade, a backup taken before the rotation restores only with the old key, so keep the old key until you no longer need that backup (see [Losing the master key](#losing-the-master-key) and [secrets.md](secrets.md#rotation)).
+
+The restored instance can trigger real provider actions. Read the warning in [Restoring](#restoring) first.
+
+**Block C restores the backup taken during the upgrade into a new volume, using the saved previous configuration.** Set `RECORD` to the record directory printed by block B. It refuses exported overrides, saves the upgraded configuration, and does not change the live data volume until the restore succeeds. Close public ingress before you run it.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  RECORD=/absolute/path/from/block-B/callharbor-rollback-record.XXXXXX   # printed by block B
+  INSTALL="$HOME/callharbor"
+
+  EXPORTED=$(env | grep -E '^(CALLHARBOR|COMPOSE)_' | cut -d= -f1 || true)
+  if [[ -n "$EXPORTED" ]]; then
+    echo "Unset these exported variables first: $(tr '\n' ' ' <<< "$EXPORTED")" >&2
+    exit 1
+  fi
+  cd "$INSTALL"
+  rm -f "$RECORD/restored-volume"   # a retry must not reuse a stale value
+
+  # Stop the upgraded service and keep its volume. Save the upgraded configuration separately.
+  docker compose stop callharbor
+  UPGRADED=$(mktemp -d "$RECORD/upgraded.XXXXXX")
+  cp -p compose.yaml .env "$UPGRADED/"
+  for other in compose.override.yaml compose.override.yml docker-compose.override.yml docker-compose.override.yaml; do
+    if [[ -e "$other" ]]; then cp -p "$other" "$UPGRADED/"; fi
+  done
+  RUNTIME_ENV=$(sed -n 's/^CALLHARBOR_OPTIONAL_ENV_FILE=//p' .env)
+  if [[ -n "$RUNTIME_ENV" && -e "$RUNTIME_ENV" ]]; then cp -p "$RUNTIME_ENV" "$UPGRADED/runtime.env"; fi
+
+  # Restore with the recorded configuration. Relative override paths resolve from the install directory.
+  COMPOSE=(-f "$RECORD/compose.yaml" --env-file "$RECORD/.env" --project-directory "$INSTALL")
+  if [[ -e "$RECORD/compose.override.yaml" ]]; then COMPOSE+=(-f "$RECORD/compose.override.yaml"); fi
+  PROJECT="ch-restore-$(date -u +%Y%m%dt%H%M%Sz)"
+  export CALLHARBOR_DATA_VOLUME="${PROJECT}-data"
+  VOLUMES=$(docker volume ls --format '{{.Name}}')
+  if grep -Fqx "$CALLHARBOR_DATA_VOLUME" <<< "$VOLUMES"; then
+    echo 'Restore volume already exists; choose a fresh project name.' >&2
+    exit 1
+  fi
+  BACKUP_DIR="/backups/$(cat "$RECORD/backup-name")"
+  docker compose -p "$PROJECT" "${COMPOSE[@]}" config --quiet
+  # Compose creates the volume here. It is recorded only after a successful restore.
+  docker compose -p "$PROJECT" "${COMPOSE[@]}" run --rm --no-deps callharbor restore --from "$BACKUP_DIR"
+  printf '%s\n' "$CALLHARBOR_DATA_VOLUME" > "$RECORD/restored-volume"
+  printf 'Restored volume: %s; upgraded configuration saved in: %s\n' "$CALLHARBOR_DATA_VOLUME" "$UPGRADED"
+)
+```
+
+Block C stops the upgraded service before the restore. If block C fails, the install files and the upgraded volume are unchanged, but the service stays stopped. Start the configuration that is currently in the install directory with `cd ~/callharbor && docker compose up -d`, check `/readyz`, and do not start the old image on the upgraded volume. A failed attempt can leave a `ch-restore-<UTC>_default` network and an unused `ch-restore-<UTC>-data` volume behind. Remove the network with `docker compose -p ch-restore-<UTC> down`, and that exact volume with `docker volume rm`, then run block C again. Each run restores into a new volume, and block D uses the one from the last successful run.
+
+**Block D puts the recorded configuration back on the restored volume and starts it. It causes downtime.** It reads the volume name that block C recorded, and it refuses if block C did not succeed or the volume does not exist. Every new file is staged beside its target. The live `.env` is replaced last, in one move, so the live file never pairs the old image with the upgraded volume. A post-upgrade override is moved aside, so it cannot silently apply to the old version. The runtime settings copy drops `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE`, including lines with leading spaces, `export`, or spaces around `=`. The block refuses to start if the effective configuration still sets either name, for example through an override. Close public ingress before you run it.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  RECORD=/absolute/path/from/block-B/callharbor-rollback-record.XXXXXX   # printed by block B
+  INSTALL="$HOME/callharbor"
+
+  EXPORTED=$(env | grep -E '^(CALLHARBOR|COMPOSE)_' | cut -d= -f1 || true)
+  if [[ -n "$EXPORTED" ]]; then
+    echo "Unset these exported variables first: $(tr '\n' ' ' <<< "$EXPORTED")" >&2
+    exit 1
+  fi
+  if [[ ! -f "$RECORD/restored-volume" ]]; then echo 'No restored volume recorded; block C has not succeeded. Stop.' >&2; exit 1; fi
+  NEW_VOLUME=$(cat "$RECORD/restored-volume")
+  if ! docker volume inspect "$NEW_VOLUME" >/dev/null 2>&1; then echo "Volume $NEW_VOLUME does not exist; stop." >&2; exit 1; fi
+  if [[ ! -f "$RECORD/compose.yaml" || ! -f "$RECORD/.env" ]]; then echo "Record $RECORD is incomplete; stop." >&2; exit 1; fi
+  cd "$INSTALL"
+
+  # Stage the new .env and compose.yaml beside the live files. Nothing live changes yet.
+  TMP_COMPOSE=$(mktemp "$INSTALL/.compose.yaml.XXXXXX")
+  TMP_ENV=$(mktemp "$INSTALL/.env.XXXXXX")
+  cp -p "$RECORD/compose.yaml" "$TMP_COMPOSE"
+  cp -p "$RECORD/.env" "$TMP_ENV"
+  if grep -q '^CALLHARBOR_DATA_VOLUME=' "$TMP_ENV"; then
+    sed -i "s|^CALLHARBOR_DATA_VOLUME=.*|CALLHARBOR_DATA_VOLUME=$NEW_VOLUME|" "$TMP_ENV"
+  else
+    sed -i "\$a CALLHARBOR_DATA_VOLUME=$NEW_VOLUME" "$TMP_ENV"   # in place, so the mode is kept; adds a missing final newline
+  fi
+  RUNTIME_ENV=$(sed -n 's/^CALLHARBOR_OPTIONAL_ENV_FILE=//p' "$TMP_ENV")
+  if [[ -n "$RUNTIME_ENV" && ! -f "$RECORD/runtime.env" ]]; then
+    rm -f "$TMP_COMPOSE" "$TMP_ENV"
+    echo "The recorded .env names a runtime settings file, but $RECORD/runtime.env is missing; stop." >&2
+    exit 1
+  fi
+  TMP_RUNTIME=""
+  if [[ -n "$RUNTIME_ENV" ]]; then
+    TMP_RUNTIME=$(mktemp "$(dirname "$RUNTIME_ENV")/.runtime.env.XXXXXX")
+    cp -p "$RECORD/runtime.env" "$TMP_RUNTIME"   # keeps the recorded mode and owner
+    sed -i -E '/^[[:space:]]*(export[[:space:]]+)?CALLHARBOR_(PUBLIC_URL|OIDC_CONFIG_FILE)[[:space:]]*=/d' "$TMP_RUNTIME"
+  fi
+
+  # Move aside any override added after the upgrade (any Compose override name).
+  for other in compose.override.yaml compose.override.yml docker-compose.override.yml docker-compose.override.yaml; do
+    [[ -e "$other" ]] || continue
+    if [[ "$other" == compose.override.yaml && -e "$RECORD/compose.override.yaml" ]] && cmp -s "$other" "$RECORD/compose.override.yaml"; then continue; fi
+    mv "$other" "$(mktemp "$RECORD/post-upgrade-override.XXXXXX")"
+  done
+  if [[ -e "$RECORD/compose.override.yaml" && ! -e compose.override.yaml ]]; then cp -p "$RECORD/compose.override.yaml" compose.override.yaml; fi
+
+  # Commit: compose.yaml and the runtime settings first; the .env move is last.
+  mv "$TMP_COMPOSE" compose.yaml
+  if [[ -n "$TMP_RUNTIME" ]]; then mv "$TMP_RUNTIME" "$RUNTIME_ENV"; fi
+  mv "$TMP_ENV" .env
+
+  # Refuse to start if the effective configuration still sets the public URL or OIDC file.
+  # The output is kept in memory and not printed.
+  docker compose config --quiet
+  EFFECTIVE=$(docker compose config)
+  if grep -qE 'CALLHARBOR_(PUBLIC_URL|OIDC_CONFIG_FILE)' <<< "$EFFECTIVE"; then
+    echo 'The effective configuration still sets CALLHARBOR_PUBLIC_URL or CALLHARBOR_OIDC_CONFIG_FILE. Not started. Do not start the service by hand or run block E. Remove the setting from compose.override.yaml or compose.yaml in the record, not from the live file, because block D copies the record over it. Keep a copy of the original file, then run block D again. After block D succeeds and before block E, put the original file back in the install directory.' >&2
+    exit 1
+  fi
+  docker compose up -d
+
+  # Bounded readiness wait, as in block B.
+  ADDR=$(docker compose port callharbor 8080)
+  for _ in $(seq 1 60); do
+    curl -fsS "http://$ADDR/readyz" >/dev/null 2>&1 && break
+    sleep 2
+  done
+  curl -fsS "http://$ADDR/readyz" >/dev/null
+  CID=$(docker compose ps -q callharbor)
+  docker inspect "$CID" --format 'running image: {{.Config.Image}}'
+  docker inspect "$CID" --format '{{range .Mounts}}{{if eq .Destination "/data"}}data volume: {{.Name}}{{end}}{{end}}'
+)
+```
+
+Then verify locally: sign in with an existing standalone account, and confirm the expected calls and one authorized recording. Use `docker compose port callharbor 8080` for the address. With no public URL set, call workers and webhook ingress stay disabled, as described in [Restoring](#restoring), so this check does not start calls. Only after this check, run Block E below, which restores the public URL and OIDC settings.
+
+**Before Block E, read this.** Block E restores `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE`. With the public URL set, call workers run. Calls still queued in the restored backup can then be dialled, and hangups can be sent for calls that were live when it was taken. Review the restored state locally first, and read the warning in [Restoring](#restoring). Keep ingress closed until Block E passes and you have reviewed that state.
+
+**Block E restores the saved runtime settings and starts the service again. It causes a second restart.** The copy is staged and moved into place, and the readiness wait is bounded. The block does not open public ingress; you do that yourself, after it passes.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  RECORD=/absolute/path/from/block-B/callharbor-rollback-record.XXXXXX   # printed by block B
+  INSTALL="$HOME/callharbor"
+
+  EXPORTED=$(env | grep -E '^(CALLHARBOR|COMPOSE)_' | cut -d= -f1 || true)
+  if [[ -n "$EXPORTED" ]]; then
+    echo "Unset these exported variables first: $(tr '\n' ' ' <<< "$EXPORTED")" >&2
+    exit 1
+  fi
+  cd "$INSTALL"
+  RUNTIME_ENV=$(sed -n 's/^CALLHARBOR_OPTIONAL_ENV_FILE=//p' .env)
+  if [[ -n "$RUNTIME_ENV" && -e "$RECORD/runtime.env" ]]; then
+    TMP_RUNTIME=$(mktemp "$(dirname "$RUNTIME_ENV")/.runtime.env.XXXXXX")
+    cp -p "$RECORD/runtime.env" "$TMP_RUNTIME"
+    mv "$TMP_RUNTIME" "$RUNTIME_ENV"
+  fi
+
+  docker compose config --quiet
+  docker compose up -d
+
+  # Bounded readiness wait, as in blocks B and D.
+  ADDR=$(docker compose port callharbor 8080)
+  for _ in $(seq 1 60); do
+    curl -fsS "http://$ADDR/readyz" >/dev/null 2>&1 && break
+    sleep 2
+  done
+  curl -fsS "http://$ADDR/readyz" >/dev/null
+)
+```
+
+Reopen public ingress yourself after this block passes and the review above is complete.
+
+**Source build.** Block B needs a published release, so a source build uses its own record, made in the order given in [Image selection and published releases](docker.md#image-selection-and-published-releases). Make it while the old revision is still checked out, before you check out the new one: after the checkout, the `compose.yaml` in the checkout is the new one, so a later record would not roll back. Stop the service and take the backup with the `stop` and `run ... backup` steps of the [offline form](#offline-with-the-server-stopped), but not its final `start`. Keep the service stopped until the new tag starts, so no writes fall between the backup and the upgrade. Then, in a new private directory outside the install directory (`RECORD=$(mktemp -d "$HOME/callharbor-rollback-record.XXXXXX")` with `umask 077`), copy `compose.yaml`, `.env`, `compose.override.yaml` (only if it exists) and the runtime settings file as `runtime.env`, and write the backup name to `$RECORD/backup-name`. Blocks C, D and E read these names. The start step in docker.md writes `upgrade-started` into the record before it starts the new tag; without that file, the recovery snippet above cannot tell that the new version may have run. Confirm the old tag still exists with `docker image inspect <old-tag> --format '{{.Id}}'`. The recorded `.env` names the old tag, because you copy it before you change `CALLHARBOR_IMAGE`, and D restores that line. If your checkout is not `$HOME/callharbor`, set `INSTALL` to its path at the top of the recovery snippet and of each of blocks C, D and E.
+
+Cleanup: block C leaves a `ch-restore-<UTC>_default` network. After the restored service is verified, remove it with `docker compose -p <project> down`, where `<project>` is the printed volume name without its `-data` suffix (for example `ch-restore-20261224t164128z`). Do not add `-v`, because that would remove the restored volume. Check the restored volume still exists with `docker volume inspect <volume>`. Keep the upgraded volume until the restored instance has run for as long as you need, then remove it with `docker volume rm` only after confirming you no longer need it. Keep the previous image, the record, the backup and the master key until then.
 
 ## Expired data and backups
 
