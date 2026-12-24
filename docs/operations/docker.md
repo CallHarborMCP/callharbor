@@ -201,7 +201,7 @@ printf '\nPrevious image: %s\nNew image: %s\n' "$OLD_TAG" "$NEW_TAG"
 # After taking a backup, update CALLHARBOR_IMAGE in .env to NEW_TAG.
 ```
 
-Before you change `.env`, take a backup ([backup-restore.md](backup-restore.md#creating-a-backup)) and save the rollback record described under [Source build](backup-restore.md#rollback), which copies the current `compose.yaml`, `.env` and runtime settings. Then set `CALLHARBOR_IMAGE` in `.env` to `NEW_TAG` and run `docker compose up -d` (no `--build`; do not overwrite the old tag). To roll back, follow [Rollback](backup-restore.md#rollback): restore the backup into a new volume, and keep the upgraded volume. Do not run the old tag on the upgraded volume.
+Before you change `.env`, take a backup ([backup-restore.md](backup-restore.md#creating-a-backup)) and save the source-build rollback record described under [Rollback](backup-restore.md#rollback), which copies the current `compose.yaml`, `.env` and runtime settings. Then set `CALLHARBOR_IMAGE` in `.env` to `NEW_TAG` and run `docker compose up -d` (no `--build`; do not overwrite the old tag). To roll back, follow [Rollback](backup-restore.md#rollback): restore the backup into a new volume, and keep the upgraded volume. Do not run the old tag on the upgraded volume.
 
 ### Published releases
 

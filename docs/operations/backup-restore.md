@@ -438,7 +438,7 @@ Block C stops the upgraded service before the restore. If block C fails, the ins
   docker compose config --quiet
   EFFECTIVE=$(docker compose config)
   if grep -qE 'CALLHARBOR_(PUBLIC_URL|OIDC_CONFIG_FILE)' <<< "$EFFECTIVE"; then
-    echo 'The effective configuration still sets CALLHARBOR_PUBLIC_URL or CALLHARBOR_OIDC_CONFIG_FILE. If that comes from a compose.override.yaml that is in the record, edit the copy in the record, not the live file, because Block D copies the record back over the live file. Keep a copy of the edited file to restore after Block E, then run block D again. Not started.' >&2
+    echo 'The effective configuration still sets CALLHARBOR_PUBLIC_URL or CALLHARBOR_OIDC_CONFIG_FILE. If that comes from compose.override.yaml in the record, edit the copy in the record, not the live file, because Block D copies the record back over the live file. Keep a copy of the original to put back after Block E, then run block D again. Not started.' >&2
     exit 1
   fi
   docker compose up -d
@@ -498,8 +498,7 @@ Then verify locally: sign in with an existing standalone account, and confirm th
 
 Reopen public ingress yourself after this block passes and the review above is complete.
 
-**Source build.** Block B needs a published release, so a source build uses its own record. Make it before you change `.env`, because after the change `compose.yaml` and `.env` already belong to the new version. In a new private directory outside the install directory (`RECORD=$(mktemp -d "$HOME/callharbor-rollback-record.XXXXXX")` with `umask 077`), copy `compose.yaml`, `.env`, `compose.override.yaml` (only if it exists) and a copy of the runtime settings file as `runtime.env`. Write the backup name to `RECORD/backup-name`. Blocks C, D and E read these names. Confirm the old tag still exists (`docker image inspect "$OLD_TAG" --format '{{.Id}}'`). Its `CALLHARBOR_IMAGE` line in the recorded `.env` is the one D restores, so it must be the old tag. If your checkout is not `$HOME/callharbor`, set `INSTALL` to its path at the top of each of blocks C, D and E.
-
+**Source build.** Block B needs a published release, so a source build uses its own record. Make it before you change `.env`, because after the change `compose.yaml` and `.env` already belong to the new version. In a new private directory outside the install directory (`RECORD=$(mktemp -d "$HOME/callharbor-rollback-record.XXXXXX")` with `umask 077`), copy `compose.yaml`, `.env`, `compose.override.yaml` (only if it exists) and a copy of the runtime settings file as `runtime.env`. Write the backup name to `RECORD/backup-name`. Blocks C, D and E read these names. Confirm the old tag still exists with `docker image inspect <old-tag> --format '{{.Id}}'`. Its `CALLHARBOR_IMAGE` line in the recorded `.env` is the one D restores, so it must be the old tag. If your checkout is not `$HOME/callharbor`, set `INSTALL` to its path at the top of each of blocks C, D and E.
 
 Cleanup: block C leaves a `ch-restore-<UTC>_default` network. After the restored service is verified, remove it with `docker compose -p <project> down`, where `<project>` is the printed volume name without its `-data` suffix (for example `ch-restore-20261224t164128z`). Do not add `-v`, because that would remove the restored volume. Check the restored volume still exists with `docker volume inspect <volume>`. Keep the upgraded volume until the restored instance has run for as long as you need, then remove it with `docker volume rm` only after confirming you no longer need it. Keep the previous image, the record, the backup and the master key until then.
 
