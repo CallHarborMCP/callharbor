@@ -114,6 +114,7 @@ func (s *Store) queryReconcile(ctx context.Context, where string, args ...any) (
 	if limit, ok := args[len(args)-1].(int); !ok || limit < 1 {
 		return nil, errors.New("storage: reconcile query: limit must be positive")
 	}
+	// #nosec G202 -- reconcileSelect is a const and where is one of three fixed SQL fragments passed by this file's callers; every value travels in args as a ? placeholder.
 	rows, err := s.db.QueryContext(ctx, reconcileSelect+" "+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("reconcile query: %w", err)
