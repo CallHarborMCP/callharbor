@@ -201,7 +201,7 @@ printf '\nPrevious image: %s\nNew image: %s\n' "$OLD_TAG" "$NEW_TAG"
 # After taking a backup, update CALLHARBOR_IMAGE in .env to NEW_TAG.
 ```
 
-Then run `docker compose up -d` (no `--build`, and do not overwrite the old tag). Rollback requires restoring the pre-upgrade backup into a fresh volume, setting `CALLHARBOR_IMAGE` back to the exact `OLD_TAG`, and `CALLHARBOR_DATA_VOLUME` to the new volume before starting; keep the upgraded volume intact. See [backup-restore.md](backup-restore.md).
+Take a backup first ([backup-restore.md](backup-restore.md#creating-a-backup)), set `CALLHARBOR_IMAGE` in `.env` to `NEW_TAG`, then run `docker compose up -d` (no `--build`; do not overwrite the old tag). To roll back, follow [Rollback](backup-restore.md#rollback): restore the backup into a new volume, and keep the upgraded volume. Do not run the old tag on the upgraded volume.
 
 ### Published releases
 
@@ -213,7 +213,7 @@ Choose a version:
 - Version tags (`vX.Y.Z`) are immutable. Do not use `latest`; it is not a version pin.
 - Nothing updates automatically. Compose pulls an image only when that exact reference is missing locally, and it never refreshes an existing one.
 
-To upgrade to a published release, follow the [Upgrades](backup-restore.md#upgrades) steps: take a backup, record the current `CALLHARBOR_IMAGE` value as the rollback image and keep it, stage and verify the new release's assets with the download-and-verify block above, leaving out its existing-install check and the final `mkdir`/`cp` into `~/callharbor`, then in the install directory `~/callharbor` compare the staged `compose.yaml` with the installed one and copy it over if it changed, carry over any new settings from the staged `example.env` into `.env` (keep your paths), set `CALLHARBOR_IMAGE` to the new digest in `.env`, and run `docker compose up -d` from `~/callharbor` on the same data volume. To roll back, use the [Rollback](backup-restore.md#rollback) procedure with the saved old reference.
+To upgrade an installed published release, follow [Upgrades](backup-restore.md#upgrades). To roll back, follow [Rollback](backup-restore.md#rollback).
 
 ## Subcommands
 
