@@ -11,6 +11,7 @@ import (
 
 	"github.com/CallHarborMCP/callharbor/internal/callstream"
 	"github.com/CallHarborMCP/callharbor/internal/recording"
+	"github.com/CallHarborMCP/callharbor/internal/storage"
 )
 
 // TestV1RecoveredCrashIsServedThroughREST: a recording whose process crashed
@@ -44,17 +45,19 @@ func TestV1RecoveredCrashIsServedThroughREST(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The crash: the writer is never closed, and the row stays 'recording'.
+	// created_at is the current time, not seedTime: the sweep sets expires_at
+	// from it, and the REST lookup refuses expired audio against the real clock.
 	ctx := context.Background()
+	createdAt := time.Now().UTC()
 	if _, err := f.raw.ExecContext(ctx, `INSERT INTO recordings
 		(id, call_id, owner_user_id, status, storage_path, byte_count, duration_ms,
 		 key_version, created_at, sample_rate, channels, quality_flags)
 		VALUES (?, 'alice-call', 'alice', 'recording', ?, 0, 0, 1, ?, NULL, 2, '[]')`,
-		id, recording.RelPath("alice", id), seedTime); err != nil {
+		id, recording.RelPath("alice", id), createdAt.Format(storage.TimeLayout)); err != nil {
 		t.Fatalf("insert recording row: %v", err)
 	}
 
-	now := func() time.Time { return time.Date(2026, 11, 28, 1, 0, 0, 0, time.UTC) }
-	n, err := callstream.RecoverInterrupted(ctx, f.store, f.ring, f.dataDir, now, slog.New(slog.DiscardHandler))
+	n, err := callstream.RecoverInterrupted(ctx, f.store, f.ring, f.dataDir, time.Now, slog.New(slog.DiscardHandler))
 	if err != nil || n != 1 {
 		t.Fatalf("sweep settled %d rows, err %v; want 1", n, err)
 	}
