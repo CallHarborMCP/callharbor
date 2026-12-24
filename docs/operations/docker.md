@@ -193,7 +193,7 @@ An invalid value stops the container at startup with a message that names the va
 
 For a source-build upgrade (for published releases see [Published releases](#published-releases)), keep the old tag and choose a new unique tag for the revision being built. Do the steps in this order. The rollback record must be saved while the old revision is checked out: after the checkout, the `compose.yaml` in the checkout is the new one.
 
-1. With the old revision still checked out, stop the service and take the offline backup ([offline form](backup-restore.md#offline-with-the-server-stopped)). Then save the rollback record as described under [Rollback](backup-restore.md#rollback). Do not start the service again before step 3.
+1. With the old revision still checked out, stop the service and take the offline backup ([offline form](backup-restore.md#offline-with-the-server-stopped)). Then save the rollback record as described in the "Source build" paragraph at the end of [Rollback](backup-restore.md#rollback). Do not start the service again before step 3.
 2. Check out the new revision and build it. The service stays stopped during the build, so the build is part of the downtime:
 
 ```sh

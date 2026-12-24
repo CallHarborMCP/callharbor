@@ -239,10 +239,19 @@ Choose a release **newer** than the installed one. An older release would be an 
 
   # Check the existing installation before stopping it.
   docker compose config --quiet
+  # After a failed run, a new record would save the half-changed configuration as the "previous" one.
+  if grep -qF "$IMAGE_REF" .env || [[ -z "$(docker compose ps --status running -q callharbor)" ]]; then
+    echo 'The installed .env already names this release, or the service is not running. If an earlier run of block B failed, do not repeat it: follow "If block B stopped" below with the record that run printed. Not started.' >&2
+    exit 1
+  fi
   BACKUP_PATH=$(sed -n 's/^CALLHARBOR_BACKUP_PATH=//p' .env)
   RUNTIME_ENV=$(sed -n 's/^CALLHARBOR_OPTIONAL_ENV_FILE=//p' .env)
   if [[ -z "$BACKUP_PATH" ]] || ! sudo test -d "$BACKUP_PATH"; then
-    echo 'CALLHARBOR_BACKUP_PATH is empty or not a directory; stop.' >&2
+    echo 'CALLHARBOR_BACKUP_PATH in .env must be the unquoted path of an existing directory; stop.' >&2
+    exit 1
+  fi
+  if [[ -n "$RUNTIME_ENV" && ! -f "$RUNTIME_ENV" ]]; then
+    echo 'CALLHARBOR_OPTIONAL_ENV_FILE in .env must be empty or the unquoted path of an existing file; stop.' >&2
     exit 1
   fi
 
@@ -291,6 +300,8 @@ Choose a release **newer** than the installed one. An older release would be an 
 Then sign in locally with an existing standalone account, at the address `docker compose port callharbor 8080` prints, and confirm your data is present. Reopen public ingress only after this check passes.
 
 The record directory holds the pre-upgrade `compose.yaml`, `.env`, any `compose.override.yaml`, the runtime settings file, and the backup name. It never holds the master key. Keep the record, the previous image reference, the backup and the master key until the upgrade is confirmed. Copy the backup off-host, because later backups prune backups older than `CALLHARBOR_BACKUP_RETENTION_DAYS`.
+
+**If block B stopped with an error after it printed a rollback record, do not run it again and do not start the service by hand.** Use that record with one of the two recoveries below. Block B refuses to run while the service is stopped or `.env` already names the target release, because a second record would save the changed configuration as the previous one. If it stopped before it printed a record, nothing has changed: fix the reported problem and run it again.
 
 **If block B stopped before it started the new version**, put back the saved configuration and start it. Block B writes the file `upgrade-started` into the record immediately before its `docker compose up -d`. If that file exists, the new version may have started, even if it has already exited, so this snippet must not run. Use the rollback below instead. The snippet refuses in that case. It also refuses without a complete record. Set `RECORD` to the directory block B printed:
 
@@ -377,7 +388,7 @@ The restored instance can trigger real provider actions. Read the warning in [Re
 )
 ```
 
-Block C stops the upgraded service before the restore. If block C fails, the install files and the upgraded volume are unchanged, but the service stays stopped. Start the configuration that is currently in the install directory with `cd ~/callharbor && docker compose up -d`, check `/readyz`, and do not start the old image on the upgraded volume. A failed attempt can leave an empty `ch-restore-<UTC>-data` volume behind; remove it with `docker volume rm` after confirming it holds no data, then run block C again. Block C generates a new project name each time, so there is nothing to change by hand.
+Block C stops the upgraded service before the restore. If block C fails, the install files and the upgraded volume are unchanged, but the service stays stopped. Start the configuration that is currently in the install directory with `cd ~/callharbor && docker compose up -d`, check `/readyz`, and do not start the old image on the upgraded volume. A failed attempt can leave a `ch-restore-<UTC>_default` network and an unused `ch-restore-<UTC>-data` volume behind. Remove the network with `docker compose -p ch-restore-<UTC> down`, and that exact volume with `docker volume rm`, then run block C again. Each run restores into a new volume, and block D uses the one from the last successful run.
 
 **Block D puts the recorded configuration back on the restored volume and starts it. It causes downtime.** It reads the volume name that block C recorded, and it refuses if block C did not succeed or the volume does not exist. Every new file is staged beside its target. The live `.env` is replaced last, in one move, so the live file never pairs the old image with the upgraded volume. A post-upgrade override is moved aside, so it cannot silently apply to the old version. The runtime settings copy drops `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE`, including lines with leading spaces, `export`, or spaces around `=`. The block refuses to start if the effective configuration still sets either name, for example through an override. Close public ingress before you run it.
 
@@ -411,8 +422,13 @@ Block C stops the upgraded service before the restore. If block C fails, the ins
     printf 'CALLHARBOR_DATA_VOLUME=%s\n' "$NEW_VOLUME" >> "$TMP_ENV"
   fi
   RUNTIME_ENV=$(sed -n 's/^CALLHARBOR_OPTIONAL_ENV_FILE=//p' "$TMP_ENV")
+  if [[ -n "$RUNTIME_ENV" && ! -f "$RECORD/runtime.env" ]]; then
+    rm -f "$TMP_COMPOSE" "$TMP_ENV"
+    echo "The recorded .env names a runtime settings file, but $RECORD/runtime.env is missing; stop." >&2
+    exit 1
+  fi
   TMP_RUNTIME=""
-  if [[ -n "$RUNTIME_ENV" && -e "$RECORD/runtime.env" ]]; then
+  if [[ -n "$RUNTIME_ENV" ]]; then
     TMP_RUNTIME=$(mktemp "$(dirname "$RUNTIME_ENV")/.runtime.env.XXXXXX")
     grep -vE '^[[:space:]]*(export[[:space:]]+)?CALLHARBOR_(PUBLIC_URL|OIDC_CONFIG_FILE)[[:space:]]*=' "$RECORD/runtime.env" > "$TMP_RUNTIME" || true
     chmod --reference="$RECORD/runtime.env" "$TMP_RUNTIME"
