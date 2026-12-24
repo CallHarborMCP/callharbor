@@ -191,17 +191,22 @@ An invalid value stops the container at startup with a message that names the va
 
 ## Image selection and published releases
 
-For a source-build upgrade (for published releases see [Published releases](#published-releases)), keep the old tag and choose a new unique tag for the checkout being built:
+For a source-build upgrade (for published releases see [Published releases](#published-releases)), keep the old tag and choose a new unique tag for the revision being built. Do the steps in this order. The rollback record must be saved while the old revision is checked out: after the checkout, the `compose.yaml` in the checkout is the new one.
+
+1. With the old revision still checked out, stop the service and take the offline backup ([offline form](backup-restore.md#offline-with-the-server-stopped)). Then save the rollback record as described under [Rollback](backup-restore.md#rollback). Do not start the service again before step 3.
+2. Check out the new revision and build it. The service stays stopped during the build, so the build is part of the downtime:
 
 ```sh
-OLD_TAG=$(sed -n 's/^CALLHARBOR_IMAGE=//p' .env)
+NEW_REV=vX.Y.Z   # replace with the tag or commit you are installing
+git switch --detach "$NEW_REV"
 NEW_TAG="callharbor:src-$(git rev-parse HEAD)"
 docker build -t "$NEW_TAG" .
-printf '\nPrevious image: %s\nNew image: %s\n' "$OLD_TAG" "$NEW_TAG"
-# After taking a backup, update CALLHARBOR_IMAGE in .env to NEW_TAG.
+printf '\nNew image: %s\n' "$NEW_TAG"
 ```
 
-Before you change `.env`, take a backup ([backup-restore.md](backup-restore.md#creating-a-backup)) and save the source-build rollback record described under [Rollback](backup-restore.md#rollback), which copies the current `compose.yaml`, `.env` and runtime settings. Then set `CALLHARBOR_IMAGE` in `.env` to `NEW_TAG` and run `docker compose up -d` (no `--build`; do not overwrite the old tag). To roll back, follow [Rollback](backup-restore.md#rollback): restore the backup into a new volume, and keep the upgraded volume. Do not run the old tag on the upgraded volume.
+3. Set `CALLHARBOR_IMAGE` in `.env` to `NEW_TAG`, then run `docker compose up -d` (no `--build`; do not overwrite the old tag).
+
+To roll back, follow [Rollback](backup-restore.md#rollback): restore the backup into a new volume, and keep the upgraded volume. Do not run the old tag on the upgraded volume.
 
 ### Published releases
 
