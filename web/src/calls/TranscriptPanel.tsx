@@ -1,17 +1,18 @@
 // Timed transcript. Turns keep their server text in full, with uncertainty shown as text (fidelity
 // notes, estimated times, partial badges) and not by colour alone. Each turn is a compact row: a
 // speaker label with an accent rule, its time, then the text. When a recording can play, a turn's
-// start time seeks the player. The panel is always rendered, so evidence links can focus a turn.
+// start time seeks the player. A turn is rendered only once its page has loaded, so an evidence link
+// to a turn that is not loaded yet is explained by the Outcome section instead of focusing anything.
 
 import type { Fidelity, TranscriptPage, TranscriptTurn } from "./detailApi";
-import { useCallDetailSource } from "./callDetailContext";
 import { clock, fidelityLabel, fidelityNeedsNote, flagLabel } from "./detailFormat";
 import { SectionError } from "./SectionError";
 import { ownValue } from "../lib/ownKey";
-import { sectionErrorMessage, usePagedSection } from "./sectionHooks";
+import { sectionErrorMessage, type PagedLoad } from "./sectionHooks";
 
 export interface TranscriptPanelProps {
-  readonly callId: string;
+  /** The transcript load, owned by CallBody so the Outcome section can read its state too. */
+  readonly transcript: PagedLoad<TranscriptPage>;
   /** True when the recording player is available, so start times can seek it. */
   readonly canSeek: boolean;
   readonly onSeek: (seconds: number) => void;
@@ -23,9 +24,7 @@ const SPEAKER_LABELS: Readonly<Record<string, string>> = {
   system: "System",
 };
 
-export function TranscriptPanel({ callId, canSeek, onSeek }: TranscriptPanelProps) {
-  const source = useCallDetailSource();
-  const paged = usePagedSection(callId, (cursor, signal) => source.getTranscript(callId, cursor, signal), (page: TranscriptPage) => page.next_cursor);
+export function TranscriptPanel({ transcript: paged, canSeek, onSeek }: TranscriptPanelProps) {
   const { state } = paged;
 
   return (

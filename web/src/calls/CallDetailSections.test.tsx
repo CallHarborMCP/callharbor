@@ -270,6 +270,64 @@ describe("task outcome", () => {
     expect(screen.getByRole("region", { name: "Brief" }).querySelector("details")).not.toHaveAttribute("open");
     expect(screen.getByRole("region", { name: "Timeline" }).querySelector("details")).not.toHaveAttribute("open");
   });
+
+  it("explains a turn on a later page, and focuses it once Load more turns has loaded it", async () => {
+    const later = { kind: "transcript_turn" as const, seq: 5, criterion: 1, met: true, speaker: "callee" as const, fidelity: "played" };
+    stubRoutes(
+      defaults({
+        [CALL]: jsonResponse(200, buildCall({ details: { ...buildCall().details, task_assessment: { ...assessment, evidence: [later] } } })),
+        [`${CALL}/transcript`]: (url) =>
+          jsonResponse(
+            200,
+            url.searchParams.get("cursor") === "t2"
+              ? buildTranscript([buildTurn({ seq: 5, text: "Later page turn." })])
+              : buildTranscript([buildTurn({ seq: 1, text: "First page turn." })], { next_cursor: "t2" }),
+          ),
+      }),
+    );
+    renderCall();
+    const outcome = await screen.findByRole("region", { name: "Outcome" });
+    await screen.findByText("First page turn.");
+
+    fireEvent.click(await within(outcome).findByRole("link", { name: "Transcript turn 5" }));
+    const status = within(outcome).getByRole("status");
+    expect(status).toHaveTextContent(/turn 5/);
+    expect(status).toHaveTextContent(/not loaded yet/);
+    expect(status).toHaveTextContent(/Load more turns/);
+
+    fireEvent.click(within(screen.getByRole("region", { name: "Transcript" })).getByRole("button", { name: "Load more turns" }));
+    const laterTurn = await screen.findByText("Later page turn.");
+    expect(within(outcome).getByRole("status")).toBeEmptyDOMElement();
+
+    fireEvent.click(within(outcome).getByRole("link", { name: "Transcript turn 5" }));
+    expect(laterTurn.closest("li")).toHaveFocus();
+    expect(window.location.hash).toBe("");
+  });
+
+  it("explains that a turn cannot be shown while the transcript loads, and again after it fails to load", async () => {
+    let release: (response: Response) => void = () => undefined;
+    const held = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    stubRoutes(
+      defaults({
+        [CALL]: jsonResponse(200, buildCall({ details: { ...buildCall().details, task_assessment: assessment } })),
+        [`${CALL}/transcript`]: () => held,
+      }),
+    );
+    renderCall();
+    const outcome = await screen.findByRole("region", { name: "Outcome" });
+
+    fireEvent.click(await within(outcome).findByRole("link", { name: "Transcript turn 4" }));
+    expect(within(outcome).getByRole("status")).toHaveTextContent(/turn 4/);
+    expect(within(outcome).getByRole("status")).toHaveTextContent(/still loading/);
+
+    await act(async () => {
+      release(jsonResponse(500, { error: { code: "internal" } }));
+    });
+    await waitFor(() => expect(within(outcome).getByRole("status")).toHaveTextContent(/did not load/));
+    expect(within(outcome).getByRole("status")).toHaveTextContent(/Retry/);
+  });
 });
 
 describe("timeline", () => {

@@ -11,11 +11,11 @@ import { EventTimeline } from "./EventTimeline";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { RecordingPlayer } from "./RecordingPlayer";
 import { TechnicalDetails } from "./TechnicalDetails";
-import type { CallBrief } from "./detailApi";
+import type { CallBrief, TranscriptPage } from "./detailApi";
 import { CallDetailSourceProvider } from "./CallDetailSource";
 import { useCallDetailSource } from "./callDetailContext";
 import type { CallDetailSource } from "./callDetailSources";
-import { sectionErrorMessage, useSectionLoad, type SectionState } from "./sectionHooks";
+import { sectionErrorMessage, usePagedSection, useSectionLoad, type SectionState } from "./sectionHooks";
 import { AppLink } from "../shell/AppLink";
 
 export interface CallDetailViewProps {
@@ -97,6 +97,12 @@ function CallBody({ call }: { readonly call: Call }) {
   const source = useCallDetailSource();
   const brief = useSectionLoad<CallBrief>(call.call_id, (signal) => source.getCallBrief(call.call_id, signal));
   const briefState: SectionState<CallBrief> = brief.state;
+  // Lifted here so the Outcome section can explain an evidence link to a turn that is not loaded yet.
+  const transcript = usePagedSection(
+    call.call_id,
+    (cursor, signal) => source.getTranscript(call.call_id, cursor, signal),
+    (page: TranscriptPage) => page.next_cursor,
+  );
 
   // The recording player reports whether audio can play, and the transcript then
   // offers seeking. The audio element is reached through a ref owned here.
@@ -120,14 +126,14 @@ function CallBody({ call }: { readonly call: Call }) {
     <div className="ch-detail-layout">
       <div className="ch-detail-main">
         <CallFacts call={call} brief={briefState} />
-        <OutcomePanel call={call} criteria={criteria} />
+        <OutcomePanel call={call} criteria={criteria} transcript={transcript.state} />
         <RecordingPlayer
           callId={call.call_id}
           recordEffective={call.details.record_effective}
           onPlayableChange={onPlayableChange}
           audioRef={audioRef}
         />
-        <TranscriptPanel callId={call.call_id} canSeek={playable} onSeek={seek} />
+        <TranscriptPanel transcript={transcript} canSeek={playable} onSeek={seek} />
       </div>
       <aside className="ch-detail-side" aria-label="More about this call">
         <BriefPanel state={briefState} onRetry={brief.retry} />
