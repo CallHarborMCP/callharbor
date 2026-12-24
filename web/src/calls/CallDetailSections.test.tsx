@@ -262,11 +262,13 @@ describe("task outcome", () => {
     );
     renderCall();
     const outcome = await screen.findByRole("region", { name: "Outcome" });
-    fireEvent.click(await within(outcome).findByRole("link", { name: "Transcript turn 4" }));
+    const link = await within(outcome).findByRole("link", { name: "Transcript turn 4" });
     const li = (await screen.findByText("Still in the DOM.")).closest("li");
+    fireEvent.click(link);
     expect(li).toHaveFocus();
     // The collapsed disclosures stay closed: the evidence link does not open them.
     expect(screen.getByRole("region", { name: "Brief" }).querySelector("details")).not.toHaveAttribute("open");
+    expect(screen.getByRole("region", { name: "Timeline" }).querySelector("details")).not.toHaveAttribute("open");
   });
 });
 

@@ -187,7 +187,7 @@ describe("UserAdmin", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save password" }));
     expect(await screen.findByText("Password reset for alice. Their sessions were revoked.")).toBeInTheDocument();
     expect(screen.queryByLabelText("New password for alice")).toBeNull();
-    expect(disclosure).toHaveFocus();
+    await waitFor(() => expect(disclosure).toHaveFocus());
     expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ password: "correct horse battery" }) });
   });
 
