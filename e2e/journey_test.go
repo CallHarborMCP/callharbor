@@ -13,31 +13,6 @@ import (
 // API protocol names; the voice simulator labels its connections separately.
 var journeyModes = []string{"realtime_ws", "live_ws"}
 
-// simLabel maps an API protocol name onto the voice simulator's connection label.
-func simLabel(protocol string) string {
-	if protocol == "live_ws" {
-		return "live"
-	}
-	return "realtime"
-}
-
-// voiceBase is the control base URL of the simulator that serves a protocol.
-func voiceBase(cfg Config, protocol string) string {
-	if protocol == "live_ws" {
-		return cfg.LiveURL
-	}
-	return cfg.RealtimeURL
-}
-
-// simEndpoint is the AI profile endpoint for a protocol: the WebSocket URL the
-// app dials on the internal network, which the probe validated for each mode.
-func simEndpoint(protocol string) string {
-	if protocol == "live_ws" {
-		return "wss://live-sim/v1/live/sessions"
-	}
-	return "wss://realtime-sim/v1/realtime"
-}
-
 // TestJourney is design scenario 1, run once per AI protocol. Each subtest is
 // self-contained: it sets up its own users, profiles and call. Phase selection
 // and the post-restart checks live in the recovery tests.
@@ -210,15 +185,4 @@ func runJourneyBounded(t *testing.T, cfg Config, user *Session, protocol, teleph
 	assertNoTranscriptionSeen(t, run.connState(conn.Index))
 	t.Logf("call %s ended %s with outcome %s", run.callID, ended.TechnicalStatus, ended.TaskOutcome)
 	return aiID, run.callID
-}
-
-// readPublicFile reads a public file from the secrets volume. Only the
-// certificate and the webhook public key are public; they are not secrets.
-func readPublicFile(t *testing.T, name string) string {
-	t.Helper()
-	v, err := readKey("/run/secrets/" + name)
-	if err != nil {
-		t.Fatalf("read %s: %v", name, err)
-	}
-	return v
 }

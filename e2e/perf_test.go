@@ -33,9 +33,6 @@ const perfConcurrent = 3
 // is unique within a call.
 const perfCallerFrames = 1000
 
-// perfSpeechFrames is the loud caller prefix of a perf call. The rest is quiet.
-const perfSpeechFrames = 25
-
 // TestPerf is the opt-in performance measurement. It runs only in phase perf,
 // never in the main gate. It asserts correctness only: every call completes,
 // every agent byte reaches its own stream, and the simulator records every

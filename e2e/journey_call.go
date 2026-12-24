@@ -114,3 +114,11 @@ func callTool(t *testing.T, sess *mcp.ClientSession, name string, args map[strin
 	}
 	return toolJSON(t, res)
 }
+
+// getCallByID reads a call through MCP get_call for any call id.
+func getCallByID(t *testing.T, sess *mcp.ClientSession, callID string) callView {
+	t.Helper()
+	var v callView
+	mustJSON(t, callTool(t, sess, "get_call", map[string]any{"call_id": callID}), &v)
+	return v
+}

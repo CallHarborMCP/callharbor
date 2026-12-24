@@ -80,7 +80,7 @@ func recordRunUsername(name string) {
 	if dir == "" {
 		panic("e2e: " + envStateDir + " is required to record run users")
 	}
-	// #nosec G304 -- dir is the per-run sut-state directory from the e2e config,
+	// #nosec G304 G703 -- dir is the per-run sut-state directory from the e2e config,
 	// and runUsersFileName is a constant; no request or user input reaches this path.
 	f, err := os.OpenFile(filepath.Join(dir, runUsersFileName), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
