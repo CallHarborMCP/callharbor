@@ -5,8 +5,9 @@
     "enabled": true
   },
   "labels": ["dependencies"],
-  "prConcurrentLimit": 3,
-  "prHourlyLimit": 1,
+  "prConcurrentLimit": 5,
+  "branchConcurrentLimit": 5,
+  "prHourlyLimit": 0,
   "minimumReleaseAge": "3 days",
   "vulnerabilityAlerts": {
     "enabled": true,
