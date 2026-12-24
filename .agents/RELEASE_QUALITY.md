@@ -36,7 +36,7 @@ This file is the enduring technical contract for publishing a CallHarbor stable 
 Publication happens only after all of these succeed:
 
 1. Attestations and `SHA256SUMS` verify for the image digest and the assets.
-2. Clean-artifact smoke test (`scripts/release-smoke.sh`) passes on native amd64 and arm64 runners. It runs the packaged install, first-admin setup, login, populated data through the public API, online and offline backups, an upgrade from the previous published release when one exists (the candidate's package is smoke-tested with the previous published package as its `--previous` input, both verified by `scripts/verify-release-artifacts.sh`), and a restore into a fresh volume with rollback to the previous image. Each start asserts the running image reference.
+2. Clean-artifact smoke test (`scripts/release-smoke.sh`) passes on native amd64 and arm64 runners. It runs the packaged install, first-admin setup, login, populated data through the public API, online and offline backups, an upgrade from the previous published release when one exists (started from its own published package, which `scripts/verify-release-artifacts.sh` verifies first), and a restore into a fresh volume with rollback to the previous image. Each start asserts the running image reference.
 3. The digest, version tag and (for the highest release) `latest` are readable without credentials.
 
 A failed gate leaves the draft release in place. Re-running the workflow is safe.
