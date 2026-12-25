@@ -168,7 +168,7 @@ Notes:
 - Every profile owner whom the admin policy admits can reach any address listed here. List only a gateway host or a narrow range that you control.
 - Do not list loopback, link-local addresses (including the cloud metadata address `169.254.169.254`) or any address you do not control.
 - No custom certificate authority is trusted for these endpoints. A private gateway needs a publicly trusted TLS certificate.
-- Who may use the allowlist is an administrator decision. See [admin.md](admin.md#sharing-ai-profiles-and-private-ai-endpoints). Behaviour and the reason codes are in [ai-profiles.md](ai-profiles.md#private-provider-networks).
+- Who may use the allowlist is an administrator decision. See [admin.md](admin.md#private-ai-endpoints). Behaviour and the reason codes are in [ai-profiles.md](ai-profiles.md#private-provider-networks).
 
 ### Sign-in (OIDC)
 

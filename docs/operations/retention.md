@@ -4,7 +4,7 @@ This guide describes what CallHarbor deletes, when it deletes it, and how to che
 
 ## Settings
 
-The retention settings, their defaults and their bounds are in [configuration.md](configuration.md#retention-and-backups). Put them in the runtime settings file, not in `.env`. Apply a change from the install directory with:
+The retention settings, their defaults and their bounds are in [configuration.md](configuration.md#retention-and-backups). Put them in the runtime settings file, not in `.env`. Users set their own windows in the web app, described in the [user guide](user-guide.md#set-how-long-data-is-kept). Apply a change from the install directory with:
 
 ```sh
 docker compose config --quiet && docker compose up -d
