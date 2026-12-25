@@ -130,41 +130,47 @@ Then run the block below from `~/callharbor`. Expected result: it creates `.env`
 
 ### If an install block stops
 
-Read the message the block printed. Then find the case below that matches what the block created before it stopped. None of these steps deletes anything.
-
-1. **Nothing was created.** The download block stopped before it printed `Verified`, or the source build stopped in `docker build`. There is no `/var/lib/callharbor`, no `.env` and no `callharbor-data` volume. Fix the cause and run the block again.
-2. **State exists, but the `callharbor-data` volume does not.** The service has not stored data in a volume, so the new master key protects nothing yet. This covers a stop after `.env` was written, including before its paths were filled in, and a stop at `docker compose up` before the volume was created. Move the leftover files aside, then run the block again. Keep the moved files until you have checked them. If `backups` holds files, or you have an earlier master key, do not discard them.
-3. **The `callharbor-data` volume exists.** It may hold data. Keep the master key, `.env` and the volume, and do not run the install block again. If it stopped at `docker compose up`, fix the cause and run `docker compose config --quiet && docker compose up -d` from the install directory. If `.env` or the master key is missing, follow the [backup and restore](backup-restore.md) recovery guide.
-
-To find out which case applies, run this from the install directory. If it prints `Docker did not answer`, fix that and check again before you move anything:
+Read the message the block printed. Then run the check below from any directory. It looks for data volumes by name, so it still finds them when `.env` is missing or you are in the wrong directory. If it prints `Docker did not answer`, fix Docker and run the check again. Move nothing until Docker answers.
 
 ```sh
-if VOLUMES=$(docker volume ls --format '{{.Name}}'); then
-  printf '%s\n' "$VOLUMES" | grep -Fx callharbor-data || echo 'no callharbor-data volume'
+if VOLUMES=$(docker volume ls --format '{{.Name}}') && CONTAINERS=$(docker ps -a --format '{{.Names}}'); then
+  ENV_FILE=.env; [ -e .env ] || ENV_FILE="$HOME/callharbor/.env"
+  NAME=$(sed -n 's/^CALLHARBOR_DATA_VOLUME=//p' "$ENV_FILE" 2>/dev/null)
+  { printf '%s\n' "$VOLUMES" | grep -Fx "${NAME:-callharbor-data}"
+    printf '%s\n' "$VOLUMES" | grep -E -x 'callharbor-data|ch-(restore|drill)-[0-9]{8}t[0-9]{6}z-data'; } | sort -u | sed 's/^/data volume: /'
+  printf '%s\n' "$CONTAINERS" | grep -E '^(callharbor|ch-)' | sed 's/^/container: /'
 else
   echo 'Docker did not answer'
 fi
-test -e .env && echo '.env present' || echo '.env absent'
-sudo ls -A /var/lib/callharbor 2>/dev/null || echo 'no /var/lib/callharbor'
+test -e .env && echo '.env present in this directory' || echo '.env absent in this directory'
+test -e "$HOME/callharbor/.env" && echo '~/callharbor/.env present' || echo '~/callharbor/.env absent'
+test -e "$HOME/callharbor/compose.yaml" && echo 'install files present in ~/callharbor'
+test -e "$HOME/.config/callharbor/runtime.env" && echo 'runtime.env present'
+if sudo test -e /var/lib/callharbor; then sudo ls -A /var/lib/callharbor | sed 's/^/state: /'; else echo 'no /var/lib/callharbor'; fi
 ```
 
-For case 2, run this from the install directory: `~/callharbor` for the published release, or your checkout for a source build. Each path is moved only if it exists:
+Then find the case that matches the output.
 
-```sh
-STAMP=$(date +%Y%m%d%H%M%S)
-if sudo test -e /var/lib/callharbor || sudo test -L /var/lib/callharbor; then
-  sudo mv -n /var/lib/callharbor "/var/lib/callharbor.aside.$STAMP" && echo "moved state aside: /var/lib/callharbor.aside.$STAMP"
-fi
-for f in "$HOME/.config/callharbor/runtime.env" .env; do
-  if [ -e "$f" ] || [ -L "$f" ]; then
-    mv -n "$f" "$f.aside.$STAMP" && echo "moved aside: $f.aside.$STAMP"
-  fi
-done
-```
+1. **Nothing was created.** The check shows no data volume, no container, no `.env`, no `runtime.env` and no state. A download block that stopped before `Verified` leaves nothing. A source build that stopped in `docker build` leaves nothing. Fix the cause and run the block again. If `~/callharbor` already holds `compose.yaml` and `example.env` from a download that printed `Verified`, do not run block 1 again, because it refuses to run over `~/callharbor`. Continue with block 2.
 
-Then run the install block again from the same directory.
+2. **State was created, but CallHarbor never ran.** The check shows no data volume and no container, but `.env`, `runtime.env` or `/var/lib/callharbor` is present. Use this case only if you are sure CallHarbor has never started on this host. That means no earlier `docker compose up` succeeded, and no restore, drill or upgrade was ever run here. If you are not sure, use case 3. The master key protects no data yet. Move the leftover files aside, then run block 2 again from the install directory (`~/callharbor` for the published release, or your checkout for a source build). Nothing is deleted:
 
-- **Source build:** the same cases apply. Check `.env` in your checkout directory, not in `~/callharbor`.
+   ```sh
+   STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+   if sudo test -e /var/lib/callharbor; then
+     sudo mv -n /var/lib/callharbor "/var/lib/callharbor.aside.$STAMP" && echo "moved state aside: /var/lib/callharbor.aside.$STAMP"
+   fi
+   for f in "$HOME/.config/callharbor/runtime.env" .env; do
+     if [ -e "$f" ] || [ -L "$f" ]; then
+       mv -n "$f" "$f.aside.$STAMP" && echo "moved aside: $f.aside.$STAMP"
+     fi
+   done
+   ```
+
+3. **A data volume or container exists, or you are not sure.** Do not move anything and do not run the install block again. Keep the master key, `.env` and every volume the check lists. Restored (`ch-restore-…-data`) and drill (`ch-drill-…-data`) volumes count, as does the configured one.
+   - If the block refused because an installation already exists and is working, nothing is wrong, and you should not reinstall. Confirm the service with `docker compose ps` and `curl -fsS http://127.0.0.1:8080/readyz`, using your `CALLHARBOR_HOST_PORT` if you changed it. To upgrade, follow the [upgrade steps](backup-restore.md#upgrades).
+   - If the block stopped at `docker compose up`, fix the cause, then run `docker compose config --quiet && docker compose up -d` from the install directory.
+   - If `.env` or the master key is missing, follow the [backup and restore](backup-restore.md) recovery guide.
 
 ## After the install
 
@@ -206,21 +212,26 @@ Click **Create administrator**. The page does not sign you in. It shows **Sign i
 
 ### Back up the master key
 
-Without the master key, stored secrets and recordings cannot be recovered. Copy it to another machine you control that accepts SSH logins from this host. Replace `backup-user@backup-host` with your login and that machine's name. The copy goes to `~/callharbor-master.key` on that machine.
+Without the master key, stored secrets and recordings cannot be recovered. Copy it to another machine you control that accepts SSH logins from this host. Replace `backup-user@backup-host` with your login and that machine's name.
 
-Run `sudo -v` first and enter your password, so the sudo prompt does not collide with the SSH password prompt in the next command. Then, on the host, from the install directory, stream the key over SSH. The key is never printed, and no copy is left on the host:
+Run `sudo -v` first and enter your password, so the sudo prompt does not collide with the SSH password prompt in the next command. Then, on the host, from the install directory, stream the key over SSH. The copy gets a name unique to this host and time, and the remote shell refuses to overwrite an existing file. The key is never printed, and no copy is left on the host:
 
 ```sh
 sudo -v
 KEY=$(sed -n 's/^CALLHARBOR_MASTER_KEY_PATH=//p' .env)
-sudo cat "$KEY" | ssh backup-user@backup-host 'umask 077 && cat > ~/callharbor-master.key'
+KEYNAME="callharbor-master-$(hostname -s)-$(date -u +%Y%m%dT%H%M%SZ).key"
+echo "copying to ~/$KEYNAME on the backup machine"
+sudo cat "$KEY" | ssh backup-user@backup-host "umask 077 && set -C && cat > \"\$HOME/$KEYNAME\""
 ```
 
-Then check that the copy matches. Both commands below run on the host. The first hashes the key here. The second hashes the copy over SSH. The two SHA-256 values must be identical. An empty value or a different value means the copy failed, and you must repeat the copy command above before you rely on the backup:
+If the copy fails with an error about an existing file, pick another run of the block and try again. Do not delete or edit a file on the backup machine to make room.
+
+Then check that the copy matches. Both commands run on the host. Set `KEYNAME` to the name the copy printed. The first hashes the key here. The second hashes the copy over SSH. The two SHA-256 values must be identical. An empty value or a different value means the copy failed, and you must repeat the copy command above before you rely on the backup:
 
 ```sh
+KEYNAME=callharbor-master-HOST-UTC.key   # the name the copy printed
 sudo sha256sum "$(sed -n 's/^CALLHARBOR_MASTER_KEY_PATH=//p' .env)" | cut -c1-64
-ssh backup-user@backup-host 'sha256sum ~/callharbor-master.key | cut -c1-64'
+ssh backup-user@backup-host "sha256sum \"\$HOME/$KEYNAME\" | cut -c1-64"
 ```
 
 If you have no such machine, copy the file `CALLHARBOR_MASTER_KEY_PATH` names to a store you control, by a method you trust. Do not print the key, and do not leave an extra copy on this host.
@@ -258,7 +269,15 @@ The web app has no call form. The call needs a public HTTPS origin in `CALLHARBO
 This is the developer path for development and unreleased revisions. It builds a local image from a checkout instead of installing a published release. First read the prerequisites and security requirements in [Clean install (published release)](#clean-install-published-release): the host, Docker 28 or newer, no exported `CALLHARBOR_*` or `COMPOSE_*` variables, closed public ingress and a new installation only. This path also needs:
 
 - Git.
-- A clean checkout at the exact revision you intend to deploy. Check with `git status --short` (prints nothing) and `git rev-parse HEAD`.
+- A clean checkout at the exact revision you intend to deploy. Clone it, then check out that revision, and run the block from the checkout:
+
+  ```sh
+  git clone https://github.com/CallHarborMCP/callharbor.git
+  cd callharbor
+  git checkout <revision>
+  git status --short   # prints nothing
+  git rev-parse HEAD
+  ```
 
 It does not need `gh` or the release assets.
 
