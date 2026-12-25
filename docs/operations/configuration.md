@@ -179,7 +179,7 @@ Notes:
 Notes:
 
 - Without `CALLHARBOR_PUBLIC_URL`, startup is refused with `requires CALLHARBOR_PUBLIC_URL, because OIDC redirect URIs are built from it`.
-- The example path is a path inside the container. The default Compose service does not mount a configuration file. The mount is an override you add yourself, and this project has not verified it. See [OIDC configuration](oidc.md#docker) for the file format, the redirect URI and the mount.
+- The example path is a path inside the container. The default Compose service does not mount a configuration file. The [OIDC guide's mount step](oidc.md#5-mount-the-files-in-docker) adds the override that mounts it. See [OIDC configuration](oidc.md) for the file format and the redirect URI.
 - Local sign-in keeps working when OIDC is off.
 
 ### Retention and backups
@@ -230,7 +230,8 @@ These settings are set by the image or by `compose.yaml`. Leave them alone for t
 
 - [docker.md](docker.md): the install, the first administrator and day-to-day operation.
 - [retention.md](retention.md): what is kept and for how long.
-- [calls-telnyx.md](calls-telnyx.md): Telnyx setup and call behaviour.
+- [calls-telnyx.md](calls-telnyx.md): Telnyx setup and calls, step by step.
+- [calls-reference.md](calls-reference.md): Telnyx URLs, per-user policy, how calls end, restart reconciliation and cost.
 - [oauth-mcp.md](oauth-mcp.md): remote MCP authorization and the reverse proxy.
 - [oidc.md](oidc.md): OpenID Connect sign-in.
 - [secrets.md](secrets.md): the master key.

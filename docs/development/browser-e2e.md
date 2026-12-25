@@ -129,6 +129,17 @@ Do not run the OAuth group (`oauth.spec.ts`) with a high `--repeat-each` against
 
 Failures keep their traces and screenshots in `web/test-results`, and the HTML report is in `web/playwright-report`. CI uploads both folders as an artifact when a run fails, for 14 days.
 
+## Voice simulator for manual testing
+
+`scripts/voicesim` is a loopback-only stand-in for the voice providers. Use it to test AI profiles without a paid provider. It is test tooling, not a provider.
+
+- `VOICESIM_API_KEY` is required and must be at least 16 bytes. Every route requires it as a Bearer token.
+- `VOICESIM_LISTEN` defaults to `127.0.0.1:4180`. It must be a loopback IP address. Host names are refused. The browser server in [Servers](#servers) also uses port 4180, so set another port if you run both.
+- Routes: `/v1/realtime`, `/v1/live/sessions` (no query string), `/v1/text-only` (plain HTTP) and `/v1/stall` (accepts the upgrade and then sends nothing).
+- `GET /_sim/observations` lists recorded connections without secrets. `PUT /_sim/reset` clears them.
+
+Use an endpoint such as `ws://127.0.0.1:4180/v1/realtime`. Loopback is a private destination, so list it: `CALLHARBOR_AI_PRIVATE_NETWORKS=127.0.0.1/32`. Without that, validation shows **The endpoint resolves to a private address that this server does not allow.**
+
 ## Scope limits
 
 - The visual server has no OIDC provider and no OAuth routes. OIDC sign-in is covered on the main server by `oidc.spec.ts`.

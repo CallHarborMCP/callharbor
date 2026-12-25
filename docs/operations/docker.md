@@ -248,7 +248,7 @@ Two files hold settings, and they have different jobs:
 
 Keep settings that should use the default absent from the runtime file. Do not assign a blank value. The variables are listed in [configuration.md](configuration.md).
 
-For OIDC, see [OIDC configuration](oidc.md). Add `CALLHARBOR_OIDC_CONFIG_FILE=/run/config/oidc.json` to the runtime file and use a local Compose override to mount the protected host JSON file read-only at `/run/config/oidc.json`. If following the OIDC example's separate secret-file option, mount that secret file read-only too. The published/default Compose service does not mount arbitrary config files.
+For OIDC, see [OIDC configuration](oidc.md). Its [step 5](oidc.md#5-mount-the-files-in-docker) adds a Compose override that mounts the provider file and the secret file read-only, and sets `CALLHARBOR_OIDC_CONFIG_FILE` in the runtime file. The default Compose service mounts neither file.
 
 ### Public access
 
@@ -808,6 +808,6 @@ Repeat [Check public access](#3-check-public-access) after a fix.
 
 - **One user gets `429` at sign-in:** five failed attempts lock that user name for 15 minutes. Wait, then sign in with the right password.
 - **OIDC sign-in fails:** see [OIDC troubleshooting](oidc.md#troubleshooting).
-- **Calls are refused or not placed:** see [Required settings](calls-telnyx.md#required-settings) and the [refusal codes](calls-telnyx.md#refusals).
+- **Calls are refused or not placed:** see [Before you start](calls-telnyx.md#before-you-start) and the [refusal codes](calls-telnyx.md#refusals).
 - **An AI profile does not validate:** see [AI profile validation](ai-profiles.md#validation), or [ChatGPT validation and errors](ai-profiles.md#validation-and-errors).
 - **An MCP client cannot connect:** see [Remote MCP authorization](oauth-mcp.md).
