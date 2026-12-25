@@ -26,7 +26,12 @@ The distroless runtime has no shell, package manager or `id` binary. Use `docker
 
 This is the primary path: it installs a stable `vX.Y.Z` release with no Git checkout, Go, Node or local build. Do not invent a version; pick one only from the [GitHub Releases](https://github.com/CallHarborMCP/callharbor/releases) page, or open the [latest release](https://github.com/CallHarborMCP/callharbor/releases/latest). Use the [source build](#clean-install-source-build) below for development and unreleased revisions.
 
-Requirements: a trusted Linux host with local rootful Docker Engine 28 or newer, the Compose plugin, Bash, `curl`, `sha256sum`, [GitHub CLI](https://cli.github.com/) (`gh`, for attestation checks), OpenSSL and `sudo`. The security requirements in the source-build section apply here too.
+Prerequisites:
+
+- A trusted Linux host (amd64 or arm64) with local rootful Docker Engine 28 or newer and the Compose plugin. Your user must run `docker` without `sudo`: `docker version --format '{{.Server.Version}}'` prints 28 or newer, and `docker compose version` prints a version.
+- Bash, `curl`, `sha256sum`, OpenSSL and `sudo`. Check with `command -v bash curl sha256sum openssl sudo`.
+- [GitHub CLI](https://cli.github.com/) (`gh`), current release, authenticated. The attestation check fails without it. Run `gh auth login`, or set `GH_TOKEN` for the command. Check with `gh auth status`. Do not write a token into a file.
+- The security requirements in the source-build section apply here too.
 
 Set `REL` to the release you chose. The install directory is always `callharbor`, so the Compose project name does not change between releases. Stage each release in its own directory, verify it, and copy it in only for a new install:
 
@@ -96,7 +101,68 @@ Then run `cd ~/callharbor` and, in that install directory:
 )
 ```
 
-`.env` comes from the release's `example.env`, which already pins `CALLHARBOR_IMAGE` to the release digest. Nothing is built, and no tag is moved. Keep the staging directory for upgrades; the install directory is the one to run Compose from. The runtime settings file, key custody, readiness checks and reverse-proxy steps are the same as in the [source-build install](#clean-install-source-build) below; check `/healthz` and `/readyz` there. `docker compose config --quiet` fails clearly if `CALLHARBOR_IMAGE` is empty.
+`.env` comes from the release's `example.env`, which already pins `CALLHARBOR_IMAGE` to the release digest. Nothing is built, and no tag is moved. Keep the staging directory for upgrades; the install directory is the one to run Compose from. `docker compose config --quiet` fails clearly if `CALLHARBOR_IMAGE` is empty.
+
+If the install block stops partway, do not rerun it. It refuses to run over the files and state it already created. Read the error, fix the cause, then continue from the step that failed:
+
+- If the download block stopped before it printed `Verified`, nothing was copied into `~/callharbor`. Fix the cause (network, `gh` login, or a failed check) and run it again. It uses a new staging directory each time.
+- If `.env` exists and `docker compose up -d` failed (for example, the image pull), fix the cause, then run `docker compose config --quiet && docker compose up -d` from `~/callharbor`. Check `docker compose logs callharbor` if the container exits.
+- If it stopped after `/var/lib/callharbor` was created but before `.env` was written, the block refuses reruns because that directory exists. Stop there and ask for help rather than deleting it. Do not delete a master key, or the `callharbor-data` volume, that may hold data.
+
+Next, run the steps in [After the install](#after-the-install), in order.
+
+## After the install
+
+These steps are the same for the published-release and source-build installs. Run them from the install directory (`~/callharbor` for the published release). Each step is needed before the next.
+
+### Check the service
+
+```sh
+curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://127.0.0.1:8080/readyz
+```
+
+If the first check fails, wait a few seconds and try again. Expected output: `{"status":"ok"}`, then `{"status":"ready"}`. If `/readyz` returns 503 or the commands fail, check `docker compose logs callharbor`. Other health states are listed in [Health checks](#health-checks).
+
+### First administrator and sign-in
+
+Create the first administrator before you open the service to the internet. The first visitor to an uninitialized instance can create the administrator. Use one of these ways to reach the wizard:
+
+- **Browser on the host:** open `http://127.0.0.1:8080`.
+- **Browser on your workstation:** open an SSH tunnel, then browse to it and keep the SSH session open:
+
+  ```sh
+  ssh -L 8080:127.0.0.1:8080 operator@host
+  ```
+
+  Then open `http://localhost:8080`.
+
+The page shows **Create the first administrator** with these fields:
+
+- **Username:** 1 to 64 letters, numbers, dots, underscores or hyphens.
+- **Password:** 12 to 1024 characters.
+- **Confirm password:** must match the password.
+
+Click **Create administrator**. After the account is created, the page does not sign you in. It shows **Sign in to CallHarbor**. Enter the same username and password, then sign in. The setup page is not offered again after the first administrator exists.
+
+### Back up the master key
+
+Copy the master key file named by `CALLHARBOR_MASTER_KEY_PATH` in `.env` (by default `/var/lib/callharbor/master.key`) to a separate, access-controlled location off this host. The file is owned by UID 65532 with mode 0400, so read it with `sudo`. Compose mounts it read-only, and the image's UID 65532 must be able to read it. Do not paste it into a terminal log, a ticket or a repository. Never commit `.env` or the key, and keep `.env` mode-restricted; it holds configuration, not credentials. Without this key, stored secrets and recordings cannot be recovered. See [secrets](secrets.md) and [backup and restore](backup-restore.md).
+
+### Public access
+
+Keep `CALLHARBOR_PUBLIC_URL` unset until the first administrator exists and public access is firewalled to you. Then put a TLS reverse proxy in front of `http://127.0.0.1:8080`, set the public origin in the runtime settings file (`~/.config/callharbor/runtime.env` by default), and apply it. Follow [Public HTTPS and WSS](#public-https-and-wss) for the proxy, the WebSocket path and the apply command.
+
+### Next steps
+
+Calls are configured in the web app and started by a client:
+
+1. [Telnyx setup and calls](calls-telnyx.md): your Telnyx account, connection and number, and validating the Telnyx profile in **AI profiles**.
+2. [AI profiles](ai-profiles.md): the voice endpoint and protocol (`realtime_ws` or `live_ws`) that each call uses, set on the **AI profiles** page.
+3. [Remote MCP (OAuth)](oauth-mcp.md): connect an MCP client, which can call `make_call`.
+4. [API reference: placing calls](api.md#placing-calls): the same call request over REST.
+
+The web app has no call form. The call needs a public HTTPS origin in `CALLHARBOR_PUBLIC_URL`.
 
 ## Clean install (source build)
 
@@ -139,22 +205,15 @@ This is the developer path for development and unreleased revisions. It builds a
 )
 ```
 
-The install command already creates the separate runtime settings file at the path in `$RUNTIME` (default `~/.config/callharbor/runtime.env`) and records that path in `.env` as `CALLHARBOR_OPTIONAL_ENV_FILE`. Add application settings to that existing file; do not create a second runtime file or replace the root `.env`.
+After the install block, continue with [After the install](#after-the-install). The steps are the same as for the published release.
 
-After startup, check both endpoints (allow time for first startup):
+The source build creates the image as `callharbor:src-<revision>` and writes that tag into `.env`. Rebuilding the same revision does not move the tag.
 
-```sh
-curl -fsS http://127.0.0.1:8080/healthz
-curl -fsS http://127.0.0.1:8080/readyz
-```
+The install block creates the runtime settings file at `$RUNTIME` (default `~/.config/callharbor/runtime.env`) and records its path in `.env` as `CALLHARBOR_OPTIONAL_ENV_FILE`. Put application settings in that file, not in a second file or in the root `.env`.
 
-The generated key file is mounted read-only by Compose and must be readable by the image's UID/GID 65532. Set `CALLHARBOR_MASTER_KEY_PATH` in `.env` to its absolute path. Keep `.env` mode-restricted; it contains configuration, not credentials. Never commit `.env` or the key. `CALLHARBOR_PUBLIC_URL` should remain absent from the container environment until the first-admin wizard is complete and public ingress is firewalled to the operator; then set the exact public HTTPS origin, with no path. It is not inferred from proxy headers.
-
-The root `.env` is used for Compose substitutions only; Compose passes the optional application settings file into the container. Add settings such as `CALLHARBOR_PUBLIC_URL`, `CALLHARBOR_TRUSTED_PROXIES`, or retention limits to the runtime settings file created during install, then apply with `docker compose up -d`. Keep settings that should use defaults absent from the runtime file rather than assigning blank values.
+The root `.env` is used for Compose substitutions only; Compose passes the optional application settings file into the container. Keep settings that should use defaults absent from the runtime file rather than assigning blank values.
 
 For OIDC, see [OIDC configuration](oidc.md). Add `CALLHARBOR_OIDC_CONFIG_FILE=/run/config/oidc.json` to the runtime file and use a local Compose override to mount the protected host JSON file read-only at `/run/config/oidc.json`. If following the OIDC example's separate secret-file option, mount that secret file read-only too. The published/default Compose service does not mount arbitrary config files.
-
-The root Compose file binds only to `127.0.0.1`. **Before enabling public ingress**, complete the first-admin wizard through loopback or an SSH local port forward (for example `ssh -L 8080:127.0.0.1:8080 operator@host`, then open `http://localhost:8080`). The first visitor to an uninitialized instance can create the first administrator; firewall public access to the operator until setup is complete. Repeat this precaution whenever attaching a new, empty data volume.
 
 ## Public HTTPS and WSS
 
@@ -267,12 +326,7 @@ They are described in [backup-restore.md](backup-restore.md), and rotation in [s
 | `GET /healthz` | `200 {"status":"ok"}` | The process is alive. |
 | `GET /readyz` | `200 {"status":"ready"}` | The server accepts requests. It returns `503 {"status":"unavailable"}` once shutdown has started. |
 
-```sh
-curl -fsS http://127.0.0.1:8080/healthz
-curl -fsS http://127.0.0.1:8080/readyz
-```
-
-Both responses have `Cache-Control: no-store`. Every response sets `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
+The commands to run are in [After the install](#check-the-service). Both responses have `Cache-Control: no-store`. Every response sets `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
 
 The image is distroless and contains no shell, so a Docker `HEALTHCHECK` or `--health-cmd` that runs commands inside the container cannot use these endpoints as-is. Use an external monitor that calls the endpoints over HTTP.
 

@@ -35,56 +35,33 @@ These are Playwright captures of the production build with synthetic showcase da
 
 ## Install with Docker Compose
 
-The primary path installs a published release: stable `vX.Y.Z` GitHub Release assets and a digest-pinned image. It needs no Git checkout, Go or Node. Building from source is the alternative for development and unreleased revisions.
+CallHarbor installs from a published release: stable `vX.Y.Z` GitHub Release assets and a digest-pinned image. You do not need the source code, Go or Node. The [Docker guide](docs/operations/docker.md#clean-install-published-release) has the full commands, prerequisites and failure handling.
 
-**Requirements:** a trusted Linux host with local rootful Docker Engine 28+, the Compose plugin, Bash, curl, OpenSSL and `sudo`. The release install also needs `sha256sum` and [GitHub CLI](https://cli.github.com/) (`gh`) for attestation checks. The source build also needs Git. Calls and remote MCP also need a public HTTPS hostname and a separately operated reverse proxy. The service binds to loopback; do not expose port 8080 directly.
+**Quickstart** (new installation):
 
-**Published-release quickstart** (for a new installation only):
+1. Pick the newest stable release on the [Releases page](https://github.com/CallHarborMCP/callharbor/releases/latest). Set `REL` in the first block to its version, for example `vX.Y.Z`.
+2. Check the prerequisites in the [Docker guide](docs/operations/docker.md#clean-install-published-release): Docker 28+ usable without `sudo`, and `gh` logged in for attestation checks.
+3. Run the **download and verify** block from the guide. It stages the release, checks its attestations, checksums and image digest, and copies `compose.yaml` and `example.env` into `~/callharbor`.
+4. From `~/callharbor`, run the **install and start** block from the guide. It creates the master key, the backup directory and `.env`, then starts the service on `127.0.0.1:8080`.
+5. Check the service: `curl -fsS http://127.0.0.1:8080/readyz` returns `{"status":"ready"}`.
+6. Create the first administrator through an SSH tunnel, then sign in. Follow [first administrator setup](docs/operations/docker.md#first-administrator-and-sign-in).
+7. Back up the master key before you rely on the installation. See [secrets](docs/operations/secrets.md).
+8. Before public access, put a TLS reverse proxy in front of the service and set `CALLHARBOR_PUBLIC_URL`. See [public HTTPS and WSS](docs/operations/docker.md#public-https-and-wss).
 
-1. Choose a stable `vX.Y.Z` release from the [GitHub Releases](https://github.com/CallHarborMCP/callharbor/releases) page. Do not invent a version. [`/releases/latest`](https://github.com/CallHarborMCP/callharbor/releases/latest) opens the most recent one.
+Building from source is the alternative for development and unreleased revisions. See the [source-build install](docs/operations/docker.md#clean-install-source-build).
 
-2. Run the guarded **download-and-verify** block, then the guarded **clean-install (published release)** block, from the [Docker guide](docs/operations/docker.md#clean-install-published-release). In the first block, set `REL` to your chosen version and change nothing else. The first block downloads the release's `compose.yaml`, `example.env`, `INSTALL.txt` and `SHA256SUMS`, verifies their attestations and checksums and the image attestation for the digest pinned in `example.env`, and copies `compose.yaml` and `example.env` into `~/callharbor` only if all checks pass. Then run the second block from `~/callharbor`. It refuses to run over an existing installation, creates the master key, the backup directory and `.env`, and starts Compose.
-
-3. Check the service on the host:
-
-   ```sh
-   curl -fsS http://127.0.0.1:8080/healthz
-   curl -fsS http://127.0.0.1:8080/readyz
-   ```
-
-4. Complete first-admin setup before opening anything to the internet. From your workstation, open a tunnel, then browse to the instance:
-
-   ```sh
-   ssh -L 8080:127.0.0.1:8080 operator@host
-   ```
-
-   Open `http://localhost:8080` and create the first administrator.
-
-5. Publish the app behind a TLS reverse proxy that forwards to `http://127.0.0.1:8080` (see [Public HTTPS and WSS](docs/operations/docker.md#public-https-and-wss)). Then set `CALLHARBOR_PUBLIC_URL=https://your-hostname` in the runtime settings file, `~/.config/callharbor/runtime.env` by default, and apply it from the install directory:
-
-   ```sh
-   docker compose config --quiet && docker compose up -d
-   ```
-
-Back up the master key (`CALLHARBOR_MASTER_KEY_PATH`) separately: without it, encrypted secrets and recordings are unrecoverable. See [secrets](docs/operations/secrets.md) and [backup and restore](docs/operations/backup-restore.md).
-
-**Alternative: build from source** (for development and unreleased revisions, new installation only). Clone the repository and check out the revision you intend to deploy, then run the guarded **clean-install (source build)** block from the [Docker guide](docs/operations/docker.md#clean-install-source-build), verbatim. It refuses to run over an existing installation, builds the image locally, creates `.env`, the master key and the backup directory, and starts Compose. Then continue with the health checks, first-admin setup and reverse-proxy steps above.
-
-```sh
-git clone https://github.com/CallHarborMCP/callharbor.git
-cd callharbor
-```
+Calls and remote MCP need a public HTTPS hostname and a separately operated reverse proxy. Keep port 8080 closed to the internet; the service listens on loopback only.
 
 ## Status and limitations
 
-- **Releases are stable only.** Releases are published as stable `vX.Y.Z` GitHub Releases with images in `ghcr.io/callharbormcp/callharbor` for `linux/amd64` and `linux/arm64`. Pin the digest from the release's `example.env`; do not rely on the `latest` tag.
-- **Tests use simulators.** Automated tests run against independent Telnyx and voice-provider simulators and make no paid calls.
-- **Not verified:** real Telnyx and voice-provider compatibility, call quality, and a hosted ChatGPT connection.
-- **Calls need** your own Telnyx account and a compatible voice WebSocket endpoint, explicitly selected as Realtime or GPT-Live. Telnyx carrier and subscription charges still apply. There is no separately billed AI API.
-- **Calls are started** through an MCP client (`make_call`) or the REST API (`POST /api/v1/calls`). The web app has no call-placement form.
-- **Not implemented:** inbound receptionist, campaigns, human takeover, and AI-provider WebRTC or SIP transport.
+- **Not verified against live services:** no live Telnyx or voice-provider call has been made. Automated tests use simulators and make no paid calls. Real call quality, Telnyx compatibility and a hosted ChatGPT connection are unverified.
+- **Costs:** calls need your own Telnyx account. Telnyx carrier charges apply. Voice endpoints are your own, selected as Realtime or GPT-Live.
+- **Recording:** recording is opt-in and off by default. CallHarbor gives no legal advice and adds no consent announcement. You are responsible for notice and consent.
+- **Calls are started** through an MCP client (`make_call`) or the REST API. The web app has no call form.
+- **Not implemented:** inbound receptionist, campaigns, live human takeover, and AI-provider WebRTC or SIP transport.
+- **Images:** Linux `amd64` and `arm64`. Releases are stable `vX.Y.Z` only; pin the digest from the release's `example.env`.
 
-Full details: [limitations and qualification status](docs/roadmap.md#current-evidence-and-boundaries) and [non-goals](docs/roadmap.md#non-goals--not-implemented).
+Details: [limitations and qualification status](docs/roadmap.md#current-evidence-and-boundaries) and [non-goals](docs/roadmap.md#non-goals--not-implemented).
 
 ## Documentation
 
