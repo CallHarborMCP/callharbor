@@ -171,7 +171,7 @@ function GlobalGuardrails({ csrfToken }: { readonly csrfToken: string }) {
           onAllow={(value) => setForm({ ...form, allow_prefixes: value })}
           onDeny={(value) => setForm({ ...form, deny_prefixes: value })}
         />
-        <p className="ch-field-hint">Deny prefixes add to the installation list. The allow list applies only when the installation list is empty.</p>
+        <p className="ch-field-hint">Deny prefixes add to the installation list. If the installation has an allow list, a number must match both lists. A user&apos;s own allow list replaces the one set here.</p>
         <button type="submit" className="ch-button-primary" disabled={busy}>
           {busy ? "Saving…" : "Save guardrails"}
         </button>
@@ -401,7 +401,7 @@ function UserPolicyEditor({ csrfToken, userId, username }: { readonly csrfToken:
     <section aria-labelledby={headingId}>
       <h3 id={headingId}>{`Call policy for ${username}`}</h3>
       <p className="ch-field-hint">
-        Deny lists combine across the installation, the global default and this user. The allow list is the installation list if set, otherwise this user&apos;s list, otherwise the global default.
+        Deny lists combine across the installation, the global default and this user. A number must match the installation allow list, if set, and also this user&apos;s allow list. If this user has none, the global default&apos;s allow list applies instead, if set.
       </p>
       <form onSubmit={handleSubmit} noValidate>
         <UserLimitInput id="user-concurrent" label="Concurrent calls" field="max_concurrent_calls" value={form.max_concurrent_calls} source={sourceOf("max_concurrent_calls")} error={problemFor("max_concurrent_calls")} onChange={(value) => setForm({ ...form, max_concurrent_calls: value })} />

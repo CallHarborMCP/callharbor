@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, USERNAME_PATTERN } from "./api";
-import { unlinkUserOIDC } from "./oidc";
+import { OIDCRequestError, unlinkUserOIDC } from "./oidc";
 import { createUser, listUsers, resetPassword, updateUser, UserAdminError, type ManagedUser, type Role } from "./users";
 import { revokeUserSessions } from "../admin/users";
 import { ConfirmGroup } from "../admin/ConfirmGroup";
@@ -19,6 +19,7 @@ const messages: Record<string, string> = {
   forbidden: "You are not allowed to make that change.",
   not_found: "That user no longer exists. Refresh the list.",
   network: "The server could not be reached. Check your connection and try again.",
+  password_required: "This user has no password. Reset their password first, then unlink SSO.",
   internal: "Something went wrong. Try again.",
 };
 
@@ -26,7 +27,9 @@ const REVOKE_FAILED = "Access could not be revoked. Try again.";
 const SELF_HINT = "You cannot change your own role or status. Another administrator must do it.";
 
 function describe(error: unknown): string {
-  const code = error instanceof UserAdminError ? error.code : "internal";
+  // OIDC answers 404 not_found when the provider is disabled, while the user still exists, so it is not "no longer exists".
+  if (error instanceof OIDCRequestError && error.code === "not_found") return messages.internal;
+  const code = error instanceof UserAdminError || error instanceof OIDCRequestError ? error.code : "internal";
   return ownValue(messages, code) ?? messages.internal;
 }
 

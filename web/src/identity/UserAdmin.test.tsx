@@ -118,6 +118,25 @@ describe("UserAdmin", () => {
     );
   });
 
+  it.each([
+    { status: 409, code: "password_required", message: "This user has no password. Reset their password first, then unlink SSO." },
+    // With OIDC disabled the server answers 404 not_found; the user still exists, so the message must not say otherwise.
+    { status: 404, code: "not_found", message: "Something went wrong. Try again." },
+  ])("reports a refused unlink ($code, HTTP $status) with the matching message", async ({ status, code, message }) => {
+    const linked = { ...alice, oidc_linked: true };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { users: [linked] }))
+      .mockResolvedValueOnce(jsonResponse(status, { error: { code } }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Unlink SSO for alice" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("button", { name: "Unlink SSO for alice" })).toBeInTheDocument();
+  });
+
   it("shows no SSO control for users who are not linked", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { users: [alice] })));
     render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);

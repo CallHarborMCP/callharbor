@@ -233,7 +233,7 @@ Turn signup on only if you trust the provider to decide who may sign in.
 
 - **A user with a password** unlinks from **Settings**, then **Sign-in methods**, with **Unlink identity provider**. Expected result: the message **Linked sign-in method removed.** and the provider shown as not linked. The request is `DELETE /api/oidc/identity`.
 - **A user with no password** cannot unlink. The server refuses with `409 password_required`, and the page says to set a password first. This prevents a lockout. An administrator sets the password first.
-- **An administrator** can unlink any user's provider from the user list, with **Unlink SSO** on that user's row. The action is audited as `user.oidc_unlink`. A refused attempt by a non-administrator is audited as a denied `user.oidc_unlink`.
+- **An administrator** can unlink any user's provider from the user list, with **Unlink SSO** on that user's row. The server also refuses this with `409 password_required` for a user with no password, so reset that user's password first. The action is audited as `user.oidc_unlink`. A refused attempt by a non-administrator is audited as a denied `user.oidc_unlink`.
 - A user who is not linked gets `404 not_linked`.
 
 ### What happens afterwards
