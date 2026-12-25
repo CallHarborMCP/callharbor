@@ -204,7 +204,7 @@ A call's recording is a two-channel 16-bit PCM WAV at the leg's sample rate. Cha
 - `GET /api/v1/calls/{call_id}/recording` returns the metadata (`RecordingMetadata` in the OpenAPI document). It never returns audio and never returns a storage path. The MCP tool `get_recording` returns the same fields.
 - `GET /api/v1/calls/{call_id}/recording/audio` returns the WAV audio.
 
-Both are owner-scoped. A call owned by another user and a call that does not exist return the same `404 not_found` with the body `call not found`. A call with no servable recording returns `404 not_found` with the body `recording not available`. That covers no recording row, a `failed` or `deleted` recording, and a finalized recording with no audio. Owners who have not opted in to recording get the same response.
+Both are owner-scoped. A call owned by another user and a call that does not exist return the same `404 not_found` with the body `call not found`. A call with no servable recording returns `404 not_found` with the body `recording not available`. That covers no recording row, a `failed` or `deleted` recording, and a finalized recording with no audio. A call placed while its owner had not opted in to recording has no recording row, so it gets the same response.
 
 Metadata returns `200` for a recording that is still in progress, with `status: recording`.
 
@@ -507,7 +507,7 @@ A terminal call is evaluated once its transcript is finalized, or 2 minutes afte
 
 ### Outcomes for existing calls
 
-Migration `0010_task_outcome` adds the task-outcome columns with no value, so every call that existed before it is unassessed. The migration does not backfill outcomes. The worker assesses those terminal calls in batches of `BatchSize` (16 by default) per tick, oldest ended first. Until a call's batch runs, `task_outcome` and `task_assessment` are `null`. An answered call with no voice-session report becomes `unknown` with `assessment_missing`. `assessed_at` is the time the worker recorded the outcome, not the time the call ended.
+Migration `0010_task_outcome` adds the task-outcome columns with no value, so every call that existed before it is unassessed. The migration does not backfill outcomes. The worker assesses those terminal calls in batches of `BatchSize` (16 by default) per tick, oldest ended first. Until a call's batch runs, `task_outcome` and `task_assessment` are `null`. An answered call with no voice-session report becomes `unknown`, with `assessment_missing` on `realtime_ws` or `assessment_unsupported` on `live_ws`. `assessed_at` is the time the worker recorded the outcome, not the time the call ended.
 
 ## User sessions and connections
 
@@ -678,7 +678,7 @@ The response is `200` with `{"call_id", "technical_status", "task_outcome"}`. It
 
 The MCP tool `hangup_call` does the same for the caller's own calls. It needs the `mcp:call` scope. MCP actors are never administrators.
 
-Only a successful hangup and a cross-owner refusal write a `call.hangup` audit row. A missing call (`404`), an invalid `call_id` (`400`), a missing scope (`403`) and a CSRF refusal (`403`) write none. See the [calls reference](calls-reference.md#emergency-hangup).
+Only a successful hangup and a cross-owner refusal write a `call.hangup` audit row. A missing call (`404`), an invalid `call_id` (`400`), a CSRF refusal (`403`) and, on MCP, a missing scope write none. See the [calls reference](calls-reference.md#emergency-hangup).
 
 The web app's call detail view shows call information only and has no hang-up control. End calls through the REST route or MCP.
 
