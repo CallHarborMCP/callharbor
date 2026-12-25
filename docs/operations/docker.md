@@ -153,7 +153,7 @@ Then find the case that matches the output.
 
 1. **Nothing was created.** The check shows no data volume, no container, no `.env`, no `runtime.env` and no state. A download block that stopped before `Verified` leaves nothing. A source build that stopped in `docker build` leaves nothing. Fix the cause and run the block again. If `~/callharbor` already holds `compose.yaml` and `example.env` from a download that printed `Verified`, do not run block 1 again, because it refuses to run over `~/callharbor`. Continue with block 2.
 
-2. **State was created, but CallHarbor never ran.** The check shows no data volume and no container, but `.env`, `runtime.env` or `/var/lib/callharbor` is present. Use this case only if you are sure CallHarbor has never started on this host. That means no earlier `docker compose up` succeeded, and no restore, drill or upgrade was ever run here. If you are not sure, use case 3. The master key protects no data yet. Move the leftover files aside, then run block 2 again from the install directory (`~/callharbor` for the published release, or your checkout for a source build). Nothing is deleted:
+2. **State was created, but CallHarbor never ran.** The check shows no data volume and no container, but `.env`, `runtime.env` or `/var/lib/callharbor` is present. Use this case only if you are sure CallHarbor has never started on this host. That means no earlier `docker compose up` succeeded, and no restore, drill or upgrade was ever run here. If you are not sure, use case 3. The master key protects no data yet. Go to the install directory (`~/callharbor` for the published release, or your checkout for a source build) and run the commands below to move the leftover files aside. Nothing is deleted. Then run the same install block again from that directory:
 
    ```sh
    STAMP=$(date -u +%Y%m%dT%H%M%SZ)
@@ -224,7 +224,7 @@ echo "copying to ~/$KEYNAME on the backup machine"
 sudo cat "$KEY" | ssh backup-user@backup-host "umask 077 && set -C && cat > \"\$HOME/$KEYNAME\""
 ```
 
-If the copy fails with an error about an existing file, pick another run of the block and try again. Do not delete or edit a file on the backup machine to make room.
+If the copy fails because the file already exists, run the block again. It uses a new name each time. Do not delete or edit the existing file on the backup machine.
 
 Then check that the copy matches. Both commands run on the host. Set `KEYNAME` to the name the copy printed. The first hashes the key here. The second hashes the copy over SSH. The two SHA-256 values must be identical. An empty value or a different value means the copy failed, and you must repeat the copy command above before you rely on the backup:
 
