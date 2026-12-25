@@ -293,7 +293,7 @@ Sign-in errors are shown on the sign-in page as the fixed message in the table. 
 | The identity provider could not be reached. Try again later. | `unavailable` | Sign-in page (callback) | The server cannot reach the provider's discovery or token endpoints. Test from the host with `curl -fsS https://idp.example.com/.well-known/openid-configuration`. Password sign-in still works. |
 | That password is not correct. | `password_invalid` (`403`) | Sign-in methods | The current password is wrong. Five wrong passwords lock the account for 15 minutes. |
 | The sign-in method could not be linked. Try again. | `throttled` (`429`, `Retry-After: 900`), or any other link failure | Sign-in methods | The page does not show the wait. After a lock, wait 15 minutes. |
-| Set a password before removing the linked sign-in, so you can still sign in to CallHarbor. | `password_required` (`409`) | Sign-in methods | Unlinking needs a password. Set one first. |
+| Set a password before removing the linked sign-in, so you can still sign in to CallHarbor. | `password_required` (`409`) | Sign-in methods | Unlinking needs a password. Ask an administrator to set one. |
 | Enter your current password to link this sign-in method. | None (client-side) | Sign-in methods | The password field was empty. |
 | Sign-in did not complete. Try again. | Any other code | Sign-in page | An unexpected code was returned. Check the server log. |
 
@@ -302,7 +302,7 @@ Startup and start-request problems do not use these messages:
 | Symptom | Where it appears | Cause and fix |
 | --- | --- | --- |
 | `invalid mount config for type "bind": bind source path does not exist` | Output of `docker compose up` | A mount source is missing. Create the file at that path, then run `up -d` again. |
-| Server restarts. The log shows `permission denied` on `/run/config/oidc.json` | `docker compose logs` | The provider file is not readable by UID 65532. Mode `0644` is required. Fix it, then `docker compose restart callharbor`. |
+| Server restarts. The log shows `permission denied` on `/run/config/oidc.json` | `docker compose logs` | The provider file is not readable by UID 65532. Set mode `0644`, as in step 3, then `docker compose restart callharbor`. |
 | Server restarts. The log shows `providers[0].client_secret_file: file cannot be read` | `docker compose logs` | The secret file is missing or not readable by UID 65532. Check the owner and mode in step 3. |
 | Server restarts. The log shows `read /run/config/oidc.json: is a directory` | `docker compose logs` | The host source is a directory, not the file. Remove the directory, create the file, and run `up -d` again. |
 | `CALLHARBOR_OIDC_CONFIG_FILE: requires CALLHARBOR_PUBLIC_URL` | `docker compose logs` | Set `CALLHARBOR_PUBLIC_URL` in the runtime file, then apply it. |

@@ -2,7 +2,7 @@
 
 This guide connects a remote MCP client, such as an AI assistant, to CallHarbor. The client signs in as one CallHarbor user, and then calls CallHarbor's tools for that user.
 
-**Read this first:** a client that has `mcp:call` can place and stop real, paid phone calls as the user who approved it. Approve a client only if you know who runs it and you want it to place calls. For a client that should only read, click **Deny** on the consent screen when it asks for `mcp:call` (step 4), and check the scopes it was granted in **Connected apps** (step 6).
+**Read this first:** a client that has `mcp:call` can place and stop real, paid phone calls as the user who approved it. Approve a client only if you know who runs it and you want it to place calls. A read-only client must request only `mcp:read`. You cannot remove `mcp:call` on the consent screen: **Deny** refuses the whole connection (step 4). A client that names no scopes requests both. Check the scopes a client holds in **Connected apps** (step 6).
 
 For the protocol details, see [Remote MCP reference](oauth-mcp-reference.md).
 
@@ -89,7 +89,7 @@ Expected result after **Allow**: the browser returns to the client with an autho
 
 Expected result after **Deny**: the client receives `access_denied`, and no code is issued.
 
-The consent screen approves or denies the whole request. It cannot remove one scope. If a client asks for `mcp:call` and you do not want it to place calls, click **Deny**.
+The consent screen approves or denies the whole request. It cannot remove one scope. If a client asks for `mcp:call` and you do not want it to place calls, click **Deny**. Then set the client to request only `mcp:read`, if it has that setting, and connect again. If it does not, do not connect it.
 
 If the page says **This request has expired or was already answered. Return to the app and start again.**, go back to the client and start the connection again.
 
