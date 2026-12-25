@@ -106,13 +106,7 @@ The form marks **Webhook public key** as optional. It is not optional for a call
 A profile without it is refused with `telephony_webhook_key_missing`. Enter the key
 now.
 
-The web page does not show the profile's ID. You need it for step 8. Get it from
-the API:
-
-- REST: `GET /api/v1/telephony-profiles` returns `telephony_profiles`. Each item has
-  `id`, `name` and `connectivity_status`. Use the `id` of the profile you created.
-- MCP: `get_profiles` returns `telephony_profiles` with the same `id` field. Use it
-  as `profile_id`.
+The web page does not show the profile's ID; step 8 shows how to look it up.
 
 The profile shows `access` `owner` for your own profile, and `granted` for one
 shared with you. Use either to place calls.
@@ -133,7 +127,7 @@ application). It sends only read requests to Telnyx, and it places no call.
 A **Verified** status does **not** prove:
 
 - **The webhook public key.** Validation never reads it. Only a call shows that
-  Telnyx signs with that key.
+  the key matches the key Telnyx signs with.
 - **Public reachability of CallHarbor.** Validation runs on the server. It does not
   test that Telnyx can reach `CALLHARBOR_PUBLIC_URL`.
 - **The WebSocket upgrade through your proxy.** Call media uses a WebSocket. The
@@ -200,17 +194,16 @@ are set by an administrator. See [admin.md](admin.md#call-policy-precedence).
 
 ## 8. Place a first call
 
-> **Warning: this places a real call.** Telnyx may charge for the call, and the AI
-> provider may charge for the session. Call a number you own, such as your own
-> mobile. The examples use `+15550009876`. Replace it with your own number before
-> you run a command. Do not call a number that is not yours.
+> **Warning: this places a real call, on both MCP and REST.** Telnyx may charge for
+> the call, and the AI provider may charge for the session. Call a number you own,
+> such as your own mobile. The examples use `+15550009876`. Replace it with your own
+> number before you run a command. Do not call a number that is not yours.
 
-A call is queued, then dialed by the worker. Poll the call for progress, as
-described below.
+A call is queued, then dialed by the worker. The steps below start the call, poll it,
+stop it and read the result. Nothing here has been run against live Telnyx. See
+[What is not yet verified](#what-is-not-yet-verified).
 
 ### Through MCP (`make_call`)
-
-> **Warning:** this step places a real call. See the warning above.
 
 The tool needs the `mcp:read` and `mcp:call` scopes. It takes these arguments:
 
@@ -227,77 +220,108 @@ the `call_id`, and read the status as described in [Polling](#polling-the-call).
 
 ### Through REST
 
-This block needs `curl` and `jq`. It reads the password without echo and sends the
-JSON on stdin, so the password is not in your shell history or the process list.
-Set the variables first. Replace the example values with yours.
+This block needs `curl`, `jq` and `openssl`. Set the base URL and the destination
+first. Replace the example values with yours. The work files go in one `mktemp`
+directory, which the clean-up step removes.
 
 ```sh
-BASE_URL=https://callharbor.example.com
-PROFILE_ID=<id from GET /api/v1/telephony-profiles>
-DEST=+15550009876   # your own number
-JAR=$(mktemp)
-LOGIN_OUT=$(mktemp)
+BASE_URL='https://callharbor.example.com'
+DEST='+15550009876'   # your own number
+WORK=$(mktemp -d)
+JAR="$WORK/jar"
 ```
 
-Sign in. The password prompt does not echo:
+Sign in. The password prompt does not echo, and the JSON goes to `curl` on stdin, so
+the password is not in the process list:
 
 ```sh
 read -rp "CallHarbor username: " USERNAME
 read -rsp "CallHarbor password: " PASSWORD; echo
-jq -n --arg u "$USERNAME" --arg p "$PASSWORD" '{username:$u, password:$p}' \
+LOGIN_STATUS=$(jq -n --arg u "$USERNAME" --arg p "$PASSWORD" '{username:$u, password:$p}' \
   | curl -sS -c "$JAR" -X POST "$BASE_URL/api/session" \
-      -H 'Content-Type: application/json' --data @- -o "$LOGIN_OUT"
-CSRF_TOKEN=$(jq -r '.csrf_token' "$LOGIN_OUT")
+      -H 'Content-Type: application/json' --data @- \
+      -o "$WORK/login.json" -w '%{http_code}')
 unset PASSWORD
+echo "sign-in HTTP $LOGIN_STATUS"
+if [ "$LOGIN_STATUS" != 200 ]; then cat "$WORK/login.json"; echo; fi
+CSRF_TOKEN=$(jq -r '.csrf_token // empty' "$WORK/login.json")
 ```
 
-Expected result: the response has `user` and `csrf_token`, and `CSRF_TOKEN` is set.
-If `CSRF_TOKEN` is `null`, sign-in failed. Check the username and password.
+Expected result: `sign-in HTTP 200`, and `CSRF_TOKEN` is set. Any other status prints
+the error body. `401` with `invalid_credentials` means the username or password is
+wrong. `429` with `throttled` means too many attempts; wait 15 minutes before you
+try again.
 
-Send the call. Generate the key once and keep it in a variable:
+Find the profile's ID. The response is `{"telephony_profiles": [...]}`. It is not
+paginated, so every profile is in one response:
+
+```sh
+curl -sS -b "$JAR" "$BASE_URL/api/v1/telephony-profiles" -o "$WORK/profiles.json" \
+  -w 'profiles HTTP %{http_code}\n'
+jq '.telephony_profiles[] | {id, name, connectivity_status}' "$WORK/profiles.json"
+```
+
+Expected result: `profiles HTTP 200`, and one object for each profile you can use.
+Copy the `id` of the profile from step 4 into `PROFILE_ID`. Its `connectivity_status`
+must be `verified`. Otherwise the call is refused with `409` and
+`telephony_not_verified`.
+
+```sh
+PROFILE_ID='<id of your profile from the list>'
+```
+
+MCP's `get_profiles` returns the same `id` values.
+
+Send the call. The body is kept in `BODY`, so a retry sends the same bytes. The
+`max_duration_seconds` of `120` caps this test call at two minutes. The key is generated
+once, and `openssl` makes 32 hex characters, which is within the 128-character limit:
 
 ```sh
 IDEM_KEY=$(openssl rand -hex 16)
-jq -n --arg p "$PROFILE_ID" --arg to "$DEST" \
-  '{profile_id:$p, to:$to, objective:"Confirm the opening hours.", max_duration_seconds:120}' \
-  | curl -sS -b "$JAR" -X POST "$BASE_URL/api/v1/calls" \
-      -H 'Content-Type: application/json' \
-      -H "X-CSRF-Token: $CSRF_TOKEN" \
-      -H "Idempotency-Key: $IDEM_KEY" \
-      -w '\nHTTP %{http_code}\n' --data @-
+BODY=$(jq -n --arg p "$PROFILE_ID" --arg to "$DEST" \
+  '{profile_id:$p, to:$to, objective:"This is a test call from CallHarbor. Say hello, then end the call.", max_duration_seconds:120}')
+printf '%s' "$BODY" | curl -sS -b "$JAR" -X POST "$BASE_URL/api/v1/calls" \
+  -H 'Content-Type: application/json' \
+  -H "X-CSRF-Token: $CSRF_TOKEN" \
+  -H "Idempotency-Key: $IDEM_KEY" \
+  -o "$WORK/call.json" -w 'create call HTTP %{http_code}\n' --data @-
+cat "$WORK/call.json"; echo
+CALL_ID=$(jq -r '.call_id // empty' "$WORK/call.json")
 ```
 
-Expected result: `HTTP 202` and a body with `call_id`, `status` `queued` and
-`created_at`. Save the `call_id`:
-
-```sh
-CALL_ID=<call_id from the response>
-```
-
-The key is 32 hex characters, which is within the 128-character limit. Any printable
-string without spaces also works.
+Expected result: `create call HTTP 202`, and the body has `call_id`, `status` `queued`
+and `created_at`. `CALL_ID` is set from the response. If the status is not `202`, the
+body above is the error. Its `error.code` and reason are listed in
+[Refusals](#refusals).
 
 #### Retrying safely
 
-The `Idempotency-Key` makes a retry safe. Use the rule that matches your case:
+Use the same `Idempotency-Key` to retry after a timeout or a lost response. The server
+returns the call you already placed, and it does not dial again. Send the same `$BODY`
+with the same `$IDEM_KEY`:
 
-- **Retry after a timeout or a lost response, with the same key.** The server
-  returns the call you already placed. It does not dial a second time. Send the
-  same request with the same `$IDEM_KEY`.
-- **A new call.** Generate a new key (`IDEM_KEY=$(openssl rand -hex 16)`). Reusing a key for a
-  different request returns `409` with `idempotency_conflict`.
+```sh
+printf '%s' "$BODY" | curl -sS -b "$JAR" -X POST "$BASE_URL/api/v1/calls" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF_TOKEN" \
+  -H "Idempotency-Key: $IDEM_KEY" -o "$WORK/replay.json" -w 'replay HTTP %{http_code}\n' --data @-
+jq -r '.call_id' "$WORK/replay.json"
+```
 
-Do not change the request body and keep the old key. That is a different request,
-and it is refused.
+Expected result: `replay HTTP 202`, and the same `call_id` as before.
+
+For a new call, generate a new key with `IDEM_KEY=$(openssl rand -hex 16)`. Reusing a
+key with a different body returns `409` with `idempotency_conflict`.
 
 #### Polling the call
 
 ```sh
-curl -sS -b "$JAR" "$BASE_URL/api/v1/calls/$CALL_ID" \
-  | jq '{technical_status, task_outcome, outcome_reason_code: .details.outcome_reason_code, answered_at, ended_at}'
+curl -sS -b "$JAR" "$BASE_URL/api/v1/calls/$CALL_ID" -o "$WORK/call-view.json" \
+  -w 'poll HTTP %{http_code}\n'
+jq '{technical_status, task_outcome, outcome_reason_code: .details.outcome_reason_code, answered_at, ended_at}' "$WORK/call-view.json"
 ```
 
-The progress field is `technical_status`. Its values are:
+Expected result: `poll HTTP 200`. Poll again every few seconds until `technical_status`
+is `ended` or `failed`. The progress field is `technical_status`. Its values are:
 
 | `technical_status` | What it means |
 | --- | --- |
@@ -316,21 +340,23 @@ answered call goes from `active` to `ending` and then `ended`. Check
 [Failures](#failures).
 
 Expected result on the phone: the destination rings from your caller number. When
-it answers, the AI speaks the objective. This live behaviour is not yet verified
-against Telnyx, so treat the first call as the test.
+it answers, the AI speaks the objective.
 
 #### Stopping a call
 
+Use this to end the call early, or as the emergency stop:
+
 ```sh
 curl -sS -b "$JAR" -X POST "$BASE_URL/api/v1/calls/$CALL_ID/hangup" \
-  -H "X-CSRF-Token: $CSRF_TOKEN" -w '\nHTTP %{http_code}\n'
+  -H "X-CSRF-Token: $CSRF_TOKEN" -o "$WORK/hangup.json" -w 'hangup HTTP %{http_code}\n'
+cat "$WORK/hangup.json"; echo
 ```
 
-Expected result: `HTTP 200` with `call_id`, `technical_status` and `task_outcome`.
-The response shows that CallHarbor accepted the request and moved the call toward
-`ending` or a terminal state. It does not show that the phone has stopped ringing.
-Poll the call to confirm it ended. The owner or an administrator can hang up a call.
-Other users get `not_found`.
+Expected result: `hangup HTTP 200`, with `call_id`, `technical_status` and
+`task_outcome`. The response shows that CallHarbor accepted the request and recorded
+the change. It does not show that Telnyx has ended the leg, so poll the call to
+confirm. The owner or an administrator can hang up a call. Other users get `404`
+`not_found`.
 
 In MCP, call `hangup_call` with the `call_id`. The web UI has no hang-up control.
 For the emergency case, see
@@ -348,17 +374,20 @@ When the call has ended, read its outcome, transcript and recording:
 | Event timeline | The call page (**Events** timeline) | `GET /api/v1/calls/$CALL_ID/events` | Not in the MCP tools |
 
 The recording panel says "Recording was off for this call" when the call did not
-request a recording. A call still in progress can be played once it has ended.
+request a recording. A call records only when its owner has turned on recording. When
+there is no recording, the metadata endpoint returns `404` with `not_found`. While a
+call is in progress, the panel says the recording can be played once the call has
+finished, and the audio endpoint returns `409` until then.
 
 #### Clean up
 
-Sign out, then remove the cookie jar and the variables:
+Sign out, then remove the work directory and the variables:
 
 ```sh
 curl -sS -b "$JAR" -X DELETE "$BASE_URL/api/session" \
   -H "X-CSRF-Token: $CSRF_TOKEN" -o /dev/null -w 'sign-out HTTP %{http_code}\n'
-rm -f "$JAR" "$LOGIN_OUT"
-unset USERNAME PASSWORD CSRF_TOKEN IDEM_KEY JAR LOGIN_OUT PROFILE_ID DEST BASE_URL CALL_ID
+rm -rf "$WORK"
+unset USERNAME PASSWORD CSRF_TOKEN IDEM_KEY BODY JAR WORK LOGIN_STATUS PROFILE_ID DEST BASE_URL CALL_ID
 ```
 
 ## Refusals
@@ -411,7 +440,7 @@ reasons comes before the call is answered:
 | `plan_failed` | The dial could not be prepared, for example because a stored key could not be read. Nothing was sent to Telnyx. | Check the server log. Ask the administrator to check the master key. |
 | `dial_rejected` | Telnyx answered with a 4xx error, so it refused the dial. | Read the server log line `dial rejected` for the status. Fix the profile, validate it, and place a new call. |
 | `dial_unconfirmed` | The dial may or may not have reached Telnyx. The request timed out, failed in transit, got a 5xx, or the server stopped. A call that was dialing when the server stopped also gets this after a restart. | Check the Telnyx portal for a call from your number before you retry. Do not retry blindly. |
-| `no_answer` | The phone rang for `CALLHARBOR_RING_TIMEOUT_SECONDS` and nobody answered. This timing is not yet checked against live Telnyx. | Expected if nobody answered. Try again later. |
+| `no_answer` | The phone rang for `CALLHARBOR_RING_TIMEOUT_SECONDS` and nobody answered. | Expected if nobody answered. Try again later. |
 | `ai_dial_failed` | The call was answered, but CallHarbor could not open the AI session. The AI profile's connection or key failed. | Check the server log for the AI profile error. Fix the AI profile (step 6) and place a new call. |
 | `capability_mismatch` | The AI profile's protocol does not support the call's audio format or two-party transcript. | Choose a protocol the server supports for the AI profile (step 6). |
 | `media_failed` | The call was answered, and the media stream ended with an error. One possible cause is a proxy that does not forward WebSocket upgrades. | Check the proxy forwards WebSocket upgrades to `/telnyx/calls/`, and that `CALLHARBOR_PUBLIC_URL` is reachable from the internet. |
@@ -424,22 +453,19 @@ media stream starts and CallHarbor opens the AI session. The `max_duration`,
 
 ### Webhooks rejected for a wrong public key
 
-Telnyx signs each webhook with the public key on the Telnyx account. If the webhook
-public key on the profile does not match, CallHarbor refuses the webhook. The
-refusal does not change the call.
+Telnyx signs each webhook with its private key. The public key on the profile is the
+one that verifies that signature. If it is not the key Telnyx signed with, CallHarbor
+refuses the webhook with `401` and changes nothing. A refused webhook does not change
+the call.
 
 What you see:
 
-- **Telnyx's webhook delivery record** may show the delivery as refused with a `401`
-  response. Check your Telnyx account for it. This is not verified against live
-  Telnyx.
-- **CallHarbor's server log** shows no line for this refusal. The rejection is
-  answered with `401 unauthorized` before the event is read, and the handler does
-  not log it.
-- **The call** does not advance past `initiating`, because the `call.initiated`
-  event that moves it to `ringing` is refused. The worker's overdue sweep ends an
-  `initiating` call with `reconcile_timeout` after the ring timeout and the grace
-  period (`internal/callworker/reconcile.go:212-224`). Read the reason in
+- **CallHarbor's server log** has an `http request` line for the webhook route with
+  `status` `401`. The line does not give the reason. The `webhook event rejected` line
+  is written only after the signature passes, so it does not appear for this refusal.
+- **The call** stays `initiating`, because the `call.initiated` event that moves it to
+  `ringing` is refused. After the ring timeout and a grace period, CallHarbor ends the
+  call with `reconcile_timeout`, and logs `overdue call ended`. Read the reason in
   `details.outcome_reason_code`.
 
 To fix it, copy the public key again from **Keys & Credentials > Public Key** in
@@ -476,7 +502,7 @@ The commands in this guide have not been run against a live Telnyx account or a 
 AI provider. The following are unverified:
 
 - **The webhook public key is checked only on a call.** Validation does not check
-  it. A call is the only check that Telnyx signs with that key.
+  it. Only a call shows whether the public key verifies Telnyx's signatures.
 - **Live call behaviour.** The callback, media stream, ringing, hangup and timing
   are tested only against in-process fakes. See
   [What is not yet verified](calls-reference.md#what-is-not-yet-verified) for the
