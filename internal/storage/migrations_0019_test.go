@@ -140,6 +140,7 @@ func TestMigration0019UpgradesMixedProfilesAndRemovesChatGPT(t *testing.T) {
 func TestMigration0019DownAndUpAgain(t *testing.T) {
 	ctx := context.Background()
 	s := seedMixedAt18(t)
+	otherSecrets := scalarString(t, s, otherSecretsQuery)
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatalf("Migrate to head: %v", err)
 	}
@@ -163,8 +164,8 @@ func TestMigration0019DownAndUpAgain(t *testing.T) {
 	if n := scalarInt(t, s, "SELECT COUNT(*) FROM secrets WHERE id = 'alice-cred'"); n != 0 {
 		t.Fatal("chatgpt credential restored by rollback")
 	}
-	if n := scalarInt(t, s, "SELECT COUNT(*) FROM secrets WHERE id = 'bob-ai'"); n != 1 {
-		t.Fatal("api key secret lost across rollback")
+	if got := scalarString(t, s, otherSecretsQuery); got != otherSecrets {
+		t.Fatalf("other secrets after rollback = %q, want %q", got, otherSecrets)
 	}
 	if err := s.IntegrityCheck(ctx); err != nil {
 		t.Fatalf("integrity after rollback: %v", err)

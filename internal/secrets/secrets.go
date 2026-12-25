@@ -64,6 +64,13 @@ const (
 	PurposeAIAPIKey         = "ai_api_key"
 )
 
+// retiredPurposeChatGPT marks the ChatGPT sign-in credentials that releases
+// v1.0.0 to v1.2.0 stored. Migration 0019 deletes them, but a restore checks
+// every secret of an older backup before any migration runs. Open therefore
+// still accepts the purpose. Seal, Put and POST /api/secrets refuse it.
+const retiredPurposeChatGPT = "chatgpt_credentials" // #nosec G101 -- purpose name, not a credential
+
+// validPurposes is every purpose that can be written.
 var validPurposes = map[string]bool{
 	PurposeTelnyxAPIKey:     true,
 	PurposeTelnyxWebhookKey: true,
@@ -195,8 +202,11 @@ func aad(id, ownerUserID, purpose string) []byte {
 // Seal encrypts plaintext for the row (id, ownerUserID, purpose) under the
 // current key version with a fresh random nonce.
 func (b *Box) Seal(id, ownerUserID, purpose string, plaintext []byte) (Sealed, error) {
-	if err := validate(id, ownerUserID, purpose, plaintext); err != nil {
-		return Sealed{}, err
+	if !validRow(id, ownerUserID) || !validPurposes[purpose] {
+		return Sealed{}, ErrInvalidSecret
+	}
+	if len(plaintext) == 0 || len(plaintext) > MaxPlaintext {
+		return Sealed{}, ErrInvalidSecret
 	}
 	key := b.ring.keys[b.ring.current]
 	gcm, err := newGCM(key)
@@ -212,10 +222,11 @@ func (b *Box) Seal(id, ownerUserID, purpose string, plaintext []byte) (Sealed, e
 }
 
 // Open decrypts a stored row. It fails with ErrDecrypt if the ciphertext,
-// nonce, AAD or key do not match what was sealed.
+// nonce, AAD or key do not match what was sealed. It also accepts the retired
+// purpose, so a backup from an older release can be checked.
 func (b *Box) Open(id, ownerUserID, purpose string, s Sealed) ([]byte, error) {
-	if err := validate(id, ownerUserID, purpose, []byte{0}); err != nil {
-		return nil, err
+	if !validRow(id, ownerUserID) || (!validPurposes[purpose] && purpose != retiredPurposeChatGPT) {
+		return nil, ErrInvalidSecret
 	}
 	key, ok := b.ring.keys[s.KeyVersion]
 	if !ok {
@@ -247,14 +258,8 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 	return gcm, nil
 }
 
-func validate(id, ownerUserID, purpose string, plaintext []byte) error {
-	if id == "" || ownerUserID == "" || !validPurposes[purpose] {
-		return ErrInvalidSecret
-	}
-	if len(plaintext) == 0 || len(plaintext) > MaxPlaintext {
-		return ErrInvalidSecret
-	}
-	return nil
+func validRow(id, ownerUserID string) bool {
+	return id != "" && ownerUserID != ""
 }
 
 // Store is the owner-scoped secret repository the Service needs.

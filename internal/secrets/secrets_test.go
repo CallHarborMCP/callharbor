@@ -176,7 +176,11 @@ func TestSealRejectsInvalidInput(t *testing.T) {
 		"empty id":        func() error { _, err := box.Seal("", "alice", PurposeAIAPIKey, []byte("x")); return err },
 		"empty owner":     func() error { _, err := box.Seal("s", "", PurposeAIAPIKey, []byte("x")); return err },
 		"unknown purpose": func() error { _, err := box.Seal("s", "alice", "bogus", []byte("x")); return err },
-		"empty value":     func() error { _, err := box.Seal("s", "alice", PurposeAIAPIKey, nil); return err },
+		"retired purpose": func() error {
+			_, err := box.Seal("s", "alice", retiredPurposeChatGPT, []byte("x"))
+			return err
+		},
+		"empty value": func() error { _, err := box.Seal("s", "alice", PurposeAIAPIKey, nil); return err },
 		"oversized value": func() error {
 			_, err := box.Seal("s", "alice", PurposeAIAPIKey, make([]byte, MaxPlaintext+1))
 			return err

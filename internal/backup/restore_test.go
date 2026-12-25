@@ -3,6 +3,9 @@ package backup
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -406,6 +409,101 @@ func TestRestoreOlderSchemaThenMigrate(t *testing.T) {
 	latest, _ := storage.LatestSchemaVersion()
 	if v, _ := st.SchemaVersion(ctx); v != latest {
 		t.Fatalf("schema after Migrate = %d, want %d", v, latest)
+	}
+}
+
+// insertRetiredChatGPTSecret writes a chatgpt_credentials row the way releases
+// v1.0.0 to v1.2.0 sealed it. Seal refuses the retired purpose, so the test
+// builds the ciphertext itself. The value is longer than MaxPlaintext, as real
+// token sets could be.
+func insertRetiredChatGPTSecret(t *testing.T, f *fixture) {
+	t.Helper()
+	block, err := aes.NewCipher(f.master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := make([]byte, secrets.NonceSize)
+	if _, err := rand.Read(nonce); err != nil {
+		t.Fatal(err)
+	}
+	plain := bytes.Repeat([]byte("t"), secrets.MaxPlaintext+1)
+	ct := gcm.Seal(nil, nonce, plain, []byte("sec-chatgpt\x00alice\x00chatgpt_credentials"))
+	if err := f.store.InsertSecret(context.Background(), storage.Secret{
+		ID: "sec-chatgpt", OwnerUserID: "alice", Name: "chatgpt", Purpose: "chatgpt_credentials",
+		Ciphertext: ct, Nonce: nonce, KeyVersion: 1, CreatedAt: fxTime,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A backup from a release with ChatGPT sign-in restores with this release. The
+// restore authenticates the retired credential, and the next Migrate deletes it.
+func TestRestoreBackupWithRetiredChatGPTCredential(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if err := f.store.MigrateDown(ctx, 18); err != nil {
+		t.Fatalf("MigrateDown: %v", err)
+	}
+	insertRetiredChatGPTSecret(t, f)
+	out := filepath.Join(t.TempDir(), "out")
+	if _, err := Create(ctx, f.opts(t, out, fixedNow)); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if _, err := Restore(ctx, restoreOpts(filepath.Join(out, fixedBackupName), target, f.master)); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+
+	st, err := storage.Open(ctx, filepath.Join(target, dbFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate after restore: %v", err)
+	}
+	rows, err := st.ListAllSecretRows(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ID != f.secretID {
+		t.Fatalf("secrets after Migrate = %+v, want only %s", rows, f.secretID)
+	}
+	box, err := secrets.NewBox(f.ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rows[0]
+	got, err := box.Open(r.ID, r.OwnerUserID, r.Purpose, secrets.Sealed{Ciphertext: r.Ciphertext, Nonce: r.Nonce, KeyVersion: r.KeyVersion})
+	if err != nil || !bytes.Equal(got, f.secretVal) {
+		t.Fatalf("kept secret does not decrypt to its value: %v", err)
+	}
+}
+
+// A damaged retired credential still fails the restore. It is not skipped.
+func TestRestoreRefusesDamagedRetiredChatGPTCredential(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if err := f.store.MigrateDown(ctx, 18); err != nil {
+		t.Fatalf("MigrateDown: %v", err)
+	}
+	insertRetiredChatGPTSecret(t, f)
+	raw := openRaw(t, filepath.Join(f.dataDir, dbFileName))
+	mustExec(t, raw, `UPDATE secrets SET ciphertext = zeroblob(length(ciphertext)) WHERE id = 'sec-chatgpt'`)
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	if _, err := Create(ctx, f.opts(t, out, fixedNow)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Restore(ctx, restoreOpts(filepath.Join(out, fixedBackupName), t.TempDir(), f.master))
+	if err == nil || !strings.Contains(err.Error(), "secret sec-chatgpt does not decrypt") {
+		t.Fatalf("Restore = %v, want a decrypt failure for sec-chatgpt", err)
 	}
 }
 
