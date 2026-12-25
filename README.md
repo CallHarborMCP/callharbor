@@ -10,7 +10,7 @@
 
 CallHarbor runs on a server you control and places outbound phone calls for the people who use it. A user asks for a call and states its objective. CallHarbor dials the number through your Telnyx account. An AI voice, from a voice endpoint you configure, holds the conversation. When the call ends, its outcome, transcript and any recording you chose to keep appear in the web app.
 
-It suits teams or individuals who want to run their own outbound calling, and who can run a Linux server with a public HTTPS address.
+It is a self-hosted, multi-user product, so you run it on a Linux server with a public HTTPS address, and you manage its users.
 
 ## Features
 
