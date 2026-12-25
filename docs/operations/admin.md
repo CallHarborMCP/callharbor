@@ -1,202 +1,258 @@
-# Administration
+# Administrator guide
 
-This page covers the administrator features of the REST API. The route table
-and error codes are in [api.md](api.md). Each feature is added in its own slice,
-and this page is extended as they land.
+This guide is for administrators of a CallHarbor installation. It describes the **Administration** area of the web app, one tab at a time. The REST routes behind each screen are in [api.md](api.md). Your own calls and settings are in the [user guide](user-guide.md).
 
-## Ending a user's sessions
+Only an account with the administrator role sees **Administration** in the sidebar. Other users who open its address see a restricted message and no data.
 
-An administrator can end every live web session and every live OAuth connection
-of another user:
+## What an administrator can and cannot see
 
-```
-POST /api/v1/users/{user_id}/sessions/revoke
-```
+- In **Users** you see each account's username, role, status, sessions and connected apps.
+- You can read a user's call content only by naming the user or the call, with a stated reason. Every read is recorded. See [Content access](#content-access).
+- **Diagnostics** shows counts and states, never call content.
 
-The request needs an administrator session and the `X-CSRF-Token` header. The
-revocation and its audit row are written in one transaction, so either both
-happen or neither does. A revoked session cookie stops authenticating at once.
+## Users
 
-Use it to contain a suspected compromise without deactivating the account. To
-stop a user from signing in at all, deactivate the account, which also revokes
-its sessions.
+Open **Administration**, then **Users**. The table lists **All users** with the columns **Username**, **Role**, **Status**, **Sessions**, **Connected apps** and **Actions**.
 
-Rules:
+### Create a user
 
-- You cannot end your own sessions through this route. Sign out instead.
-- The route acts only on the target user's sessions and grants. It never reads or
-  changes another user's data.
+1. In **Create user**, enter **Username** and **Initial password**.
+2. Choose **Role**: **User** (the default) or **Administrator**.
+3. Click **Create user**.
 
-The user list (`GET /api/users`) and the user view (`GET /api/users/{id}`) show
-`active_sessions` and `oauth_connections` to administrators, so you can see what
-a revocation would end before you run it.
+**Rules:**
 
-## Call policy precedence
+- A username is 1 to 64 letters, numbers, dots, underscores or hyphens.
+- A password is 12 to 1024 characters.
+- If the installation allows sign-up through a sign-in provider, a first provider sign-in creates a separate account with no password. See [OpenID Connect sign-in](oidc.md#signup).
 
-Each call's limits come from three layers, in this order:
+### Change a role
 
-1. **Per-user override** (`PUT /api/v1/users/{user_id}/call-policy`). If the
-   user has a value set, it is used. An explicit `0` counts as set.
-2. **Global default** (`PUT /api/v1/admin/call-policy-defaults`). If there is no
-   override for the field, the default is used.
-3. **Installation value** from the environment. If neither layer sets the field,
-   the installation value is used.
+1. In the user's row, click **Make admin** or **Make user**.
 
-The result is then capped by the installation value. A default or override
-looser than the installation cannot raise the limit above it. A default tighter
-than the installation applies to users without an override. A user override
-replaces the default for that user, so it can loosen the default, but never past
-the installation cap.
+**Expected result:** the notice "Role updated for {username}." appears.
+
+### Deactivate or activate a user
+
+1. In the user's row, click **Deactivate** or **Activate**.
+
+**Expected result:** a deactivated user cannot sign in. Deactivation also ends that user's web sessions and connected apps. Reactivating does not restore them, so the user signs in and approves each client again.
+
+**Restrictions for both actions:**
+
+- On your own row, **Make admin**, **Make user**, **Deactivate** and **Activate** are disabled. The row says "You cannot change your own role or status. Another administrator must do it." The server also refuses to deactivate your own account. Ask another administrator.
+- The installation must keep at least one active administrator. A change that would remove the last one, whether a role change or a deactivation, is refused: "At least one active administrator must remain."
+
+### Reset a password
+
+1. In the user's row, click **Reset password**.
+2. Enter the new password in **New password for {username}**, then click **Save password**. Click **Cancel** to close the form.
+
+**Expected result:** the notice "Password reset for {username}. Their sessions were revoked." appears.
+
+A password is 12 to 1024 characters. A reset ends the user's web sessions and connected apps. A user cannot change their own password in the web app, so they must ask an administrator to reset it.
+
+### Unlink a sign-in provider
+
+1. In the user's row, click **Unlink SSO**. The button appears only for a user with a linked provider.
+
+**Expected result:** the notice "Linked sign-in removed for {username}." appears.
+
+**Restrictions:** the server refuses the unlink for a user with no password, and the row then shows "Something went wrong. Try again." Reset the user's password first, then unlink.
+
+### Revoke sessions and app access
+
+1. In the user's row, click **Revoke sessions and app access**.
+2. In the confirmation, click **Revoke sessions and app access** again. To cancel, click **Keep access**.
+
+**Expected result:** the notice "Revoked N sessions and M connected apps for {username}." appears, and the user's sessions stop working.
+
+Use this to contain a suspected compromise without deactivating the account. Revoking sessions and app access, a password reset and deactivation do not end a call that is already connected. After a deactivation, a call still queued or starting can fail. To stop a connected call, see [Stopping a call](calls-telnyx.md#stopping-a-call). The call's owner or an administrator can stop it. The web app has no control for it.
+
+Your own row has no **Revoke sessions and app access** button. Sign out instead.
+
+## Policies
+
+Open **Administration**, then **Policies**. This tab sets the call guardrails and the private-endpoint rules.
+
+### Global call guardrails
+
+**Global call guardrails** sets the defaults for all users.
+
+1. Enter values in **Concurrent calls per user**, **Calls per user per hour**, **Longest call (seconds)**, **Cost limit per call**, **Allowed prefixes** and **Denied prefixes**.
+2. Click **Save guardrails**.
+
+**Expected result:** the notice "Global call guardrails saved." appears.
+
+- Each prefix is in international format, such as `+1415`, one per line.
+- The page shows "All users together can run at most N calls at once." The installation sets N.
+
+### Per-user call policy
+
+**User call policy** sets limits for one user.
+
+1. Choose the user in **User**.
+2. Change the fields you need under **Call policy for {username}**.
+3. Click **Save user policy**. To drop every override for that user, click **Remove all overrides**.
+
+**Expected result:** the notice "Call policy saved for {username}." appears. **Effective call policy** shows the limits that apply. After a removal, the notice reads "Overrides removed for {username}."
+
+**Fields and limits.** These apply to both forms. The labels differ:
+
+| Limit | Global form label | User form label | Accepted values |
+| --- | --- | --- | --- |
+| Concurrent calls | **Concurrent calls per user** | **Concurrent calls** | whole number, 1 to 1000 |
+| Calls per hour | **Calls per user per hour** | **Calls per hour** | whole number, 1 to 10000 |
+| Longest call | **Longest call (seconds)** | **Longest call (seconds)** | whole number of seconds, 30 to 7200 |
+| Cost limit per call | **Cost limit per call** | **Cost limit per call** | amount above zero, up to 6 decimal places, such as `2.50` |
+
+Zero cannot be saved. The server refuses a zero cost and a zero in each limit field. An empty field has no value at its level. In the global form, it falls back to the installation limit. In the user form, it shows **Inherit** and saving it removes that override, so the next layer applies.
+
+### Call policy precedence
+
+For each numeric limit, the value is the first of these that is set:
+
+1. The user's override.
+2. The global default.
+3. The installation value.
+
+The result is then capped by the installation value. A default or override looser than the installation cannot raise the limit above it. Cost follows the same rule.
 
 Allow and deny lists combine differently:
 
-- **Deny** is the union of the installation, the defaults and the user. Any
-  matching deny refuses the call, and no layer can remove another layer's deny.
-- **Allow** is the installation allow group, if one is set, plus one more group.
-  That group is the user's allow list if it is not empty, and otherwise the
-  defaults' allow list. A destination must match every group that applies.
+- **Deny** is the union of the installation list, the global default and the user's list. A matching deny refuses the call, and no layer can remove another layer's deny.
+- **Allow** has up to two groups. The installation allow list, if set, is one group. The second group is the user's allow list if it is not empty, otherwise the global default's allow list. A destination must match every group.
 
-Cost is resolved like a numeric limit. The installation cost, if set, caps the
-value from the user or the defaults.
+The hints on this tab describe the allow list incorrectly. The hint under **Allowed prefixes** says "The allow list applies only when the installation list is empty." The help text under **Call policy for {username}** says the allow list is "the installation list if set, otherwise this user's list, otherwise the global default." Both are wrong. The rule above is what is enforced.
 
-The defaults are read on every call, so a change takes effect on the next call
-without a restart. The installation values are read at startup.
+Changes apply to the next call.
 
-## Reading the audit log
+### Storage and retention
 
-```
-GET /api/v1/audit-events
-```
+**Storage and retention** is read-only. It shows **Recordings by status** and the retention limits, with the note "Read-only. Set by the operator." Change them as described in [Retention](retention.md).
 
-Returns audit events newest first, with filters for actor, target, action,
-outcome and a time range, and cursor paging. See [api.md](api.md#audit-log) for
-the parameters and response.
+### Private AI endpoints
 
-Two things to know:
+Private endpoints are the addresses in the installation setting `CALLHARBOR_AI_PRIVATE_NETWORKS`. The **Operator allowlist** section lists them.
 
-- Reading the log is not itself audited when it succeeds. Otherwise every read
-  would add a row, and the log would grow with its own reads.
-- A refused read, from a non-administrator, is audited as `audit.read` with
-  outcome `denied`.
+Under **Who can use private AI endpoints**, choose one option and click **Save endpoint access**:
 
-### Audit detail review
+- **All users**: any user's AI profile can reach an address on the operator's allowlist.
+- **Administrators only**: only administrator-owned profiles can reach those addresses. Other profiles are limited to public addresses.
 
-The `detail` field of an audit row is read back as a JSON object. Before this
-endpoint exposed it, every existing writer of `detail_json` was reviewed. Each
-one writes either a fixed JSON constant or a fixed code encoded with `json` or
-`%q`. None writes a secret, a token, a session value, a key, a recording path or
-transcript text. A row whose detail does not parse as an object is shown as `{}`.
+A new installation starts with **Administrators only**. An installation that already had users when this setting was added keeps **All users**.
 
-Any new audit writer must keep this property. Its detail must contain only fixed
-codes and counts.
+Switching to **Administrators only** asks you to confirm: **Switch to administrators only** or **Keep current setting**.
 
-## Reading a user's call content
+**Expected result:** the notice "Private endpoint access set to {option}." appears. The change applies to the next call or validation.
 
-Administrators can read another user's call content through the
-`/api/v1/admin/...` routes. This is for support and investigation, and it is
-deliberately narrow. See [api.md](api.md#administrator-content-access) for the
-routes.
+**Upgrade warning.** An installation upgraded from one with existing users keeps **All users**, so existing private gateways keep working. Before you switch to **Administrators only**, move any private gateway that users rely on to an administrator-owned profile. Then share that profile with them. See [Share an AI profile with users](#share-an-ai-profile-with-users).
 
-- **Nothing is browsed.** You name one user or one call. There is no list of
-  content across users.
-- **You must give a reason.** Each read needs a `reason` query parameter of 3 to
-  200 characters with no control characters, such as a ticket number. A read
-  without a valid reason returns `400` and reads nothing. The reason travels in
-  the API query string (`?reason=...`), so the browser sends it with every
-  request in the read. The web console keeps it in memory only: it is never
-  written to session or local storage, the address bar or browser history.
-- **What the request log keeps.** The access log records the matched route
-  pattern (for example `GET /api/v1/admin/calls/{call_id}/recording/audio`), the
-  status and the duration. It does not record the query string, so the reason is
-  not in the log, and it does not record the call or user id from the path. A
-  request that matches no route is logged as `unmatched`. This is covered by
-  `TestAccessLogOmitsReasonOnAdminContentRoute` in `internal/observability`.
-  Reasons are kept only in the audit log, as described below.
-- **Every read is recorded before it happens.** A successful read writes an
-  `admin.content_access` row to the audit log, naming you, the owner, the resource
-  and your reason. If that record cannot be written, the read fails and returns no
-  content.
-- **Refused reads are recorded too.** A non-administrator gets `403` and a
-  `denied` row. A call or user that does not exist gets `404` and a `denied` row
-  with no target.
-- **The owner's view is unchanged.** Users still see only their own calls. An
-  administrator who uses the owner endpoints for another user's call still gets
-  `404`.
+## Sharing
 
-- **Playback writes one row per request.** A browser plays a recording by
-  sending several `Range` requests, for example for the first chunk, a seek and
-  the tail. Each request is a separate read, so each one writes its own
-  `admin.content_access` success row. A measured playback of three Range requests
-  writes three rows, and a later full read without `Range` writes one more (four
-  in total). Rows are not merged per playback. Use the row count as the number of
-  reads, not the number of listens. This is checked by
-  `TestAdminRecordingAudioRangeWritesOneRowPerRequest` in `internal/api`.
+Open **Administration**, then **Sharing**. This tab sets the installation default AI profile and shares your profiles with users.
 
-To review administrator reads, filter the audit log by action:
+### Installation default AI profile
 
-```
-GET /api/v1/audit-events?action=admin.content_access
-```
+1. Choose a profile in **Installation default AI profile**, or **No default**.
+2. Click **Save default**.
 
-Each row names the administrator, the owner, the resource and the reason. The
-content read that followed also has its own row, such as `transcript.read`, with
-the administrator as actor and the owner as target.
+**Expected result:** the notice "Installation default set to {name}." appears, or "Installation default cleared." for **No default**.
 
-## Retention and storage
+A user uses the default only if it is shared with them. Setting a default does not share it.
 
-Storage usage and the last retention pass are described in
-[api.md](api.md#storage-usage) and [retention.md](retention.md).
+### Share an AI profile with users
+
+1. In the profile's section, click **Share with users**.
+2. Choose a user in **User to share with**.
+3. Click **Share with user**.
+
+**Expected result:** the notice "{name} is now shared with {username}." appears. The user sees the profile as read-only under **Shared with you** on their **AI profiles** page, with no actions.
+
+The user's calls use your key, and so your provider account and its charges. The key is never shown to the user.
+
+For how a grantee's calls use a shared AI profile, see [AI profiles](ai-profiles.md#sharing-an-ai-profile).
+
+### Share a Telnyx profile with users
+
+The **Your Telnyx profiles** section lists your Telnyx profiles, with the note "Keys are never shown here." Share one the same way as an AI profile. If you have none, the section says "You have no Telnyx profiles to share. Create one on AI profiles first."
+
+The user's calls dial through your Telnyx profile, using your key, and so your Telnyx account. The key is used only for dialing and for hanging up, and it is never shown to the user. For details, see [Grants](calls-telnyx.md#grants).
+
+### Stop sharing
+
+1. Click **Stop sharing with {username}**. In the confirmation, click **Stop sharing**. To cancel, click **Keep sharing**.
+
+The confirmation reads: "Stop sharing {name} with {username}? Their new calls will not use it. Calls already in progress are not affected."
+
+**Expected result:** the notice "{name} is no longer shared with {username}." appears.
+
+For an AI profile, access is checked again when the call's audio connects, so a call that is still starting can fail. For a Telnyx profile, access is checked when the call is dialed. A call that has already been dialed is not affected.
+
+### Who can keep a share working
+
+A shared profile works only while its owner is an active administrator. If you are demoted or deactivated, your shares stop working but are kept. They work again when you are an active administrator again.
+
+ChatGPT-account profiles cannot be shared or used as the installation default. The page says so.
+
+## Audit log
+
+Open **Administration**, then **Audit log**. The log lists events, newest first.
+
+1. Under **Filter events**, set **Actor** and **Target** (pick a user), **Action**, **Outcome**, **From** and **To**. **Action** takes an exact action name, such as `admin.content_access`.
+2. Click **Apply filters**. To remove the filters, click **Clear filters**.
+3. Click **Show details** on an event to see its detail. Click **Hide details** to close it.
+4. Click **Load more events** for older events.
+
+An actor can show as **System** or **Unknown user**.
+
+To review administrator reads of call content, filter **Action** to `admin.content_access`. The administrator is in **Actor** and the owner is in **Target**. The reason is not a column. Open **Show details** to see it, with the resource.
+
+Reading the log is not itself audited when it succeeds. A refused read by a non-administrator is recorded as `audit.read` with outcome `denied`. Audit retention is set by the installation. See [Retention](retention.md).
 
 ## Diagnostics
 
-`GET /api/v1/admin/diagnostics` gives one read of the installation's state:
-version, uptime, schema version, whether calls are enabled and the master key is
-loaded, user and call counts, the reasons for the last 24 hours of call
-failures, profile connectivity and storage sizes. Use it first when something
-looks wrong. See [api.md](api.md#diagnostics) for every field.
+Open **Administration**, then **Diagnostics**. Click **Refresh diagnostics** to read the current state.
 
-- It shows counts, versions and states only. It never shows a secret, a call's
-  content, a phone number or a filesystem path, so it is safe to paste into a
-  support thread.
-- Only administrators can read it. A refused read is recorded in the audit log as
-  a `denied` `diagnostics.read` row. Successful reads are not audited, because
-  they change nothing and expose nothing beyond the counts.
-- `calls_enabled` is `false` when the installation has no public origin or no
-  master key. Calls then fail closed, and the diagnostics show why.
+The top of the page shows four figures: **Active users**, **Calls in progress**, **Calls in the last 24 hours** and **Failed in the last 24 hours**. Below them are the panels **Version**, **Features**, **Users**, **Calls by status**, **Failures in the last 24 hours**, **Profile connectivity**, **Storage** and **Retention**.
 
-## Sharing AI profiles and private AI endpoints
+The page says "Counts and states only. No call content, secrets or file paths are shown." You can therefore share the page when you ask for support.
 
-Administrators can share an AI profile they own with users, using
-`PUT /api/v1/ai-profiles/{profile_id}/grants/{user_id}`. A grantee's calls use
-the owner's key, and the key is never returned to anyone. See
-[ai-profiles.md](ai-profiles.md#sharing-an-ai-profile).
+In **Features**, **Outbound calls** shows **Enabled**, or "Disabled. Needs a public URL and the master key." when calls cannot be placed. The causes are:
 
-Private AI endpoints (addresses listed in `CALLHARBOR_AI_PRIVATE_NETWORKS`) are
-governed by `GET`/`PUT /api/v1/admin/ai-endpoint-policy`:
+- `CALLHARBOR_PUBLIC_URL` is not set. See [Configuration](configuration.md).
+- The secrets master key is missing or not loaded. The server log then says "calls are disabled: they need the secrets master key." See [Secrets](secrets.md).
 
-- `administrators` is the default for a new installation. A user's own profile
-  on a private address is refused at dial time, and validation reports
-  `endpoint_blocked`. To give users a private gateway, move it to an
-  administrator-owned profile and grant that profile to the users who need it.
-- An installation that already had users when migration 0016 ran keeps
-  `all_users`, so an upgrade does not break existing private gateways. That
-  setting lets any user's profile reach a listed private address. **Switch to
-  `administrators` if ordinary users should not reach private endpoints.** Then
-  move any private gateway that users rely on to an administrator-owned profile.
+A refused diagnostics read is recorded in the audit log as a `denied` `diagnostics.read` row.
 
-The setting is checked on every call and every validation, so a change applies
-to the next call. Each change is audited as `ai_endpoint_policy.update`.
+## Content access
 
-The installation default is read and written through
-`GET`/`PUT /api/v1/admin/ai-profile-default`. The admin settings are audited as
-follows. Reads and writes that a non-administrator refuses are recorded as
-`denied` rows under the caller's real role; successful reads are not audited.
+Open **Administration**, then **Content access**. Use it for support and investigation.
 
-| Action | Written when |
-| --- | --- |
-| `ai_endpoint_policy.update` | A change to the endpoint policy succeeds, or a non-administrator or invalid write is refused |
-| `ai_endpoint_policy.read` | A non-administrator reads the endpoint policy, and is refused |
-| `ai_profile.installation_default` | A change to the installation default succeeds, or a write is refused |
-| `ai_profile_default.read` | A non-administrator reads the installation default, and is refused |
-| `ai_profile.grant`, `ai_profile.revoke` | A grant or revoke succeeds, or is refused (`denied`) |
-| `ai_profile.grants_list` | A grant list is refused (`denied`). A successful list is not audited |
+1. Under **Open a user's calls**, choose a user in **User**.
+2. Enter **Reason for access**. It must be 3 to 200 characters, with no control characters.
+3. Click **View calls**.
+4. In **Calls for {username}**, click a call to open it. Use **Status**, **Outcome** and **Search**, then **Apply filters**, to narrow the list. Click **Load more calls** for more, or **Change user** to choose another user.
+
+The call page offers **Outcome**, **Transcript**, **Recording** with playback, and **Download recording**. Opening a call from **Calls for {username}** keeps the reason.
+
+A reload or a directly opened address asks for the reason again, under **Enter a reason to open this call**. **Change user** also asks for it again.
+
+**Rules:**
+
+- **Nothing is browsed.** You name one user or one call. There is no list of content across users.
+- **The reason is required**, and it is stored in the audit log. It is also sent with every read. CallHarbor's own request log does not record it, but a reverse proxy that logs full URLs may. Do not put sensitive data in a reason. Keep it to a short purpose, such as a ticket number.
+- **Every read is recorded before it happens.** A read writes an `admin.content_access` row with the administrator, the owner, the resource and the reason. If that row cannot be written, the read fails and returns no content.
+- **Refused reads are recorded too.** A non-administrator's refused read is recorded as `denied`. So is a read of a call or user that does not exist.
+- **Playback writes two kinds of row.** Each audio request writes an `admin.content_access` row and a `recording.audio_read` row. To count reads, count only the `admin.content_access` rows. Each request counts as one read, not one listen.
+
+For the routes behind this tab, see [Administrator content access](api.md#administrator-content-access).
+
+## Related pages
+
+- [User guide](user-guide.md): what your users see and do.
+- [Retention](retention.md): what is deleted, when, and how to lower limits safely.
+- [Configuration](configuration.md): installation settings, including the private-network list.
+- [AI profiles](ai-profiles.md) and [Telnyx setup](calls-telnyx.md): integration setup.
+- [OpenID Connect sign-in](oidc.md) and [Remote MCP (OAuth)](oauth-mcp.md): sign-in and client approval.
+- [REST API](api.md): every route the screens above use.
