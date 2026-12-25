@@ -54,13 +54,17 @@ Lowering a limit is irreversible, and it applies to data already stored. Take th
 
 The installation maximums and the audit window are read from the settings at startup. Changing them takes effect only when the service restarts. The sweep runs once at startup, before the listener opens, so the deletion happens during that restart, not at the next interval:
 
-- Lowering the **installation maximum** deletes everything older than the new value at that startup, and caps every user's effective window at once.
+- Lowering the **installation maximum** starts to delete everything older than the new value at that startup, and caps every user's effective window at once.
 - Shortening the **audit** window deletes audit events older than the new value at that startup.
 - Lowering a **user's window** happens through the preference API. It recomputes that user's recording expiry at once. The recordings are deleted by a later sweep pass, at the next interval.
 
+A default cannot be above its maximum, or the server does not start. If you lower `CALLHARBOR_RECORDING_RETENTION_MAX_DAYS` below 30 or `CALLHARBOR_TRANSCRIPT_RETENTION_MAX_DAYS` below 90, also set the matching `_DEFAULT_DAYS` to the new maximum or less in the same edit. If you already set a default, compare with your own value.
+
 A pass removes at most 500 recording rows and at most 500 calls for transcript expiry. A large lowering therefore clears over several passes: the first pass removes the first 500 rows, and each later pass removes the next 500. Between passes, read `last_sweep` and `recordings_by_status` in the [administrator view](#administrator-view) to see the progress.
 
-**Before you lower any limit, take a backup and copy it off-host.** Follow [Creating a backup](backup-restore.md#creating-a-backup). The backup keeps the deleted data until backup pruning removes it, so it is the only way to recover from a mistake. See [Expired data and backups](backup-restore.md#expired-data-and-backups).
+**Before you lower any limit, take a backup and copy it off-host.** Follow [Creating a backup](backup-restore.md#creating-a-backup). The backup keeps the deleted data until backup pruning removes it, so it is the only way to recover from a mistake.
+
+**To recover, put the old limits back before you start the restored service.** The server deletes expired data as soon as it starts, so a limit that is still too low deletes the restored data again. [Restoring](backup-restore.md#restoring), step 5, says where to set them. See [Expired data and backups](backup-restore.md#expired-data-and-backups).
 
 To check the result, use the [administrator view](#administrator-view) and the sweep summary line in the logs. The next sweep runs at the interval set by `CALLHARBOR_RETENTION_INTERVAL`, or at the next startup.
 

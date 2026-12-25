@@ -41,7 +41,7 @@ The server reads the key once at startup. It fails closed:
 | --- | --- |
 | Key file exists, is readable, holds a valid key, and matches this database | Server starts. Secrets can be written and read. |
 | Valid key that is wrong for a database that was never rotated | Server starts. A never-rotated database stores no key check, so startup cannot detect the wrong key. The failure appears when a secret is decrypted. Run the [restore drill](backup-restore.md#restore-drill) to prove the key. |
-| Key file missing on the host | `docker compose up` fails with `bind source path does not exist`. Fix `CALLHARBOR_MASTER_KEY_PATH` or restore the file. |
+| Key file missing on the host | `docker compose up` fails with `bind source path does not exist`. Restore the file, or fix `CALLHARBOR_MASTER_KEY_PATH` and run `docker compose up -d --force-recreate callharbor`. An existing container keeps the old path without `--force-recreate`. |
 | Key file present but unreadable inside the container | Server refuses to start with `secrets: read master key file: ...`. It does not fall back to `CALLHARBOR_MASTER_KEY`. |
 | Key not valid base64, or not 32 bytes | Server refuses to start. The error never shows the key. |
 | No key configured, and stored secrets exist | Server refuses to start and reports how many secrets exist. Set the key, or restore it from backup. |
@@ -56,7 +56,7 @@ The server will not run with credentials it cannot decrypt, and it never writes 
 ## Backup
 
 - A backup does not contain the master key.
-- A backup of data that holds secrets or recordings needs the key. `backup` refuses to run without it and publishes nothing.
+- A backup of data that holds secrets or recordings needs the key. `backup` refuses to run without it and publishes nothing. Before the first rotation, `backup` cannot detect a wrong key, and the result cannot be restored. See [Creating a backup](backup-restore.md#creating-a-backup).
 - A backup manifest stores a key check: a one-way HKDF-SHA256 fingerprint of the key. `restore` compares the key you supply with that check and refuses a mismatched key before it writes any data. The check does not replace the key. Decryption still needs the key itself.
 - Keep the key and backups in separate, access-controlled places off-host. Both are required for recovery.
 - **If the master key is lost, every stored secret and every recording is unrecoverable.** CallHarbor cannot decrypt them, and there is no recovery path. Users would have to re-enter their telephony and AI API keys.
@@ -72,7 +72,7 @@ Run the steps from the install directory. `~/callharbor` is the published-releas
 
 Before you start, run `env | grep '^CALLHARBOR_' | cut -d= -f1`. Unset each name it prints, because an exported value overrides `.env` in every Compose command below. The expected output is nothing.
 
-Shell variables are set in steps 1, 2 and 6, and used in later steps. `ROTATED` is set in step 5. Use one shell for the whole rotation. If the shell was closed, set each variable again with the value printed earlier: `NEW_KEY` to the path printed in step 1, `OLD_KEY` to the path printed in step 6, and `ROTATED=yes` only if step 5 printed it. Never guess a path.
+Shell variables are set in steps 1, 2 and 6, and used in later steps. `ROTATED` is set in step 5. Use one shell for the whole rotation. If the shell was closed, set each variable again with the value printed earlier: `NEW_KEY` to the path printed in step 1, `ROT` to the UTC time in that file name, `KEYNAME` to the name printed in step 2, `OLD_KEY` to the path printed in step 6, and `ROTATED=yes` only if step 5 printed it. Never guess a path.
 
 1. **Create the new key file.** The name includes a UTC time, so a second rotation never reuses the first file. The `set -C` option makes the command fail rather than overwrite an existing file. The key is not printed:
 
@@ -91,7 +91,8 @@ Shell variables are set in steps 1, 2 and 6, and used in later steps. `ROTATED` 
 2. **Copy the new key off-host.** Do this before step 5. If the rotation completes and the only copy of the new key is on this host, a host failure loses the data. Replace `backup-user@backup-host` with your login and that machine's name. The key is streamed over SSH and never printed. The remote shell refuses to overwrite a file:
 
    ```sh
-   KEYNAME="callharbor-master-next-$(hostname -s)-$ROT.key"
+   KEYNAME="callharbor-master-next-$(hostname -s)-${ROT:?set ROT from step 1}.key"
+   echo "off-host key name: $KEYNAME"
    (
      set -euo pipefail
      : "${NEW_KEY:?set NEW_KEY from step 1}"
@@ -136,17 +137,19 @@ Shell variables are set in steps 1, 2 and 6, and used in later steps. `ROTATED` 
 5. **Rotate.** The new key file is mounted read-only for this command only. `.env` still names the old key:
 
    ```sh
+   ROTATED=no
    (
      set -euo pipefail
      : "${NEW_KEY:?set NEW_KEY from step 1}"
+     sudo test -s "$NEW_KEY" || { echo 'refusing: NEW_KEY does not name a key file' >&2; exit 1; }
      docker compose run --rm --no-deps -v "$NEW_KEY":/run/secrets/new-master.key:ro callharbor rotate-key --new-key-file /run/secrets/new-master.key
    ) && ROTATED=yes || echo 'rotate-key did not exit 0: do not run step 6' >&2
-   echo "ROTATED=${ROTATED:-no}"
+   echo "ROTATED=$ROTATED"
    ```
 
    Expected: a JSON summary with counts only, then `ROTATED=yes`. The summary includes `secrets_rotated`, `recordings_rewritten`, `failed_recording_files_left` and `damaged_copies_left`. Non-zero values for the last two are explained in [What rotation does not cover](#what-rotation-does-not-cover).
 
-   If the command exits non-zero, do not start the service and do not change `.env`. For a refusal, fix the named cause and run this step again. If it stopped partway, read [Interrupted rotation](#interrupted-rotation).
+   If the command exits non-zero, do not start the service and do not change `.env`. For a refusal, fix the named cause and run this step again. If it stopped partway, or you lost its output, read [Interrupted rotation](#interrupted-rotation).
 
 6. **Switch the key path and start the service.** Do this only after step 5 exited 0. The old path is saved first, so step 9 can check it:
 
@@ -184,12 +187,13 @@ Shell variables are set in steps 1, 2 and 6, and used in later steps. `ROTATED` 
 
    Expected: a one-line JSON summary and exit 0. `exec` runs inside the started container, so the binary is called by its full path. Copy this backup off-host, as described in [Check and copy a backup off-host](backup-restore.md#check-and-copy-a-backup-off-host).
 
-9. **Keep the old key until it is no longer needed.** Backups from step 4 need the old key, and so do the failed recording files and damaged copies the rotation left behind (see [What rotation does not cover](#what-rotation-does-not-cover)). Keep `$OLD_KEY` and its off-host copy until both are true:
+9. **Keep the old key until it is no longer needed.** Backups from step 4 need the old key, and so do the failed recording files and damaged copies the rotation left behind (see [What rotation does not cover](#what-rotation-does-not-cover)). Keep `$OLD_KEY` and its off-host copy until all of these are true:
 
    - every backup taken before the rotation has been removed, as described in [Expired data and backups](backup-restore.md#expired-data-and-backups),
+   - no data volume that you keep, such as one left by a restore or rollback, still needs the old key,
    - `failed_recording_files_left` and `damaged_copies_left` are zero, or retention has removed those files.
 
-   When both are true, check the paths first. The command stops if the old path is still the active one:
+   When all are true, check the paths. This block deletes nothing. It stops if the old path is still the active one:
 
    ```sh
    (
@@ -201,11 +205,10 @@ Shell variables are set in steps 1, 2 and 6, and used in later steps. `ROTATED` 
      echo "old key to remove:  $OLD_KEY"
      [ -n "$ACTIVE" ] && [ "$OLD_KEY" != "$ACTIVE" ] || { echo 'refusing: the old key is the active key' >&2; exit 1; }
      sudo ls -l -- "$OLD_KEY"
-     sudo rm -- "$OLD_KEY"
    )
    ```
 
-   The block checks the two paths, lists the old file and removes it only when the old path is not the active one. Removing the key is irreversible. The off-host copy stays yours to delete.
+   Expected: two different paths, then the old file. Check that it is the file you mean to remove, then run `sudo rm -- "$OLD_KEY"` yourself. This cannot be undone. Delete the off-host copy separately.
 
 ### Interrupted rotation
 
@@ -214,6 +217,8 @@ If `rotate-key` stops partway, for example after a crash, a reboot or a full dis
 1. Confirm the service is stopped: `docker compose ps` shows no running `callharbor`.
 2. Set `NEW_KEY` to the path that the interrupted run used. Leave `.env` naming the old key. Run step 5 again, unchanged. The command resumes from the marker and refuses a different new key.
 3. When step 5 exits 0, continue at step 6.
+
+**If step 5 now reports `the old key does not match this database`**, and `.env` still names the key that was active before the rotation, the first run probably finished and only its result was lost. The command also prints `the rotation did not finish` in this case; ignore that line. Set `ROTATED=yes` and continue at step 6. This is safe to try: a rotated database stores a check of its key, so the server refuses to start if the new key is not the right one. If it refuses, stop the service, put the old path back in `.env`, and keep both keys. The counts of files left under the old key are lost in this case, so keep the old key.
 
 Do not start the server, run `backup`, or restore into this data volume while the marker exists. Do not delete the marker by hand. If the resumed run keeps failing, keep everything as it is, and keep the error message for your report.
 

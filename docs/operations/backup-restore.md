@@ -11,7 +11,7 @@ Run the commands from the install directory. `~/callharbor` is the published-rel
 - **Match the key to the backup.** A backup taken before a key rotation needs the old key. A backup taken after it needs the new key. See [Losing the master key](#losing-the-master-key).
 - **Restores can start provider actions.** Read the warning under [Restoring](#restoring) before you run a restored service.
 - **Prerequisites.** The manifest checks use `jq`, which is not part of the Docker install. Install it with `sudo apt install jq` on Debian or Ubuntu, or `sudo dnf install jq` on Fedora. Check with `jq --version`.
-- **Exported settings override `.env`.** Compose reads `${...}` values from the shell first, then from the `--env-file` you pass, then from `.env`. Run this before you start; the expected output is nothing:
+- **Exported settings override `.env`.** Compose reads `${...}` values from the shell first, then from the file you pass with `--env-file`. It reads `.env` only when you pass no `--env-file`. Run this before you start; the expected output is nothing:
 
   ```sh
   env | grep '^CALLHARBOR_' | cut -d= -f1
@@ -37,7 +37,9 @@ docker compose exec callharbor /usr/local/bin/callharbor backup --out /backups
 
 Expected: a one-line JSON summary with the backup name, and exit 0. The new directory appears under `CALLHARBOR_BACKUP_PATH` on the host.
 
-The key is required when the data holds a secret or a recording. Without it, the backup is refused with an error that names `CALLHARBOR_MASTER_KEY_FILE` (or `CALLHARBOR_MASTER_KEY`). The command then publishes nothing and prunes nothing. In the Compose install the key file is always set, so this refusal means the key file is wrong or does not match the database.
+The key is required when the data holds a secret or a recording. Without it, the backup is refused with an error that names `CALLHARBOR_MASTER_KEY_FILE` (or `CALLHARBOR_MASTER_KEY`). The command then publishes nothing and prunes nothing. The Compose install always sets the key file.
+
+**A backup that succeeds does not prove that the key is right.** After a key rotation, `backup` refuses a key that does not match the database. Before the first rotation it cannot detect a wrong key: it exits 0 and writes a backup that no key can restore. Only a [restore drill](#restore-drill) proves that a backup and its key belong together. Run one after you set up backups, and after any change to the key file or its path.
 
 ### Offline, with the server stopped
 
@@ -84,7 +86,7 @@ Do this for every backup you keep. A backup that exists only on this host is los
    sudo jq -r '"format=\(.format) version=\(.format_version) schema=\(.schema_version) secrets=\(.secrets_count) recordings=\(.recordings_count) key_check=\(if .key_check then "present" else "absent" end) files=\(.files | length)"' "$BACKUP_HOST/manifest.json"
    ```
 
-   Replace `REPLACE_TIMESTAMP` with the suffix from step 1. Expected: one line. `key_check=present` is expected when `secrets` or `recordings` is above zero. If the command fails, the backup is incomplete. Do not copy it.
+   Replace `REPLACE_TIMESTAMP` with the suffix from step 1. Expected: one line. `key_check=present` is expected when `secrets` or `recordings` is above zero. It shows that a key was set, not that it was the right key. If the command fails, the backup is incomplete. Do not copy it.
 
 3. Copy the directory to a machine you control. Replace `backup-user@backup-host`. The remote `tar -k` refuses to overwrite any file that already exists, so a repeated copy under the same name fails instead of mixing files:
 
@@ -225,20 +227,30 @@ Run each block from the install directory. Replace each placeholder in capitals.
 5. **Remove the public URL and OIDC settings from the runtime file.** The restored service must start without `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE`. Close public ingress before this step. Step 1 saved the original file, and step 8 puts it back.
 
    ```sh
-   cd ~/callharbor
-   : "${RECORD:?set RECORD to the record directory from step 1}"
-   RUNTIME=$(sed -n 's/^CALLHARBOR_OPTIONAL_ENV_FILE=//p' "$RECORD/original.env")
-   if [ -f "$RUNTIME" ] && [ ! -f "$RECORD/runtime-original.env" ]; then
-     echo 'stop: step 1 did not save the runtime file; nothing changed' >&2
-   elif [ -f "$RUNTIME" ]; then
+   (
+     set -euo pipefail
+     : "${RECORD:?set RECORD to the record directory from step 1}"
+     cd ~/callharbor
+     RUNTIME=$(sed -n 's/^CALLHARBOR_OPTIONAL_ENV_FILE=//p' "$RECORD/original.env")
+     if [ ! -f "$RUNTIME" ]; then
+       echo 'no runtime settings file (CALLHARBOR_OPTIONAL_ENV_FILE is unset or /dev/null); nothing to change'
+       exit 0
+     fi
+     [ -f "$RECORD/runtime-original.env" ] || { echo 'stop: step 1 did not save the runtime file; nothing changed' >&2; exit 1; }
      sed -i -E '/^[[:space:]]*(export[[:space:]]+)?CALLHARBOR_(PUBLIC_URL|OIDC_CONFIG_FILE)[[:space:]]*=/d' "$RUNTIME"
-     grep -E '^[[:space:]]*(export[[:space:]]+)?CALLHARBOR_(PUBLIC_URL|OIDC_CONFIG_FILE)' "$RUNTIME" || echo 'no public URL or OIDC settings in the runtime file'
-   else
-     echo 'no runtime settings file (CALLHARBOR_OPTIONAL_ENV_FILE is unset or /dev/null); nothing to change'
-   fi
+     if grep -E '^[[:space:]]*(export[[:space:]]+)?CALLHARBOR_(PUBLIC_URL|OIDC_CONFIG_FILE)' "$RUNTIME"; then
+       echo 'stop: remove the lines above from the runtime file by hand' >&2
+       exit 1
+     fi
+     echo 'no public URL or OIDC settings in the runtime file'
+   )
    ```
 
-   Expected: either `no public URL or OIDC settings in the runtime file`, or the message about no runtime file. Compose's default for `CALLHARBOR_OPTIONAL_ENV_FILE` is `/dev/null`, so the block acts only on a regular file. If the block prints `stop:`, run step 1 again. Retention settings stay in the runtime file.
+   Expected: either `no public URL or OIDC settings in the runtime file`, or the message about no runtime file. Compose's default for `CALLHARBOR_OPTIONAL_ENV_FILE` is `/dev/null`, so the block acts only on a regular file. Do not continue if the block prints anything else.
+
+   If it prints `stop: step 1 did not save the runtime file`, do not repeat step 1, because that starts a new record. Check that the runtime file still holds your original settings, copy it into the record with `cp -p <the runtime file> "$RECORD/runtime-original.env"`, and run this block again.
+
+   Retention settings stay in the runtime file, and the server deletes expired data as soon as it starts. **If you are restoring because a retention limit was set too low, put the old limits back now**, in both the runtime file and `$RECORD/runtime-original.env`. Step 8 uses the second file. Otherwise the first start deletes the restored data again.
 
 6. **Point `.env` at the restored volume and at the key that matches the backup.** The restored data is sealed with the key that `$RESTORE_ENV` names, so `.env` must name that key too. Otherwise the service starts with the wrong key. The block sets both values, adds any line that is missing, and checks the result before it exits:
 
@@ -266,17 +278,33 @@ Run each block from the install directory. Replace each placeholder in capitals.
 
 7. **Start the restored service and check it.**
 
-   ```sh
-   cd ~/callharbor
-   docker compose config --quiet && docker compose up -d --force-recreate callharbor
-   docker inspect "$(docker compose ps -q callharbor)" --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}' | grep -E '/run/secrets/master.key|/var/lib/docker/volumes|/data$'
-   ADDR=$(docker compose port callharbor 8080)
-   curl -fsS "http://$ADDR/readyz"
+   ```bash
+   (
+     set -euo pipefail
+     cd ~/callharbor
+     # Checked before the start, because a set URL lets queued calls be dialled.
+     CONFIG=$(docker compose config)
+     if grep -q 'CALLHARBOR_PUBLIC_URL' <<< "$CONFIG"; then
+       echo 'refusing: CALLHARBOR_PUBLIC_URL is still set; run step 5 again' >&2
+       exit 1
+     fi
+     docker compose up -d --force-recreate callharbor
+     docker inspect "$(docker compose ps -q callharbor)" --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}' | grep -E '/run/secrets/master.key|/data$'
+     ADDR=$(docker compose port callharbor 8080)
+     for _ in $(seq 1 60); do
+       curl -fsS "http://$ADDR/readyz" >/dev/null 2>&1 && break
+       sleep 1
+     done
+     curl -fsS "http://$ADDR/readyz"
+     docker compose logs --no-log-prefix callharbor | grep 'calls are disabled until CALLHARBOR_PUBLIC_URL is set'
+   )
    ```
 
-   `--force-recreate` is required. A container that was only stopped keeps the mounts it was created with. The mount lines show the key source and the data volume the container now uses. Expected: the key mount names the key path that step 6 wrote to `.env`, the data mount names the restored volume, and `/readyz` returns `{"status":"ready"}`. If `curl` fails in the first seconds, wait and run it again. If `up` fails, read `docker compose logs callharbor`. The server refuses to start while a restore marker or rotation marker exists, and when the key does not match the database. Fix the cause, then run this step again.
+   `--force-recreate` is required. A container that was only stopped keeps the mounts it was created with. The mount lines show the key source and the data volume the container now uses. Expected: the key mount names the key path that step 6 wrote to `.env`, the data mount names the restored volume, `/readyz` returns `{"status":"ready"}`, and the last line says that calls are disabled. The block waits up to a minute for the service. If it fails, read `docker compose logs callharbor`. The server refuses to start while a restore marker or rotation marker exists, and when the key does not match the database. Fix the cause, then run this step again.
 
    Sign in locally, as in [First administrator and sign-in](docker.md#first-administrator-and-sign-in), with an existing standalone account. Confirm the expected calls and one authorized recording are present. With the public URL unset, calls are off, so this check starts no calls.
+
+   Look for calls that are still queued or in progress. You cannot cancel them here: hanging up a call also needs the public URL. If there are any, do not run step 8, because the server can then dial the queued ones. Use the [abort path](#abort-path), or restore a backup that was taken when no calls were queued or live.
 
 8. **Return to normal service, only after step 7 passes and you have reviewed the restored data.** From this step on, queued calls in the restored data can be dialled; see the warning above. Put back both settings by restoring the saved runtime file, then restart and check:
 
@@ -289,8 +317,14 @@ Run each block from the install directory. Replace each placeholder in capitals.
      if [ -f "$RUNTIME" ] && [ -f "$RECORD/runtime-original.env" ]; then
        cp -p "$RECORD/runtime-original.env" "$RUNTIME"
      fi
-     docker compose config --quiet && docker compose up -d --force-recreate callharbor
-     curl -fsS "http://$(docker compose port callharbor 8080)/readyz"
+     docker compose config --quiet
+     docker compose up -d --force-recreate callharbor
+     ADDR=$(docker compose port callharbor 8080)
+     for _ in $(seq 1 60); do
+       curl -fsS "http://$ADDR/readyz" >/dev/null 2>&1 && break
+       sleep 1
+     done
+     curl -fsS "http://$ADDR/readyz"
    )
    ```
 
@@ -346,8 +380,14 @@ Use this before the restored data has been verified, or when you want to return 
     cp -p "$RECORD/runtime-original.env" "$RUNTIME"
   fi
   grep '^CALLHARBOR_DATA_VOLUME=' .env || echo 'CALLHARBOR_DATA_VOLUME is unset, so the default callharbor-data applies'
-  docker compose config --quiet && docker compose up -d --force-recreate callharbor
-  curl -fsS "http://$(docker compose port callharbor 8080)/readyz"
+  docker compose config --quiet
+  docker compose up -d --force-recreate callharbor
+  ADDR=$(docker compose port callharbor 8080)
+  for _ in $(seq 1 60); do
+    curl -fsS "http://$ADDR/readyz" >/dev/null 2>&1 && break
+    sleep 1
+  done
+  curl -fsS "http://$ADDR/readyz"
 )
 ```
 
@@ -395,19 +435,27 @@ Run these steps on the new host:
 
    Check the key on this host against the off-host copy with the hash command in [Back up the master key](docker.md#back-up-the-master-key), with the paths reversed. Both hashes must match.
 
-3. **Write `.env` and the runtime settings file.** Start from `example.env`, then set the four paths. Keep the image line as the release set it:
+3. **Write `.env` and the runtime settings file.** Start from `example.env`, then set the key, backup and runtime file paths. Keep the image line as the release set it. The block stops if either file already exists:
 
    ```sh
-   cd ~/callharbor
-   umask 077
-   KEY=/var/lib/callharbor/master.key   # the path from step 2
-   mkdir -p "$HOME/.config/callharbor"
-   RUNTIME="$HOME/.config/callharbor/runtime.env"
-   cp example.env .env
-   sudo install -d -o 65532 -g 65532 -m 0700 /var/lib/callharbor/backups
-   sed -i "s|^CALLHARBOR_MASTER_KEY_PATH=.*|CALLHARBOR_MASTER_KEY_PATH=$KEY|; s|^CALLHARBOR_BACKUP_PATH=.*|CALLHARBOR_BACKUP_PATH=/var/lib/callharbor/backups|; s|^CALLHARBOR_OPTIONAL_ENV_FILE=.*|CALLHARBOR_OPTIONAL_ENV_FILE=$RUNTIME|" .env
-   cp -p /path/to/your/runtime-settings-file "$RUNTIME"
-   docker compose config --quiet
+   (
+     set -euo pipefail
+     cd ~/callharbor
+     umask 077
+     KEY=/var/lib/callharbor/master.key   # the path from step 2
+     SETTINGS=/path/to/your/runtime-settings-file
+     RUNTIME="$HOME/.config/callharbor/runtime.env"
+     [ -f "$SETTINGS" ] || { echo 'refusing: SETTINGS does not name a file' >&2; exit 1; }
+     for f in .env "$RUNTIME"; do
+       [ ! -e "$f" ] || { echo "refusing: $f already exists" >&2; exit 1; }
+     done
+     mkdir -p "$HOME/.config/callharbor"
+     cp example.env .env
+     sudo install -d -o 65532 -g 65532 -m 0700 /var/lib/callharbor/backups
+     sed -i "s|^CALLHARBOR_MASTER_KEY_PATH=.*|CALLHARBOR_MASTER_KEY_PATH=$KEY|; s|^CALLHARBOR_BACKUP_PATH=.*|CALLHARBOR_BACKUP_PATH=/var/lib/callharbor/backups|; s|^CALLHARBOR_OPTIONAL_ENV_FILE=.*|CALLHARBOR_OPTIONAL_ENV_FILE=$RUNTIME|" .env
+     cp "$SETTINGS" "$RUNTIME"
+     docker compose config --quiet
+   )
    ```
 
    Replace `/path/to/your/runtime-settings-file` with your copy. Remove `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE` from that copy as step 5 of [Restoring](#restoring) does. Expected: `config --quiet` prints nothing.
@@ -546,7 +594,7 @@ Run the blocks from the install directory. Set the variables in step 1 in the sa
 
 ## What if it fails
 
-**Before any data is written.** The restore checks the target, the manifest, the backup tree and the key before it copies a file in its staging directory. A refusal at that point leaves the target empty. Refusals include:
+**Before any data is written.** The restore checks the target, the manifest, the backup tree and the key before it copies any file. A refusal at that point leaves the target as it was:
 
 - The target already has `callharbor.db` or a recordings tree.
 - The manifest is missing, is not valid JSON, or has the wrong format or version.
@@ -554,11 +602,14 @@ Run the blocks from the install directory. Set the variables in step 1 in the sa
 - A manifest path is absolute, contains `..`, or is otherwise not clean.
 - The schema version is newer than this binary supports.
 - The backup needs a master key and none is set, or the key does not match. The error reads `restore: the master key does not match this backup`.
+
+**While the copy is checked.** The restore then copies the backup into a staging directory named `.restore-*` inside the data volume and checks it there. If a check fails, it removes that directory and leaves the target as it was:
+
 - A file's size or digest differs from the manifest.
 - The database fails its integrity or schema check.
 - A secret does not decrypt, or a recording does not authenticate.
 
-**During the commit.** A restore writes into a staging directory named `.restore-*` inside the data volume. The staging directory is removed when a check fails. The data changes only at commit, which moves the recordings tree and then the database. The database moves last, so its presence marks a finished restore.
+**During the commit.** The data changes only at commit, which moves the recordings tree and then the database. The database moves last, so its presence marks a finished restore.
 
 A clean error leaves the target as it was. A process killed in the middle can leave:
 
