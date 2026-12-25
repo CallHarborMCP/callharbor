@@ -277,7 +277,7 @@ These routes are under `/api/preferences/...`. They are not in the OpenAPI docum
 `GET /api/v1/calls/{call_id}/transcript` returns one page of a call's transcript. It is also available as the MCP tool `get_transcript`, with the same fields.
 
 - **Ownership.** Only the call's owner can read it. A call owned by another user, or a missing call, returns `404 not_found` with the same message, and no turn text.
-- **Pages.** A page holds up to 100 turns in `seq` order. Pass `next_cursor` back as `?cursor=` for the next page. The cursor is opaque, and it is empty on the last page. A cursor longer than 512 bytes, or one that does not decode, returns `400 invalid_input`.
+- **Pages.** A page holds up to 100 turns in `seq` order. An owned call with no turns yet returns a page with an empty `turns` list. Pass `next_cursor` back as `?cursor=` for the next page. The cursor is opaque, and it is empty on the last page. A cursor longer than 512 bytes, or one that does not decode, returns `400 invalid_input`.
 - **Turns.** Each turn is the latest revision of one `seq`. A later `revision` replaces an earlier one and never edits it. `speaker` is `assistant`, `callee` or `system`. `finality` is `partial` or `final`. `started_ms` and `ended_ms` are millisecond offsets on the timeline named by `timing_source`. `ended_ms` is `null` when unknown.
 - **Fidelity.** `fidelity` says how far the text matches what was heard and played:
   - `played`
