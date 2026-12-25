@@ -360,7 +360,9 @@ Expected: `{"status":"ready"}`. If `curl` fails in the first seconds, wait and r
 
 ### 2. Configure the proxy
 
-**Caddy** (`/etc/caddy/Caddyfile`). When the host name resolves to this host and ports 80 and 443 are open, Caddy obtains and renews the certificate. Its `reverse_proxy` forwards `Host` and WebSocket upgrades, replaces any `X-Forwarded-For` value that a client sent, and has no stream timeout by default. Without `stream_close_delay`, every Caddy reload would cut the audio of live calls:
+**Caddy** (`/etc/caddy/Caddyfile`). This example needs Caddy 2.7 or later. Check with `caddy version` first: some Debian and Ubuntu packages are older and reject the file with `unrecognized subdirective stream_close_delay`. In that case, install a current version from [Caddy's own packages](https://caddyserver.com/docs/install).
+
+When the host name resolves to this host and ports 80 and 443 are open, Caddy obtains and renews the certificate. Its `reverse_proxy` forwards `Host` and WebSocket upgrades, replaces any `X-Forwarded-For` value that a client sent, and has no stream timeout by default. Without `stream_close_delay`, every Caddy reload would cut the audio of live calls:
 
 ```caddy
 callharbor.example.com {
@@ -369,6 +371,8 @@ callharbor.example.com {
 	}
 }
 ```
+
+`stream_close_delay` covers reloads only. Restarting, stopping or upgrading Caddy still cuts live calls, so check **Calls** in the web app first. After a reload, calls that were already open keep the old proxy configuration until they end, for up to 7500 seconds.
 
 **nginx** (a file that the `http` block includes, such as `/etc/nginx/conf.d/callharbor.conf`). Replace the certificate paths with yours:
 
@@ -693,7 +697,7 @@ Do not delete the data volume or create a new master key to fix a startup error.
 
 | Message contains | Cause | Fix |
 | --- | --- | --- |
-| `required variable CALLHARBOR_… is missing a value` | `.env` is missing or lacks the setting. | Set the value in `.env`. |
+| `required variable CALLHARBOR_… is missing a value` | `.env` lacks the setting, or the file is missing. | Set the value in `.env`. If the whole file is missing on an existing installation, do not start with a fresh copy of `example.env`, because it can name the wrong data volume. Follow case 3 in [If an install block stops](#if-an-install-block-stops). |
 | `no configuration file provided` | You are not in the install directory. | Go to the install directory and run the command again. |
 | `address already in use` | Another program uses the port. Find it with `sudo ss -ltnp`. | Stop that program, or set another `CALLHARBOR_HOST_PORT` in `.env` and change the proxy to match. |
 | `bind source path does not exist` | The file or directory in the message is missing. It is the master key or the backup directory. | Correct the path in `.env`. If the key is lost, restore it from your off-host copy; do not generate a new one. After you change a path, run `docker compose up -d --force-recreate callharbor`, because an existing container keeps the old path. |
