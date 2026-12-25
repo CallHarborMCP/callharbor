@@ -64,7 +64,7 @@ A pass removes at most 500 recording rows and at most 500 calls for transcript e
 
 **Before you lower any limit, take a backup and copy it off-host.** Follow [Creating a backup](backup-restore.md#creating-a-backup). The backup keeps the deleted data until backup pruning removes it, so it is the only way to recover from a mistake.
 
-**To recover, put the old limits back before you start the restored service.** The server deletes expired data as soon as it starts, so a limit that is still too low deletes the restored data again. [Restoring](backup-restore.md#restoring), step 5, says where to set them. See [Expired data and backups](backup-restore.md#expired-data-and-backups).
+**To recover, put the old limits back before you start the restored service.** The server deletes expired data as soon as it starts, so a limit that is still too low deletes the restored data again. Use a backup from before the change. Data that has passed its normal window since then is still deleted. [Restoring](backup-restore.md#restoring), step 5, says where to set them. See [Expired data and backups](backup-restore.md#expired-data-and-backups).
 
 To check the result, use the [administrator view](#administrator-view) and the sweep summary line in the logs. The next sweep runs at the interval set by `CALLHARBOR_RETENTION_INTERVAL`, or at the next startup.
 

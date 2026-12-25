@@ -372,7 +372,7 @@ callharbor.example.com {
 }
 ```
 
-`stream_close_delay` covers reloads only. Restarting, stopping or upgrading Caddy still cuts live calls, so check **Calls** in the web app first. After a reload, calls that were already open keep the old proxy configuration until they end, for up to 7500 seconds.
+`stream_close_delay` covers reloads only. Restarting, stopping or upgrading Caddy still cuts live calls, so [check for calls in progress](#stop-and-restart) first. After a reload, calls that were already open keep the old proxy configuration until they end, for up to 7500 seconds.
 
 **nginx** (a file that the `http` block includes, such as `/etc/nginx/conf.d/callharbor.conf`). Replace the certificate paths with yours:
 
@@ -592,7 +592,7 @@ Point an external monitor at `/readyz` through your public address, so that it a
 
 ## Stop and restart
 
-Run these from the install directory. Stopping CallHarbor ends calls that are in progress, so check **Calls** in the web app first.
+Run these from the install directory. Stopping CallHarbor ends calls that are in progress. Have an administrator open **Diagnostics** in the administration area first. **Calls in progress** counts the calls of all users. The **Calls** page shows only your own.
 
 ```sh
 docker compose stop callharbor

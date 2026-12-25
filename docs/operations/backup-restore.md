@@ -131,7 +131,7 @@ Do this for every backup you keep. A backup that exists only on this host is los
 
 A restore writes into a new, empty volume. The original volume, its key and its image stay as they are until the restored service is verified. A restore needs the server stopped. Restores do not run migrations or recovery; the server does those on its first start.
 
-> **Warning: restored data can trigger real provider actions.** When `CALLHARBOR_PUBLIC_URL` and the master key are set, the server can dial calls that were queued when the backup was taken, and send hangups for calls that were live then. Keep public ingress closed and the URL unset until you have reviewed the restored data. Without the URL, calls and webhooks are off, but provider profiles still work: do not validate a telephony or AI profile during recovery or a drill. Prefer a backup that was taken when no calls were queued or live.
+> **Warning: restored data can trigger real provider actions.** When `CALLHARBOR_PUBLIC_URL` and the master key are set, the server can dial calls that were queued when the backup was taken, and send hangups for calls that were live then. Keep public ingress closed and the URL unset until an administrator has checked **Diagnostics** for unfinished calls of all users, as step 7 describes. Without the URL, calls and webhooks are off, but provider profiles still work: do not validate a telephony or AI profile during recovery or a drill. Prefer a backup that was taken when no calls were queued or live.
 
 Run each block from the install directory. Replace each placeholder in capitals. Each step gives the expected result and what to do if it fails.
 
@@ -250,7 +250,7 @@ Run each block from the install directory. Replace each placeholder in capitals.
 
    If it prints `stop: step 1 did not save the runtime file`, do not repeat step 1, because that starts a new record. Check that the runtime file still holds your original settings, copy it into the record with `cp -p <the runtime file> "$RECORD/runtime-original.env"`, and run this block again.
 
-   Retention settings stay in the runtime file, and the server deletes expired data as soon as it starts. **If you are restoring because a retention limit was set too low, put the old limits back now**, in both the runtime file and `$RECORD/runtime-original.env`. Step 8 uses the second file. Otherwise the first start deletes the restored data again.
+   Retention settings stay in the runtime file, and the server deletes expired data as soon as it starts. **If you are restoring because a retention limit was set too low, put the old limits back now**, in both the runtime file and `$RECORD/runtime-original.env`. Step 8 uses the second file. Otherwise the first start deletes the restored data again. Use a backup from before the limit was lowered: recordings can keep a shorter expiry date that was already stored, and putting the limit back does not change it. Data that has passed its normal window since the backup is deleted in any case. The backup itself is not changed.
 
 6. **Point `.env` at the restored volume and at the key that matches the backup.** The restored data is sealed with the key that `$RESTORE_ENV` names, so `.env` must name that key too. Otherwise the service starts with the wrong key. The block sets both values, adds any line that is missing, and checks the result before it exits:
 
@@ -296,17 +296,21 @@ Run each block from the install directory. Replace each placeholder in capitals.
        sleep 1
      done
      curl -fsS "http://$ADDR/readyz"
-     docker compose logs --no-log-prefix callharbor | grep 'calls are disabled until CALLHARBOR_PUBLIC_URL is set'
    )
    ```
 
-   `--force-recreate` is required. A container that was only stopped keeps the mounts it was created with. The mount lines show the key source and the data volume the container now uses. Expected: the key mount names the key path that step 6 wrote to `.env`, the data mount names the restored volume, `/readyz` returns `{"status":"ready"}`, and the last line says that calls are disabled. The block waits up to a minute for the service. If it fails, read `docker compose logs callharbor`. The server refuses to start while a restore marker or rotation marker exists, and when the key does not match the database. Fix the cause, then run this step again.
+   `--force-recreate` is required. A container that was only stopped keeps the mounts it was created with. The mount lines show the key source and the data volume the container now uses. Expected: the key mount names the key path that step 6 wrote to `.env`, the data mount names the restored volume, and `/readyz` returns `{"status":"ready"}`. The block waits up to a minute for the service. If it fails, read `docker compose logs callharbor`. The server refuses to start while a restore marker or rotation marker exists, and when the key does not match the database. Fix the cause, then run this step again.
 
-   Sign in locally, as in [First administrator and sign-in](docker.md#first-administrator-and-sign-in), with an existing standalone account. Confirm the expected calls and one authorized recording are present. With the public URL unset, calls are off, so this check starts no calls.
+   Sign in locally, as in [First administrator and sign-in](docker.md#first-administrator-and-sign-in), with an existing standalone administrator account. Confirm the expected calls and one authorized recording are present. With the public URL unset, calls are off, so this check starts no calls.
 
-   Look for calls that are still queued or in progress. You cannot cancel them here: hanging up a call also needs the public URL. If there are any, do not run step 8, because the server can then dial the queued ones. Use the [abort path](#abort-path), or restore a backup that was taken when no calls were queued or live.
+   Then check the unfinished calls of **all** users. The **Calls** page shows only your own calls, so do not use it for this. Open **Diagnostics** in the administration area:
 
-8. **Return to normal service, only after step 7 passes and you have reviewed the restored data.** From this step on, queued calls in the restored data can be dialled; see the warning above. Put back both settings by restoring the saved runtime file, then restart and check:
+   - **Outbound calls** must say `Disabled`.
+   - Under **Calls by status**, every status except `Ended` and `Failed` must be `0`.
+
+   If any other count is above zero, do not run step 8. The server can then dial the queued calls of every user, and those calls are real and can cost money. You cannot cancel them here, because hanging up a call also needs the public URL. Use the [abort path](#abort-path), or restore a backup that was taken when no calls were queued or live.
+
+8. **Return to normal service, only after step 7 passes and Diagnostics shows no unfinished calls.** From this step on, queued calls in the restored data can be dialled; see the warning above. Put back both settings by restoring the saved runtime file, then restart and check:
 
    ```sh
    (
@@ -435,7 +439,7 @@ Run these steps on the new host:
 
    Check the key on this host against the off-host copy with the hash command in [Back up the master key](docker.md#back-up-the-master-key), with the paths reversed. Both hashes must match.
 
-3. **Write `.env` and the runtime settings file.** Start from `example.env`, then set the key, backup and runtime file paths. Keep the image line as the release set it. The block stops if either file already exists:
+3. **Write `.env` and the runtime settings file.** Start from `example.env`, then set the key, backup and runtime file paths. Keep the image line as the release set it. The block stops if either file already exists. If you have no runtime settings to bring back, create an empty file and use its path for `SETTINGS`:
 
    ```sh
    (
@@ -458,7 +462,7 @@ Run these steps on the new host:
    )
    ```
 
-   Replace `/path/to/your/runtime-settings-file` with your copy. Remove `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE` from that copy as step 5 of [Restoring](#restoring) does. Expected: `config --quiet` prints nothing.
+   Replace `/path/to/your/runtime-settings-file` with your copy. Remove `CALLHARBOR_PUBLIC_URL` and `CALLHARBOR_OIDC_CONFIG_FILE` from that copy as step 5 of [Restoring](#restoring) does. Expected: `config --quiet` prints nothing. If the block fails after it created `.env`, fix the cause, remove the `.env` and `~/.config/callharbor/runtime.env` that this attempt created, and run it again. Do not remove files that were there before.
 
 4. **Copy the backup into the backup directory.** Stream it from the backup machine, keeping the owner the container needs:
 

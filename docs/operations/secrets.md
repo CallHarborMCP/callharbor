@@ -169,7 +169,7 @@ Shell variables are set in steps 1, 2 and 6, and used in later steps. `ROTATED` 
    )
    ```
 
-   Expected: the mount line shows the new key path as the source of `/run/secrets/master.key`, and the service starts. `--force-recreate` is required: a container that was only stopped keeps the key it was created with, and it restarts against the old key. If the server refuses to start with `the configured master key does not match this database`, the mount shows the old key. Run `docker compose up -d --force-recreate callharbor` again after you correct `.env`.
+   Expected: the mount line shows the new key path as the source of `/run/secrets/master.key`, and the service starts. `--force-recreate` is required: a container that was only stopped keeps the key it was created with, and it restarts against the old key. If the server refuses to start with `the configured master key does not match this database`, the mounted key is not the key of this database. Compare the mount line with the path from step 1, correct `.env`, and run `docker compose up -d --force-recreate callharbor` again.
 
 7. **Check readiness.**
 
@@ -218,7 +218,7 @@ If `rotate-key` stops partway, for example after a crash, a reboot or a full dis
 2. Set `NEW_KEY` to the path that the interrupted run used. Leave `.env` naming the old key. Run step 5 again, unchanged. The command resumes from the marker and refuses a different new key.
 3. When step 5 exits 0, continue at step 6.
 
-**If step 5 now reports `the old key does not match this database`**, and `.env` still names the key that was active before the rotation, the first run probably finished and only its result was lost. The command also prints `the rotation did not finish` in this case; ignore that line. Set `ROTATED=yes` and continue at step 6. This is safe to try: a rotated database stores a check of its key, so the server refuses to start if the new key is not the right one. If it refuses, stop the service, put the old path back in `.env`, and keep both keys. The counts of files left under the old key are lost in this case, so keep the old key.
+**If step 5 now reports `the old key does not match this database`**, and `.env` still names the key that was active before the rotation, the first run probably finished and only its result was lost. The command also prints `the rotation did not finish` in this case; ignore that line. Set `ROTATED=yes` and continue at step 6. This is safe to try: a rotated database stores a check of its key, so the server refuses to start if the new key is not the right one. If it refuses, stop the service and keep every key file. Check the path in `.env` for a typing error. If the path is right, an earlier rotation may have used another key: list the key files with `sudo ls -l /var/lib/callharbor`, and try each `master-next-*.key` in the same way. The counts of files left under the old key are lost in this case, so keep the old key.
 
 Do not start the server, run `backup`, or restore into this data volume while the marker exists. Do not delete the marker by hand. If the resumed run keeps failing, keep everything as it is, and keep the error message for your report.
 
