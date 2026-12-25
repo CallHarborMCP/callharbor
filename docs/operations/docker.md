@@ -7,6 +7,7 @@ Related guides:
 - Retention windows, sweep and the retention settings: [retention.md](retention.md)
 - Backup, restore, upgrades and rollback, with the `backup` and `restore` subcommands: [backup-restore.md](backup-restore.md)
 - Master key handling: [secrets.md](secrets.md)
+- Every setting, its default and its limits: [configuration.md](configuration.md)
 
 ## Image
 
@@ -245,7 +246,7 @@ Two files hold settings, and they have different jobs:
 - The root `.env` in the install directory is for Compose substitutions only, such as the image, the key path and the backup path. Do not put application settings there.
 - The runtime settings file (`~/.config/callharbor/runtime.env` by default; `CALLHARBOR_OPTIONAL_ENV_FILE` in `.env` records its path) is passed into the container. Put application settings there, such as `CALLHARBOR_PUBLIC_URL`, `CALLHARBOR_TRUSTED_PROXIES` or retention limits. Apply a change with `docker compose config --quiet && docker compose up -d`.
 
-Keep settings that should use the default absent from the runtime file. Do not assign a blank value. The variables are listed in [Configuration](#configuration).
+Keep settings that should use the default absent from the runtime file. Do not assign a blank value. The variables are listed in [configuration.md](configuration.md).
 
 For OIDC, see [OIDC configuration](oidc.md). Add `CALLHARBOR_OIDC_CONFIG_FILE=/run/config/oidc.json` to the runtime file and use a local Compose override to mount the protected host JSON file read-only at `/run/config/oidc.json`. If following the OIDC example's separate secret-file option, mount that secret file read-only too. The published/default Compose service does not mount arbitrary config files.
 
@@ -327,36 +328,185 @@ If the block stops, see [If an install block stops](#if-an-install-block-stops).
 
 ## Public HTTPS and WSS
 
-After first-admin setup, configure a reverse proxy on the same host to terminate TLS with a publicly trusted certificate. Forward HTTP to `http://127.0.0.1:8080`, preserving the original `Host`, request path, query and body. Forward WebSocket upgrades on `/telnyx/calls/{call_id}/media/{token}` and set a timeout that permits the configured call duration. Do not route the app's upstream voice WebSocket connections through this ingress; they originate from CallHarbor. Use the same HTTPS origin in the app and external provider callback configuration.
+Calls, remote MCP clients and OIDC sign-in need a public HTTPS address. CallHarbor does not include a proxy, so put your own TLS reverse proxy on the same host, in front of `http://127.0.0.1:8080`. The Caddy and nginx files below are minimal examples. Adapt them to your proxy and certificates.
 
-Add `CALLHARBOR_PUBLIC_URL=https://callharbor.example.com` (replace the hostname) to the runtime env file created above, then apply and verify it before opening public ingress. Run this from the install directory: `~/callharbor` for the published release, or your checkout for a source build:
+The proxy must:
+
+- Serve a publicly trusted certificate with TLS 1.2 or later. For TLS 1.2, allow only forward-secret (ECDHE) cipher suites. TLS 1.3 is always forward-secret.
+- Forward the original `Host`, path, query and body unchanged.
+- Forward WebSocket upgrades. Telnyx opens the call audio stream at `wss://<your host>/telnyx/calls/{call_id}/media/{token}`.
+- Keep a WebSocket open for the longest call you allow. `CALLHARBOR_MAX_CALL_DURATION_SECONDS` is 7200 (two hours) by default, which is also the maximum.
+
+Do not expose port `8080` publicly. Compose binds it to loopback, and only the proxy's HTTPS port should be reachable from the internet. The connections that CallHarbor opens to the AI voice provider are outbound and do not pass through this proxy.
+
+Replace `callharbor.example.com` with your host name in every step. If you changed `CALLHARBOR_HOST_PORT`, use that port instead of `8080`.
+
+### 1. Set the public origin
+
+Create the [first administrator](#first-administrator-and-sign-in) before you do this. Then add one line to the runtime settings file, `~/.config/callharbor/runtime.env` by default. Use the exact origin, with no path:
+
+```text
+CALLHARBOR_PUBLIC_URL=https://callharbor.example.com
+```
+
+Apply it from the install directory, `~/callharbor`, or your checkout for a source build:
 
 ```sh
 docker compose config --quiet && docker compose up -d
+curl -fsS http://127.0.0.1:8080/readyz
 ```
 
-Configure the proxy for TLS 1.2 or later. For TLS 1.2, allow only forward-secret (ECDHE) cipher suites; TLS 1.3 is always forward-secret. Check your proxy's current TLS defaults and disable protocol versions older than TLS 1.2. Check `/healthz` and `/readyz` through the HTTPS proxy and sign in over HTTPS. This checks HTTPS routing, not Telnyx WSS or live call behavior. See the [Compose simulator suite](../development/compose-e2e.md) for tested TLS/WSS paths. Configure [trusted proxy addresses and forwarding](oauth-mcp.md#behind-a-reverse-proxy) only for the proxy's exact source IP/CIDR as observed by the app. If it cannot be identified, leave `CALLHARBOR_TRUSTED_PROXIES` unset. Do not expose port 8080 publicly. Proxy configuration is not bundled.
+Expected: `{"status":"ready"}`. If `curl` fails in the first seconds, wait and run it again. If it keeps failing, see [Troubleshooting](#troubleshooting).
 
-CallHarbor does not set a `Strict-Transport-Security` header; the reverse proxy is where HSTS belongs. Once HTTPS works for the public origin, have the proxy send `Strict-Transport-Security: max-age=31536000` on HTTPS responses (add `includeSubDomains` only if every subdomain serves HTTPS). Start with a short `max-age` while you confirm the setup, and do not add `preload` unless you intend to submit the domain to the browser preload list. HSTS is not a substitute for TLS or the trusted certificate above, and it has no effect on the WebSocket connections the app makes upstream.
+### 2. Configure the proxy
 
-Compose creates exactly one application data volume at `/data`; `docker compose down` preserves it, while `docker compose down -v` deletes it. The nonroot process can write to the image-created volume. A bind mount instead must be writable by UID 65532 and is not covered by this recipe. At startup the server checks that its data directory exists, is a directory and writable.
+**Caddy** (`/etc/caddy/Caddyfile`). This example needs Caddy 2.7 or later. Check with `caddy version` first: some Debian and Ubuntu packages are older and reject the file with `unrecognized subdirective stream_close_delay`. In that case, install a current version from [Caddy's own packages](https://caddyserver.com/docs/install).
+
+When the host name resolves to this host and ports 80 and 443 are open, Caddy obtains and renews the certificate. Its `reverse_proxy` forwards `Host` and WebSocket upgrades, replaces any `X-Forwarded-For` value that a client sent, and has no stream timeout by default. Without `stream_close_delay`, every Caddy reload would cut the audio of live calls:
+
+```caddy
+callharbor.example.com {
+	reverse_proxy 127.0.0.1:8080 {
+		stream_close_delay 7500s
+	}
+}
+```
+
+`stream_close_delay` covers reloads only. Restarting, stopping or upgrading Caddy still cuts live calls, so [check for calls in progress](#stop-and-restart) first. After a reload, calls that were already open keep the old proxy configuration until they end, for up to 7500 seconds.
+
+**nginx** (a file that the `http` block includes, such as `/etc/nginx/conf.d/callharbor.conf`). Replace the certificate paths with yours:
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# The media path contains a token, so it is not written to the access log.
+map $request_uri $callharbor_log {
+    default                          1;
+    ~^/telnyx/calls/[^/]+/media/     0;
+}
+
+server {
+    listen 443 ssl;
+    server_name callharbor.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/callharbor.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/callharbor.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+
+    access_log /var/log/nginx/callharbor.log combined if=$callharbor_log;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 7500s;
+        proxy_send_timeout 7500s;
+    }
+}
+```
+
+- Without the `Upgrade` and `Connection` lines, nginx drops the WebSocket upgrade and calls have no audio.
+- `X-Forwarded-For $remote_addr` replaces any value that the client sent.
+- nginx's default timeout is 60 seconds without data. The 7500 seconds here are longer than the longest call.
+
+Check the file, then reload the proxy. Run the lines for your proxy:
+
+```sh
+sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Expected: `Valid configuration` from Caddy, or `test is successful` from nginx.
+
+### 3. Check public access
+
+1. From a machine outside your network, check HTTPS:
+
+   ```sh
+   curl -fsS https://callharbor.example.com/readyz
+   ```
+
+   Expected: `{"status":"ready"}`. `502` means that the proxy cannot reach CallHarbor.
+
+2. From the same machine, check that the application port is closed. Replace `PUBLIC_IP` with the host's public address:
+
+   ```sh
+   curl --max-time 5 http://PUBLIC_IP:8080/healthz
+   ```
+
+   Expected: the connection fails.
+
+3. Open `https://callharbor.example.com` in a browser and sign in.
+
+4. Send a WebSocket request with a made-up call and token:
+
+   ```sh
+   curl -sS --http1.1 --max-time 5 -o /dev/null -w '%{http_code}\n' \
+     -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+     -H 'Sec-WebSocket-Version: 13' -H "Sec-WebSocket-Key: $(openssl rand -base64 16)" \
+     https://callharbor.example.com/telnyx/calls/test/media/test
+   ```
+
+   Expected: `404`, from CallHarbor, because the call does not exist. This shows only that the path reaches a server. It does **not** show that the proxy forwards the upgrade: CallHarbor returns the same `404` when the upgrade is missing. Compare your proxy file with the example, and confirm the audio with your first [test call](calls-telnyx.md).
+
+### Keep the media token out of proxy logs
+
+The media address contains a token for that call. CallHarbor never logs it, but a proxy can:
+
+- **Access logs.** The nginx example skips the media path. Caddy writes no access log unless you add `log`. If you do, also add `log_skip /telnyx/calls/*/media/*` to the site. That directive needs Caddy 2.8 or later.
+- **Error logs.** nginx and Caddy both write the full address when they cannot reach CallHarbor, and the settings above do not prevent it. Limit who can read proxy logs, and how long you keep them.
+
+### HTTP Strict Transport Security
+
+CallHarbor does not send a `Strict-Transport-Security` header, so add it at the proxy. It makes browsers refuse plain HTTP for your host. It does not replace the certificate.
+
+Start with a short time, after HTTPS works: `header Strict-Transport-Security "max-age=300"` in the Caddy site, or `add_header Strict-Transport-Security "max-age=300" always;` in the nginx `server` block. When you are sure that HTTPS stays, raise it to `max-age=31536000`. Add `includeSubDomains` only if every subdomain serves HTTPS. Do not add `preload` unless you intend to submit the domain to the browser preload list.
+
+### Trusted proxies
+
+By default, CallHarbor ignores `X-Forwarded-For`. Every visitor who comes through the proxy then has the same address, and shares one limit for failed sign-ins and other rate limits. One busy or hostile client can use up those limits for everyone. A correct password still signs in when the shared sign-in limit is reached, but failed attempts then return `429`. To give each visitor a separate limit, set `CALLHARBOR_TRUSTED_PROXIES` to the exact address that the proxy's connections come from.
+
+A proxy that runs directly on the Docker host does not appear as `127.0.0.1`. Its connections arrive from the gateway of the Compose network. Print that address from the install directory:
+
+```sh
+docker inspect "$(docker compose ps -q callharbor)" --format '{{range .NetworkSettings.Networks}}{{println .Gateway}}{{end}}'
+```
+
+Expected: one address, for example `172.18.0.1`. Confirm it: load a page through the proxy, then list the connections to CallHarbor straight away:
+
+```sh
+sudo nsenter -t "$(docker inspect -f '{{.State.Pid}}' "$(docker compose ps -q callharbor)")" -n ss -Htan '( sport = :8080 )'
+```
+
+Expected: the last column shows the same address, written like `[::ffff:172.18.0.1]:49806`. Leave out `::ffff:` and the port when you set it. If it shows a different one, for example because the proxy runs in a container, use the address shown. If you cannot tell which address belongs to the proxy, leave the setting unset.
+
+Then add the address to the runtime settings file and apply it as in step 1:
+
+```text
+CALLHARBOR_TRUSTED_PROXIES=172.18.0.1
+```
+
+Conditions:
+
+- Keep port `8080` bound to loopback. Anyone who can connect from a trusted address can claim to be any client. With the gateway trusted, that includes every program on this host.
+- Never list a range that includes clients.
+- The proxy must send bare addresses in `X-Forwarded-For`, as both examples do.
+- `docker compose down` removes the network, and the gateway can change when it is created again. Check the address after each `down`.
+
+The full rules are in [Behind a reverse proxy](oauth-mcp.md#behind-a-reverse-proxy).
 
 ## Configuration
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `CALLHARBOR_LISTEN_ADDR` | `:8080` | `host:port` to listen on. The port must be 1 to 65535. |
-| `CALLHARBOR_DATA_DIR` | `/data` | Absolute path to the data directory. |
-| `CALLHARBOR_LOG_LEVEL` | `info` | One of `debug`, `info`, `warn` or `error`. |
-| `CALLHARBOR_SHUTDOWN_TIMEOUT` | `15s` | Go duration greater than 0 and at most `5m`. |
-| `CALLHARBOR_PUBLIC_URL` | unset | External origin, for example `https://callharbor.example.com`. Stored in normalized form: the host is lowercased and a default port (`:443` or `:80`) is removed. Enables call workers/webhook ingress and remote MCP authorization; see `docs/operations/oauth-mcp.md`. When unset, call workers/webhook ingress and OAuth/MCP routes are not started. |
-| `CALLHARBOR_OIDC_CONFIG_FILE` | unset (OIDC off) | Absolute path to an optional JSON file that lists OpenID Connect providers. Requires `CALLHARBOR_PUBLIC_URL`. A missing or invalid file stops startup and names the field. Format, redirect URI and limits: [oidc.md](oidc.md). |
-| `CALLHARBOR_AI_PRIVATE_NETWORKS` | unset (no private AI endpoints) | Comma-separated IP addresses and CIDR prefixes of non-public networks that AI provider endpoints may reach, for example a self-hosted gateway on a private network. Empty entries, zoned addresses (such as `fe80::1%eth0`), malformed entries and broad entries (IPv4 wider than `/8`, IPv6 wider than `/16`, or anything covering all IPv4-mapped addresses) stop startup. The list is installation-wide: the profile owners it reaches are the ones the private endpoint policy admits (see [admin.md](admin.md#sharing-ai-profiles-and-private-ai-endpoints)). List only gateway hosts or narrow ranges you control. A private gateway needs a publicly trusted TLS certificate, because no custom CA is trusted. Behaviour and the reason codes: [ai-profiles.md](ai-profiles.md#private-provider-networks). |
-| `CALLHARBOR_TRUSTED_PROXIES` | unset (no proxy trusted) | Comma-separated IP addresses and CIDR prefixes of reverse proxies whose `X-Forwarded-For` header is used to pick the client for rate limits and for OIDC sign-in limits. Invalid, empty or zoned entries stop startup. See the "Behind a reverse proxy" section of `docs/operations/oauth-mcp.md`. |
+The settings, their defaults and their limits are listed in [configuration.md](configuration.md). That page also explains which file each setting goes in, how to apply a change, and what a rejected value looks like.
 
-The retention settings are listed in [retention.md](retention.md#settings). They are `CALLHARBOR_RECORDING_RETENTION_DEFAULT_DAYS`, `CALLHARBOR_RECORDING_RETENTION_MAX_DAYS`, `CALLHARBOR_TRANSCRIPT_RETENTION_DEFAULT_DAYS`, `CALLHARBOR_TRANSCRIPT_RETENTION_MAX_DAYS`, `CALLHARBOR_AUDIT_RETENTION_DAYS`, `CALLHARBOR_RETENTION_INTERVAL` and `CALLHARBOR_BACKUP_RETENTION_DAYS`.
-
-An invalid value stops the container at startup with a message that names the variable. Logs are JSON lines on stdout.
+Use the runtime settings file for application settings. Do not put them in `.env`.
 
 ## Image selection and published releases
 
@@ -421,80 +571,243 @@ To upgrade an installed published release, follow [Upgrades](backup-restore.md#u
 
 ## Subcommands
 
-The same binary has three subcommands for data management and key rotation. Use `docker compose exec callharbor` for an online backup, or stop the service and use `docker compose run --rm --no-deps callharbor` for offline backup or restore. See [backup and restore](backup-restore.md) for the required volume and recovery procedures.
+The `callharbor` binary also has three data commands:
 
-- `callharbor backup --out <dir>` writes a verified backup into `<dir>`. The directory must be outside `CALLHARBOR_DATA_DIR`.
-- `callharbor restore --from <dir>` restores a backup into an empty data directory.
-- `callharbor rotate-key --new-key-file <path>` re-encrypts secrets and recordings under a new master key. It runs offline and only while the service is stopped.
+- `callharbor backup --out <dir>` writes a verified backup. See [Creating a backup](backup-restore.md#creating-a-backup).
+- `callharbor restore --from <dir>` restores a backup into an empty data directory. See [Restoring](backup-restore.md#restoring).
+- `callharbor rotate-key --new-key-file <path>` encrypts stored secrets and recordings again under a new master key, with the service stopped. See [Rotation](secrets.md#rotation).
 
-They are described in [backup-restore.md](backup-restore.md), and rotation in [secrets.md](secrets.md#rotation). Without arguments, the server runs as before.
+Follow the linked procedures. They include the volume, key and stop steps that these commands need.
 
 ## Health checks
 
 | Endpoint | Success | Meaning |
 | --- | --- | --- |
-| `GET /healthz` | `200 {"status":"ok"}` | The process is alive. |
+| `GET /healthz` | `200 {"status":"ok"}` | The process is running. |
 | `GET /readyz` | `200 {"status":"ready"}` | The server accepts requests. It returns `503 {"status":"unavailable"}` once shutdown has started. |
 
-The commands to run are in [After the install](#check-the-service). Both responses have `Cache-Control: no-store`. Every response sets `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
+The commands are in [Check the service](#check-the-service). Neither endpoint needs a sign-in. They do not test the AI provider, Telnyx or the public address.
 
-The image is distroless and contains no shell, so a Docker `HEALTHCHECK` or `--health-cmd` that runs commands inside the container cannot use these endpoints as-is. Use an external monitor that calls the endpoints over HTTP.
+Point an external monitor at `/readyz` through your public address, so that it also checks the proxy and the certificate. A Docker `HEALTHCHECK` command does not work with this image, because the image has no shell and no HTTP client.
 
 ## Stop and restart
+
+Run these from the install directory. Stopping CallHarbor ends calls that are in progress. Have an administrator open **Diagnostics** in the administration area first. **Calls in progress** counts the calls of all users. The **Calls** page shows only your own.
 
 ```sh
 docker compose stop callharbor
 docker compose start callharbor
+curl -fsS http://127.0.0.1:8080/readyz
 ```
 
-On `SIGTERM`, the server sets `/readyz` to unavailable, stops accepting new connections and waits up to `CALLHARBOR_SHUTDOWN_TIMEOUT` for in-flight requests. It then exits.
+Expected: `stop` returns within 40 seconds, and `curl` prints `{"status":"ready"}`. Wait a few seconds and run `curl` again if it fails at first. The container also starts again after a host reboot, unless you stopped it yourself.
 
-When calls are enabled, shutdown can take longer than the drain. It also ends every live call leg at Telnyx. The worst-case sequence is:
+`stop` and `start` keep the settings that the container was created with. To apply a changed setting, follow [Change a setting](configuration.md#change-a-setting).
 
-1. Drain HTTP and the dial worker, up to `T` (`CALLHARBOR_SHUTDOWN_TIMEOUT`).
-2. If the worker is still dialing at `T`, wait up to 5 s more for it to stop.
-3. Wait up to `B` for media sessions to finish.
-4. Wait up to `B` for orphan hangups started by webhooks to finish.
-5. Hang up every live leg, within a budget of `B`.
+### Data and volumes
 
-Here `B = max(T/3, 5 s)`. The worst case is `T + 5 s + 3B`. At the default `T = 15s`, `B = 5s`, so the sum is 35 s. At the maximum `T = 5m`, `B = 100s`, so the sum is 605 s.
+All application data is in one volume, mounted at `/data`. `docker compose stop` and `docker compose down` keep it. `docker compose down -v` and `docker volume rm` delete it permanently.
 
-Docker's default stop timeout is 10 s, which is shorter than the sum. If Docker sends `SIGKILL` first, the hangups are never sent and live legs can stay up at Telnyx. Set the stop timeout to at least the sum, with a margin. At the default, the root `compose.yaml` sets `stop_grace_period: 40s`, which covers the 35 s sum, so `docker compose stop callharbor` uses it. If you stop the container with raw `docker stop`, pass `--time 40`. Raise the value if the host is slow to exit.
+CallHarbor runs as UID 65532 and must be able to write to `/data`. The named volume is set up for that. If you replace it with a bind mount, that directory must be writable by UID 65532; this guide does not cover that setup.
 
-Data stays in the named volume. `docker rm` removes the container, not the volume. Removing the volume with `docker volume rm callharbor-data` deletes all stored data.
+### How long a stop can take
+
+When it stops, CallHarbor finishes open requests and any call that it is placing, ends the audio of live calls, and then asks Telnyx to hang up each live call. If Docker kills the container before that, the hangups are not sent, and calls can stay connected at Telnyx.
+
+With `T` as `CALLHARBOR_SHUTDOWN_TIMEOUT`, and `B` as the larger of `T/3` and 5 seconds, the longest stop is `T + 5 s + 3B`:
+
+| `CALLHARBOR_SHUTDOWN_TIMEOUT` | Longest stop |
+| --- | --- |
+| `15s` (default) | 35 seconds |
+| `5m` (maximum) | 605 seconds |
+
+`compose.yaml` allows 40 seconds with `stop_grace_period: 40s`, which covers the default. Above `17s`, raise `stop_grace_period` first, as described in [Rules across settings](configuration.md#rules-across-settings).
 
 ## Uninstall
 
-Run these from the install directory (the directory that contains `compose.yaml` and `.env`: the release asset directory or the source checkout). The volume name is `CALLHARBOR_DATA_VOLUME` in `.env` (default `callharbor-data`).
+Run the steps from the install directory, in one shell. Steps 1 to 3 keep all data. Steps 4 and 5 delete it permanently.
 
-1. Take a backup first if you may need the data later. Use the [backup procedure](backup-restore.md#creating-a-backup) while the service is still running, or keep an existing backup. Store it outside the host you are removing.
-2. Stop and remove the containers and network. This keeps the data volume:
+1. **Take a final backup** if you may need the data again. Follow [Creating a backup](backup-restore.md#creating-a-backup), then [copy it off-host](backup-restore.md#check-and-copy-a-backup-off-host). Check that you also have an off-host copy of the master key. A backup without its key cannot be restored.
+
+2. **Write down what belongs to this installation**, while the container still exists:
+
+   ```sh
+   DATA_VOLUME=$(docker inspect "$(docker compose ps -aq callharbor)" --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}')
+   IMAGE=$(docker compose config --images callharbor)
+   echo "data volume: $DATA_VOLUME"
+   echo "image:       $IMAGE"
+   grep -E '^CALLHARBOR_(MASTER_KEY_PATH|BACKUP_PATH|OPTIONAL_ENV_FILE)=' .env
+   ```
+
+   Expected: one volume name, `callharbor-data` unless you changed it or restored a backup; the image; and the paths of the key, the backups and the runtime settings file. If the volume name is empty, stop: there is no container to read it from. Run `docker compose up -d`, then repeat this step.
+
+3. **Remove the container and its network.** This ends calls in progress, so [check Diagnostics first](#stop-and-restart). The data volume stays:
 
    ```sh
    docker compose down
+   docker volume inspect "$DATA_VOLUME" --format '{{.Name}}'
    ```
 
-3. Delete the data only when you are sure it is no longer needed. This is irreversible, so confirm the volume name first:
+   Expected: the volume name prints. To undo the uninstall at this point, run `docker compose up -d`.
+
+4. **Delete the data.** This cannot be undone. Check that the name is the one from step 2:
 
    ```sh
-   docker volume rm "$(sed -n 's/^CALLHARBOR_DATA_VOLUME=//p' .env)"
+   docker volume rm "$DATA_VOLUME"
    ```
 
-4. Remove the local image (`CALLHARBOR_IMAGE` in `.env`; a pulled digest or a source-build tag). Do this only after you no longer need rollback to it:
+   Expected: the volume name prints. Earlier restores and rollbacks can have left other volumes with the same private data. List the volumes, and remove only those that you recognize as part of this installation:
 
    ```sh
-   docker image rm "$(sed -n 's/^CALLHARBOR_IMAGE=//p' .env)"
+   docker volume ls
    ```
 
-5. Remove the master key, the runtime settings file and `.env` only when you have a verified backup and separately stored copy of the key. Losing the key makes encrypted secrets and recordings unrecoverable. The paths are `CALLHARBOR_MASTER_KEY_PATH`, `CALLHARBOR_OPTIONAL_ENV_FILE` and `.env` in the install directory.
+5. **Delete the remaining files and the image.** Keep each master key, including older keys from before a rotation, for as long as you keep any backup that needs it. Without its key, a backup cannot be restored.
 
-Removing the checkout does not remove the volume or the key; delete those explicitly with the steps above.
+   - Remove the image with `docker image rm "$IMAGE"`.
+   - Delete the backup directory and the runtime settings file at the paths from step 2. If the settings path is `/dev/null`, there is no file to delete.
+   - Delete the install directory and any `callharbor-*` record directories in your home directory.
+   - Delete the master key files that no remaining backup needs.
+
+   Files under `/var/lib/callharbor` need `sudo`.
+
+6. **Close outside access.** Remove the proxy's CallHarbor site and reload the proxy. Revoke the Telnyx and AI provider keys that you created for CallHarbor.
 
 ## Troubleshooting
 
-- **Container exits right away with `data directory ... is not writable`:** the volume or bind mount is not writable by UID 65532. Do not remove/recreate a volume containing data. Stop the service, preserve the original volume and key, and investigate permissions or restore into a separate new volume.
-- **Container exits with `invalid configuration`:** one of the `CALLHARBOR_*` variables is invalid. The message names it.
-- **`/readyz` returns 503:** the server is shutting down or failed readiness. Check `docker compose logs callharbor`.
-- **Port already in use:** another process uses `CALLHARBOR_HOST_PORT`; change it in `.env`, for example to `18080`. The service stays bound to loopback.
+Start with these commands, from the install directory:
 
-The test Caddy stack is used by automated tests for TLS and protocol coverage; it is not an operator proxy configuration. Operators must adapt their own standard proxy's certificate, forwarding and WebSocket settings and verify the source address observed by the app before enabling trusted-proxy settings.
+```sh
+docker compose ps -a
+docker compose logs --tail 30 callharbor
+curl -sS http://127.0.0.1:8080/readyz
+```
+
+- **No container, or `Created`:** Docker could not start it. See [Docker cannot start the container](#docker-cannot-start-the-container).
+- **`Restarting`:** CallHarbor starts and then refuses to run. See [CallHarbor keeps restarting](#callharbor-keeps-restarting).
+- **`Up` and `ready`:** the service works on the host. See [Public access does not work](#public-access-does-not-work) or [Sign-in, calls and providers](#sign-in-calls-and-providers).
+
+After each fix, run `docker compose config --quiet && docker compose up -d`, then the `curl` command again. The problem is fixed when it prints `{"status":"ready"}`.
+
+Do not delete the data volume or create a new master key to fix a startup error. Both destroy data.
+
+### Docker cannot start the container
+
+`docker compose up -d` prints the error, and the container log is empty.
+
+| Message contains | Cause | Fix |
+| --- | --- | --- |
+| `required variable CALLHARBOR_… is missing a value` | `.env` lacks the setting, or the file is missing. | Set the value in `.env`. If the whole file is missing on an existing installation, do not start with a fresh copy of `example.env`, because it can name the wrong data volume. Follow [Rebuild a missing `.env`](#rebuild-a-missing-env). |
+| `no configuration file provided` | You are not in the install directory. | Go to the install directory and run the command again. |
+| `address already in use` | Another program uses the port. Find it with `sudo ss -ltnp`. | Stop that program, or set another `CALLHARBOR_HOST_PORT` in `.env` and change the proxy to match. |
+| `bind source path does not exist` | The file or directory in the message is missing. It is the master key or the backup directory. | Correct the path in `.env`. If the key is lost, restore it from your off-host copy; do not generate a new one. After you change a path, run `docker compose up -d --force-recreate callharbor`, because an existing container keeps the old path. |
+| `env file … not found` | The file that `CALLHARBOR_OPTIONAL_ENV_FILE` names is missing. | Correct the path in `.env`, or restore the file. |
+
+### Rebuild a missing `.env`
+
+Use this when `.env` is gone but the container and its data volume still exist. The container records the values it was created with, including your runtime settings. Do not remove the container, and do not run `docker compose down` or `up`, before step 3 tells you to. The blocks need `jq`.
+
+1. **Write the recorded values to a new `.env`.** Run this from the install directory. It changes no data. It stops if `.env` exists, or if it does not find exactly one container for this directory. It ignores restore drills:
+
+   ```bash
+   (
+     set -euo pipefail
+     [ ! -e .env ] || { echo 'refusing: .env already exists' >&2; exit 1; }
+     LIST=$(docker ps -a --filter label=com.docker.compose.service=callharbor --filter label=com.docker.compose.oneoff=False --format '{{.ID}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}')
+     FOUND=$(HERE="$PWD" REAL="$(pwd -P)" awk -F'|' '$2 !~ /^ch-drill-/ && ($3 == ENVIRON["HERE"] || $3 == ENVIRON["REAL"])' <<< "$LIST")
+     [ "$(grep -c . <<< "$FOUND")" = 1 ] || { echo 'refusing: expected exactly one CallHarbor container for this directory' >&2; echo "$LIST" >&2; exit 1; }
+     VALUES=$(docker inspect "${FOUND%%|*}" | jq -r '.[0]
+       | (.Mounts | map({(.Destination): .}) | add) as $m
+       | "CALLHARBOR_IMAGE=\(.Config.Image)",
+         "CALLHARBOR_DATA_VOLUME=\($m["/data"].Name // "")",
+         "CALLHARBOR_BACKUP_PATH=\($m["/backups"].Source // "")",
+         "CALLHARBOR_MASTER_KEY_PATH=\($m["/run/secrets/master.key"].Source // "")",
+         "CALLHARBOR_HOST_PORT=\(.HostConfig.PortBindings["8080/tcp"][0].HostPort // "")"')
+     [ "$(grep -c '=.' <<< "$VALUES")" = 5 ] || { echo 'refusing: a value is missing' >&2; echo "$VALUES" >&2; exit 1; }
+     umask 077
+     printf '%s\n' "$VALUES" > .env
+     cat .env
+     echo "Compose project: $(cut -d'|' -f2 <<< "$FOUND")"
+   )
+   ```
+
+   Expected: five lines, with the image, data volume, backup path, key path and host port, then the project name. If you installed with your own project name, run `export COMPOSE_PROJECT_NAME=<that name>` in this shell before step 3. Do not put it in `.env`, because the upgrade steps refuse it there.
+
+   If the block refuses, it lists each CallHarbor container with its project and the directory it was started from. Go to that directory and run the block there. If your container is not in the list, keep every volume and key file, and do not start the service with a guessed volume name.
+
+2. **Name the runtime settings file in `.env`.** This file also holds your retention limits. **If you used one, do not start the service without it: the default limits then apply, and the first start permanently deletes older data.** The container does not record the path. The install steps use `~/.config/callharbor/runtime.env`. If the file exists, add its absolute path to `.env`:
+
+   ```text
+   CALLHARBOR_OPTIONAL_ENV_FILE=/home/you/.config/callharbor/runtime.env
+   ```
+
+   If you never used a runtime settings file, add nothing. If you do not know, or the file is lost, go on to step 3. It changes nothing when a setting is missing, and it names the setting.
+
+3. **Compare the settings, then start the service.** If the service is still running, this can end calls in progress, so [check Diagnostics first](#stop-and-restart). The block starts the service only when every setting of the old container is also in the new configuration. It prints names, never values:
+
+   ```bash
+   (
+     set -euo pipefail
+     CONFIG=$(docker compose config --format json)
+     ID=$(docker compose ps -aq callharbor)
+     [ -n "$ID" ] || { echo 'refusing: no container in this Compose project; set COMPOSE_PROJECT_NAME to the name from step 1' >&2; exit 1; }
+     IMAGE_ENV=$(docker image inspect "$(docker inspect "$ID" --format '{{.Image}}')" --format '{{json .Config.Env}}')
+     OLD_ENV=$(docker inspect "$ID" --format '{{json .Config.Env}}')
+     CHANGED=$(jq -r --argjson old "$OLD_ENV" --argjson image "$IMAGE_ENV" '
+       (.services.callharbor.environment // {} | to_entries | map("\(.key)=\(.value // "" | tostring | gsub("[$][$]"; "$"))")) as $new
+       | (($old - $image - $new) + ($new - $old))[]
+       | split("=")[0]' <<< "$CONFIG" | sort -u)
+     if [ -n "$CHANGED" ]; then
+       echo 'refusing: these settings are missing or differ from the old container:' >&2
+       echo "$CHANGED" >&2
+       exit 1
+     fi
+     docker compose up -d
+     ADDR=$(docker compose port callharbor 8080)
+     for _ in $(seq 1 60); do
+       curl -fsS "http://$ADDR/readyz" >/dev/null 2>&1 && break
+       sleep 1
+     done
+     curl -fsS "http://$ADDR/readyz"
+   )
+   ```
+
+   Expected: `{"status":"ready"}`. Then sign in and check that your calls are there.
+
+   If the block names settings, nothing was started or changed. Put them in the runtime settings file with their old values, name that file in `.env`, and run the block again. `docker inspect "$(docker compose ps -aq callharbor)" --format '{{range .Config.Env}}{{println .}}{{end}}'` shows the old values. They can include secrets, so do not share the output. Change a setting on purpose only after the service is back.
+
+### CallHarbor keeps restarting
+
+The reason is in the log, on a line that starts with `callharbor:`.
+
+| Message contains | Cause | Fix |
+| --- | --- | --- |
+| `invalid configuration` | A runtime setting has a value that is not allowed. The message names it. | Correct it in the runtime settings file. See the [configuration reference](configuration.md). |
+| `read master key file: permission denied` | The key file has the wrong owner or mode. | [Check the key file](secrets.md#check-the-key-file-without-printing-it). |
+| `the configured master key does not match this database` | The key was rotated, and `.env` or the container still uses the old key. | Set `CALLHARBOR_MASTER_KEY_PATH` to the new key, then run `docker compose up -d --force-recreate callharbor`. Without `--force-recreate`, the old key stays mounted. |
+| `an interrupted restore is present` | A restore stopped before it finished. | See [What if it fails](backup-restore.md#what-if-it-fails). |
+| `.key-rotation-in-progress` | A key rotation stopped before it finished. | See [Interrupted rotation](secrets.md#interrupted-rotation). |
+| `data directory … is not writable` | UID 65532 cannot write to the data volume. | Stop the service and keep the volume and the key. Correct the ownership, or [restore a backup](backup-restore.md#restoring) into a new volume. |
+
+A wrong key is not always refused. If the key was never rotated, CallHarbor starts with any valid key, and stored provider keys then fail to decrypt. If that happens after a change to the key file or its path, put the original key back.
+
+### Public access does not work
+
+First check that `curl http://127.0.0.1:8080/readyz` works on the host.
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Certificate or connection error | DNS, the firewall or the proxy's certificate. CallHarbor is not involved. | Check that the name resolves to this host and that port 443 is open. Read the proxy's log. |
+| `502` from the proxy | The proxy cannot reach CallHarbor. | Make the proxy's port match `docker compose port callharbor 8080`. A proxy in a container cannot use `127.0.0.1` to reach the host. |
+| The call connects but has no audio, or audio stops after about a minute | The proxy drops the WebSocket upgrade, or closes it too early. | Compare your proxy file with [Configure the proxy](#2-configure-the-proxy). |
+| A first wrong password already returns `429` | All visitors share one address, and it reached the limit of 50 failed sign-ins. A correct password still works. | Set up [Trusted proxies](#trusted-proxies). The limit clears after 15 minutes. |
+
+Repeat [Check public access](#3-check-public-access) after a fix.
+
+### Sign-in, calls and providers
+
+- **One user gets `429` at sign-in:** five failed attempts lock that user name for 15 minutes. Wait, then sign in with the right password.
+- **OIDC sign-in fails:** see [OIDC troubleshooting](oidc.md#troubleshooting).
+- **Calls are refused or not placed:** see [Required settings](calls-telnyx.md#required-settings) and the [refusal codes](calls-telnyx.md#refusals).
+- **An AI profile does not validate:** see [AI profile validation](ai-profiles.md#validation), or [ChatGPT validation and errors](ai-profiles.md#validation-and-errors).
+- **An MCP client cannot connect:** see [Remote MCP authorization](oauth-mcp.md).

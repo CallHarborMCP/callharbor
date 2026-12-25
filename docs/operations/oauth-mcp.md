@@ -8,11 +8,7 @@ CallHarbor includes an OAuth 2.1 authorization server so remote MCP clients can 
 
 ## Enable it
 
-Set the public origin that clients and browsers use to reach CallHarbor:
-
-| Variable | Example | Rules |
-| --- | --- | --- |
-| `CALLHARBOR_PUBLIC_URL` | `https://callharbor.example.com` | Absolute origin. `https` is required, except `http` on a loopback host (`127.0.0.1`, `[::1]`, `localhost`) for local testing. No path, query, fragment or userinfo. The value is normalized: a trailing `/` is removed, the host is lowercased, and a default port (`:443` for `https`, `:80` for `http`) is removed. |
+Set `CALLHARBOR_PUBLIC_URL` in the runtime settings file to the public origin that clients and browsers use, for example `https://callharbor.example.com`. The rules for the value, and the normalization it gets, are in [configuration.md](configuration.md#server-and-public-access).
 
 - The issuer is exactly this origin. The protected MCP resource is `<origin>/mcp`.
 - The issuer is never derived from `Host` or `X-Forwarded-*` headers. Behind a reverse proxy, set the variable to the external `https` origin.
@@ -28,7 +24,7 @@ Set the public origin that clients and browsers use to reach CallHarbor:
 - If the peer is not trusted, the header is ignored. If the header is missing, malformed or zoned, or every entry is a trusted proxy, the TCP peer is used.
 - Each `X-Forwarded-For` entry must be a bare IP address, such as `198.51.100.7` or `2001:db8::7`. An entry that carries a port, such as `198.51.100.7:5000` or `[2001:db8::7]:5000`, is malformed. The whole header is then ignored and the request uses the shared TCP peer bucket. Configure the proxy to send bare addresses.
 - `X-Real-IP` and `Forwarded` are never read.
-- Add only the addresses of the proxies that connect to CallHarbor, and make the proxy set `X-Forwarded-For` by appending the address it received the connection from. A wrong list is a security issue. If a client can reach CallHarbor directly, or the list contains a range such as `0.0.0.0/0` or `::/0` that covers clients, that client can write any address into the header and pick its own rate-limit bucket. If the proxy is missing from the list, every client shares the proxy's bucket and one busy client can exhaust the limit for all.
+- Add only the addresses of proxies that you control and that requests to CallHarbor pass through, and make the proxy put the address it received the connection from in `X-Forwarded-For`. The first proxy that clients reach should replace the header, as the [proxy examples](docker.md#2-configure-the-proxy) do. Any further proxy behind it should append. With more than one proxy, list the address of every proxy in the chain. Otherwise all clients behind an unlisted proxy share its bucket. A wrong list is a security issue. If a client can reach CallHarbor directly, or the list contains a range such as `0.0.0.0/0` or `::/0` that covers clients, that client can write any address into the header and pick its own rate-limit bucket. If the proxy is missing from the list, every client shares the proxy's bucket and one busy client can exhaust the limit for all.
 - The external origin in `CALLHARBOR_PUBLIC_URL` is separate from this setting and is never derived from forwarded headers.
 
 ## Connect a client

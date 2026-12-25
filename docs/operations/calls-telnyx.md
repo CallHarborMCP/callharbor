@@ -7,29 +7,17 @@ refuses when it is missing, and how to roll back safely. The REST contract is in
 
 ## Required settings
 
-| Setting | Required | Purpose |
-| --- | --- | --- |
-| `CALLHARBOR_PUBLIC_URL` | Yes | The public origin Telnyx calls back. Must be `https` in production. |
-| `CALLHARBOR_MASTER_KEY` or `CALLHARBOR_MASTER_KEY_FILE` | Yes | Secrets key. Stored Telnyx keys, including the webhook public key, are encrypted with it. Stream URL tokens are derived from it. |
-| `CALLHARBOR_MAX_CALL_BRIEF_BYTES` | No | Limit on the canonical brief, default 32 KiB, bounds 1 KiB to 256 KiB. A larger brief is refused with `brief_too_large`. |
+Calls need the public URL and the master key. The variable names and bounds are in the [server and public access settings](configuration.md#server-and-public-access) and the [call settings](configuration.md#calls) of the configuration reference.
+
+- `CALLHARBOR_PUBLIC_URL` is required. It is the public `https` origin that Telnyx calls back. Without it, calls are off.
+- The master key is required. In the Compose install it is the file that `CALLHARBOR_MASTER_KEY_PATH` in `.env` names; see [secrets.md](secrets.md). Stored Telnyx keys, including the webhook public key, are encrypted with it, and stream URL tokens are derived from it. Without it, calls are unavailable.
 
 ### Call safety settings
 
 These are installation-wide limits. They are read once at startup, so a change
-takes effect after a restart. Per-user settings (below) can only tighten them.
-
-| Setting | Default | Purpose |
-| --- | --- | --- |
-| `CALLHARBOR_CALL_ALLOW_PREFIXES` | unset (all allowed) | Comma-separated E.164 prefixes. When set, a destination must match one. |
-| `CALLHARBOR_CALL_DENY_PREFIXES` | unset | Comma-separated E.164 prefixes that are always refused. Deny wins over allow. |
-| `CALLHARBOR_MAX_CONCURRENT_CALLS` | `10` (1 to 1000) | Installation-wide limit on non-terminal calls: queued, initiating, ringing, active and ending. |
-| `CALLHARBOR_USER_MAX_CONCURRENT_CALLS` | `3` (1 to 1000) | Default per-user limit on non-terminal calls. |
-| `CALLHARBOR_USER_MAX_CALLS_PER_HOUR` | `30` (1 to 10000) | Default per-user limit on calls created in the last hour. |
-| `CALLHARBOR_MAX_CALL_DURATION_SECONDS` | `7200` (30 to 7200) | Installation maximum for `max_duration_seconds`. |
-| `CALLHARBOR_RING_TIMEOUT_SECONDS` | `30` (5 to 600) | How long Telnyx waits for the callee to answer before the dial ends. Sent as the dial's `timeout_secs`, with `retry_on_timeout` off. |
-| `CALLHARBOR_MAX_CALL_COST` | unset (no cost limit) | Optional per-call cost limit as a decimal, such as `1.50`. |
-| `CALLHARBOR_CALL_COST_ESTIMATE_PER_MINUTE` | unset | Optional operator-supplied rate, as a decimal, used only for cost estimates. CallHarbor has no built-in tariff. |
-| `CALLHARBOR_CALL_COST_CURRENCY` | unset | ISO 4217 code (three uppercase letters). Required when either cost setting is set. |
+takes effect after a restart. An administrator can lower a user's limits, but
+cannot raise them above the installation values. The settings are listed in
+[configuration.md](configuration.md#calls).
 
 Limits count database rows, so a call that ends frees its slot as soon as its
 state is terminal. The concurrency and rate checks run in the same transaction
