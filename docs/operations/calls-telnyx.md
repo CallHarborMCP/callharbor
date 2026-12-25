@@ -16,7 +16,10 @@ You need:
   [configuration.md](configuration.md#server-and-public-access) and
   [secrets.md](secrets.md).
 - A Telnyx account with a phone number that can place outbound calls.
-- An administrator account on CallHarbor.
+- A CallHarbor user account. Any signed-in user can create a Telnyx profile and
+  place calls. Sharing a profile with other users needs an administrator (see
+  [Grants](#grants)).
+- `jq` and `curl`, for the REST commands in step 8.
 
 Without `CALLHARBOR_PUBLIC_URL` or the master key, calls are off. A call then
 returns `503` with reason `calls_unavailable`, and the startup log says
@@ -26,16 +29,17 @@ returns `503` with reason `calls_unavailable`, and the startup log says
 
 In the Telnyx portal:
 
-1. Open **Voice > Programmable Voice**, then **Call Control / TeXML Applications**.
+1. In the Telnyx portal, open **Voice > Programmable Voice**, then the
+   **Call Control / TeXML Applications** section.
 2. Choose **Create Voice App**, and enter a name.
 3. Set **Use Webhook API version** to **API V2**.
-4. Telnyx asks for a webhook URL. Enter your CallHarbor public address
-   (`CALLHARBOR_PUBLIC_URL`). CallHarbor does not read this URL. It sends its own
-   per-call callback URL with each dial.
+4. Telnyx asks for a webhook URL (**Send a webhook to the URL**). Enter your
+   CallHarbor public address (`CALLHARBOR_PUBLIC_URL`, with `https`). CallHarbor does
+   not read this URL. It sends its own per-call callback URL with each dial.
 5. Set **Call Cost Webhook Event** to **yes** if you want provider costs. Without
    it, calls show an estimate or no cost. See [Cost](calls-reference.md#cost).
-6. Save the application. Copy its **Application ID**. CallHarbor needs it as the
-   connection ID.
+6. Save the application. Open its settings and copy the **Application ID**. CallHarbor
+   needs it as the connection ID.
 
 Expected result: the application is listed under **Call Control / TeXML
 Applications**, with **Use Webhook API version** set to API V2. An application set
@@ -46,27 +50,32 @@ Telnyx's documentation describes these fields in
 
 ## 2. Assign the number and check the add-ons
 
-1. Open the phone number in the Telnyx portal and assign it to the Call Control
-   application from step 1.
-2. On the application, set **Outbound Voice Profile**.
-   Telnyx needs an outbound voice profile on the application to place outbound
-   calls. Choose one that is enabled for your account. This is a Telnyx setting. It
-   is not the CallHarbor AI profile in step 6.
-3. Keep Telnyx's add-ons off on the number and the application: call recording,
-   transcription, answering-machine detection (AMD), AI assistants and cloud
-   recording. CallHarbor does not enable them, and it records calls locally.
+1. In the Telnyx portal, assign the phone number to the Call Control application
+   from step 1. Telnyx's current documentation describes where to set this for your
+   number type.
+2. On the application, set **Outbound Voice Profile**. Telnyx's
+   [application article](https://support.telnyx.com/en/articles/4374050-configuring-call-control-texml-applications-voice-api)
+   says an application needs one to make outbound calls. Choose one that is enabled
+   for your account. This is a Telnyx setting. It is not the CallHarbor AI profile
+   in step 6.
+3. Leave Telnyx's add-ons off for this application. CallHarbor's dial does not
+   request call recording, transcription, answering-machine detection (AMD), AI
+   assistants or deepfake detection. It records calls itself, when a call asks for
+   it.
 
 Expected result: the number's application is the one you created in step 1. The
 number must be active. Validation checks both.
 
 ## 3. Create an API key and copy the webhook public key
 
-1. Create a Telnyx API key with access to Call Control, using Telnyx's portal. The
-   menu path for API keys is not confirmed in this guide, so follow Telnyx's
-   current documentation. Copy the key now. CallHarbor stores it encrypted and
-   never shows it again.
-2. Open **Keys & Credentials**, then the **Public Key** tab. Copy the base64
-   Ed25519 public key. This is the webhook public key.
+1. Create a Telnyx API key in the Telnyx Mission Control Portal. Telnyx's
+   [API key guide](https://developers.telnyx.com/docs/development/api-fundamentals/create-api-keys)
+   describes the steps. Copy the key when Telnyx displays it. CallHarbor stores it
+   encrypted and never shows it again.
+2. In the Telnyx portal, open **Keys & Credentials**, then the **Public Key** tab.
+   Copy the base64 Ed25519 public key. This is the webhook public key. Telnyx's
+   [Update Webhook Sign Key Guide](https://support.telnyx.com/en/articles/8370064-update-webhook-sign-key-guide)
+   gives the same location.
 
 Expected result: you have three values for step 4: the API key, the application ID
 and the caller number in international format (for example `+15550001234`). You
@@ -74,7 +83,7 @@ also have the webhook public key.
 
 ## 4. Create a Telnyx profile in CallHarbor
 
-Sign in as the user who will own the calls.
+Sign in as the user who will own the profile. Any signed-in user can create one.
 
 1. Open **AI profiles**. The **Telnyx profiles** section is below the AI profiles.
 2. Choose **New Telnyx profile**.
@@ -97,6 +106,17 @@ The form marks **Webhook public key** as optional. It is not optional for a call
 A profile without it is refused with `telephony_webhook_key_missing`. Enter the key
 now.
 
+The web page does not show the profile's ID. You need it for step 8. Get it from
+the API:
+
+- REST: `GET /api/v1/telephony-profiles` returns `telephony_profiles`. Each item has
+  `id`, `name` and `connectivity_status`. Use the `id` of the profile you created.
+- MCP: `get_profiles` returns `telephony_profiles` with the same `id` field. Use it
+  as `profile_id`.
+
+The profile shows `access` `owner` for your own profile, and `granted` for one
+shared with you. Use either to place calls.
+
 ## 5. Validate the profile
 
 1. In **Telnyx profiles**, choose **Validate connection** on the profile.
@@ -110,9 +130,23 @@ Validation checks the API key, the Call Control application (active, and with
 webhook API version 2), and the caller number (active, and assigned to that
 application). It sends only read requests to Telnyx, and it places no call.
 
-Validation does **not** check the webhook public key. A **Verified** status does
-not prove that Telnyx signs its webhooks with that key. The first call is the only
-test of that. See [What is not yet verified](#what-is-not-yet-verified).
+A **Verified** status does **not** prove:
+
+- **The webhook public key.** Validation never reads it. Only a call shows that
+  Telnyx signs with that key.
+- **Public reachability of CallHarbor.** Validation runs on the server. It does not
+  test that Telnyx can reach `CALLHARBOR_PUBLIC_URL`.
+- **The WebSocket upgrade through your proxy.** Call media uses a WebSocket. The
+  proxy must forward upgrades. Validation does not test this.
+- **Audio.** Validation places no call and streams no audio.
+- **The AI provider.** The AI profile has its own check. Validation of the Telnyx
+  profile does not touch it.
+- **Account balance and outbound permission.** Validation does not check the
+  account's balance, credit or whether Telnyx lets this account dial the
+  destination.
+
+The first call is the test for these. See
+[What is not yet verified](#what-is-not-yet-verified).
 
 | Status reason | What to do |
 | --- | --- |
@@ -166,64 +200,166 @@ are set by an administrator. See [admin.md](admin.md#call-policy-precedence).
 
 ## 8. Place a first call
 
-Use a number you own, and a destination you are allowed to call. A call is queued,
-then dialed by the worker. Poll the call for progress.
+> **Warning: this places a real call.** Telnyx may charge for the call, and the AI
+> provider may charge for the session. Call a number you own, such as your own
+> mobile. The examples use `+15550009876`. Replace it with your own number before
+> you run a command. Do not call a number that is not yours.
+
+A call is queued, then dialed by the worker. Poll the call for progress, as
+described below.
 
 ### Through MCP (`make_call`)
+
+> **Warning:** this step places a real call. See the warning above.
 
 The tool needs the `mcp:read` and `mcp:call` scopes. It takes these arguments:
 
 | Argument | Required | Notes |
 | --- | --- | --- |
-| `profile_id` | yes | The Telnyx profile's ID from step 4. |
-| `to` | yes | The destination, in E.164 form. |
+| `profile_id` | yes | The Telnyx profile's `id`. Get it from `get_profiles` (step 4). |
+| `to` | yes | The destination, in E.164 form, such as `+15550009876`. Use your own number. |
 | `objective` | yes | What the call is for. |
-| `idempotency_key` | yes | A key you choose. The same key with the same request returns the same call. |
-| `max_duration_seconds` | no | Between 1 and 7200. Omitted means 600, lowered to the policy maximum when that is smaller. |
+| `idempotency_key` | yes | A key you generate. See [Retrying safely](#retrying-safely). |
+| `max_duration_seconds` | no | Between 1 and 7200. Omitted means 600, lowered to the policy maximum when that is smaller. For a first call, use a short value such as `120`. |
 
 It returns `call_id`, `status` `queued` and `created_at`. Then call `get_call` with
-the `call_id`.
+the `call_id`, and read the status as described in [Polling](#polling-the-call).
 
 ### Through REST
 
-Sign in to get a session cookie and the CSRF token, then send the call:
+This block needs `curl` and `jq`. It reads the password without echo and sends the
+JSON on stdin, so the password is not in your shell history or the process list.
+Set the variables first. Replace the example values with yours.
 
 ```sh
-curl -sS -c jar.txt -X POST https://callharbor.example.com/api/session \
-  -H 'Content-Type: application/json' \
-  -d '{"username":"you","password":"your-password"}'
+BASE_URL=https://callharbor.example.com
+PROFILE_ID=<id from GET /api/v1/telephony-profiles>
+DEST=+15550009876   # your own number
+JAR=$(mktemp)
+LOGIN_OUT=$(mktemp)
 ```
 
-The response body has `csrf_token`. Copy it, and send it on each write:
+Sign in. The password prompt does not echo:
 
 ```sh
-curl -sS -b jar.txt -X POST https://callharbor.example.com/api/v1/calls \
-  -H 'Content-Type: application/json' \
-  -H 'X-CSRF-Token: <csrf_token>' \
-  -H 'Idempotency-Key: first-call-1' \
-  -d '{"profile_id":"<profile id>","to":"+15550001234","objective":"Confirm the opening hours."}'
+read -rp "CallHarbor username: " USERNAME
+read -rsp "CallHarbor password: " PASSWORD; echo
+jq -n --arg u "$USERNAME" --arg p "$PASSWORD" '{username:$u, password:$p}' \
+  | curl -sS -c "$JAR" -X POST "$BASE_URL/api/session" \
+      -H 'Content-Type: application/json' --data @- -o "$LOGIN_OUT"
+CSRF_TOKEN=$(jq -r '.csrf_token' "$LOGIN_OUT")
+unset PASSWORD
 ```
 
-Expected result: `HTTP 202` with `{"call_id", "status": "queued", "created_at"}`.
+Expected result: the response has `user` and `csrf_token`, and `CSRF_TOKEN` is set.
+If `CSRF_TOKEN` is `null`, sign-in failed. Check the username and password.
 
-Then check the call:
+Send the call. Generate the key once and keep it in a variable:
 
 ```sh
-curl -sS -b jar.txt https://callharbor.example.com/api/v1/calls/<call_id>
+IDEM_KEY=$(openssl rand -hex 16)
+jq -n --arg p "$PROFILE_ID" --arg to "$DEST" \
+  '{profile_id:$p, to:$to, objective:"Confirm the opening hours.", max_duration_seconds:120}' \
+  | curl -sS -b "$JAR" -X POST "$BASE_URL/api/v1/calls" \
+      -H 'Content-Type: application/json' \
+      -H "X-CSRF-Token: $CSRF_TOKEN" \
+      -H "Idempotency-Key: $IDEM_KEY" \
+      -w '\nHTTP %{http_code}\n' --data @-
 ```
 
-The call moves from `queued` to `initiating`, `ringing`, `active`, `ending` and
-`ended`. A successful call ends `ended` after the hangup webhook. A failed dial
-ends `failed` with `outcome_reason_code` set. Use [Failures](#failures) to read
-the reason.
+Expected result: `HTTP 202` and a body with `call_id`, `status` `queued` and
+`created_at`. Save the `call_id`:
 
-Expected result on the phone: the destination rings from your caller number. The
-AI then speaks the objective. The transcript is at
-`GET /api/v1/calls/<call_id>/transcript`. This live behaviour is not yet verified
+```sh
+CALL_ID=<call_id from the response>
+```
+
+The key is 32 hex characters, which is within the 128-character limit. Any printable
+string without spaces also works.
+
+#### Retrying safely
+
+The `Idempotency-Key` makes a retry safe. Use the rule that matches your case:
+
+- **Retry after a timeout or a lost response, with the same key.** The server
+  returns the call you already placed. It does not dial a second time. Send the
+  same request with the same `$IDEM_KEY`.
+- **A new call.** Generate a new key (`IDEM_KEY=$(openssl rand -hex 16)`). Reusing a key for a
+  different request returns `409` with `idempotency_conflict`.
+
+Do not change the request body and keep the old key. That is a different request,
+and it is refused.
+
+#### Polling the call
+
+```sh
+curl -sS -b "$JAR" "$BASE_URL/api/v1/calls/$CALL_ID" \
+  | jq '{technical_status, task_outcome, outcome_reason_code: .details.outcome_reason_code, answered_at, ended_at}'
+```
+
+The progress field is `technical_status`. Its values are:
+
+| `technical_status` | What it means |
+| --- | --- |
+| `queued` | CallHarbor accepted the call. The worker has not dialed yet. |
+| `initiating` | The worker is dialing. |
+| `ringing` | CallHarbor marks the call `ringing` when Telnyx sends `call.initiated`. |
+| `active` | The destination answered, and the call is live. |
+| `ending` | CallHarbor or Telnyx is ending the call. |
+| `ended` | The call finished. |
+| `failed` | The call did not connect, or setup failed. `outcome_reason_code` says why. |
+
+Not every call goes through every state. A call that is not answered goes from
+`ringing` to `failed`, whatever the hangup reason. It never reaches `active`. An
+answered call goes from `active` to `ending` and then `ended`. Check
+`details.outcome_reason_code` on a `failed` or `ended` call. For the codes, see
+[Failures](#failures).
+
+Expected result on the phone: the destination rings from your caller number. When
+it answers, the AI speaks the objective. This live behaviour is not yet verified
 against Telnyx, so treat the first call as the test.
 
-A `queued` result does not show that Telnyx dialed. Use the call's status to confirm
-it.
+#### Stopping a call
+
+```sh
+curl -sS -b "$JAR" -X POST "$BASE_URL/api/v1/calls/$CALL_ID/hangup" \
+  -H "X-CSRF-Token: $CSRF_TOKEN" -w '\nHTTP %{http_code}\n'
+```
+
+Expected result: `HTTP 200` with `call_id`, `technical_status` and `task_outcome`.
+The response shows that CallHarbor accepted the request and moved the call toward
+`ending` or a terminal state. It does not show that the phone has stopped ringing.
+Poll the call to confirm it ended. The owner or an administrator can hang up a call.
+Other users get `not_found`.
+
+In MCP, call `hangup_call` with the `call_id`. The web UI has no hang-up control.
+For the emergency case, see
+[Emergency hangup](calls-reference.md#emergency-hangup).
+
+#### Reading the result
+
+When the call has ended, read its outcome, transcript and recording:
+
+| What | Web UI | REST | MCP |
+| --- | --- | --- | --- |
+| Outcome and status | **Calls**, then the call (**Outcome** panel) | `GET /api/v1/calls/$CALL_ID` | `get_call` |
+| Transcript | The call page (**Transcript** panel) | `GET /api/v1/calls/$CALL_ID/transcript`, with `cursor` for more pages | `get_transcript` |
+| Recording | The call page (**Recording** panel) | `GET /api/v1/calls/$CALL_ID/recording` (metadata), `/recording/audio` (WAV) | `get_recording` (metadata; audio at `download_path`) |
+| Event timeline | The call page (**Events** timeline) | `GET /api/v1/calls/$CALL_ID/events` | Not in the MCP tools |
+
+The recording panel says "Recording was off for this call" when the call did not
+request a recording. A call still in progress can be played once it has ended.
+
+#### Clean up
+
+Sign out, then remove the cookie jar and the variables:
+
+```sh
+curl -sS -b "$JAR" -X DELETE "$BASE_URL/api/session" \
+  -H "X-CSRF-Token: $CSRF_TOKEN" -o /dev/null -w 'sign-out HTTP %{http_code}\n'
+rm -f "$JAR" "$LOGIN_OUT"
+unset USERNAME PASSWORD CSRF_TOKEN IDEM_KEY JAR LOGIN_OUT PROFILE_ID DEST BASE_URL CALL_ID
+```
 
 ## Refusals
 
@@ -264,8 +400,8 @@ effective maximum if that is lower. The bounds are in [Calls](configuration.md#c
 ## Failures
 
 A call that is accepted (`202`) can still end without being answered. Read
-`outcome_reason_code` on `GET /api/v1/calls/{call_id}`. These reasons come before
-the call is answered:
+`details.outcome_reason_code` on `GET /api/v1/calls/{call_id}`. The first group of
+reasons comes before the call is answered:
 
 | `outcome_reason_code` | Meaning | What to do |
 | --- | --- | --- |
@@ -276,13 +412,42 @@ the call is answered:
 | `dial_rejected` | Telnyx answered with a 4xx error, so it refused the dial. | Read the server log line `dial rejected` for the status. Fix the profile, validate it, and place a new call. |
 | `dial_unconfirmed` | The dial may or may not have reached Telnyx. The request timed out, failed in transit, got a 5xx, or the server stopped. A call that was dialing when the server stopped also gets this after a restart. | Check the Telnyx portal for a call from your number before you retry. Do not retry blindly. |
 | `no_answer` | The phone rang for `CALLHARBOR_RING_TIMEOUT_SECONDS` and nobody answered. This timing is not yet checked against live Telnyx. | Expected if nobody answered. Try again later. |
+| `ai_dial_failed` | The call was answered, but CallHarbor could not open the AI session. The AI profile's connection or key failed. | Check the server log for the AI profile error. Fix the AI profile (step 6) and place a new call. |
+| `capability_mismatch` | The AI profile's protocol does not support the call's audio format or two-party transcript. | Choose a protocol the server supports for the AI profile (step 6). |
+| `media_failed` | The call was answered, and the media stream ended with an error. One possible cause is a proxy that does not forward WebSocket upgrades. | Check the proxy forwards WebSocket upgrades to `/telnyx/calls/`, and that `CALLHARBOR_PUBLIC_URL` is reachable from the internet. |
+| `caller_silence` | The call was answered, but the caller said nothing for the silence limit. | Expected for a silent line. Retry with a live person on the destination. |
 
-Calls that were answered end with other reasons, such as `max_duration`,
-`caller_silence` or `media_failed`. Their causes are in
+The `ai_dial_failed` and `capability_mismatch` rows happen after answer, when the
+media stream starts and CallHarbor opens the AI session. The `max_duration`,
+`voicemail_reported` and other end reasons are covered in
 [Ending a call from CallHarbor](calls-reference.md#ending-a-call-from-callharbor).
 
-Under **Telnyx profiles**, a profile that was validated and then failed shows its
-reason. The table in step 5 explains each.
+### Webhooks rejected for a wrong public key
+
+Telnyx signs each webhook with the public key on the Telnyx account. If the webhook
+public key on the profile does not match, CallHarbor refuses the webhook. The
+refusal does not change the call.
+
+What you see:
+
+- **Telnyx's webhook delivery record** may show the delivery as refused with a `401`
+  response. Check your Telnyx account for it. This is not verified against live
+  Telnyx.
+- **CallHarbor's server log** shows no line for this refusal. The rejection is
+  answered with `401 unauthorized` before the event is read, and the handler does
+  not log it.
+- **The call** does not advance past `initiating`, because the `call.initiated`
+  event that moves it to `ringing` is refused. The worker's overdue sweep ends an
+  `initiating` call with `reconcile_timeout` after the ring timeout and the grace
+  period (`internal/callworker/reconcile.go:212-224`). Read the reason in
+  `details.outcome_reason_code`.
+
+To fix it, copy the public key again from **Keys & Credentials > Public Key** in
+Telnyx, edit the profile, save, and validate. Then place a new call. Validation does
+not check the key, so a successful validation does not confirm the fix.
+
+A webhook with a valid signature but an event that does not match the call is logged
+as `webhook event rejected`. That line is written only after the signature passes.
 
 ## Grants
 
@@ -307,8 +472,8 @@ A grant does not give access to AI profiles. Share an AI profile separately. See
 
 ## What is not yet verified
 
-No call has been placed to a live Telnyx account or a live AI provider while
-writing this guide. The following are unverified:
+The commands in this guide have not been run against a live Telnyx account or a live
+AI provider. The following are unverified:
 
 - **The webhook public key is checked only on a call.** Validation does not check
   it. A call is the only check that Telnyx signs with that key.
@@ -318,6 +483,8 @@ writing this guide. The following are unverified:
   full list.
 - **Cost delivery.** Provider costs appear only if Telnyx sends `call.cost` with
   the fields CallHarbor reads.
-- **Telnyx portal labels.** The labels in steps 1 to 3 come from Telnyx's help
-  article. Telnyx may rename them.
+- **Telnyx portal labels.** The labels for the application settings in step 1 come
+  from Telnyx's [application article](https://support.telnyx.com/en/articles/4374050-configuring-call-control-texml-applications-voice-api).
+  The menu path for API keys and phone numbers is not in that article. Telnyx may
+  rename either.
 - **Cost and billing.** No price, invoice or entitlement has been checked.

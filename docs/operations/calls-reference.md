@@ -193,8 +193,10 @@ session is closed, and the call ends on Telnyx's `call.hangup`.
 ## Ring timeout
 
 `CALLHARBOR_RING_TIMEOUT_SECONDS` is sent to Telnyx as the dial's `timeout_secs`.
-CallHarbor also sends `retry_on_timeout: false`. With it off, reaching the
-timeout ends the whole dial attempt, and no alternate route is tried. The
+CallHarbor also sends `retry_on_timeout: false`. The pinned Call Control schema
+(`api/upstream/telnyx/callcontrol.openapi.json`, the `retry_on_timeout` property, which
+defaults to `true`) describes this option. With it off, reaching the timeout ends
+the whole dial attempt, and no alternate route is tried. The
 `call.hangup` then reports `hangup_cause` `no_answer`, which CallHarbor records as the
 `no_answer` reason. The call then ends through the normal hangup path.
 
