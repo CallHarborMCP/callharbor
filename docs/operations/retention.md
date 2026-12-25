@@ -6,17 +6,7 @@ Recording is off by default. Retention settings never turn it on, and no retenti
 
 ## Settings
 
-Set these in the container environment. An invalid value stops startup and the error names the variable.
-
-| Variable | Default | Bounds | Meaning |
-| --- | --- | --- | --- |
-| `CALLHARBOR_RECORDING_RETENTION_DEFAULT_DAYS` | `30` | 1 to 3650, not above the recording maximum | Recording days given to each new user |
-| `CALLHARBOR_RECORDING_RETENTION_MAX_DAYS` | `365` | 1 to 3650 | Installation maximum for recording days |
-| `CALLHARBOR_TRANSCRIPT_RETENTION_DEFAULT_DAYS` | `90` | 1 to 3650, not above the transcript maximum | Transcript days given to each new user |
-| `CALLHARBOR_TRANSCRIPT_RETENTION_MAX_DAYS` | `365` | 1 to 3650 | Installation maximum for transcript days |
-| `CALLHARBOR_AUDIT_RETENTION_DAYS` | `365` | 1 to 3650 | Days audit events are kept |
-| `CALLHARBOR_RETENTION_INTERVAL` | `1h` | `1m` to `24h` | How often the retention sweep runs, as a Go duration |
-| `CALLHARBOR_BACKUP_RETENTION_DAYS` | `30` | 1 to 3650 | Days finished backups are kept; see [backup-restore.md](backup-restore.md) |
+The retention settings, their defaults and their bounds are in [configuration.md](configuration.md#retention-and-backups). Put them in the runtime settings file, not in `.env`. Apply a change with `docker compose config --quiet && docker compose up -d` from the install directory. An invalid value stops startup and the error names the variable.
 
 ## Effective retention per user
 

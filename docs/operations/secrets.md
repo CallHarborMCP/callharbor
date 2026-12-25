@@ -124,7 +124,7 @@ The API refuses `Authorization` and the WebSocket and hop-by-hop headers. That g
 
 Provider endpoints are checked at connection time against the resolved IP address, not only the name in the URL. By default, connections to private, loopback, link-local and cloud-metadata addresses are refused, and redirects are not followed. This blocks an owner from pointing a profile at an internal host.
 
-A self-hosted gateway on a private network is allowed only when the operator lists its address or prefix in `CALLHARBOR_AI_PRIVATE_NETWORKS` (see [docker.md](docker.md#configuration)). That setting is an admin decision made at deployment time, not something a profile owner can change.
+A self-hosted gateway on a private network is allowed only when the operator lists its address or prefix in `CALLHARBOR_AI_PRIVATE_NETWORKS` (see [configuration.md](configuration.md#ai-endpoints)). That setting is an admin decision made at deployment time, not something a profile owner can change.
 
 ## What the API will never do
 

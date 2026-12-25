@@ -7,6 +7,7 @@ Related guides:
 - Retention windows, sweep and the retention settings: [retention.md](retention.md)
 - Backup, restore, upgrades and rollback, with the `backup` and `restore` subcommands: [backup-restore.md](backup-restore.md)
 - Master key handling: [secrets.md](secrets.md)
+- Every setting, its default and its limits: [configuration.md](configuration.md)
 
 ## Image
 
@@ -245,7 +246,7 @@ Two files hold settings, and they have different jobs:
 - The root `.env` in the install directory is for Compose substitutions only, such as the image, the key path and the backup path. Do not put application settings there.
 - The runtime settings file (`~/.config/callharbor/runtime.env` by default; `CALLHARBOR_OPTIONAL_ENV_FILE` in `.env` records its path) is passed into the container. Put application settings there, such as `CALLHARBOR_PUBLIC_URL`, `CALLHARBOR_TRUSTED_PROXIES` or retention limits. Apply a change with `docker compose config --quiet && docker compose up -d`.
 
-Keep settings that should use the default absent from the runtime file. Do not assign a blank value. The variables are listed in [Configuration](#configuration).
+Keep settings that should use the default absent from the runtime file. Do not assign a blank value. The variables are listed in [configuration.md](configuration.md).
 
 For OIDC, see [OIDC configuration](oidc.md). Add `CALLHARBOR_OIDC_CONFIG_FILE=/run/config/oidc.json` to the runtime file and use a local Compose override to mount the protected host JSON file read-only at `/run/config/oidc.json`. If following the OIDC example's separate secret-file option, mount that secret file read-only too. The published/default Compose service does not mount arbitrary config files.
 
@@ -343,20 +344,9 @@ Compose creates exactly one application data volume at `/data`; `docker compose 
 
 ## Configuration
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `CALLHARBOR_LISTEN_ADDR` | `:8080` | `host:port` to listen on. The port must be 1 to 65535. |
-| `CALLHARBOR_DATA_DIR` | `/data` | Absolute path to the data directory. |
-| `CALLHARBOR_LOG_LEVEL` | `info` | One of `debug`, `info`, `warn` or `error`. |
-| `CALLHARBOR_SHUTDOWN_TIMEOUT` | `15s` | Go duration greater than 0 and at most `5m`. |
-| `CALLHARBOR_PUBLIC_URL` | unset | External origin, for example `https://callharbor.example.com`. Stored in normalized form: the host is lowercased and a default port (`:443` or `:80`) is removed. Enables call workers/webhook ingress and remote MCP authorization; see `docs/operations/oauth-mcp.md`. When unset, call workers/webhook ingress and OAuth/MCP routes are not started. |
-| `CALLHARBOR_OIDC_CONFIG_FILE` | unset (OIDC off) | Absolute path to an optional JSON file that lists OpenID Connect providers. Requires `CALLHARBOR_PUBLIC_URL`. A missing or invalid file stops startup and names the field. Format, redirect URI and limits: [oidc.md](oidc.md). |
-| `CALLHARBOR_AI_PRIVATE_NETWORKS` | unset (no private AI endpoints) | Comma-separated IP addresses and CIDR prefixes of non-public networks that AI provider endpoints may reach, for example a self-hosted gateway on a private network. Empty entries, zoned addresses (such as `fe80::1%eth0`), malformed entries and broad entries (IPv4 wider than `/8`, IPv6 wider than `/16`, or anything covering all IPv4-mapped addresses) stop startup. The list is installation-wide: the profile owners it reaches are the ones the private endpoint policy admits (see [admin.md](admin.md#sharing-ai-profiles-and-private-ai-endpoints)). List only gateway hosts or narrow ranges you control. A private gateway needs a publicly trusted TLS certificate, because no custom CA is trusted. Behaviour and the reason codes: [ai-profiles.md](ai-profiles.md#private-provider-networks). |
-| `CALLHARBOR_TRUSTED_PROXIES` | unset (no proxy trusted) | Comma-separated IP addresses and CIDR prefixes of reverse proxies whose `X-Forwarded-For` header is used to pick the client for rate limits and for OIDC sign-in limits. Invalid, empty or zoned entries stop startup. See the "Behind a reverse proxy" section of `docs/operations/oauth-mcp.md`. |
+The settings, their defaults and their limits are listed in [configuration.md](configuration.md). That page also explains which file each setting goes in, how to apply a change, and what a rejected value looks like.
 
-The retention settings are listed in [retention.md](retention.md#settings). They are `CALLHARBOR_RECORDING_RETENTION_DEFAULT_DAYS`, `CALLHARBOR_RECORDING_RETENTION_MAX_DAYS`, `CALLHARBOR_TRANSCRIPT_RETENTION_DEFAULT_DAYS`, `CALLHARBOR_TRANSCRIPT_RETENTION_MAX_DAYS`, `CALLHARBOR_AUDIT_RETENTION_DAYS`, `CALLHARBOR_RETENTION_INTERVAL` and `CALLHARBOR_BACKUP_RETENTION_DAYS`.
-
-An invalid value stops the container at startup with a message that names the variable. Logs are JSON lines on stdout.
+Use the runtime settings file for application settings. Do not put them in `.env`.
 
 ## Image selection and published releases
 

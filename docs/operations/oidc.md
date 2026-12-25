@@ -183,4 +183,4 @@ Signing out uses the existing `DELETE /api/session`. It ends the CallHarbor sess
 
 ## Docker
 
-The image runs as UID 65532 and has no shell. The provider file and the secret file must be readable by that user. Mounting them into the container has not been verified in this project; see [docker.md](docker.md#configuration).
+The image runs as UID 65532 and has no shell. The provider file and the secret file must be readable by that user. Mounting them into the container has not been verified in this project; see [configuration.md](configuration.md#sign-in-oidc).

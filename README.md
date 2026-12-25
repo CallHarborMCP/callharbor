@@ -72,7 +72,7 @@ Details: [limitations and qualification status](docs/roadmap.md#current-evidence
 ## Documentation
 
 - **Deploy and operate:** [Docker deployment](docs/operations/docker.md), [secrets and master key](docs/operations/secrets.md), [backup, restore and upgrades](docs/operations/backup-restore.md), [retention](docs/operations/retention.md), [admin guide](docs/operations/admin.md).
-- **Configure:** [Telnyx setup and calls](docs/operations/calls-telnyx.md), [AI profiles](docs/operations/ai-profiles.md) (including [ChatGPT sign-in](docs/operations/ai-profiles.md#chatgpt-account-sign-in-with-chatgpt) and its [manual verification](docs/operations/chatgpt-manual-verification.md)), [OIDC sign-in](docs/operations/oidc.md), [remote MCP (OAuth)](docs/operations/oauth-mcp.md).
+- **Configure:** [configuration reference](docs/operations/configuration.md), [Telnyx setup and calls](docs/operations/calls-telnyx.md), [AI profiles](docs/operations/ai-profiles.md) (including [ChatGPT sign-in](docs/operations/ai-profiles.md#chatgpt-account-sign-in-with-chatgpt) and its [manual verification](docs/operations/chatgpt-manual-verification.md)), [OIDC sign-in](docs/operations/oidc.md), [remote MCP (OAuth)](docs/operations/oauth-mcp.md).
 - **Integrate:** [API reference](docs/operations/api.md), including [placing calls](docs/operations/api.md#placing-calls).
 - **Security:** [security overview](docs/security/overview.md), [threat model](docs/security/threat-model.md), [vulnerability reporting](.github/SECURITY.md).
 - **Design and status:** [architecture](docs/architecture.md), [protocol feasibility](docs/protocol/FEASIBILITY.md), [roadmap and qualification status](docs/roadmap.md).
