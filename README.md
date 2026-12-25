@@ -53,7 +53,12 @@ CallHarbor installs from a published release: stable `vX.Y.Z` GitHub Release ass
 7. Before you accept public traffic, set up the reverse proxy and `CALLHARBOR_PUBLIC_URL`. See [public HTTPS and WSS](docs/operations/docker.md#public-https-and-wss).
 8. Next, connect Telnyx and an AI voice profile, and place your first call. See [next steps](docs/operations/docker.md#next-steps).
 
-Building from source is the alternative for development and unreleased revisions. See the [source-build install](docs/operations/docker.md#clean-install-source-build).
+Building from source is the alternative for development and unreleased revisions, for a new installation only. Clone the repository, check out the revision you intend to deploy, and run the source-build block from that checkout. See the [source-build install](docs/operations/docker.md#clean-install-source-build).
+
+```sh
+git clone https://github.com/CallHarborMCP/callharbor.git
+cd callharbor
+```
 
 ## Status and limitations
 
