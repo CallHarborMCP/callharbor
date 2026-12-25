@@ -285,7 +285,7 @@ Run each block from the install directory. Replace each placeholder in capitals.
      # Checked before the start, because a set URL lets queued calls be dialled.
      CONFIG=$(docker compose config)
      if grep -q 'CALLHARBOR_PUBLIC_URL' <<< "$CONFIG"; then
-       echo 'refusing: CALLHARBOR_PUBLIC_URL is still set; run step 5 again' >&2
+       echo 'refusing: CALLHARBOR_PUBLIC_URL is still set; see below' >&2
        exit 1
      fi
      docker compose up -d --force-recreate callharbor
@@ -299,6 +299,8 @@ Run each block from the install directory. Replace each placeholder in capitals.
    )
    ```
 
+   If the block refuses because the public URL is still set, run step 5 again. If it still refuses, the setting is in `compose.override.yaml` or another Compose file. Remove it there, and put it back just before you run step 8 or the abort path.
+
    `--force-recreate` is required. A container that was only stopped keeps the mounts it was created with. The mount lines show the key source and the data volume the container now uses. Expected: the key mount names the key path that step 6 wrote to `.env`, the data mount names the restored volume, and `/readyz` returns `{"status":"ready"}`. The block waits up to a minute for the service. If it fails, read `docker compose logs callharbor`. The server refuses to start while a restore marker or rotation marker exists, and when the key does not match the database. Fix the cause, then run this step again.
 
    Sign in locally, as in [First administrator and sign-in](docker.md#first-administrator-and-sign-in), with an existing standalone administrator account. Confirm the expected calls and one authorized recording are present. With the public URL unset, calls are off, so this check starts no calls.
@@ -308,7 +310,7 @@ Run each block from the install directory. Replace each placeholder in capitals.
    - **Outbound calls** must say `Disabled`.
    - Under **Calls by status**, every status except `Ended` and `Failed` must be `0`.
 
-   If any other count is above zero, do not run step 8. The server can then dial the queued calls of every user, and those calls are real and can cost money. You cannot cancel them here, because hanging up a call also needs the public URL. Use the [abort path](#abort-path), or restore a backup that was taken when no calls were queued or live.
+   If any other count is above zero, do not run step 8. The server can then dial the queued calls of every user, and those calls are real and can cost money. You cannot cancel them here, because hanging up a call also needs the public URL. Use the [abort path](#abort-path), or restore a backup that was taken when no calls were queued or live. If you have neither, the service can keep running as it is now, without the public URL and with calls off. There is no supported way to cancel those calls.
 
 8. **Return to normal service, only after step 7 passes and Diagnostics shows no unfinished calls.** From this step on, queued calls in the restored data can be dialled; see the warning above. Put back both settings by restoring the saved runtime file, then restart and check:
 
@@ -371,6 +373,8 @@ Run each block from the install directory. Replace each placeholder in capitals.
 ### Abort path
 
 Use this before the restored data has been verified, or when you want to return to the original volume and image. The restore never changed the original volume. The saved copies were made in step 1.
+
+This also puts the public URL back. Calls that were queued in the original volume when you stopped the service are dialled as soon as it starts, even if that is hours later.
 
 ```sh
 (
@@ -541,10 +545,15 @@ Run the blocks from the install directory. Set the variables in step 1 in the sa
      # The exported name overrides the file, so it is the effective value.
      export CALLHARBOR_DATA_VOLUME="$DRILL_VOL"
      export CALLHARBOR_HOST_PORT="${DRILL_PORT:?set DRILL_PORT from step 1}"
-     docker volume create "$DRILL_VOL" >/dev/null
      RESOLVED=$(docker compose -p "$DRILL_PROJECT" --env-file "$DRILL_ENV" config)
      grep -Fqx "    name: $DRILL_VOL" <<< "$RESOLVED" \
        || { echo 'refusing: Compose does not resolve the drill volume name' >&2; false; }
+     # A set URL turns calls on, and the drill would dial queued calls from the backup.
+     if grep -q 'CALLHARBOR_PUBLIC_URL' <<< "$RESOLVED"; then
+       echo 'refusing: CALLHARBOR_PUBLIC_URL is set in the drill configuration' >&2
+       exit 1
+     fi
+     docker volume create "$DRILL_VOL" >/dev/null
      docker compose -p "$DRILL_PROJECT" --env-file "$DRILL_ENV" run --rm --no-deps callharbor restore --from "$BACKUP_DIR"
      docker compose -p "$DRILL_PROJECT" --env-file "$DRILL_ENV" up -d --force-recreate callharbor
      printf 'Drill project: %s; volume: %s\n' "$DRILL_PROJECT" "$DRILL_VOL"
@@ -552,6 +561,8 @@ Run the blocks from the install directory. Set the variables in step 1 in the sa
    ```
 
    Expected: a restore summary, then `Drill project: ch-drill-<UTC>; volume: ch-drill-<UTC>-data`. The names are kept in the shell from step 1 for the cleanup in step 4.
+
+   If the block refuses because `CALLHARBOR_PUBLIC_URL` is set, nothing was created or started. Do not work around it: a drill with calls enabled can place real calls and hang up calls that production is handling. Remove the line from `$DRILL_RUNTIME`. If the setting is in `compose.override.yaml`, move it to your [runtime settings file](configuration.md), where step 1 filters it out of the drill copy. Then run this block again.
 
 3. **Check the drill.** Check readiness, then sign in at `http://localhost:18080` (or your `DRILL_PORT`) with a restored standalone account:
 
