@@ -12,7 +12,7 @@ Thank you for considering a contribution to CallHarbor.
 1. Open an issue first for anything larger than a documentation fix, so the change can be checked against the product contract.
 2. Work on a branch and open a pull request against `main`.
 3. Keep each pull request focused on one change and explain why it is needed.
-4. Pull requests must pass the required CI check (`required`) and receive independent review before merge. Direct commits to `main` are not accepted.
+4. Pull requests must pass the required CI check (`required`) and receive independent review before merge. Direct commits to `main` are blocked by the repository ruleset. How review is recorded is described in [GOVERNANCE.md](GOVERNANCE.md).
 
 The canonical product, architecture, security and API contracts are in `.agents/`. GitHub issues define planned changes and their acceptance criteria. An explicit owner-authorized issue changing a locked contract authorizes the corresponding contract and lock-manifest updates in the reviewed PR; no separate release specification is needed. Release publication requirements are in `.agents/RELEASE_QUALITY.md`.
 
@@ -40,7 +40,7 @@ Run the full command without `--quick` only when you need the production Docker 
 
 - Go code follows the Effective Go and Go Code Review Comments conventions. It must be formatted with `gofmt` and pass `go vet`, `golangci-lint`, `gosec`, `govulncheck` and `go test -race`.
 - TypeScript and React code follows the typescript-eslint `strict` and `stylistic` shared configs and the `eslint-plugin-security` recommended rules. `npm run lint` must pass with zero warnings, and `tsc` runs in strict mode (`web/tsconfig.app.json`). The enforced tooling is described in `.agents/CODE_QUALITY.md`.
-- Secrets must never be committed. `gitleaks` scans the full git history and the working tree.
+- Secrets must never be committed. `scripts/verify-local.sh` runs `gitleaks git --log-opts=HEAD` (the history reachable from `HEAD`) and `gitleaks dir` (the working tree).
 
 ## Testing policy
 

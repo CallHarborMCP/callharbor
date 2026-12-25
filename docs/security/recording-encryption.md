@@ -31,7 +31,7 @@ Because each segment is authenticated on its own, a read can decrypt any segment
 - Files are created with mode `0600`. The recording directory for each owner is created with mode `0700` and is re-chmodded on creation.
 - Every decryption check is an AES-GCM tag check. A corrupted, truncated, moved or re-keyed file fails the tag check. The reader returns an error and never returns the unauthenticated bytes.
 - If a read fails after the HTTP response has started, the REST handler aborts the connection. The client sees a truncated download and no success status for the rest of the body. This is documented in `docs/operations/api.md`.
-- If no master key is configured, the audio endpoint returns `unavailable` and nothing is decrypted. The metadata endpoint does not decrypt and still answers. Retention deletes expired recording files without decrypting them, so it still runs without a key.
+- If no master key is configured, the audio read returns `unavailable` (`internal/service/recording.go`) and nothing is decrypted. The metadata endpoint does not decrypt and still answers. Retention deletes expired recording files without decrypting them, so it still runs without a key.
 
 ## Crash recovery
 
@@ -83,6 +83,6 @@ Expired recordings remain in backups taken before they expired, until those back
 ## Limits
 
 - The encryption protects files at rest on the host. It does not protect against a process or operator that can read the master key and the data directory together.
-- The writer queue holds 256 plaintext chunks, about one per 20 ms of call audio. A disk stall longer than about 5 s fills it. The recorder then stops writing for the rest of the call, sets `backpressure`, and the row finalizes `partial`. The call itself keeps running. Audio written before the stall stays in the file, and the file closes normally.
+- The writer queue holds 256 plaintext chunks (`writerQueue` in `internal/recording/recorder.go`), about 5 s of audio at the nominal rate of one 20 ms frame per chunk. This is an estimate, because chunk sizes can vary. A disk stall long enough to fill the queue stops the recorder for the rest of the call, sets `backpressure`, and the row finalizes `partial`. The call itself keeps running. Audio written before the stall stays in the file, and the file closes normally.
 - Recording metadata (`recordings` table, quality flags, byte counts, timestamps) is stored in SQLite without application-level encryption.
 - The key derivation and AEAD are standard primitives from the Go standard library. This document has not been independently audited.

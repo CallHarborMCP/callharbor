@@ -38,7 +38,7 @@ Run from the repository root after `mise install`.
 - `arm64-candidate` runs the same `candidate` stage on a native arm64 runner, with `GH_TOKEN` set for that step only.
 - `required` fails unless every job succeeded. It is the single required check on `main`.
 
-The `lint` stage fails when the `verify` matrix and `FULL_STAGES` in `verify-local.sh` differ.
+`verify-local.sh` compares the `verify` matrix with `FULL_STAGES` on every invocation (`check_ci_matrix`, called unconditionally), so a mismatch fails any run, including `--quick`.
 
 `.github/workflows/scorecard.yml` runs OpenSSF Scorecard and uploads SARIF to code scanning. It is separate from `required.yml`.
 
@@ -85,19 +85,22 @@ Ordinary CI cannot exercise these. They run only in `.github/workflows/release.y
 - GitHub Release creation.
 - The `smoke` job, which runs the packaged install on native amd64 and arm64 runners.
 
-After publication, `bash scripts/verify-release-artifacts.sh vX.Y.Z --check-latest` checks the release from a clean environment without Docker login. Its checks are those listed in [RELEASE_QUALITY.md](../../.agents/RELEASE_QUALITY.md#post-publication-verification), plus the anonymous-pull and annotation checks described in [First publication](#first-publication-one-time-owner-setup) below.
+After publication, `bash scripts/verify-release-artifacts.sh vX.Y.Z --check-latest` checks the release from a clean environment without Docker login. Its checks are those listed in [RELEASE_QUALITY.md](../../.agents/RELEASE_QUALITY.md#post-publication-verification). The script also checks anonymous pull and the index annotations, described below.
 
 `release-smoke.sh --previous DIR` takes a verified published package directory. The candidate stage and `arm64-candidate` use the previous published release, so they check a version-to-version upgrade of the candidate build. The published image itself is checked only in `release.yml`, and only when an earlier published release exists. The schema and Compose checks are only as strong as the releases they are run against: where two releases share a schema version and `compose.yaml`, the upgrade does not exercise a migration or a Compose change.
 
 Cross-compiled multi-platform `buildx` output is also checked only in `release.yml`. CI builds each architecture natively.
 
-### First publication (one-time owner setup)
-
-The first release run's `build` job creates the GHCR package `ghcr.io/callharbormcp/callharbor`. A package first published this way is private by default. Its `org.opencontainers.image.source` label links it to this repository, so Actions can access it, but it is not public.
-
-The run then stops at the "Check anonymous GHCR readability before publication" gate and keeps the draft release. An organization owner or package admin then sets the package to Public at <https://github.com/orgs/CallHarborMCP/packages/container/callharbor/settings> (Danger Zone → Change visibility → Public). This change is irreversible, and the organization's Packages settings must allow public packages. Then use "Re-run failed jobs" on that same workflow run, or "Re-run all jobs" if more than 7 days have passed, because the release-notes artifact expires after 7 days (the draft and existing image digest are reused). Do not create a new tag. Later releases need no action.
+### Anonymous pull and annotations
 
 `scripts/verify-release-artifacts.sh` checks anonymous pull with a pull-only token and no credentials. It also checks that the index annotations `org.opencontainers.image.version`, `org.opencontainers.image.revision` and `org.opencontainers.image.source` match the tag, the tagged commit and this repository.
+
+The `publish` job of `release.yml` runs a similar anonymous check before it publishes the GitHub Release, in the step "Check anonymous GHCR readability before publication". The step logs out of GHCR, then runs `docker buildx imagetools inspect` on the digest, the version tag and, for the highest release, `latest`. The release is created as a draft earlier in the job, and it stays a draft if any inspect fails.
+
+A failure can mean the package is not public. Other registry errors also fail the step. If the package is not public, an organization owner or package admin sets it to Public in the [package settings](https://github.com/orgs/CallHarborMCP/packages/container/callharbor/settings) (Danger Zone → Change visibility → Public). The organization's Packages settings must allow public packages, and a public package cannot be made private again. Then:
+
+- Re-run the failed jobs of the same workflow run. Do not create a new tag.
+- If the `release-notes` artifact has expired (it is kept 7 days), re-run all jobs instead.
 
 ## Disclosed limitations
 
