@@ -14,7 +14,7 @@ Or run the stage the way CI does: `mise exec -- bash scripts/verify-local.sh --s
 
 ## Projects
 
-`web/playwright.config.ts` defines the projects. Each one has its own servers and data.
+`web/playwright.config.ts` defines the projects. Some projects share a server and its data (see [Servers](#servers)).
 
 | Project | Specs | Browser | Purpose |
 | --- | --- | --- | --- |
@@ -69,10 +69,10 @@ Full verification and CI unset that variable. The `web` stage then runs lint, ty
 
 Baselines are stored beside their spec under `web/tests-e2e/__screenshots__/<spec>/` (`visualSnapshotPath` in `playwright.config.ts`). Prototype baselines are in `docs/design/screenshots/`, and README baselines are in `docs/assets/screenshots/`. File names have no platform suffix.
 
-Every visual capture uses the same settings, from `web/tests-e2e/visual-helpers.ts` and `visual-session.ts`:
+Every visual capture uses the same settings. Except where noted, they are in `web/tests-e2e/visual-helpers.ts` and `visual-session.ts`:
 
 - animations disabled, caret hidden, CSS pixel scale;
-- `timezoneId: "UTC"` and `locale: "en-US"`;
+- `timezoneId: "UTC"` and `locale: "en-US"`, set in `web/playwright.config.ts`;
 - `maxDiffPixels: 20`, with Playwright's default colour `threshold`. The budget is absolute, not a ratio, because a ratio allows more pixels on a taller page. One changed short word or digit changes about 30 to 90 pixels, so 20 still catches it. The budget is not raised to hide a change. A capture that differs by more than 20 pixels is investigated, and the cause is fixed in the test or the product. There is no other tolerance;
 - every capture asserts its viewport size, runs an axe check (WCAG 2.2 A/AA, zero critical or serious violations) and asserts no horizontal scroll, before the image is compared.
 
@@ -139,7 +139,7 @@ This also runs `visual-wizard` and `visual-setup`, which `readme` depends on. `-
 Before a baseline run:
 
 - Do not start a second Playwright run while one is active. Each run starts every server in `playwright.config.ts` on its fixed port, so concurrent runs collide.
-- Check that the served bundle matches the source. The visual servers serve the embedded build in `web/static`. `scripts/serve-e2e.sh` rebuilds it when it is missing or older than the web sources, so a bundle built before a product change would capture the old UI and the diff would look like flake.
+- Check that the served bundle matches the source. The visual servers serve the embedded build in `web/static`. `scripts/serve-e2e.sh` rebuilds it when it is missing or older than the web sources. If a stale bundle is served anyway, the capture shows the old UI and the diff looks like flake.
 
 After a run, review each changed PNG against the screen it shows, and confirm the diff is the intended change. Never update the baselines of the functional projects. Do not commit a baseline change without independent review: the author of a change does not approve its own baseline.
 

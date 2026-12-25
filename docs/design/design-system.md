@@ -115,4 +115,4 @@ Call detail baselines are `call-detail-recorded-{width}` (320 to 1440px) and `ca
 
 - The recording-off call detail is covered by functional tests (`call-detail.spec.ts`, "Recording was off for this call.") and by `settings.spec.ts`, not by a baseline.
 - The "Last 7 days" window is covered by unit tests (`DashboardView.test.tsx`), not by a visual baseline.
-- The prototypes in `docs/design/` are checked by the `prototypes` project. Their decision record is in [direction-review.md](direction-review.md).
+- The prototypes in `web/prototypes/` are checked by the `prototypes` project against the baselines in `docs/design/screenshots/`. Their decision record is in [direction-review.md](direction-review.md).
