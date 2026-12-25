@@ -1,25 +1,32 @@
 #!/usr/bin/env bash
 # Verify published release artifacts separately from ordinary product CI.
-#   bash scripts/verify-release-artifacts.sh vX.Y.Z [--check-latest]
+#   bash scripts/verify-release-artifacts.sh vX.Y.Z [--check-latest] [--output DIR]
 # --check-latest also requires 'latest' to equal the tag. It applies only when vX.Y.Z is the
 # highest published stable release; otherwise the check is skipped, so a retry of an older
 # release never implies latest should move.
+# --output DIR copies the four verified assets (compose.yaml, example.env, INSTALL.txt, SHA256SUMS)
+# into DIR, and only after every check has passed. The copy is the package a later smoke test
+# uses as the previous release (release-smoke.sh --previous DIR).
 # The source commit must be reachable from origin/main. origin/main is fetched explicitly, so the
 # result does not depend on which commit is checked out (the release workflow checks out the tag).
 # GHCR and the release must be readable anonymously: the checks run without docker login.
 set -Eeuo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-if (( $# < 1 || $# > 2 )); then
-  echo "Usage: bash scripts/verify-release-artifacts.sh vX.Y.Z [--check-latest]" >&2
-  exit 2
-fi
+usage() { echo "Usage: bash scripts/verify-release-artifacts.sh vX.Y.Z [--check-latest] [--output DIR]" >&2; exit 2; }
+(( $# >= 1 )) || usage
 TAG="$1"
-CHECK_LATEST="${2:-}"
-if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ -n "$CHECK_LATEST" && "$CHECK_LATEST" != --check-latest ]]; then
-  echo "Usage: bash scripts/verify-release-artifacts.sh vX.Y.Z [--check-latest]" >&2
-  exit 2
-fi
+shift
+CHECK_LATEST=""
+OUTPUT=""
+while (( $# )); do
+  case "$1" in
+    --check-latest) [[ -z "$CHECK_LATEST" ]] || usage; CHECK_LATEST=1; shift ;;
+    --output) (( $# >= 2 )) && [[ -z "$OUTPUT" && -n "$2" ]] || usage; OUTPUT="$2"; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
 
 REPO="${CALLHARBOR_FULL_REPO:-CallHarborMCP/callharbor}"
 IMAGE="ghcr.io/${REPO,,}"
@@ -81,13 +88,10 @@ curl -fsS -H "Authorization: Bearer $token" \
 [[ "sha256:$(sha256sum < "$WORK/anon-index.json" | cut -d' ' -f1)" == "$DIGEST" ]] || anon_fail
 
 # latest must equal the tag only when the tag is the highest published stable release.
-if [[ "$CHECK_LATEST" == --check-latest ]]; then
+if [[ "$CHECK_LATEST" == 1 ]]; then
   gh release list -R "$REPO" --limit 1000 --json tagName,isDraft,isPrerelease > "$WORK/releases.json"
-  highest="$(python3 -c '
-import json,re,sys
-rel=[r["tagName"] for r in json.load(open(sys.argv[1])) if not r["isDraft"] and not r["isPrerelease"] and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", r["tagName"])]
-print(max(rel, key=lambda t: tuple(int(x) for x in t[1:].split("."))))
-' "$WORK/releases.json")"
+  highest="$(bash scripts/select-release.sh < "$WORK/releases.json")"
+  [[ -n "$highest" ]] || { echo "No published stable release found for $REPO" >&2; exit 1; }
   if [[ "$highest" == "$TAG" ]]; then
     [[ "$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:latest")" == "$DIGEST" ]] || {
       echo "$TAG and latest have different OCI manifest digests" >&2
@@ -106,8 +110,21 @@ for asset in compose.yaml example.env INSTALL.txt SHA256SUMS; do
     --signer-workflow "$SIGNER_WORKFLOW" --source-digest "$release_sha" --source-ref "refs/tags/$TAG" >/dev/null
 done
 
+# The package's example.env must pin exactly this release's index digest. Other pins would make the
+# package install a different build than the one whose attestations were just checked.
+pinned="$(sed -n 's/^CALLHARBOR_IMAGE=//p' "$WORK/example.env")"
+[[ "$pinned" == "$IMAGE@$DIGEST" ]] || { echo "example.env pins '$pinned', expected $IMAGE@$DIGEST" >&2; exit 1; }
+
 # Image provenance for the index digest: exact source SHA and signer workflow.
 gh attestation verify "oci://$IMAGE@$DIGEST" -R "$REPO" \
   --signer-workflow "$SIGNER_WORKFLOW" --source-digest "$release_sha" --source-ref "refs/tags/$TAG" >/dev/null
+
+if [[ -n "$OUTPUT" ]]; then
+  mkdir -p "$OUTPUT"
+  for asset in compose.yaml example.env INSTALL.txt SHA256SUMS; do
+    cp "$WORK/$asset" "$OUTPUT/$asset"
+  done
+  printf '[callharbor] copied the verified assets of %s to %s\n' "$TAG" "$OUTPUT" >&2
+fi
 
 printf '[callharbor] Verified %s (%s): assets, checksums, attestations, source tag and amd64/arm64 OCI index\n' "$TAG" "$DIGEST"

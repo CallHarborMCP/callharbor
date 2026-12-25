@@ -64,19 +64,19 @@ jobs:
           # Highest = highest published stable release, counting TAG itself since it is being published.
           # It decides whether latest may move; previous is the highest published stable release below TAG.
           gh release list -R "$GH_REPO" --limit 1000 --json tagName,isDraft,isPrerelease > "$RUNNER_TEMP/releases.json"
-          python3 - "$RUNNER_TEMP/releases.json" "$TAG" "$GITHUB_OUTPUT" "$state" "$SHA" <<'PY'
-          import json, re, sys
-          rel_path, tag, out_path, state, sha = sys.argv[1:6]
-          key = lambda t: tuple(int(x) for x in t[1:].split("."))
-          stable = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
-          published = [r["tagName"] for r in json.load(open(rel_path))
-                       if not r["isDraft"] and not r["isPrerelease"] and stable.fullmatch(r["tagName"])]
-          highest = max(published + [tag], key=key) == tag
-          lower = [t for t in published if key(t) < key(tag)]
-          prev = max(lower, key=key) if lower else ""
-          with open(out_path, "a") as out:
-              out.write(f"state={state}\nsha={sha}\nhighest={'true' if highest else 'false'}\nprevious_tag={prev}\n")
-          PY
+          # Written to a file first, so a failing gh or selector fails this step (no pipe, no substitution).
+          bash scripts/select-release.sh < "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/highest-published.txt"
+          bash scripts/select-release.sh --below "$TAG" < "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/previous.txt"
+          published_highest="$(cat "$RUNNER_TEMP/highest-published.txt")"
+          prev="$(cat "$RUNNER_TEMP/previous.txt")"
+          # Highest = no published stable release above TAG, counting TAG itself since it is being published.
+          highest=true
+          if [[ -n "$published_highest" ]] && [[ "$(printf '%s\n%s\n' "$published_highest" "$TAG" | sort -V | tail -n1)" != "$TAG" ]]; then
+            highest=false
+          fi
+          {
+            printf 'state=%s\nsha=%s\nhighest=%s\nprevious_tag=%s\n' "$state" "$SHA" "$highest" "$prev"
+          } >> "$GITHUB_OUTPUT"
       - name: Extract release notes from the annotated tag
         if: steps.check.outputs.state != 'published'
         env:
@@ -182,8 +182,10 @@ jobs:
       contents: read
       packages: read
     steps:
+      # Full history: verify-release-artifacts.sh checks the previous tag's ancestry against origin/main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -206,8 +208,10 @@ jobs:
           bash scripts/release-package.sh "$IMAGE@$DIGEST" "$dir/package"
           args=()
           if [[ -n "$PREV_TAG" ]]; then
-            prev="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:$PREV_TAG")"
-            args=(--previous "$IMAGE@$prev")
+            # The previous release is verified (assets, checksums, attestations, tag ancestry) and copied to
+            # $dir/previous, the same verifier the publish job uses. Its digest-pinned package is the upgrade source.
+            bash scripts/verify-release-artifacts.sh "$PREV_TAG" --output "$dir/previous"
+            args=(--previous "$dir/previous")
           else
             echo "No earlier published stable release: upgrade/rollback step not applicable; smoke runs install and restore only."
           fi

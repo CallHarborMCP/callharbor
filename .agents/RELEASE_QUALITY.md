@@ -36,7 +36,7 @@ This file is the enduring technical contract for publishing a CallHarbor stable 
 Publication happens only after all of these succeed:
 
 1. Attestations and `SHA256SUMS` verify for the image digest and the assets.
-2. Clean-artifact smoke test (`scripts/release-smoke.sh`) passes on native amd64 and arm64 runners. It runs the packaged install, first-admin setup, login, online backup, an upgrade from the previous published release when one exists, and a restore into a fresh volume with rollback to the previous image.
+2. Clean-artifact smoke test (`scripts/release-smoke.sh`) passes on native amd64 and arm64 runners. It runs the packaged install, first-admin setup, login, populated data through the public API, online and offline backups, an upgrade from the previous published release when one exists (started from its own published package, which `scripts/verify-release-artifacts.sh` verifies first), and a restore into a fresh volume with rollback to the previous image. Each start asserts the running image reference.
 3. The digest, version tag and (for the highest release) `latest` are readable without credentials.
 
 A failed gate leaves the draft release in place. Re-running the workflow is safe.
@@ -55,14 +55,14 @@ A failed gate leaves the draft release in place. Re-running the workflow is safe
 
 Before tagging, the candidate commit must have:
 
-- green `required.yml` on that exact commit. The `verify` job runs `scripts/verify-local.sh` in full mode, which includes the production Docker and browser end-to-end gates and a native candidate package and smoke test. The `arm64-candidate` job builds, packages and smoke-tests natively. The release-notes extraction test runs in `verify-local.sh`;
+- green `required.yml` on that exact commit. The `verify` job runs `scripts/verify-local.sh` in full mode, which includes the production Docker and browser end-to-end gates and the `candidate` stage. The `candidate` stage selects the previous published release, then smoke-tests the candidate's digest reference (clean install) and its version-tag reference (an upgrade from that previous release). The `arm64-candidate` job runs the same stage natively on arm64. The release-notes and release-selection tests run in `verify-local.sh`;
 - the product, security, performance, screenshot and documentation evidence required by `TEST_STRATEGY.md`, `UX.md` and `DOCUMENTATION.md`;
 - independent review of the release notes and documentation;
 - clean install, upgrade, rollback and recovery evidence per `docs/operations/backup-restore.md`.
 
 ## Disclosure of what only publication exercises
 
-Ordinary CI cannot exercise these; they are verified only when a release is published: GHCR push, attestation storage and verification of the published package, anonymous GHCR readability, GitHub Release creation, a version-to-version upgrade, and the multi-platform cross-compiled buildx release build itself (CI builds natively per architecture). CI's upgrade step uses the same image as the previous step and exercises only the upgrade and rollback mechanics.
+Ordinary CI cannot exercise these; they are verified only when a release is published: GHCR push, attestation storage and verification of the published package, anonymous GHCR readability, GitHub Release creation, and the multi-platform cross-compiled buildx release build itself (CI builds natively per architecture). The candidate stage and `arm64-candidate` do run a version-to-version upgrade from the previous published release, but they check it against the candidate's own build, not against the published image. When no earlier stable release exists, the upgrade step is not applicable and the smoke test runs the install and restore only.
 
 Live Telnyx or provider calls are not a release prerequisite. Autonomous emulator qualification (#106, see `docs/protocol/FEASIBILITY.md`) remains the basis for release decisions. `Live Telnyx tested` stays false unless a permitted live call was actually made.
 

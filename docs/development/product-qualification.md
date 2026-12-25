@@ -25,7 +25,7 @@ Run from the repository root after `mise install`.
 | `mise exec -- bash scripts/verify-local.sh` | Everything in `--quick`, plus the Telnyx contract check, `compose-e2e`, `browser-e2e` and `candidate` stages below. | Yes |
 | `mise exec -- bash scripts/verify-local.sh --stage compose-e2e` | The production image in Docker Compose with the independent Telnyx, Realtime and GPT-Live simulators (see [compose-e2e.md](compose-e2e.md)). | Yes |
 | `mise exec -- bash scripts/verify-local.sh --stage browser-e2e` | Every Playwright project against the production image, including visual baselines and the README screenshot check (see [browser-e2e.md](browser-e2e.md)). | Yes |
-| `mise exec -- bash scripts/verify-local.sh --stage candidate` | Builds the native image from this tree, pushes it to a throwaway loopback registry, removes every local copy, packages the registry digest reference with `scripts/release-package.sh`, and runs `scripts/release-smoke.sh` on the package. Compose itself must pull the digest and the version-tag references: checksum check, first-admin setup, login, online backup, upgrade and rollback mechanics, and restore into a fresh volume. | Yes |
+| `mise exec -- bash scripts/verify-local.sh --stage candidate` | Selects the previous published release with `gh` (`scripts/select-release.sh`) and verifies it with `scripts/verify-release-artifacts.sh`. It then builds the native image from this tree, pushes it to a throwaway loopback registry, removes every local copy, and packages the registry digest reference. It runs `scripts/release-smoke.sh` twice: (a) a clean install from the digest reference; (b) a real upgrade from the previous published release to the candidate's version-tag reference, which Compose must pull. Both cover checksums, setup, login, populated data, an online backup and a restore into a fresh volume; (b) adds the offline backup, the upgrade and the rollback. Needs `gh` access to the public releases. | Yes |
 | `scripts/perf-compose.sh` | Opt-in measurement of idle, single-call and concurrent-call resource use on the Compose stack. It is not a gate. See [performance.md](performance.md) for method and limits. | Yes |
 
 `--stage` runs one stage. The `--quick` mode sets `CALLHARBOR_E2E_SKIP_BROWSER_SERVER=1`, so its browser run skips the container-based visual projects.
@@ -35,7 +35,7 @@ Run from the repository root after `mise install`.
 `.github/workflows/required.yml` runs on pushes to `main` and on pull requests:
 
 - `verify (lint)`, `verify (go-test)`, `verify (web)`, `verify (compose-e2e)`, `verify (browser-e2e)` and `verify (candidate)` run the matching full-mode stages.
-- `arm64-candidate` runs on an arm64 runner. It builds the image, packages it, and smoke-tests it.
+- `arm64-candidate` runs the same `candidate` stage on a native arm64 runner, with `GH_TOKEN` set for that step only.
 - `required` fails unless every job succeeded. It is the single required check on `main`.
 
 The `lint` stage fails when the `verify` matrix and `FULL_STAGES` in `verify-local.sh` differ.
@@ -70,6 +70,7 @@ Each row names the contract and the test, script or document that verifies it. T
 | `CODE_QUALITY.md`: race tests and coverage | `go test -race` and the 80% gates in `verify-local.sh` `go-test` and `web` stages |
 | `RELEASE_QUALITY.md`: reproducible release candidate | `candidate` stage and `arm64-candidate` job (`scripts/release-package.sh`, `scripts/release-smoke.sh`) |
 | `RELEASE_QUALITY.md`: release notes | `scripts/release-notes-test.sh`, run by the `lint` stage |
+| `RELEASE_QUALITY.md`: previous release selection | `scripts/select-release-test.sh`, run by the `lint` stage; `scripts/select-release.sh` is shared by `verify-local.sh` and `release.yml` |
 | `DEFINITION_OF_DONE.md`: backup, restore, upgrade, rollback | `internal/backup` (`TestCreateWritesFinishedBackupWithManifest`, `TestRestoreRoundTripRestoresSecretRecordingAndTranscript`), `TestBackupRestoreRestartEndToEnd` (`internal/app/backup_restore_e2e_test.go`), `docs/operations/backup-restore.md` |
 | `GUARDRAILS.md`: locked contracts unchanged | `sha256sum -c .agents/LOCKED_SHA256SUMS` in the `lint` stage |
 
@@ -86,7 +87,7 @@ Ordinary CI cannot exercise these. They run only in `.github/workflows/release.y
 
 After publication, `bash scripts/verify-release-artifacts.sh vX.Y.Z --check-latest` checks the release from a clean environment without Docker login. Its checks are those listed in [RELEASE_QUALITY.md](../../.agents/RELEASE_QUALITY.md#post-publication-verification), plus the anonymous-pull and annotation checks described in [First publication](#first-publication-one-time-owner-setup) below.
 
-The `--previous` option of `release-smoke.sh` is a limitation. CI and the candidate stage pass the same image as the previous one, so they exercise the upgrade and rollback mechanics only. A real version-to-version upgrade is checked only in `release.yml`, and only when an earlier published release exists.
+`release-smoke.sh --previous DIR` takes a verified published package directory. The candidate stage and `arm64-candidate` use the previous published release, so they check a version-to-version upgrade of the candidate build. The published image itself is checked only in `release.yml`, and only when an earlier published release exists. The schema and Compose checks are only as strong as the releases they are run against: where two releases share a schema version and `compose.yaml`, the upgrade does not exercise a migration or a Compose change.
 
 Cross-compiled multi-platform `buildx` output is also checked only in `release.yml`. CI builds each architecture natively.
 

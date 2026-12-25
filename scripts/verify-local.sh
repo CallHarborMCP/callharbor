@@ -94,8 +94,9 @@ build_web_once() {
 # build-web runs first because the Go embed of web/static needs it for go vet and go build.
 stage_lint() {
   shellcheck scripts/verify-release-artifacts.sh scripts/release-notes.sh scripts/release-notes-test.sh \
-    scripts/release-package.sh scripts/release-smoke.sh
+    scripts/release-package.sh scripts/release-smoke.sh scripts/select-release.sh scripts/select-release-test.sh
   bash scripts/release-notes-test.sh
+  bash scripts/select-release-test.sh
   actionlint .github/workflows/*.yml
   sha256sum -c .agents/LOCKED_SHA256SUMS
 
@@ -192,10 +193,11 @@ stage_browser_e2e() {
 }
 
 # Stage candidate (full only): release-candidate exercise without any push to a public registry or login.
+# It needs read access to the published releases (gh, GH_TOKEN in CI) to select the previous release.
 # The candidate is pushed to a throwaway loopback registry, every local copy is removed, and the package is
-# built from the registry digest reference. Compose therefore has to pull both the digest reference
-# (--previous, first install) and the version-tag reference (the upgrade) from the registry. --previous is the same image, so
-# this checks the upgrade and rollback mechanics only, not a version-to-version upgrade.
+# built from the registry digest reference. Smoke tests: (a) the digest reference, clean install; (b) the
+# version-tag reference, a real upgrade from the previous published release. Each is pulled from the
+# registry, because no local copy of that reference exists at that point.
 # Pinned registry:2 image index (same pinning style as HELPER in release-smoke.sh).
 # These are globals, not locals: the EXIT trap reads them after this function has returned.
 CANDIDATE_REGISTRY_IMAGE="registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
@@ -216,6 +218,16 @@ stage_candidate() {
   CANDIDATE_REF=""
   CANDIDATE_DIGEST_REF=""
   trap cleanup_candidate EXIT
+  # Select the previous published release before anything is built. A failing gh stops here: the list is
+  # written to a file first, so no pipe or substitution can hide the failure.
+  command -v gh >/dev/null || { echo "candidate: gh is required to select the previous release" >&2; exit 1; }
+  gh auth status >/dev/null 2>&1 || { echo "candidate: gh is not authenticated (run gh auth login, or set GH_TOKEN)" >&2; exit 1; }
+  gh release list -R CallHarborMCP/callharbor --limit 1000 --json tagName,isDraft,isPrerelease > "$CANDIDATE_DIR/releases.json" \
+    || { echo "candidate: gh release list failed" >&2; exit 1; }
+  PREV_TAG="$(bash scripts/select-release.sh < "$CANDIDATE_DIR/releases.json")"
+  [[ -n "$PREV_TAG" ]] || { echo "candidate: no published stable release found to upgrade from" >&2; exit 1; }
+  echo "[callharbor] previous published release: $PREV_TAG"
+  bash scripts/verify-release-artifacts.sh "$PREV_TAG" --output "$CANDIDATE_DIR/previous"
   port="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
   # Insecure loopback registries are allowed by Docker's default insecure-registry list (127.0.0.0/8).
   docker run -d --name "$CANDIDATE_REGISTRY" -p "127.0.0.1:$port:5000" "$CANDIDATE_REGISTRY_IMAGE" >/dev/null
@@ -243,9 +255,14 @@ stage_candidate() {
   done
   CANDIDATE_DIGEST_REF="127.0.0.1:$port/callharbor@$digest"
   bash scripts/release-package.sh "$CANDIDATE_DIGEST_REF" "$CANDIDATE_DIR/package"
-  # The first install (--previous) is the digest, the upgrade is the version-tag reference. Pulling the
-  # digest first stores no tag locally, so the tag upgrade must also be pulled from the registry.
-  bash scripts/release-smoke.sh "$CANDIDATE_REF" "$CANDIDATE_DIR/package" --previous "127.0.0.1:$port/callharbor@$digest"
+  # (a) Clean install from the digest reference: Compose pulls the digest from the registry.
+  bash scripts/release-smoke.sh "$CANDIDATE_DIGEST_REF" "$CANDIDATE_DIR/package"
+  # (b) Real upgrade: the previous published release installs, then the candidate's version-tag reference
+  # takes over the same volume. The tag was removed from the local daemon above, so Compose must pull it.
+  if docker image inspect "$CANDIDATE_REF" >/dev/null 2>&1; then
+    echo "candidate: local copy $CANDIDATE_REF exists; the upgrade would not pull it" >&2; exit 1
+  fi
+  bash scripts/release-smoke.sh "$CANDIDATE_REF" "$CANDIDATE_DIR/package" --previous "$CANDIDATE_DIR/previous"
 }
 
 run_stage() {
