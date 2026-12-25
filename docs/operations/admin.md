@@ -32,18 +32,16 @@ Open **Administration**, then **Users**. The table lists **All users** with the 
 
 **Expected result:** the notice "Role updated for {username}." appears.
 
-**Restrictions:**
-
-- Your own row has **Make admin** and **Make user** disabled. The row says "You cannot change your own role or status. Another administrator must do it." Ask another administrator to change your role.
-- The installation must keep at least one active administrator. A change that would remove the last one is refused: "At least one active administrator must remain."
-
 ### Deactivate or activate a user
 
 1. In the user's row, click **Deactivate** or **Activate**.
 
 **Expected result:** a deactivated user cannot sign in. Deactivation also ends that user's web sessions and connected apps. Reactivating does not restore them, so the user signs in and approves each client again.
 
-**Restrictions:** the server refuses to deactivate your own account, and it refuses to deactivate the last active administrator.
+**Restrictions for both actions:**
+
+- On your own row, **Make admin**, **Make user**, **Deactivate** and **Activate** are disabled. The row says "You cannot change your own role or status. Another administrator must do it." The server also refuses to deactivate your own account. Ask another administrator.
+- The installation must keep at least one active administrator. A change that would remove the last one, whether a role change or a deactivation, is refused: "At least one active administrator must remain."
 
 ### Reset a password
 
@@ -69,7 +67,7 @@ A password is 12 to 1024 characters. A reset ends the user's web sessions and co
 
 **Expected result:** the notice "Revoked N sessions and M connected apps for {username}." appears, and the user's sessions stop working.
 
-Use this to contain a suspected compromise without deactivating the account. Neither this action nor deactivation ends calls already in progress.
+Use this to contain a suspected compromise without deactivating the account. Revoking sessions and app access, a password reset, and deactivation do not end calls already in progress. Only an explicit hangup request ends a call.
 
 Your own row has no **Revoke sessions and app access** button. Sign out instead.
 
@@ -89,6 +87,8 @@ Open **Administration**, then **Policies**. This tab sets the call guardrails an
 - Each prefix is in international format, such as `+1415`, one per line.
 - The page shows "All users together can run at most N calls at once." The installation sets N.
 
+An empty field means no value at this level. It falls back to the installation limit, as the field's hint says.
+
 ### Per-user call policy
 
 **User call policy** sets limits for one user.
@@ -99,14 +99,16 @@ Open **Administration**, then **Policies**. This tab sets the call guardrails an
 
 **Expected result:** the notice "Call policy saved for {username}." appears. **Effective call policy** shows the limits that apply. After a removal, the notice reads "Overrides removed for {username}."
 
-**Fields and limits:**
+**Fields and limits.** These apply to both forms. The labels differ:
 
-- **Concurrent calls per user**: 1 to 1000.
-- **Calls per user per hour**: 1 to 10000.
-- **Longest call (seconds)**: 30 to 7200.
-- **Cost limit per call**: an amount above zero, with up to 6 decimal places, such as `2.50`.
+| Limit | Global form label | User form label | Accepted values |
+| --- | --- | --- | --- |
+| Concurrent calls | **Concurrent calls per user** | **Concurrent calls** | whole number, 1 to 1000 |
+| Calls per hour | **Calls per user per hour** | **Calls per hour** | whole number, 1 to 10000 |
+| Longest call | **Longest call (seconds)** | **Longest call (seconds)** | whole number of seconds, 30 to 7200 |
+| Cost limit per call | **Cost limit per call** | **Cost limit per call** | amount above zero, up to 6 decimal places, such as `2.50` |
 
-An empty field has no value. Saving it removes that override, and the next layer applies. Zero is outside the range of every limit field, so it cannot be saved.
+Zero is outside the range of every limit field, so it cannot be saved. The user form's empty fields show **Inherit**. In the global form they show "Empty uses the installation limit." Either way, an empty field has no value of its own. Saving it removes that override, and the next layer applies.
 
 ### Call policy precedence
 
@@ -169,11 +171,15 @@ A user uses the default only if it is shared with them. Setting a default does n
 
 **Expected result:** the notice "{name} is now shared with {username}." appears. The user sees the profile as read-only under **Shared with you** on their **AI profiles** page, with no actions.
 
+The user's calls use your key, and so your provider account and its charges. The key is never shown to the user.
+
 For how a grantee's calls use a shared AI profile, see [AI profiles](ai-profiles.md#sharing-an-ai-profile).
 
 ### Share a Telnyx profile with users
 
-The **Your Telnyx profiles** section lists your Telnyx profiles, with the note "Keys are never shown here." Share one the same way as an AI profile. If you have none, the section says "You have no Telnyx profiles to share. Create one on AI profiles first." For how a grantee's calls use a shared Telnyx profile, see [Grants](calls-telnyx.md#grants).
+The **Your Telnyx profiles** section lists your Telnyx profiles, with the note "Keys are never shown here." Share one the same way as an AI profile. If you have none, the section says "You have no Telnyx profiles to share. Create one on AI profiles first."
+
+The user's calls dial through your Telnyx profile, using your key, and so your Telnyx account. The key is used only for dialing and for hanging up, and it is never shown to the user. For details, see [Grants](calls-telnyx.md#grants).
 
 ### Stop sharing
 
@@ -212,7 +218,7 @@ Open **Administration**, then **Diagnostics**. Click **Refresh diagnostics** to 
 
 The top of the page shows four figures: **Active users**, **Calls in progress**, **Calls in the last 24 hours** and **Failed in the last 24 hours**. Below them are the panels **Version**, **Features**, **Users**, **Calls by status**, **Failures in the last 24 hours**, **Profile connectivity**, **Storage** and **Retention**.
 
-The page says "Counts and states only. No call content, secrets or file paths are shown."
+The page says "Counts and states only. No call content, secrets or file paths are shown." You can therefore share the page when you ask for support.
 
 In **Features**, **Outbound calls** shows **Enabled**, or "Disabled. Needs a public URL and the master key." when calls cannot be placed. The causes are:
 
@@ -230,9 +236,9 @@ Open **Administration**, then **Content access**. Use it for support and investi
 3. Click **View calls**.
 4. In **Calls for {username}**, click a call to open it. Use **Status**, **Outcome** and **Search**, then **Apply filters**, to narrow the list. Click **Load more calls** for more, or **Change user** to choose another user.
 
-The call page, under **Enter a reason to open this call**, offers **Outcome**, **Transcript**, **Recording** with playback, and **Download recording**.
+The call page offers **Outcome**, **Transcript**, **Recording** with playback, and **Download recording**.
 
-A reload, or opening a call's address directly, asks for the reason again.
+Opening a call from the list, or from a reload or a directly opened address, asks for the reason again. That gate is headed **Enter a reason to open this call**.
 
 **Rules:**
 

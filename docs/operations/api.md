@@ -638,11 +638,10 @@ row. Rows are not merged per playback, so use the row count as the number of
 reads, not the number of listens.
 
 **The access log omits the reason.** The request log records the matched route
-pattern, the status and the duration. It does not record the query string, so
-the `reason` is never in the log. A request that matches no route is logged as
-`unmatched`. The reason is in the query string, which the request log does not
-record. A reverse proxy in front of CallHarbor that logs full URLs would record
-it, so configure the proxy to log paths without query strings.
+pattern, the status and the duration, but not the query string, so the `reason`
+is not logged. A request that matches no route is logged as `unmatched`. A
+reverse proxy that logs full URLs would record the reason, so configure it to
+log paths without query strings.
 
 Successful administrator audit-log reads are not audited, as described under
 [Audit log](#audit-log). Content access is audited because it is the access

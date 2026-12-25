@@ -31,7 +31,7 @@ The table shows **Recipient**, **Started**, **Duration**, **Status**, **Outcome*
 
 **Restrictions:**
 
-- Lists and call pages do not refresh by themselves. Reload the page to see a call's new status, outcome or transcript.
+- The calls list, the dashboard and the call page do not refresh by themselves. Reload the page to see a call's new status, outcome or transcript.
 - You see only your own calls. A call that belongs to another user shows "Call not found", the same as a call that does not exist.
 
 ### Status and outcome
@@ -174,7 +174,7 @@ Any other permission is shown as "An unrecognised permission. Allow only if you 
 **Restrictions:**
 
 - Revocation applies to the app's next request to CallHarbor.
-- Revoking an app, ending your sessions, a password reset or deactivation does not end a call already in progress. To end a call, see [Stopping a call](calls-telnyx.md#stopping-a-call).
+- Revoking an app, ending your sessions, a password reset or deactivation does not end a call already in progress. These actions do not change call records, and only an explicit hangup request ends a call. To end a call, see [Stopping a call](calls-telnyx.md#stopping-a-call).
 - To connect the app again, approve it again on the consent screen. See [Remote MCP (OAuth)](oauth-mcp.md#6-review-and-revoke-access).
 
 ## What you cannot do
