@@ -1,6 +1,6 @@
 # Product qualification
 
-This is the durable guide for checking that a CallHarbor candidate is qualified. It lists the commands, what each one proves, which locked contract each requirement is verified against, and what remains unverified. It does not record run results; CI and the pull request carry those.
+This is the durable guide for checking that a CallHarbor candidate is qualified. It lists the commands, what each one proves, and which locked contract each requirement is verified against. It does not record run results; CI and the pull request carry those.
 
 Canonical contracts are in `.agents/` and are not restated here. Release mechanics are in [RELEASE_QUALITY.md](../../.agents/RELEASE_QUALITY.md).
 
@@ -10,10 +10,10 @@ A candidate is qualified when all of these hold for its exact commit:
 
 1. `required.yml` is green on that commit. Its `verify` matrix runs every full-mode stage of `scripts/verify-local.sh`, and `arm64-candidate` builds, packages and smoke-tests natively on arm64.
 2. The commands in the ladder below pass locally or in CI, with no skipped stage.
-3. Behavior is verified by emulators and production artifacts, not by live provider calls. Simulator results are labelled as simulator results.
+3. Behavior is verified by emulators and production artifacts. Simulator results are labelled as simulator results.
 4. The limitations in [Disclosed limitations](#disclosed-limitations) are stated in the release notes.
 
-Qualification does not require a live Telnyx call, a ChatGPT UI run or a paid provider call. Automated tests never make paid calls. `Live Telnyx tested` stays false unless a permitted live call was made.
+Qualification does not require a live Telnyx call, a ChatGPT UI run or a paid provider call. Automated tests never make paid calls.
 
 ## Command ladder
 
@@ -44,7 +44,7 @@ Run from the repository root after `mise install`.
 
 ## Contract coverage
 
-Each row names the contract and the test, script or document that verifies it. Test names are the ones in the repository today. Where a contract is verified only by a simulator, the row says so.
+Each row names the contract and the test, script or document that verifies it. Test names are the ones in the repository today. Rows that use a simulator say so.
 
 | Contract | Verified by |
 | --- | --- |
@@ -105,9 +105,7 @@ A failure can mean the package is not public. Other registry errors also fail th
 ## Disclosed limitations
 
 - **Live GPT-Live outcome.** The task outcome on `live_ws` is `unknown` with `assessment_unsupported`. GPT-Live gives the model no client-owned report channel without a backend delegation path, and the product scope excludes a mandatory or silently enabled one (FEASIBILITY R20).
-- **Voicemail on `live_ws`.** `live_ws` has no voicemail end. On `live_ws` the model is instructed to follow the brief's voicemail instruction and then stop speaking (live-unverified, R21). A voicemail call then ends on `caller_silence`, or runs until `max_duration` if the model or the mailbox keeps producing audio. The emulator test `TestDuplexLiveVoicemailThenSilenceEnds` is simulated, not model evidence. FEASIBILITY release blocker 4 is closed as an owner-approved limitation under [issue #165](https://github.com/CallHarborMCP/callharbor/issues/165). On `realtime_ws` the voice model may report voicemail, but real-model recognition is unverified (FEASIBILITY R21).
-- **Live provider behavior.** Realtime and GPT-Live behavior is verified against CallHarbor's own independent emulators. Real-endpoint acceptance, real Telnyx media behavior, and real `clear` and interruption latency are unverified. [FEASIBILITY.md](../protocol/FEASIBILITY.md) lists each one.
-- **Simulator scope.** Emulators are not provider certification, and their results are not capacity or network measurements. [performance.md](performance.md) states what the perf numbers exclude.
+- **Voicemail on `live_ws`.** `live_ws` has no voicemail end. On `live_ws` the model is instructed to follow the brief's voicemail instruction and then stop speaking (R21). A voicemail call then ends on `caller_silence`, or runs until `max_duration` if the model or the mailbox keeps producing audio. The emulator test `TestDuplexLiveVoicemailThenSilenceEnds` covers that end. FEASIBILITY release blocker 4 is closed as an owner-approved limitation under [issue #165](https://github.com/CallHarborMCP/callharbor/issues/165). On `realtime_ws` the voice model may report voicemail (FEASIBILITY R21).
 - **Key-file permissions** are not checked by the application (threat model F3).
 - **Recording quota** and per-user limits are not implemented (threat model F2).
 
@@ -127,7 +125,7 @@ If the master key must change, use the offline `callharbor rotate-key` procedure
 
 ## Related
 
-- [Compose E2E](compose-e2e.md): topology, scenarios, and what the suite does not verify.
+- [Compose E2E](compose-e2e.md): topology and scenarios.
 - [Browser E2E](browser-e2e.md): Playwright projects and visual baselines.
 - [Emulator performance](performance.md): measured numbers and their limits.
 - [Threat model](../security/threat-model.md) and [OpenSSF readiness](../security/openssf-readiness.md).

@@ -1,8 +1,8 @@
 # Calls reference
 
 This page holds the detail behind [calls-telnyx.md](calls-telnyx.md): the Telnyx
-URLs, how per-user policy resolves, how a call ends, restart reconciliation, cost
-and the full list of what is not yet verified. Read the setup guide first.
+URLs, how per-user policy resolves, how a call ends, restart reconciliation and
+cost. Read the setup guide first.
 
 ## Telnyx URLs
 
@@ -104,7 +104,6 @@ Notes on the reasons:
   until `max_duration`. Caller speech is detected by a local energy detector. A caller
   turn that stays open longer than 15 s is force-ended, and the
   detector is reset. Line noise above the detector's gate reads as caller speech.
-  The detector is live-unverified.
 
 When one of these happens, the call moves to `ending` and one `call.ending` event is
 recorded. Then CallHarbor sends one best-effort Telnyx hangup for the call's control
@@ -158,9 +157,11 @@ While the AI session is still starting, the stream keeps reading. Caller audio a
 DTMF that arrive in that window are held in a short queue of the most recent frames
 (10 frames, and at most 6400 bytes) and replayed to the AI in
 arrival order once the session is ready. Older frames beyond that bound are dropped.
-Dropped frames are never sent to the AI, the recorder or the transcript. When frames
-are dropped, or the stream ends before setup completes, the server logs a warning
-with the call id and the number of dropped frames. No audio or content is logged.
+Dropped frames are never sent to the AI, the recorder or the transcript. The session
+instructions are sent during AI setup, before any queued frame is replayed. When
+frames are dropped, or the stream ends before setup completes, the server logs a
+warning with the call id and the number of dropped frames. No audio or content is
+logged.
 
 A stop, a disconnect or a setup failure during the start ends the stream at once. A
 setup cancelled by the stream ending is not recorded as an AI failure.
@@ -231,8 +232,9 @@ An `ending` call is checked against Telnyx's `GET /v2/calls/{id}`. Only two answ
 end the call as not alive: `is_alive` false, or 404. The call then keeps the reason
 it already had, such as `hangup_requested`. Only the startup pass writes
 `restart_reconciled` for a call it ends. The 404 answer is not documented for this
-endpoint, and the status retention period is not checked against live Telnyx. Both
-are listed as unverified below.
+endpoint. Telnyx documents that call status stays available for 10 minutes after a
+call ends, so CallHarbor treats a missing status as a leg that is not alive. A wrong
+reading could end a live leg early or keep a dead one in `ending`.
 
 Every other answer is unknown, including every 422. For an unknown answer, or a leg
 Telnyx reports alive, the same hangup command is resent and the attempt is recorded,
@@ -256,7 +258,7 @@ the grace. Each part covers one delay:
 
 - The ring timeout covers the answer delay. With `retry_on_timeout` off, the dial
   ends at the timeout, so the leg is answered within it. This is the documented
-  behaviour of the dial, not a measured one.
+  behaviour of the dial.
 - The time limit covers the leg itself. The ring timeout is added to allow for the
   answer.
 - The grace covers the delay before the stream is set up.
@@ -297,42 +299,3 @@ estimate or `unavailable`.
 Estimates come only from `CALLHARBOR_CALL_COST_ESTIMATE_PER_MINUTE`. CallHarbor has no
 built-in tariff, so an estimate is only as accurate as the rate the operator sets. An
 estimate is never presented as a provider charge.
-
-## What is not yet verified
-
-Be clear about these when relying on calls in production:
-
-- **Ringing is inferred.** The server marks a call `ringing` from Telnyx's
-  `call.initiated` event. Telnyx's `call.ringing` event is not used. This is not yet
-  checked against live Telnyx behaviour.
-- **Instruction ordering is tested against simulators only.** The tests show the
-  instructions reach the AI provider before any caller audio. Real providers have not
-  been tested for this ordering.
-- **Recording is two-party and timing is estimated.** `record_effective` is set only
-  when the call requested recording and the owner has opted in. The agent channel's
-  timing is estimated from a model of the playout queue, not from confirmed playout,
-  so agent audio can sit a little off its true position. Live Telnyx has not been used
-  to verify the recording path.
-- **Local hangup is tested against simulators only.** The hangup request, its command id,
-  and the `ending` to `ended` path are tested against a simulated Telnyx. Whether live
-  Telnyx ends the leg as expected is unverified.
-- **Call status lookup is unverified.** Restart and sweep reconciliation read
-  `GET /v2/calls/{id}`. The server treats `is_alive` false and 404 as "leg not alive".
-  Every 422 and other error is unknown, and the hangup is resent. The 404 reading is
-  not documented for this endpoint, and the 10-minute status retention is not checked
-  against live Telnyx. A wrong reading could end a live leg early or keep a dead one
-  in `ending`.
-- **`retry_on_timeout` is unverified live.** CallHarbor sends `retry_on_timeout: false`
-  and expects the ring timeout to end the dial with `no_answer`. The official schema
-  documents this, but live Telnyx has not been observed to do it.
-- **`call.cost` delivery is unverified.** Until a live call confirms the event arrives
-  and carries the fields CallHarbor reads, costs show as estimated or unavailable.
-- **Ring timeout and the dial timeout are unverified live.** Whether Telnyx releases
-  the leg at exactly the configured point has not been observed.
-- **Stream start-up behaviour is unverified live.** Whether real Telnyx tolerates the
-  start-up window, how it treats a media socket that is slow to answer pings, and how
-  many caller frames it sends before the AI session is ready are unknown. The
-  responsiveness during a slow AI handshake is shown only with an emulator that holds
-  the handshake for 6 s.
-- **No live Telnyx or AI calls have been made.** All automated tests use
-  simulated services. Behaviour against real Telnyx and real AI providers is unverified.

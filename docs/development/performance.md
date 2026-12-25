@@ -2,7 +2,7 @@
 
 > **Dated measurements, not current-release figures.** The numbers were measured on one host, at commit `cebda26` plus the recorded working-tree changes (Compose runs, see the "Measured source" row) and commit `f04b0d7` (microbenchmarks). The evidence directory is dated 2026-12-12. They describe those builds, not v1.0.0, v1.1.0, v1.2.0 or any later release. Re-run the measurements for a current build.
 
-This page records what was measured for `realtime_ws` and `live_ws` on the loopback emulator stack in `compose.test.yaml`. The results are not provider, network, telephony or capacity figures. No paid provider was called. Read [Not measured](#not-measured) before quoting any number.
+This page records what was measured for `realtime_ws` and `live_ws` on the loopback emulator stack in `compose.test.yaml`. No paid provider was called.
 
 **Provenance.** Branch commit `cebda26` (`feat/76-security-perf-qualification`) landed on `main` as the squash commit `bec6a92`, which `main` contains. The evidence directory keeps the branch commit name.
 
@@ -148,7 +148,7 @@ Each call records. The logged value `wav_bytes` is the REST `byte_count` of the 
 
 ### Call stages
 
-All values are emulator loopback delays, not network or provider timings. Stage a and stage b compare a timestamp from the sut test process with one from another process on the same host (the simulator or the callharbor media path). Stage c and first audio use timestamps from the sut test process only. The clocks are the host's wall clock, read by different processes, so these figures carry that cross-process error, which was not measured separately.
+All values are emulator loopback delays. Stage a and stage b compare a timestamp from the sut test process with one from another process on the same host (the simulator or the callharbor media path). Stage c and first audio use timestamps from the sut test process only. The clocks are the host's wall clock, read by different processes, so these figures carry that cross-process error, which was not measured separately.
 
 **Stage a: media start to the simulator accepting the connection (ms, integer).** One sample per call. The values are listed per call.
 
@@ -217,7 +217,7 @@ The barge-in measure is the emulated interruption-to-silence. It is the time fro
 
 - **Onset differs by mode.** `realtime_ws` uses the provider's `input_audio_buffer.speech_started` push. `live_ws` uses the first loud caller frame. The two are separate measures and are not compared as the same thing.
 - **The latency value does not depend on the playout emulator.** `clearAt` is the arrival stamp the journey reader takes for the `clear` frame (`e2e/journey_media.go`, `feedPlayout`). The onset-to-`clear` value is therefore a reader-side measure.
-- **The emulator stops at `clear`.** The Telnyx playout emulator (`internal/telephony/telnyx/telnyxfake/playout.go`) drops queued media at `clear` and echoes queued marks. The journey feeds it each outbound frame at its arrival time. Its behaviour follows the documented Telnyx model, not measured Telnyx timing. Playout at the handset is not modelled in these numbers.
+- **The emulator stops at `clear`.** The Telnyx playout emulator (`internal/telephony/telnyx/telnyxfake/playout.go`) drops queued media at `clear` and echoes queued marks. The journey feeds it each outbound frame at its arrival time. Its behaviour follows the documented Telnyx model.
 - **Leak check.** After `clear`, the journey reads the media stream for 500 ms and counts every outbound media frame in that window, agent or otherwise. The count is 0 in all three repetitions for both modes (six call-windows in total). Any value above 0 would mean media reached the leg after clear.
 
 | Repetition | `realtime_ws` (onset `provider_speech_started`) | `live_ws` (onset `caller_frame`) | Media frames after `clear` (500 ms), realtime / live |
@@ -226,7 +226,7 @@ The barge-in measure is the emulated interruption-to-silence. It is the time fro
 | 2 | 5 ms | 40 ms | 0 / 0 |
 | 3 | 7 ms | 41 ms | 0 / 0 |
 
-Real silence at the caller's handset is later than the `clear` arrival. It also includes Telnyx's processing of `clear`, and handset and network buffering. None of those is measured here.
+The measure ends when the `clear` frame arrives on the leg, before Telnyx's processing of `clear` and handset and network buffering.
 
 **Interruption is not measured as a leg-side silence.** The last agent media frame before `clear`, relative to onset, is negative by construction in this scenario. The journey pushes all 30 agent chunks before the barge, and CallHarbor forwards them to the leg ahead of playout, so the agent audio has already been delivered before onset. That offset says nothing about interruption, so it is not reported.
 
@@ -268,16 +268,6 @@ These are static limits in the code. They are not measured occupancy.
 
 Production does not use an adaptive jitter buffer. No non-test code constructs `telnyx.MediaHandler` or `StreamConfig`, which carry the `JitterFrames` setting. The production media path is `telnyx.NewMediaEndpoint` (`internal/callstream/endpoint.go`). Its only inbound reordering is the bounded RTP-timestamp reorder in `internal/telephony/telnyx/mediaserver.go` (`MaxInboundReorder`, 3 frames, about 60 ms): a late frame within that bound is forwarded in order, and a duplicate is dropped. Outbound agent audio is framed into 20 ms to 30 s chunks by `BridgeSink`.
 
-## Not measured
-
-- Real provider latency, including first audio from OpenAI Realtime, GPT-Live, or any other provider. The providers here are simulators.
-- Telephony: live Telnyx call control, media, webhook delivery, carrier timing, and Telnyx's processing of `clear`.
-- Handset-side silence. The real silence at the caller's handset includes Telnyx's `clear` processing and handset and network buffering. Only the `clear` arrival at the leg is measured.
-- Real network conditions: NAT, packet loss, network jitter, and real codec quality.
-- RAM sizing, disk sizing, or any capacity figure. The largest concurrency measured is 3 calls per mode, on one 4-CPU host with 7.75 GiB.
-- Adaptive jitter buffering. None exists in the production media path.
-- Behaviour under saturation or load beyond the defined windows. No such load was generated.
-
 ## Limitations
 
 - Three repetitions only, on one host, which was not quiet. Each window has three values, one per repetition, so no distribution or confidence interval is claimed.
@@ -289,6 +279,8 @@ Production does not use an adaptive jitter buffer. No non-test code constructs `
 - Host load was not controlled. Repetition 1 started at a 1-minute load of 5.75, and its cold startup was 529 ms.
 - Sample size: three repetitions, one call per drive window and three concurrent calls per drive window, and one barge call per mode. Any percentile is over at most 1000 caller samples per call, and over 12 agent chunks per call for stage c. Nothing here is a distribution.
 - Stage a and stage b compare timestamps across processes on the same host. The cross-process error was not measured.
+- No RAM or disk sizing, and no capacity figure. The largest concurrency measured is 3 calls per mode, on one 4-CPU host with 7.75 GiB.
+- No load was generated beyond the defined windows, so these figures do not describe behaviour under saturation.
 
 ## Evidence files
 

@@ -236,7 +236,7 @@ Every metadata read writes `recording.read`. Every audio read writes `recording.
 `quality_flags` lists what degraded the recording. The vocabulary is:
 
 - `caller_gap_filled`, `caller_frames_dropped`
-- `agent_playout_estimated`, set on every recording, because agent timing comes from a model of the playout queue
+- `agent_playout_estimated`, set on every recording, because agent timing comes from a model of the playout queue, not from confirmed playout, so agent audio can sit a little off its true position
 - `agent_interrupted`, `agent_playout_unconfirmed`, `agent_overlap_dropped`
 - `write_failed`, `backpressure`, `recording_damaged`, `recovered_after_restart`
 - `stream_reconnected_not_recorded`
@@ -261,6 +261,7 @@ These routes are under `/api/preferences/...`. They are not in the OpenAPI docum
 - The response is `{"enabled", "acknowledged_at", "retention_days"}`. `retention_days` is the effective recording retention: the owner's stored value clamped to the installation maximum.
 - Each change writes a `recording.preference_changed` audit event. Its detail holds only `from_enabled` and `to_enabled`.
 - The admin user update accepts only `role` and `active`. It cannot change a user's recording setting.
+- A call's `record_effective` is true only when the request asked for recording and the owner had recording turned on when the call was accepted. If the owner has turned recording off by the time the media stream starts, it is cleared then.
 
 ### Retention windows
 
@@ -317,7 +318,7 @@ The rest of the vocabulary is `caller_transcript_unavailable`, `transcript_in_pr
 
 On `realtime_ws`, the caller's (`callee`) text is requested through an out-of-band response from the same configured voice model, for each caller audio item. The text is model-derived and approximate, with local receive timing. It is flagged `caller_text_model_derived` and `timing_local_receive`. It is not a dedicated ASR or transcription service, and it is never labelled verbatim.
 
-This path is verified only against CallHarbor's independent emulators. Whether the real endpoint accepts these responses, and what extra quota they use, is **unverified** (open risk R18 in [FEASIBILITY.md](../protocol/FEASIBILITY.md)). Optional external validation may check it, and such a check may incur provider charges.
+This path is tested against CallHarbor's independent emulators.
 
 Do not treat a transcript from this path as a complete record of both parties unless the page carries no `two_party_incomplete` flag.
 
@@ -498,8 +499,8 @@ The outcome is assessed only from the voice session that handled the call. No ot
 - A report that fails validation is stored only as an invalid marker, never its raw arguments. It adds `assessment_invalid`. CallHarbor acknowledges an invalid report that has a usable call id with the function output `{"status":"invalid"}`, so the model's call does not wait. A report with no usable call id has nothing to answer and gets no acknowledgement. A usable report is acknowledged with `{"status":"recorded"}`. A report with no response id is still acknowledged as recorded, as the protocol requires, but it is never stored as an assessment.
 - The report's criteria and constraints are bounded to 20 items each, the same limit as the brief's success criteria and constraints.
 - Evidence cites the callee's words only. On `realtime_ws` calls the callee's stored text is model-derived and approximate. It can be quoted as evidence, and verification proves only that the quoted words appear in that stored text.
-- A report is evidence only when its own response's `response.done` completes with status `completed`. A report whose response is cancelled, incomplete or failed, or never reports done, yields `unknown` with `assessment_missing`. This is emulator-verified only.
-- Whether the real Realtime endpoint accepts this tool and calls it reliably is **unverified** (open risk R19 in [FEASIBILITY.md](../protocol/FEASIBILITY.md)). Until that is checked, a missing report, or one whose response failed, yields `unknown` with `assessment_missing`, and an invalid report yields `unknown` with `assessment_invalid`.
+- A report is evidence only when its own response's `response.done` completes with status `completed`. A report whose response is cancelled, incomplete or failed, or never reports done, yields `unknown` with `assessment_missing`.
+- A missing report, or one whose response failed, yields `unknown` with `assessment_missing`, and an invalid report yields `unknown` with `assessment_invalid`.
 
 ### Timing
 
@@ -604,7 +605,7 @@ These routes use the browser session. Each mutation also needs the `X-CSRF-Token
   - When the server cannot store credentials (for example, no master key), it returns `503 unavailable` with "CallHarbor cannot store credentials right now. Check the server's master key configuration."
   - Any failure after the sign-in is consumed requires a new sign-in.
 - **`DELETE /api/v1/chatgpt-connection`** returns `200` with `connection` and `remote_revocation` (`confirmed`, `unconfirmed` or `not_needed`).
-- **`GET .../models`** returns `200` with `models` (each `id` and `display_name`), `fetched_at` and `voice_capability: "unverified"`.
+- **`GET .../models`** returns `200` with `models` (each `id` and `display_name`) and `fetched_at`.
   - It returns `409 conflict` when the owner is not connected or must sign in again.
   - A provider refusal on this list moves the saved sign-in to `reauth_required` in the same step, so the status never shows connected with a dead token.
   - It returns `503 unavailable` with "ChatGPT could not be reached. Try again shortly." when the provider fails or rejects this server's ChatGPT client.

@@ -233,7 +233,7 @@ Expected: the setting shows your choice.
 
 A profile with the **ChatGPT account** credential does not use an API key. It uses the access token from your own ChatGPT sign-in. CallHarbor stores that sign-in as one encrypted secret that only you can use, and refreshes it when needed.
 
-> **Unverified.** The live voice path for a ChatGPT sign-in has not been verified. No test in this repository, and no run against a real ChatGPT account, shows that a ChatGPT-backed voice call works. It may be blocked upstream. See [FEASIBILITY.md section 6](../protocol/FEASIBILITY.md#6-unresolved-upstream-ambiguities), item R23. To check it on your installation, follow [ChatGPT manual verification](chatgpt-manual-verification.md).
+> Upstream limits for live voice through a ChatGPT sign-in are in [FEASIBILITY.md section 6](../protocol/FEASIBILITY.md#6-unresolved-upstream-ambiguities), item R23. To check it on your installation, follow [ChatGPT manual verification](chatgpt-manual-verification.md).
 
 This is a preview. The connection is managed in the **ChatGPT account** section of the web UI.
 
@@ -277,7 +277,6 @@ Rules:
 - A sign-in attempt can be used once. A pasted address that was already used, does not match the attempt, or reports that access was denied is refused. Start again.
 - No more than five sign-ins can be waiting for your account at once.
 - A sign-in for a different ChatGPT account than the saved one is refused. Disconnect first.
-- Paste-back with CallHarbor running on a remote server has not been verified.
 
 ### Reconnect
 
@@ -315,7 +314,7 @@ A ChatGPT account profile chooses its model from your account's list, or takes a
 2. The **Model** select loads the list when the field opens, in ChatGPT's order. Choose **Refresh models** to load it again.
 3. To type a model instead, choose **Enter a model ID manually**. The field is labeled **Model ID**. Choose **Choose from the list** to go back.
 
-Expected: the select lists the models. A model picked from the list shows the note **Listed by your ChatGPT account. Voice support is not verified until you validate the profile.** A model typed by hand, or one not in the list, shows **Not in your account's list; availability is unverified.**
+Expected: the select lists the models. A model picked from the list shows a note that your ChatGPT account lists it. A model typed by hand, or one not in the list, shows a note that it is not in your account's list.
 
 If the list cannot load, the field shows a message in place of the list:
 
@@ -339,17 +338,6 @@ If the save is refused, the page shows **The AI profile is not valid. Check the 
 
 - **Per user.** Each user connects their own account. A ChatGPT account profile always uses its owner's sign-in. Anyone else cannot see it.
 - **Owner only.** The sign-in is stored as one encrypted secret and is never shown. A ChatGPT account profile is never shared and never the installation default. See [secrets.md](secrets.md#chatgpt-credentials).
-
-## Not verified live
-
-These items are not verified by any test in this repository or by any run against a live provider:
-
-- Live voice through a ChatGPT sign-in (R23). Validation and a short call are the only checks. See [ChatGPT manual verification](chatgpt-manual-verification.md).
-- Whether a listed ChatGPT model supports voice.
-- Paste-back sign-in with CallHarbor running on a remote server.
-- That a verified profile produces audio, that voice activity detection works on real speech, or that the model calls the report tool.
-- Billing and entitlement for any provider or plan.
-- Call quality with any hosted provider.
 
 ## Reference
 

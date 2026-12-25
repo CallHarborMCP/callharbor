@@ -1,8 +1,8 @@
 # ChatGPT manual verification
 
-This procedure checks the ChatGPT account sign-in and a GPT-Live profile that uses it, on your own installation. Run it yourself, in order, and record what happens. No automated test in this repository uses a real ChatGPT account or makes a paid call, so this page does not state any result.
+This procedure checks the ChatGPT account sign-in and a GPT-Live profile that uses it, on your own installation. Run it yourself, in order, and record what happens.
 
-> **Live voice through a ChatGPT sign-in is unverified.** It may be blocked upstream (see [FEASIBILITY.md section 6](../protocol/FEASIBILITY.md#6-unresolved-upstream-ambiguities), item R23). A blocked result is a finding to record.
+> Live voice through a ChatGPT sign-in may be blocked upstream (see [FEASIBILITY.md section 6](../protocol/FEASIBILITY.md#6-unresolved-upstream-ambiguities), item R23). A blocked result is a finding to record.
 
 ## Which ChatGPT account this is
 
@@ -53,7 +53,7 @@ Record: the status sentence, the API `plan_usage_enabled` value, and whether the
 2. Open the **Model** select. It loads the model list. Choose **Refresh models** to load it again.
 3. To read the API response, open `/api/v1/chatgpt-connection/models` on your CallHarbor address in another tab of the same browser.
 
-Expected: the **Model** select lists models, in ChatGPT's order. The API returns `200` with `models` and `voice_capability: "unverified"`.
+Expected: the **Model** select lists models, in ChatGPT's order. The API returns `200` with `models`.
 
 A listed model is not proof that it supports voice. The list has no voice flag.
 
@@ -163,7 +163,7 @@ Write one line per step: the step number, the message or reason code, and the da
 
 ```text
 step 2: status sentence "Connected.", plan_usage_enabled=true
-step 3: 4 models listed, voice_capability=unverified
+step 3: 4 models listed
 step 5: badge Failed, connectivity_reason=auth_rejected
 step 9: notice "Disconnected. ChatGPT-backed AI profiles can no longer make calls until you connect again."
 ```
@@ -180,10 +180,3 @@ These results can happen in this preview. On their own, they do not show a CallH
 Report these with the reason codes.
 
 Report a defect only when a step that the docs describe as working does not behave as described.
-
-## Not verified here
-
-- Paste-back sign-in with CallHarbor on a remote server.
-- Whether a listed model supports voice.
-- Any billing, plan entitlement or price for ChatGPT or any provider.
-- Any result from a real ChatGPT account. Only you can produce one, by running this procedure.

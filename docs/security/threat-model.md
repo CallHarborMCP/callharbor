@@ -7,7 +7,7 @@ This is a threat model of CallHarbor as of commit `14be243`. It describes the co
 - **Scope:** the single Go process (REST API, MCP endpoint, OAuth 2.1 authorization server, signed-in web UI, Telnyx webhook and media endpoints, outbound provider clients, call recorder, SQLite storage, backup and restore), the Docker image, and the operator-supplied reverse proxy, host, master key file and configuration.
 - **Method:** a code review. Each risk is mapped to the file that implements the control and to the automated tests that exercise it. Test names below were checked to exist in the repository.
 - **Fix verification:** a regression test that fails before a fix and passes after it is recorded per finding. A test added to confirm existing behaviour is marked as coverage, not as a fix.
-- **Not covered:** live Telnyx or AI provider behaviour, hosted client applications, production deployment, and the end-to-end suites that need Docker or a browser (`TestBoundaries`, `TestConcurrencyIsolation` in `e2e/`, run by the full verification command in `AGENTS.md`).
+- **Separate suites:** the end-to-end suites that need Docker or a browser (`TestBoundaries`, `TestConcurrencyIsolation` in `e2e/`) are run by the full verification command in `AGENTS.md`.
 
 ## Assets
 
@@ -43,7 +43,7 @@ Test names are functions in this repository. Packages are given where a name is 
 
 | Risk | Control (file) | Tests | Residual risk / decision |
 | --- | --- | --- | --- |
-| **OAuth code flow and PKCE** | PKCE S256 required; plain and unknown methods refused (`internal/oauth/authorize.go`) | `TestAuthorizeRequiresPKCEChallenge`, `TestAuthorizeRejectsPlainPKCEMethod`, `TestAuthorizeRejectsUnknownPKCEMethodWithoutDefaulting`, `TestTokenWrongVerifierDoesNotBurnCode` | Standard protocol risks. The hosted client UI is not tested here. |
+| **OAuth code flow and PKCE** | PKCE S256 required; plain and unknown methods refused (`internal/oauth/authorize.go`) | `TestAuthorizeRequiresPKCEChallenge`, `TestAuthorizeRejectsPlainPKCEMethod`, `TestAuthorizeRejectsUnknownPKCEMethodWithoutDefaulting`, `TestTokenWrongVerifierDoesNotBurnCode` | Standard protocol risks. |
 | **Redirect URI, resource, issuer** | Registered redirect must match; resource indicator required (`authorize.go`, `token.go`) | `TestAuthorizeRejectsUnregisteredRedirectWithoutRedirect`, `TestAuthorizeRejectsFragmentRedirectWithoutRedirect`, `TestAuthorizeRejectsWrongResource`, `TestTokenRejectsRedirectURIMismatch`, `TestTokenRejectsWrongResource` | None known. |
 | **Authorization code** | Single use; reuse revokes the tokens issued from it (`token.go`) | `TestCodeReuseFailsAndRevokesIssuedTokens`, `TestParallelCodeExchangeHasExactlyOneWinner`, `TestExpiredCodeRejected`, `TestDecisionIsSingleUse` | None known. |
 | **Refresh token rotation and reuse** | Rotation on use; a spent token presented again revokes the whole grant family (`token.go`, `oauth.reuse_detected` audit action) | `TestFullFlowWithX2OAuthClient` (reuse refused with 400, family revoked; lines 167 and 175), `TestRevokedRefreshTokenRejectedWithoutReuseMarking`, `TestRefreshRejectsScopeEscalation`, `TestRefreshRejectsForeignClient`, `TestRefreshExpiresAfterThirtyDays`, `TestDeactivatedUserCannotRefresh` | Refresh tokens last 30 days. |

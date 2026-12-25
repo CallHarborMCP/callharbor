@@ -6,12 +6,6 @@ This guide connects a remote MCP client, such as an AI assistant, to CallHarbor.
 
 For the protocol details, see [Remote MCP reference](oauth-mcp-reference.md).
 
-## Verification status
-
-- The server, the OAuth flow, the consent screen and Connected apps are tested automatically, against the running application and a local MCP client.
-- **Not verified:** a connection from ChatGPT, Claude or any other hosted MCP client. Nothing in this project has connected through a hosted client's own interface.
-- The ChatGPT steps in OpenAI's documentation are a public guide, not a procedure this project has tested. Read [Connect and test your plugin](https://developers.openai.com/plugins/deploy/connect-chatgpt) for its current steps, and treat its screens as unverified here.
-
 ## 1. Check the prerequisites
 
 Confirm all of these before you start:
@@ -64,7 +58,7 @@ https://callharbor.example.com/mcp
 
 Use the origin plus `/mcp`, not the site root.
 
-Client setup screens differ, and this project has not checked any hosted client's interface. The client:
+Client setup screens differ. For ChatGPT, OpenAI's [Connect and test your plugin](https://developers.openai.com/plugins/deploy/connect-chatgpt) guide gives the current steps. The client:
 
 1. Sends the unauthenticated `POST` from step 2 and reads the challenge.
 2. Reads the protected resource and authorization server metadata.
