@@ -647,7 +647,7 @@ Refusals and their codes:
 | Code | When |
 | --- | --- |
 | `invalid_input` (400) | Malformed JSON, a missing `Idempotency-Key`, or a field out of range |
-| `invalid_input` (400), reason `brief_too_large` | The rendered brief is over `CALLHARBOR_MAX_CALL_BRIEF_BYTES`. The brief is never truncated. The message names the setting. |
+| `invalid_input` (400), reason `brief_too_large` | The rendered brief, or the full session instructions including the AI profile's instructions, is over `CALLHARBOR_MAX_CALL_BRIEF_BYTES`. The brief is never truncated. The message names the setting. |
 | `conflict` (409), reason `ai_profile_required` | The caller owns no AI profile and none is granted |
 | `conflict` (409), reason `ai_profile_ambiguous` | Several AI profiles are usable and no default settles the choice. No request field selects one. See [Default and the call path](ai-profiles.md#default-and-the-call-path). |
 | `not_found` (404) | Unknown or ungranted telephony profile. The response is the same in both cases. |

@@ -1,6 +1,6 @@
 # Emulator performance evidence
 
-> **Dated measurements, not current-release figures.** The numbers were measured on one host, at commit `cebda26` (Compose runs) and commit `f04b0d7` (microbenchmarks). The evidence directory is dated 2026-12-12. They describe those builds, not v1.0.0, v1.1.0, v1.2.0 or any later release. Re-run the measurements for a current build.
+> **Dated measurements, not current-release figures.** The numbers were measured on one host, at commit `cebda26` plus the recorded working-tree changes (Compose runs, see the "Measured source" row) and commit `f04b0d7` (microbenchmarks). The evidence directory is dated 2026-12-12. They describe those builds, not v1.0.0, v1.1.0, v1.2.0 or any later release. Re-run the measurements for a current build.
 
 This page records what was measured for `realtime_ws` and `live_ws` on the loopback emulator stack in `compose.test.yaml`. The results are not provider, network, telephony or capacity figures. No paid provider was called. Read [Not measured](#not-measured) before quoting any number.
 
