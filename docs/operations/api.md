@@ -630,7 +630,7 @@ user's call still gets `404`, the same as any other user.
 Administrator access exists only on the `/api/v1/admin/...` routes, and it is
 never a side effect of the administrator role.
 
-**Playback writes one row per request.** A recording plays by sending several
+**Playback writes two rows per request.** A recording plays by sending several
 `Range` requests, for example for the first chunk, a seek and the tail. Each
 request writes an `admin.content_access` success row and a `recording.audio_read`
 row. Rows are not merged per playback, so count only the `admin.content_access`
