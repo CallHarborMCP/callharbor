@@ -130,34 +130,43 @@ Then run the block below from `~/callharbor`. Expected result: it creates `.env`
 
 ### If an install block stops
 
-Read the message the block printed, fix the cause, then use the advice for the block that stopped. Do not guess.
+Read the message the block printed. Then find the case below that matches what the block created before it stopped. None of these steps deletes anything.
 
-- **Download and verify** stopped before it printed `Verified`: nothing was copied into `~/callharbor`. Fix the cause (network, `gh` login, or a failed check) and run the block again. It uses a new staging directory each time.
-- **Install and start** stopped after `.env` was written: do not run the block again. It refuses to run over that state. Fix the cause, then run `docker compose config --quiet && docker compose up -d` from `~/callharbor`. If the container exits, check `docker compose logs callharbor`.
-- **Install and start** stopped before `.env` was written: it refuses to run again because `/var/lib/callharbor` exists. Find out what is there first:
+1. **Nothing was created.** The download block stopped before it printed `Verified`, or the source build stopped in `docker build`. There is no `/var/lib/callharbor`, no `.env` and no `callharbor-data` volume. Fix the cause and run the block again.
+2. **State exists, but the `callharbor-data` volume does not.** The service has not stored data in a volume, so the new master key protects nothing yet. This covers a stop after `.env` was written, including before its paths were filled in, and a stop at `docker compose up` before the volume was created. Move the leftover files aside, then run the block again. Keep the moved files until you have checked them. If `backups` holds files, or you have an earlier master key, do not discard them.
+3. **The `callharbor-data` volume exists.** It may hold data. Keep the master key, `.env` and the volume, and do not run the install block again. If it stopped at `docker compose up`, fix the cause and run `docker compose config --quiet && docker compose up -d` from the install directory. If `.env` or the master key is missing, follow the [backup and restore](backup-restore.md) recovery guide.
 
-  ```sh
-  docker volume ls --format '{{.Name}}' | grep -Fx callharbor-data || echo 'no callharbor-data volume'
-  test -e ~/callharbor/.env && echo '.env present' || echo '.env absent'
-  sudo ls -A /var/lib/callharbor
-  ```
+To find out which case applies, run this from the install directory:
 
-  - If `callharbor-data` is listed, the volume may hold data. Stop here and follow the [backup and restore](backup-restore.md) recovery guide. Do not delete the volume or the master key.
-  - If the volume is absent and `.env` is absent, move the leftover state aside. Nothing is deleted. The name is unique, so an earlier attempt is kept too:
+```sh
+docker volume ls --format '{{.Name}}' | grep -Fx callharbor-data || echo 'no callharbor-data volume'
+test -e .env && echo '.env present' || echo '.env absent'
+sudo ls -A /var/lib/callharbor 2>/dev/null || echo 'no /var/lib/callharbor'
+```
 
-    ```sh
-    BAK="/var/lib/callharbor.aside.$(date +%Y%m%d%H%M%S)"
-    sudo mv /var/lib/callharbor "$BAK" && echo "moved to $BAK"
-    if [ -e ~/.config/callharbor/runtime.env ]; then mv ~/.config/callharbor/runtime.env "$HOME/.config/callharbor/runtime.env.aside.$(date +%Y%m%d%H%M%S)" && echo 'runtime.env moved aside'; fi
-    ```
+For case 2, run this from the install directory: `~/callharbor` for the published release, or your checkout for a source build. Each path is moved only if it exists:
 
-    Then run the install block again from `~/callharbor`. If the old master key is still needed for a backup, keep the moved directory until you have checked it. Do not run the install block while `callharbor-data` exists.
+```sh
+STAMP=$(date +%Y%m%d%H%M%S)
+if sudo test -e /var/lib/callharbor || sudo test -L /var/lib/callharbor; then
+  sudo mv -n /var/lib/callharbor "/var/lib/callharbor.aside.$STAMP" && echo "moved state aside: /var/lib/callharbor.aside.$STAMP"
+fi
+for f in "$HOME/.config/callharbor/runtime.env" .env; do
+  if [ -e "$f" ] || [ -L "$f" ]; then
+    mv -n "$f" "$f.aside.$STAMP" && echo "moved aside: $f.aside.$STAMP"
+  fi
+done
+```
 
-- **Source build:** the same advice applies, with one difference. Check `.env` in your checkout directory, not in `~/callharbor`.
+Then run the install block again from the same directory.
+
+- **Source build:** the same cases apply. Check `.env` in your checkout directory, not in `~/callharbor`.
 
 ## After the install
 
 These steps are the same for the published-release and source-build installs. Run them from the install directory (`~/callharbor` for the published release).
+
+Port `8080` is the default. If you changed `CALLHARBOR_HOST_PORT` in `.env`, use that port in every command and URL below, including the health checks, the SSH tunnel and the browser address.
 
 ### Check the service
 
@@ -174,8 +183,8 @@ Create the first administrator before you open the service to the internet. The 
 
 Use one of these ways to reach the wizard:
 
-- **Browser on the host:** open `http://127.0.0.1:8080`. If you changed `CALLHARBOR_HOST_PORT` in `.env`, use that port.
-- **Browser on your workstation:** open an SSH tunnel and keep the session open. Replace `operator` with your login on the host, and `host` with the host's name or address. If you changed `CALLHARBOR_HOST_PORT` in `.env`, use that port for both the left and right sides of `-L`:
+- **Browser on the host:** open `http://127.0.0.1:8080`.
+- **Browser on your workstation:** open an SSH tunnel and keep the session open. Replace `operator` with your login on the host, and `host` with the host's name or address. Use the same port on both sides of `-L`:
 
   ```sh
   ssh -L 8080:127.0.0.1:8080 operator@host
@@ -297,7 +306,7 @@ If the block stops, see [If an install block stops](#if-an-install-block-stops).
 
 After first-admin setup, configure a reverse proxy on the same host to terminate TLS with a publicly trusted certificate. Forward HTTP to `http://127.0.0.1:8080`, preserving the original `Host`, request path, query and body. Forward WebSocket upgrades on `/telnyx/calls/{call_id}/media/{token}` and set a timeout that permits the configured call duration. Do not route the app's upstream voice WebSocket connections through this ingress; they originate from CallHarbor. Use the same HTTPS origin in the app and external provider callback configuration.
 
-Add `CALLHARBOR_PUBLIC_URL=https://callharbor.example.com` (replace the hostname) to the runtime env file created above, then apply and verify it before opening public ingress:
+Add `CALLHARBOR_PUBLIC_URL=https://callharbor.example.com` (replace the hostname) to the runtime env file created above, then apply and verify it before opening public ingress. Run this from the install directory: `~/callharbor` for the published release, or your checkout for a source build:
 
 ```sh
 docker compose config --quiet && docker compose up -d

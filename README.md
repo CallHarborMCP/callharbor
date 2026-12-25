@@ -40,15 +40,15 @@ These are Playwright captures of the production build with synthetic showcase da
 
 CallHarbor installs from a published release: stable `vX.Y.Z` GitHub Release assets and a digest-pinned image. You do not need the source code, Go or Node. The [Docker guide](docs/operations/docker.md#clean-install-published-release) has the full commands, prerequisites and failure handling.
 
-**Before you start.** You need a Linux host (amd64 or arm64) with Docker Engine 28 or newer and the Compose plugin, usable without `sudo`; `gh` (GitHub CLI), logged in; and `curl`, `sha256sum`, OpenSSL and `sudo`. Calls also need a Telnyx account with an outbound number, a compatible voice endpoint, and a public HTTPS hostname behind a reverse proxy you run. The [Docker guide](docs/operations/docker.md#clean-install-published-release) lists the checks.
+**Before you start.** You need a Linux host (amd64 or arm64) with Docker Engine 28 or newer and the Compose plugin, usable without `sudo`; `gh` (GitHub CLI), logged in; and `curl`, `sha256sum`, OpenSSL and `sudo`. Calls also need a Telnyx account with an outbound number, a compatible voice endpoint, and a public HTTPS hostname behind a reverse proxy you run. Do not expose port 8080 directly to the internet. The [Docker guide](docs/operations/docker.md#clean-install-published-release) lists the checks.
 
 **Quickstart** (new installation):
 
 1. Choose the newest stable release on the [Releases page](https://github.com/CallHarborMCP/callharbor/releases/latest), and set `REL` to its version (for example `vX.Y.Z`) in the first block of the guide.
 2. Run the **download and verify** block from the [Docker guide](docs/operations/docker.md#1-download-and-verify). It checks the release's attestations, checksums and image digest, and copies the install files into `~/callharbor`.
 3. From `~/callharbor`, run the **install and start** block from the [guide](docs/operations/docker.md#2-install-and-start). It creates the master key and `.env`, and starts the service on `127.0.0.1:8080`.
-4. Check that the service is ready: `curl -fsS http://127.0.0.1:8080/readyz` prints `{"status":"ready"}`.
-5. Create the first administrator. Open `http://127.0.0.1:8080` in a browser on the host, or open an SSH tunnel from your workstation and use `http://localhost:8080`. Then sign in with the account you created. See [first administrator and sign-in](docs/operations/docker.md#first-administrator-and-sign-in).
+4. Check that the service is ready: `curl -fsS http://127.0.0.1:8080/readyz` prints `{"status":"ready"}`. `8080` is the default port; use your `CALLHARBOR_HOST_PORT` if you changed it.
+5. Create the first administrator. Open `http://127.0.0.1:8080` in a browser on the host, or open an SSH tunnel from your workstation and use `http://localhost:8080`. Use your `CALLHARBOR_HOST_PORT` if you changed it from the default `8080`. Then sign in with the account you created. See [first administrator and sign-in](docs/operations/docker.md#first-administrator-and-sign-in).
 6. Back up the master key off the host. See [back up the master key](docs/operations/docker.md#back-up-the-master-key).
 7. Before you accept public traffic, set up the reverse proxy and `CALLHARBOR_PUBLIC_URL`. See [public HTTPS and WSS](docs/operations/docker.md#public-https-and-wss).
 8. Next, connect Telnyx and an AI voice profile, and place your first call. See [next steps](docs/operations/docker.md#next-steps).
