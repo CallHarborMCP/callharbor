@@ -2,14 +2,15 @@
 
 This guide connects a remote MCP client, such as an AI assistant, to CallHarbor. The client signs in as one CallHarbor user, and then calls CallHarbor's tools for that user.
 
-**Read this first:** a client with `mcp:call` can place and stop real, paid phone calls on that user's behalf. Give access only to clients you trust, and grant `mcp:call` only when you want the client to place calls.
+**Read this first:** a client that has `mcp:call` can place and stop real, paid phone calls as the user who approved it. Approve a client only if you know who runs it and you want it to place calls. For a client that should only read, click **Deny** on the consent screen when it asks for `mcp:call` (step 4), and check the scopes it was granted in **Connected apps** (step 6).
 
 For the protocol details, see [Remote MCP reference](oauth-mcp-reference.md).
 
 ## Verification status
 
 - The server, the OAuth flow, the consent screen and Connected apps are tested automatically, against the running application and a local MCP client.
-- **Not verified:** a connection from ChatGPT, Claude or any other hosted MCP client. Nothing in this project has connected through a hosted client's own interface. The steps for ChatGPT below are based on its public documentation and are not a tested procedure.
+- **Not verified:** a connection from ChatGPT, Claude or any other hosted MCP client. Nothing in this project has connected through a hosted client's own interface.
+- The ChatGPT steps in OpenAI's documentation are a public guide, not a procedure this project has tested. Read [Connect and test your plugin](https://developers.openai.com/plugins/deploy/connect-chatgpt) for its current steps, and treat its screens as unverified here.
 
 ## 1. Check the prerequisites
 
@@ -17,7 +18,7 @@ Confirm all of these before you start:
 
 - CallHarbor runs behind a public HTTPS origin, for example `https://callharbor.example.com`. The origin must not have a path. A reverse proxy in front of CallHarbor must pass the MCP and OAuth requests through. See [Docker: public HTTPS](docker.md#public-https-and-wss).
 - `CALLHARBOR_PUBLIC_URL` is set in the runtime settings file to that exact origin, and you have applied it. Without it, the OAuth and MCP routes are not mounted.
-- You have a CallHarbor user account with a password, and you can sign in to the web app.
+- You have a CallHarbor user account. The consent screen is part of the web app, so you sign in to CallHarbor there. Your account may use a password or a linked identity provider: see [OpenID Connect sign-in](oidc.md). The consent page works the same either way.
 - For ChatGPT as a voice AI for calls, see [ChatGPT account sign-in](ai-profiles.md#chatgpt-account-sign-in-with-chatgpt). That is a separate connection from this MCP setup.
 
 ## 2. Check the server is reachable
@@ -63,7 +64,7 @@ https://callharbor.example.com/mcp
 
 Use the origin plus `/mcp`, not the site root.
 
-Client setup screens differ, and this project has not checked any hosted client's interface. In general, the client:
+Client setup screens differ, and this project has not checked any hosted client's interface. The client:
 
 1. Sends the unauthenticated `POST` from step 2 and reads the challenge.
 2. Reads the protected resource and authorization server metadata.
@@ -76,7 +77,7 @@ Use your client's own documentation for where to enter the server URL.
 
 When the client opens the authorization page, your browser goes to CallHarbor.
 
-1. If you are not signed in, sign in with your CallHarbor username and password.
+1. If you are not signed in, sign in to CallHarbor. Use your password, or **Continue with** your identity provider if your account is linked to one. The provider's sign-in always returns to the home page, so after signing in that way, open the approval link from the client again.
 2. The consent screen shows the heading **Allow app access to CallHarbor**.
 3. Read the app's name and domain. If it says **(unverified)**, CallHarbor has not checked the name. An unverified client can use any name, so approve it only if you started this connection yourself.
 4. Read **Permissions requested**. It lists each scope the client asked for:
@@ -98,9 +99,9 @@ Test with a read-only tool before you give the client any calls. Ask the client 
 
 Expected result: the client shows the profiles you own or were granted, with non-secret fields only. Then ask it to list your calls with `list_calls`. This is also read-only.
 
-Only after these work, go on to a call. For the full call steps, the call limits and the refusal codes, see [Telnyx setup and calls](calls-telnyx.md). Calls need a Telnyx profile, an AI profile and a configured call policy.
+Only after these work, place a call. The call arguments and the steps are in [Telnyx setup and calls, through MCP](calls-telnyx.md#through-mcp-make_call). Calls need a Telnyx profile, an AI profile and a configured call policy.
 
-Before you place a call, confirm the client has `mcp:call`. If you denied it, a call attempt is refused with `insufficient_scope`.
+The scopes the client holds are fixed when you approve. If the client did not request `mcp:call`, it cannot place a call, and the tool refuses with `insufficient_scope`. To check, open **Connected apps** and read the client's scopes (step 6).
 
 ## 6. Review and revoke access
 
@@ -116,9 +117,9 @@ Each user sees their connected apps under **Connected apps** in the web app.
 
 If the list says **No apps are connected yet.**, no client holds access.
 
-**Administrator view.** The user list has a **Connected apps** column with a count for each user. To end one user's web sessions and connected apps together, use **Revoke sessions and app access** for that user. That action also ends the user's web sessions. An administrator cannot use it on their own account. Use sign out for that.
+**Administrator view.** The user list has a **Connected apps** column with a count for each user. To end one user's web sessions and connected apps together, use **Revoke sessions and app access** for that user. That button does not appear on your own account.
 
-**Password reset and deactivation.** Resetting a user's password, or deactivating the user, revokes all of that user's connected apps. The client must be approved again.
+**When connected apps are revoked.** An administrator's password reset, and deactivating a user, revoke all of that user's connected apps, and the user's web sessions too. A user cannot change their own password in CallHarbor, so there is no self-service change that does this. The client must be approved again after any of these.
 
 ## 7. Troubleshooting
 
@@ -132,7 +133,7 @@ If the list says **No apps are connected yet.**, no client holds access.
 | `invalid_scope` | The client asked for a scope CallHarbor does not offer | Use a client that requests `mcp:read` and `mcp:call` only. |
 | `invalid_target` | The client sent a resource other than `https://<origin>/mcp` | Check the server URL in the client. |
 | `invalid_grant` on a token request | The code was used, expired, or belongs to another request | Start the sign-in again. |
-| `insufficient_scope` | The token lacks a scope | Revoke the client and approve it again with the scope it needs. |
+| `insufficient_scope` | The client did not request the scope the tool needs. Calls need `mcp:call` | Open **Connected apps** to see the scopes. To add `mcp:call`, revoke the client, then start the connection again and click **Allow** on a request that includes it. Approval does not change the scopes of an existing grant. |
 | `429` on the authorization page | More than 60 authorization requests per minute from your address | Wait a minute and try again. |
 | `503 temporarily_unavailable` on registration | The server limit for registered clients is full | Try later, or ask an administrator. |
 | The client can still call after revoking | **Connected apps** no longer lists the client, but calls still succeed | Revocation is checked on every request, so this should not happen. Record the client, the time and the server log line, and report it. |
@@ -162,11 +163,4 @@ A wrong list is a security issue. If a client can reach CallHarbor directly, or 
 
 Rate limits are per process and reset on restart.
 
-## Ordered checks after a change
-
-Run these in order after you change the origin, the proxy or the trusted list:
-
-1. Apply the runtime file: `docker compose config --quiet && docker compose up -d`.
-2. Repeat step 2 from this guide. Expected: the metadata shows your origin.
-3. Connect the client and approve access, as in step 4.
-4. Read a tool, as in step 5.
+After any change to the origin, the proxy or the trusted list, apply the runtime file, then repeat the checks in [step 2](#2-check-the-server-is-reachable) and read a tool as in [step 5](#5-make-a-read-only-first-call).

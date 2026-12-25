@@ -248,7 +248,7 @@ Two files hold settings, and they have different jobs:
 
 Keep settings that should use the default absent from the runtime file. Do not assign a blank value. The variables are listed in [configuration.md](configuration.md).
 
-For OIDC, see [OIDC configuration](oidc.md). Add `CALLHARBOR_OIDC_CONFIG_FILE=/run/config/oidc.json` to the runtime file and use a local Compose override to mount the protected host JSON file read-only at `/run/config/oidc.json`. If following the OIDC example's separate secret-file option, mount that secret file read-only too. The published/default Compose service does not mount arbitrary config files.
+For OIDC, see [OIDC configuration](oidc.md). Its [step 5](oidc.md#5-mount-the-files-in-docker) adds a Compose override that mounts the provider file and the secret file read-only, and sets `CALLHARBOR_OIDC_CONFIG_FILE` in the runtime file. The default Compose service mounts neither file.
 
 ### Public access
 

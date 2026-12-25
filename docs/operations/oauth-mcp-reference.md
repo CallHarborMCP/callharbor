@@ -100,17 +100,6 @@ Metadata, token, revocation and registration endpoints send `Access-Control-Allo
 - `DELETE /api/oauth/grants/{id}` revokes a grant and returns `204`. A grant owned by another user returns `404`. The action is audited as `oauth.grant_revoked`.
 - The consent API requires a session and the CSRF token. The identity comes only from the validated session.
 
-## Implementation
+## Verification status
 
-CallHarbor implements its own token issuance, rotation, reuse detection, grant storage, bearer validation, client metadata resolution and dynamic registration. It does not run a full OpenID Provider.
-
-## Verified and not verified
-
-Verified by the automated test suite, against the running application and real HTTP handlers:
-
-- The full flow through the running server: discovery, dynamic registration, sign-in, consent, code exchange, refresh rotation and revocation.
-- Negative cases: wrong or missing `resource`, audience mismatch, insufficient scope, redirect mismatch, code reuse, missing or `plain` PKCE, wrong verifier, revoked tokens, refresh reuse, disabled users, denied consent, cross-user grant access, and missing session or CSRF on the consent API.
-- Client ID Metadata Documents from a local TLS test server.
-- The consent screen and Connected apps page in a browser.
-
-Not verified: a connection from the ChatGPT or Claude user interfaces, or from any other hosted MCP client.
+Not verified: a connection from any hosted MCP client, including ChatGPT and Claude. See [Verification status](oauth-mcp.md#verification-status).

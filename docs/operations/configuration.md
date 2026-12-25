@@ -179,7 +179,7 @@ Notes:
 Notes:
 
 - Without `CALLHARBOR_PUBLIC_URL`, startup is refused with `requires CALLHARBOR_PUBLIC_URL, because OIDC redirect URIs are built from it`.
-- The example path is a path inside the container. The default Compose service does not mount a configuration file. The mount is an override you add yourself, and this project has not verified it. See [OIDC configuration](oidc.md#docker) for the file format, the redirect URI and the mount.
+- The example path is a path inside the container. The default Compose service does not mount a configuration file. The [OIDC guide's mount step](oidc.md#5-mount-the-files-in-docker) adds the override that mounts it. See [OIDC configuration](oidc.md) for the file format and the redirect URI.
 - Local sign-in keeps working when OIDC is off.
 
 ### Retention and backups
