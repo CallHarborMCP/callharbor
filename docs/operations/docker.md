@@ -136,10 +136,14 @@ Read the message the block printed. Then find the case below that matches what t
 2. **State exists, but the `callharbor-data` volume does not.** The service has not stored data in a volume, so the new master key protects nothing yet. This covers a stop after `.env` was written, including before its paths were filled in, and a stop at `docker compose up` before the volume was created. Move the leftover files aside, then run the block again. Keep the moved files until you have checked them. If `backups` holds files, or you have an earlier master key, do not discard them.
 3. **The `callharbor-data` volume exists.** It may hold data. Keep the master key, `.env` and the volume, and do not run the install block again. If it stopped at `docker compose up`, fix the cause and run `docker compose config --quiet && docker compose up -d` from the install directory. If `.env` or the master key is missing, follow the [backup and restore](backup-restore.md) recovery guide.
 
-To find out which case applies, run this from the install directory:
+To find out which case applies, run this from the install directory. If it prints `Docker did not answer`, fix that and check again before you move anything:
 
 ```sh
-docker volume ls --format '{{.Name}}' | grep -Fx callharbor-data || echo 'no callharbor-data volume'
+if VOLUMES=$(docker volume ls --format '{{.Name}}'); then
+  printf '%s\n' "$VOLUMES" | grep -Fx callharbor-data || echo 'no callharbor-data volume'
+else
+  echo 'Docker did not answer'
+fi
 test -e .env && echo '.env present' || echo '.env absent'
 sudo ls -A /var/lib/callharbor 2>/dev/null || echo 'no /var/lib/callharbor'
 ```
