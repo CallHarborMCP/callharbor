@@ -4,7 +4,7 @@ This page is a public index of current evidence and known limits, not a release 
 
 ## Direction
 
-Over the next year the project intends to deliver and maintain the product scope described in the README and `.agents/PRODUCT_SCOPE.md`, and to harden its security and quality evidence. Each concrete planned change is tracked only as a public [GitHub issue](https://github.com/CallHarborMCP/callharbor/issues); this page does not list dates or versions. The [non-goals](#non-goals--not-implemented) below state what the project will not do.
+Over the next year the project intends to maintain the product scope described in the README and `.agents/PRODUCT_SCOPE.md`, and to harden its security and quality evidence. This page gives no dates or version plans. Each planned change is tracked only as a public [GitHub issue](https://github.com/CallHarborMCP/callharbor/issues). The [non-goals](#non-goals--not-implemented) below state what the project will not do.
 
 ## Current evidence and boundaries
 
@@ -17,9 +17,9 @@ Over the next year the project intends to deliver and maintain the product scope
 - **OIDC:** end-to-end coverage uses an independent simulator; no production identity provider has been verified. See [OIDC status](operations/oidc.md#status-and-test-scope).
 - **Security and recovery:** design and deployment controls are summarized in the [security overview](security/overview.md); the [restore guide](operations/backup-restore.md) describes keyed restore and recovery drills.
 
-## Tracked qualification work
+## Releases
 
-Check the authoritative GitHub issues for qualification and readiness work, including [#78](https://github.com/CallHarborMCP/callharbor/issues/78) (verify integrated product quality and close remaining qualification gaps) and [#90](https://github.com/CallHarborMCP/callharbor/issues/90) (readiness). Live provider and telephony calls are optional external validation and are not a prerequisite for those issues. This list is a set of links, not a substitute status board or release specification.
+Stable releases are listed on [GitHub Releases](https://github.com/CallHarborMCP/callharbor/releases).
 
 ## Non-goals / not implemented
 

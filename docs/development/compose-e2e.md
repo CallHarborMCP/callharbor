@@ -63,7 +63,7 @@ The script runs these steps in order:
 4. **restart**: the script restarts the `callharbor` container with `docker start`. It does not use `compose start`, because that re-runs `init`, which refuses a populated secrets volume.
 5. **recovery**: `TestRecoveryAfterKill`. It waits for `/readyz` through the proxy, asserts the handoff shows `stream_dropped_at`, asserts the kill instant is not after the drop, and asserts the drop was a websocket close or EOF (`stream_dropped_kind`). Then it checks the held call's state after restart. It also runs `voice_connections_closed` and `dials_resolved`, so the voice connection for the held call must be closed after the kill.
 
-The wait bounds are `E2E_PREPARE_READY_TIMEOUT` (default 90 s) and `E2E_PREPARE_EXIT_TIMEOUT` (default 120 s). Phase patterns can be overridden with `E2E_MAIN_RUN`, `E2E_PREPARE_RUN` and `E2E_RECOVERY_RUN`. Every sut invocation runs with `-test.timeout`, which defaults to `E2E_SUT_TEST_TIMEOUT=10m`. The observed phase runtime is about 40 s warm, so the 10-minute floor is far above it.
+The wait bounds are `E2E_PREPARE_READY_TIMEOUT` (default 90 s) and `E2E_PREPARE_EXIT_TIMEOUT` (default 120 s). Phase patterns can be overridden with `E2E_MAIN_RUN`, `E2E_PREPARE_RUN` and `E2E_RECOVERY_RUN` (defaults in `scripts/e2e-compose.sh`). Every sut invocation runs with `-test.timeout`, which defaults to `E2E_SUT_TEST_TIMEOUT=10m`.
 
 ## Required scenarios and the gate
 

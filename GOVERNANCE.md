@@ -4,7 +4,7 @@ Status: the project currently has one maintainer. This document describes how de
 
 ## Roles
 
-- **Maintainer**: the current sole maintainer is the GitHub account `@bigtcze`, who is the only member of the `CallHarborMCP` organization and the only repository collaborator, with administrator access (verified via the GitHub API on 2026-12-15). A second maintainer has not yet been named. The maintainer is responsible for:
+- **Maintainer**: the current sole maintainer is the GitHub account `@bigtcze`, who is the only member of the `CallHarborMCP` organization and the only repository collaborator, with administrator access (verified via the GitHub API on 2026-12-25). A second maintainer has not yet been named. The maintainer is responsible for:
   - reviewing and merging pull requests, including independent review of changes to locked contracts;
   - publishing releases and their notes, through the release workflow;
   - managing repository and organization settings, including branch protection and access;

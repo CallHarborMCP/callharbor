@@ -46,7 +46,7 @@ Changing a recording window recomputes `expires_at` for that owner's finalized r
 
 **Recordings in `recording` status.** A crash can leave a recording in `recording` status. Startup recovery settles it, and that needs the master key to authenticate the file. Without a key, these rows stay in `recording`. The sweep does not expire them, and does not remove their call, because the call is not finished.
 
-**Idempotency keys.** A `POST /api/v1/calls` key is honored while its call row exists. If the transcript window has passed but a kept recording keeps the call row, a replay returns `409` with `idempotency_key_expired`, and the retry places no call. If the whole call row has been removed, the key is no longer known: a replay with that key places a new call. Do not replay an old request after its call may have been purged, because it can dial the number again. See [api.md](api.md#idempotency).
+**Idempotency keys.** A `POST /api/v1/calls` key is honored while its call row exists. While a kept recording keeps the row of a purged call, a replay returns `409 conflict` with a message that starts with `idempotency_key_expired`, and places no call. Once the call row is removed, a replay with that key places a new call. Do not replay an old request after its call may have been purged, because it can dial the number again. The replay rules are in [api.md](api.md#idempotency).
 
 ## Lowering a limit
 
@@ -92,7 +92,7 @@ The recording opt-in is separate. Changing retention never changes it.
 
 ## Administrator view
 
-`GET /api/v1/storage` returns database and recording sizes, recording rows by status, the retention policy in effect, the sweep interval in seconds and the last sweep summary. It is administrator-only and never returns a filesystem path. The fields are described in [api.md](api.md#storage-usage).
+`GET /api/v1/storage` is the administrator storage view. Its fields are described in [api.md](api.md#storage-usage).
 
 To check the last sweep, read `last_sweep` in that response. It holds counts such as `recordings_deleted`, `calls_purged`, `staging_dirs_removed` and `errors`.
 

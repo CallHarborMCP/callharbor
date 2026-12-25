@@ -1,12 +1,12 @@
 # Emulator performance evidence
 
-This page records what was measured for both voice WebSocket modes, `realtime_ws` and `live_ws`, on the loopback emulator stack. Every number here comes from one host and the emulators in `compose.test.yaml`. The Compose numbers come from one run on `cebda26` plus a measured-source overlay (see Host and commit). The benchmark numbers come from an earlier commit, `f04b0d7`. No paid provider was called.
+> **Dated measurements, not current-release figures.** The numbers were measured on one host, at commit `cebda26` plus the recorded working-tree changes (Compose runs, see the "Measured source" row) and commit `f04b0d7` (microbenchmarks). The evidence directory is dated 2026-12-12. They describe those builds, not v1.0.0, v1.1.0, v1.2.0 or any later release. Re-run the measurements for a current build.
 
-These are not provider, network, telephony, or capacity figures. Read "Not measured" before quoting any number.
+This page records what was measured for `realtime_ws` and `live_ws` on the loopback emulator stack in `compose.test.yaml`. The results are not provider, network, telephony or capacity figures. No paid provider was called. Read [Not measured](#not-measured) before quoting any number.
 
-Provenance: the measured branch commit `cebda26` (PR #76 branch) landed on `main` as the squash commit `bec6a92` (PR #169), which `main` contains. The evidence directory keeps the branch commit name.
+**Provenance.** Branch commit `cebda26` (`feat/76-security-perf-qualification`) landed on `main` as the squash commit `bec6a92`, which `main` contains. The evidence directory keeps the branch commit name.
 
-Raw evidence: [`perf/2026-12-12-cebda26/`](perf/2026-12-12-cebda26/). Every number below can be traced to a file there. The evidence comes from one run of three repetitions (`R=3`). No run with fewer repetitions is used. Earlier runs are superseded and are not compared with this one.
+**Raw evidence:** [`perf/2026-12-12-cebda26/`](perf/2026-12-12-cebda26/). Every number below can be traced to a file there. The evidence is one run of three repetitions (`R=3`). Earlier runs are superseded and are not compared here.
 
 ## Method and rerun
 
@@ -26,20 +26,20 @@ Options:
 | `PERF_TEST_TIMEOUT` | `20m` | `-test.timeout` for `TestPerf` in the `sut` container. |
 | `PERF_STARTUP_TIMEOUT` | `120` | Seconds to wait for a `server listening` log line after a start. |
 
-Requirements on the host: Docker with Compose, `jq`, `lscpu`, a `go` on the host (the script runs `go version` and `go tool test2json`), cgroup v2 with the systemd driver, and `/sys/fs/cgroup/cgroup.controllers`. The script does a Compose build of the e2e images. The data-volume size is read with `du` in a throwaway container from `curlimages/curl@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93`. That digest was checked with `docker image inspect` and `docker buildx imagetools inspect` on the reference host. A first run on a host without that image needs network access to pull it.
+**Requirements.** Docker with Compose, `jq`, `lscpu`, `go` on the host (the script runs `go version` and `go tool test2json`), cgroup v2 with the systemd driver, and `/sys/fs/cgroup/cgroup.controllers`. The script builds the e2e images. The data-volume size is read with `du` in a throwaway `curlimages/curl@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93` container. A first run on a host without that image needs network access to pull it.
 
-The script is opt-in. It is not part of the required gate, and `scripts/verify-local.sh` only runs `bash -n` on it.
+The script is opt-in. It is not part of the required gate. `scripts/verify-local.sh` only runs `bash -n` on it.
 
-Per repetition, the script:
+**Per repetition**, the script:
 
-1. starts `callharbor`, `proxy`, `telnyx-sim`, `realtime-sim` and `live-sim` with the same services as `e2e-compose.sh` and no overrides, and reads the cold startup from the container log;
-2. takes a top-CPU snapshot (`ps`, top 10 processes) and the 1-minute load before the run;
+1. starts `callharbor`, `proxy`, `telnyx-sim`, `realtime-sim` and `live-sim` with the same services as `e2e-compose.sh`, and reads the cold startup from the container log;
+2. takes a top-CPU snapshot (`ps`, top 10 processes) and the 1-minute load;
 3. samples the `callharbor` cgroup every 250 ms (CPU, `memory.current`, anon and file memory, block I/O);
 4. runs `TestPerf` in phase `perf` in the `sut` container, bracketed by `PERF_MARK` lines;
 5. stops the sampler, reads the data-volume size, and restarts `callharbor` three times for warm startups;
-6. tears the stack down with its volumes on every exit path, with a unique project name.
+6. tears the stack down with its volumes on every exit path.
 
-`TestPerf` order, per repetition. Setup is kept out of the measured windows. The `idle` window runs first, before any admin setup. Then every admin login, user and telephony profile is created and logged in, for every window of both modes, before the first drive window. A 10 s quiet settle sits before `idle` and again before the drive windows. The second settle was meant to let hash memory drain, but in the measured run it did not (see Memory and password hashing).
+**Test order.** Setup stays out of the measured windows. The `idle` window runs first, before any admin setup. Then every admin login, user and telephony profile is created and logged in, for every window of both modes, before the first drive window. A 10 s quiet settle sits before `idle` and again before the drive windows. The second settle was meant to let hash memory drain, but in the measured run it did not (see Memory and password hashing, under Resources per window).
 
 | Window | What runs |
 | --- | --- |
@@ -48,17 +48,19 @@ Per repetition, the script:
 | `barge_<mode>` | one journey call, which measures barge-in (`E2E_BARGEIN_LATENCY`) |
 | `3_<mode>` | three simultaneous calls, each from its own user |
 
-For `1_<mode>` and `3_<mode>`, each call's AI profile setup, default selection, OAuth client registration, grant and call creation run before the window's begin mark, so the marks bracket only the drive. The exception is `barge_<mode>`. Its begin mark comes before the whole `runJourneyBounded` call (`perfBargeCall` in `e2e/perf_test.go`), and the end mark comes after it returns. The barge window therefore includes the entire journey: AI profile setup and default selection, OAuth client registration and grant, the MCP session, call creation, the dial and media run with the barge, hangup, waiting for the call to end, the outcome and turn checks, and recording finalization and download. Only the logging of the recording byte count is after the end mark. The barge spans (about 3.5 to 8 s) are the barge-in measure plus this control-plane and teardown work, so they are not a media-path duration. `runJourneyBounded` does not log in; the users are created and logged in before the first drive window. None of the helpers it calls in that span (`e2e/oauth.go`, `e2e/journey_setup.go`, `e2e/journey_call.go`) logs in or hashes a password, so Argon2id is not expected to fall inside the barge window. That was checked by reading the helpers, not by measurement.
+For `1_<mode>` and `3_<mode>`, each call's setup (AI profile, default selection, OAuth client and grant, call creation) runs before the begin mark, so the marks bracket only the drive.
 
-Each drive call sends 1000 caller frames of 20 ms, about 20 s. The first 25 frames are loud and the rest are quiet. Each caller frame carries a sequence tag, and the simulator records the frames in order. `TestPerf` asserts correctness only: every call completes, every agent byte reaches its own Telnyx stream, the caller tags arrive in order, and at least 90% of the sent frames reach the provider in order (`assertCallerDuplex`). It never asserts a latency or throughput threshold. The journey's 2000 ms barge-in sanity bound is off on the perf path (`runJourneyBounded(…, 0)`), and stays at 2000 ms on the main journey.
+The exception is `barge_<mode>`. Its begin mark comes before the whole `runJourneyBounded` call (`perfBargeCall` in `e2e/perf_test.go`), and its end mark comes after it returns. That window therefore includes the whole journey: setup, the MCP session, the dial and media run with the barge, hangup, the outcome and turn checks, and recording finalization and download. The barge spans (about 3.5 to 8 s) are the barge-in measure plus this control-plane and teardown work. They are not a media-path duration. The helpers in that span (`e2e/oauth.go`, `e2e/journey_setup.go`, `e2e/journey_call.go`) do not log in or hash a password. This was checked by reading the helpers, not by measurement.
 
-Microbenchmarks, run once at the earlier commit `f04b0d7` (not the Compose commit), with this command:
+**Drive calls.** Each sends 1000 caller frames of 20 ms, about 20 s. The first 25 frames are loud and the rest are quiet. Each frame carries a sequence tag. `TestPerf` asserts correctness only: every call completes, every agent byte reaches its own Telnyx stream, the caller tags arrive in order, and at least 90% of sent frames reach the provider in order (`assertCallerDuplex`). It asserts no latency or throughput threshold. The journey's 2000 ms barge-in bound is off on the perf path (`runJourneyBounded(…, 0)`) and stays at 2000 ms on the main journey.
+
+**Microbenchmarks** ran once at `f04b0d7`, not at `cebda26`:
 
 ```sh
 mise exec -- go test -run '^$' -bench . -benchmem -count=10 ./internal/voicebridge/
 ```
 
-The output is in `bench/voicebridge.txt`. It was run at `f04b0d7`, the commit before this run, and was not rerun for `cebda26`. Between the two commits the only change under `internal/voicebridge` is the added `bench_test.go` itself, so the code being benchmarked is unchanged. The host's 1-minute load was not recorded for this command. Each row below is the median of 10 runs. The median is taken separately for ns/op (field `$3`), B/op (field `$7`) and allocs/op (field `$9`).
+The output is in `bench/voicebridge.txt`. The benchmark file `internal/voicebridge/bench_test.go` is absent at `f04b0d7` and present at `cebda26`, where it is the only change under `internal/voicebridge` (88 insertions). The `f04b0d7` tree therefore does not contain the benchmark file, and the record does not say how it was present when the command ran. Treat the benchmark provenance as unresolved. The production code under `internal/voicebridge` is the same at both commits. The host's 1-minute load was not recorded for this run. Each row below is the median of 10 runs, taken separately for ns/op (field `$3`), B/op (field `$7`) and allocs/op (field `$9`).
 
 ## Host and commit
 
@@ -111,7 +113,7 @@ The barge spans in this run are 7.33, 7.58 and 8.09 s for `realtime_ws` and 3.54
 
 `memory.peak` is the cgroup's lifetime peak since container start, including startup. It is not a per-window value. The three repetitions gave 82,866,176, 82,530,304 and 82,321,408 bytes (79.0, 78.7 and 78.5 MiB).
 
-**Memory and password hashing.** The server hashes passwords with Argon2id at setup, user creation and login (`internal/identity/password.go`). The perf test calls those paths for every user it creates. The test now creates and logs in every user before the first measured window, and runs the idle window before any admin setup, so no hashing falls inside a measured window. Earlier runs did not have this ordering and are superseded, so their numbers are not compared here.
+**Memory and password hashing.** The server hashes passwords with Argon2id at setup, user creation and login (`internal/identity/password.go`). The perf test creates and logs in every user before the first measured window, so no hashing falls inside a measured window.
 
 Observed timeline, from the samples and the `PERF_MARK` lines:
 
@@ -262,7 +264,7 @@ These are static limits in the code. They are not measured occupancy.
 | Held agent audio while the gate is closed | 256 KiB | `internal/telephony/telnyx/mediaserver.go` (`MaxHeldAgentBytes`). At production PCMU 8 kHz (one byte per sample, 8000 samples per second) this is about 33 s. Not configured in production: at 24 kHz 16-bit mono it would be about 5.5 s. |
 | Expired playout entries | 256 | `internal/audio/playout.go` (`MaxExpiredPending`) |
 | Recorder write queue | 256 entries | `internal/recording/recorder.go` (`writerQueue`) |
-| Ledger tolerance and grace (production) | 5 ms and 2 s | `internal/callstream/endpoint.go:266`, `voicebridge.New(leg, provider, 5ms, 2s)` |
+| Ledger tolerance and grace (production) | 5 ms and 2 s | `internal/callstream/endpoint.go:301`, `voicebridge.New(leg, provider, 5*time.Millisecond, 2*time.Second)` |
 
 Production does not use an adaptive jitter buffer. No non-test code constructs `telnyx.MediaHandler` or `StreamConfig`, which carry the `JitterFrames` setting. The production media path is `telnyx.NewMediaEndpoint` (`internal/callstream/endpoint.go`). Its only inbound reordering is the bounded RTP-timestamp reorder in `internal/telephony/telnyx/mediaserver.go` (`MaxInboundReorder`, 3 frames, about 60 ms): a late frame within that bound is forwarded in order, and a duplicate is dropped. Outbound agent audio is framed into 20 ms to 30 s chunks by `BridgeSink`.
 
