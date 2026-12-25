@@ -44,7 +44,7 @@ Run from the repository root after `mise install`.
 
 ## Contract coverage
 
-Each row names the contract and the test, script or document that verifies it. Test names are the ones in the repository today. Where a contract is verified only by a simulator, the row says so.
+Each row names the contract and the test, script or document that verifies it. Test names are the ones in the repository today. Rows that use a simulator say so.
 
 | Contract | Verified by |
 | --- | --- |

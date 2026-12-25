@@ -261,7 +261,7 @@ These routes are under `/api/preferences/...`. They are not in the OpenAPI docum
 - The response is `{"enabled", "acknowledged_at", "retention_days"}`. `retention_days` is the effective recording retention: the owner's stored value clamped to the installation maximum.
 - Each change writes a `recording.preference_changed` audit event. Its detail holds only `from_enabled` and `to_enabled`.
 - The admin user update accepts only `role` and `active`. It cannot change a user's recording setting.
-- A call's `record_effective` is true only when the request asked for recording and the owner had recording turned on when the call was accepted. It is cleared if the owner turns recording off before the media stream starts.
+- A call's `record_effective` is true only when the request asked for recording and the owner had recording turned on when the call was accepted. If the owner has turned recording off by the time the media stream starts, it is cleared then.
 
 ### Retention windows
 

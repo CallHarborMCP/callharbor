@@ -29,4 +29,4 @@ Tests use independent Telnyx, Realtime and GPT-Live simulators. Those tests exer
 - `web/`: React/TypeScript application; built assets are embedded into the Go binary.
 - `e2e/`: full production-container simulator tests; `web/tests-e2e/`: browser journeys and pinned visual captures.
 
-Run pinned tooling with `mise install`, then `mise exec -- bash scripts/verify-local.sh --quick`. The full command runs Docker and browser E2E with simulators and no paid/live providers. See [browser E2E](development/browser-e2e.md), [Compose E2E](development/compose-e2e.md), and [protocol feasibility](protocol/FEASIBILITY.md) for reproduction and evidence boundaries.
+Run pinned tooling with `mise install`, then `mise exec -- bash scripts/verify-local.sh --quick`. The full command runs Docker and browser E2E with simulators and no paid/live providers. See [browser E2E](development/browser-e2e.md), [Compose E2E](development/compose-e2e.md), and [protocol feasibility](protocol/FEASIBILITY.md) for reproduction and evidence.

@@ -232,9 +232,9 @@ An `ending` call is checked against Telnyx's `GET /v2/calls/{id}`. Only two answ
 end the call as not alive: `is_alive` false, or 404. The call then keeps the reason
 it already had, such as `hangup_requested`. Only the startup pass writes
 `restart_reconciled` for a call it ends. The 404 answer is not documented for this
-endpoint. CallHarbor reads it as not alive because Telnyx keeps the status of an
-ended call for 10 minutes and a live leg always has one. A wrong reading could end a
-live leg early or keep a dead one in `ending`.
+endpoint. Telnyx documents that call status stays available for 10 minutes after a
+call ends, so CallHarbor treats a missing status as a leg that is not alive. A wrong
+reading could end a live leg early or keep a dead one in `ending`.
 
 Every other answer is unknown, including every 422. For an unknown answer, or a leg
 Telnyx reports alive, the same hangup command is resent and the attempt is recorded,
@@ -258,7 +258,7 @@ the grace. Each part covers one delay:
 
 - The ring timeout covers the answer delay. With `retry_on_timeout` off, the dial
   ends at the timeout, so the leg is answered within it. This is the documented
-  behaviour of the dial, not a measured one.
+  behaviour of the dial.
 - The time limit covers the leg itself. The ring timeout is added to allow for the
   answer.
 - The grace covers the delay before the stream is set up.
