@@ -300,27 +300,6 @@ Estimates come only from `CALLHARBOR_CALL_COST_ESTIMATE_PER_MINUTE`. CallHarbor 
 built-in tariff, so an estimate is only as accurate as the rate the operator sets. An
 estimate is never presented as a provider charge.
 
-## Rollback past migrations 0007 and 0009
-
-No operator command runs a down-migration. `MigrateDown` is called only by tests.
-To go back to an earlier version, follow the restore procedure in
-[backup-restore.md](backup-restore.md#rollback). The notes below say what the
-down scripts drop. They are not a procedure.
-
-Migration `0007_call_telephony_grants` lets a grantee's call reference the owner's
-telephony profile. Its down script restores the owner-only foreign key. The down
-script fails with a foreign key violation while any call uses a profile granted to a
-user other than the call's owner. The retention sweep is the only code that calls
-`PurgeCall`, and no operator command or route exposes it.
-
-Migration `0009_call_safety` adds the per-user call policy, the cost columns and the
-hangup markers. Its down script drops:
-
-- **Per-user policies.** The `user_call_policies` table. Installation policy from the
-  environment still applies, but per-user values cannot be recovered.
-- **Cost data.** The estimate and provider cost columns. Calls are kept.
-- **Hangup markers.** The restart and sweep state for in-flight hangups.
-
 ## What is not yet verified
 
 Be clear about these when relying on calls in production:
