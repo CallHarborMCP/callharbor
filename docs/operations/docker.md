@@ -641,7 +641,7 @@ Run the steps from the install directory, in one shell. Steps 1 to 3 keep all da
 
    Expected: one volume name, `callharbor-data` unless you changed it or restored a backup; the image; and the paths of the key, the backups and the runtime settings file. If the volume name is empty, stop: there is no container to read it from. Run `docker compose up -d`, then repeat this step.
 
-3. **Remove the container and its network.** The data volume stays:
+3. **Remove the container and its network.** This ends calls in progress, so [check Diagnostics first](#stop-and-restart). The data volume stays:
 
    ```sh
    docker compose down
@@ -697,11 +697,49 @@ Do not delete the data volume or create a new master key to fix a startup error.
 
 | Message contains | Cause | Fix |
 | --- | --- | --- |
-| `required variable CALLHARBOR_… is missing a value` | `.env` lacks the setting, or the file is missing. | Set the value in `.env`. If the whole file is missing on an existing installation, do not start with a fresh copy of `example.env`, because it can name the wrong data volume. Follow case 3 in [If an install block stops](#if-an-install-block-stops). |
+| `required variable CALLHARBOR_… is missing a value` | `.env` lacks the setting, or the file is missing. | Set the value in `.env`. If the whole file is missing on an existing installation, do not start with a fresh copy of `example.env`, because it can name the wrong data volume. Follow [Rebuild a missing `.env`](#rebuild-a-missing-env). |
 | `no configuration file provided` | You are not in the install directory. | Go to the install directory and run the command again. |
 | `address already in use` | Another program uses the port. Find it with `sudo ss -ltnp`. | Stop that program, or set another `CALLHARBOR_HOST_PORT` in `.env` and change the proxy to match. |
 | `bind source path does not exist` | The file or directory in the message is missing. It is the master key or the backup directory. | Correct the path in `.env`. If the key is lost, restore it from your off-host copy; do not generate a new one. After you change a path, run `docker compose up -d --force-recreate callharbor`, because an existing container keeps the old path. |
 | `env file … not found` | The file that `CALLHARBOR_OPTIONAL_ENV_FILE` names is missing. | Correct the path in `.env`, or restore the file. |
+
+### Rebuild a missing `.env`
+
+Use this when `.env` is gone but the container and its data volume still exist. The container records the values it was created with. Do not run `docker compose down` or remove the container first.
+
+1. **Write the recorded values to a new `.env`.** Run this from the install directory. It changes no data, and stops if `.env` exists or if it does not find exactly one container for this directory:
+
+   ```bash
+   (
+     set -euo pipefail
+     [ ! -e .env ] || { echo 'refusing: .env already exists' >&2; exit 1; }
+     ID=$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$(pwd -P)" --filter label=com.docker.compose.service=callharbor --filter label=com.docker.compose.oneoff=False)
+     [ "$(grep -c . <<< "$ID")" = 1 ] || { echo 'refusing: expected exactly one CallHarbor container for this directory' >&2; exit 1; }
+     VALUES=$(docker inspect "$ID" --format 'CALLHARBOR_IMAGE={{.Config.Image}}
+   {{range .Mounts}}{{if eq .Destination "/data"}}CALLHARBOR_DATA_VOLUME={{.Name}}
+   {{else if eq .Destination "/backups"}}CALLHARBOR_BACKUP_PATH={{.Source}}
+   {{else if eq .Destination "/run/secrets/master.key"}}CALLHARBOR_MASTER_KEY_PATH={{.Source}}
+   {{end}}{{end}}{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}CALLHARBOR_HOST_PORT={{.HostPort}}
+   {{end}}{{end}}' | sed 's/^ *//; /^$/d')
+     [ "$(grep -c '=.' <<< "$VALUES")" = 5 ] || { echo 'refusing: a value is missing' >&2; echo "$VALUES" >&2; exit 1; }
+     umask 077
+     printf '%s\n' "$VALUES" > .env
+     cat .env
+   )
+   ```
+
+   Expected: five lines, with the image, data volume, backup path, key path and host port. If the block refuses because there is no container, keep every volume and key file, and do not start the service with a guessed volume name.
+
+2. **Add the runtime settings file by hand.** The container does not record its path. The install steps use `~/.config/callharbor/runtime.env`. If yours exists, add its absolute path to `.env` as `CALLHARBOR_OPTIONAL_ENV_FILE=`. Without this line, the service starts without its public URL and your other runtime settings.
+
+3. **Start the service.** If it is still running, this can end calls in progress, so [check Diagnostics first](#stop-and-restart):
+
+   ```sh
+   docker compose config --quiet && docker compose up -d
+   curl -fsS "http://$(docker compose port callharbor 8080)/readyz"
+   ```
+
+   Expected: `{"status":"ready"}`. Wait a few seconds and run `curl` again if it fails at first. Then sign in and check that your calls are there.
 
 ### CallHarbor keeps restarting
 

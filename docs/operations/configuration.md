@@ -48,7 +48,7 @@ Run these in order. Every command names its working directory and the result you
 
    Add or change `NAME=value` lines in that file. Do not put runtime settings in `.env`. Expected: the editor opens the file, and you save and close it.
 
-3. **Check the Compose inputs and apply the change.** Working directory: the install directory. Command:
+3. **Check the Compose inputs and apply the change.** This ends calls in progress, so [check Diagnostics first](docker.md#stop-and-restart). Working directory: the install directory. Command:
 
    ```sh
    docker compose config --quiet && docker compose up -d
