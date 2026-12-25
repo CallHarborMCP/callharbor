@@ -17,7 +17,7 @@ Source: `web/src/design/`. Components consume tokens and do not hard-code colour
 - `data-accent`: `blue` (default), `teal`, `violet` or `green`.
 - `data-density`: `comfortable` (default) or `compact`.
 
-Spacing (`--space-1` to `--space-6`), radius, control size (`--control-min`, 44px tap target), focus ring (`--focus-ring-width`, 3px) and motion durations are tokens. With reduced motion, `--motion-fast` and `--motion-base` are 0ms.
+Spacing (`--space-1` to `--space-4`, and `--space-6`), radius, control size (`--control-min`, 44px tap target), focus ring (`--focus-ring-width`, 3px) and motion durations are tokens. With reduced motion, `--motion-fast` and `--motion-base` are 0ms.
 
 ## Appearance preferences
 
@@ -32,7 +32,7 @@ A choice saved on one device applies on another after sign-in. `functional-gaps.
 
 - Desktop (above 768px): a sidebar with the brand, grouped navigation (Calls, Configuration and, for administrators, Administration), and the signed-in account at its foot. The sidebar is sticky at the top of the viewport and as tall as the viewport (`100vh`, or `100dvh` where supported). When its content is taller, it scrolls itself, so the account block and Sign out stay reachable (`design-system.css`, the `.ch-sidebar` rules).
 - Phone and tablet (768px and below): a compact sticky top app bar with the brand and a Menu button. Menu opens a panel (`aside.ch-sidebar`) with the same grouped navigation and the account block, in one column. The open panel is `position: fixed` under the bar, fills the space below it and scrolls itself when taller. At these widths `html` has `scroll-padding-top: var(--topbar-height)`, so a control that Tab or Shift+Tab reaches is scrolled clear of the bar.
-- No horizontal scrolling of the page. Visual baselines are captured at 320, 360, 390, 768, 1024 and 1440px.
+- No horizontal scrolling of the page. The widths captured for each screen are listed in [What is captured](../development/browser-e2e.md#what-is-captured).
 - Breakpoints in `design-system.css`: 768px (phone and tablet), 360px (narrow phone), 560px (two-column fields and grants), and 960px (dashboard and call-detail two-column layouts).
 - The calls list renders a table or a card list, chosen by `useMediaQuery(PHONE_QUERY)` at `(max-width: 768px)` (`useMediaQuery.ts`). Only the chosen layout is in the DOM.
 - Signed-out screens (setup, sign-in and the gate error) use `.ch-gate`. It centres one column of at most 26rem (`.ch-gate > *`).
@@ -47,7 +47,7 @@ A choice saved on one device applies on another after sign-in. `functional-gaps.
 - After a view change, focus moves to that view's h1.
 - At 768px and narrower, the Menu button has `aria-expanded` and `aria-controls`. Choosing a destination closes the panel. Escape closes it and returns focus to Menu. The Menu also closes on back and forward, and when the viewport becomes desktop. The closed panel is not in the tab order, and its Escape listener runs only while the panel is open.
 - Non-administrators see no Administration group. Opening `/users` or any `/admin/*` path shows "This page is available to administrators only." (`ADMIN_RESTRICTED_MESSAGE`, `adminAreas.ts`). The server still returns 403 for the underlying API.
-- Administrators see one "Administration" item with the full label, with no short form and no `aria-label`. `admin.spec.ts` checks that the label stays on one line at every width.
+- Administrators see one "Administration" item with the full label, with no short form and no `aria-label`. `admin.spec.ts` checks that the label stays on one line at 320, 360, 768 and 1440px.
 - Inside an administration area, a sub-navigation (`nav.ch-subnav`, labelled "Administration sections") sits above the h1. Its six links are real links, and the current one has `aria-current="page"`. Tab order is primary navigation, then the sub-navigation, then the h1 and content.
 
 ## Administration

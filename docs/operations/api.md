@@ -204,7 +204,7 @@ A call's recording is a two-channel 16-bit PCM WAV at the leg's sample rate. Cha
 - `GET /api/v1/calls/{call_id}/recording` returns the metadata (`RecordingMetadata` in the OpenAPI document). It never returns audio and never returns a storage path. The MCP tool `get_recording` returns the same fields.
 - `GET /api/v1/calls/{call_id}/recording/audio` returns the WAV audio.
 
-Both are owner-scoped. A call owned by another user and a call that does not exist return the same `404 not_found` with the body `call not found`. A call with no servable recording returns `404 not_found` with the body `recording not available`. That covers no recording row, a `failed` or `deleted` recording, and a finalized recording with no audio.
+Both are owner-scoped. A call owned by another user and a call that does not exist return the same `404 not_found` with the body `call not found`. A call with no servable recording returns `404 not_found` with the body `recording not available`. That covers no recording row, a `failed` or `deleted` recording, and a finalized recording with no audio. Owners who have not opted in to recording get the same response.
 
 Metadata returns `200` for a recording that is still in progress, with `status: recording`.
 
@@ -229,7 +229,7 @@ Audio is decrypted segment by segment. If a segment fails authentication after t
 
 ### Audit
 
-Every metadata read writes `recording.read`. Every audio read writes `recording.audio_read`. Refused reads are audited too, with `outcome` set to `denied` and a `reason` in the detail, such as `in_progress` or `unreadable`. The detail never holds file paths or audio. For audio reads it records the `Range` header, truncated to 64 characters. An audit write failure fails the request with `500` and the `internal` envelope.
+Every metadata read writes `recording.read`. Every audio read writes `recording.audio_read`. Refused reads are audited too, with `outcome` set to `denied` and a `reason` in the detail, such as `in_progress` or `unreadable`. The detail never holds file paths or audio. For audio reads it records the `Range` header, truncated to 64 bytes. An audit write failure fails the request with `500` and the `internal` envelope.
 
 ### Recording flags
 
@@ -288,7 +288,7 @@ These routes are under `/api/preferences/...`. They are not in the OpenAPI docum
   - `unavailable`
 - **Timing.** `timing_source` is `provider` (the voice provider's session timeline) or `local_receive` (when CallHarbor received the event). `generated_ms` and `played_ms` are `null` when unknown. `played_is_estimate` is `true` when `played_ms` is inferred rather than confirmed.
 - **Identifiers.** Provider identifiers appear as `correlation_id`, `provider_item_id` and `source_ids`.
-- **Page flags.** `quality_flags` on the page merges the call's stored flags with three derived ones: `transcript_in_progress` while the media run is open, `no_media_session` when the call never reached a media run, and `transcript_not_finalized` when an ended call has no finalized summary. `finalized` is `true` once the run has ended.
+- **Page flags.** `quality_flags` on the page merges the call's stored flags with three derived ones: `transcript_in_progress` while the media run is open, `no_media_session` when the call never reached a media run, and `transcript_not_finalized` when a transcript run started but the call ended without a finalized summary. `finalized` is `true` once a finalized summary is stored.
 
 The flags are open-ended strings, so clients must accept values they do not know. These flags have documented meanings:
 
@@ -302,7 +302,7 @@ The flags are open-ended strings, so clients must accept values they do not know
 | `playout_attribution_local` | Marks every Live agent turn. Its playout is attributed by local rules, not by the provider. |
 | `playout_updated` | Playout evidence changed after the final text, without the text changing. |
 | `provider_id_invalid` | An oversized provider identifier was dropped, not stored, and not remembered for replay. The protocol adapters already end the session on any provider id over 128 bytes, so this flag is a backstop. |
-| `transcript_not_finalized` | The call ended without a finalized transcript summary. |
+| `transcript_not_finalized` | A transcript run started, but the call ended without a finalized transcript summary. |
 | `corrected` | The final text changed after a final revision had been written. |
 
 The rest of the vocabulary is `caller_transcript_unavailable`, `transcript_in_progress`, `no_media_session`, `two_party_incomplete`, `agent_text_includes_unplayed`, `agent_text_not_played`, `playout_unconfirmed`, `timing_local_receive`, `turns_grouped_locally`, `events_dropped`, `text_truncated`, `provider_turn_incomplete`, `out_of_order_fragments`, `agent_transcript_missing` and `unexpected_caller_transcription_ignored`. Their producers are in `internal/transcript/recorder.go`.
@@ -414,7 +414,7 @@ Every call has two separate facts. Neither implies the other.
 - `technical_status` says what the telephony and media path did: `queued`, `initiating`, `ringing`, `active`, `ending`, `ended` or `failed`. A successful dial or a normal hangup reaches `ended` without any claim about the task.
 - `task_outcome` says whether the task was achieved: `success`, `partial`, `failed` or `unknown`. It is `null` until the outcome is evaluated.
 
-A normal hangup is never `success`. A call that ends `ended` with no evidence of the task being done is `unknown`, not `success`.
+A normal hangup is never `success`. A call that was never answered is `failed`, with a technical reason code. An answered call with no verified evidence of the task being done is `unknown`.
 
 `details.task_assessment` gives the reasoning behind `task_outcome`. It is `null` until an outcome is recorded. Then it is an object:
 
@@ -482,7 +482,7 @@ Task codes name why the outcome is what it is:
 
 ### Deciding the outcome
 
-- `success` needs a success reason, every brief constraint reported and respected, and every criterion reported met and verified. A brief with no criteria needs at least one verified met quote. Quotes may be given at the outcome level (`evidence_quotes`) for this.
+- `success` needs a success reason, every brief constraint reported and respected, every criterion reported met and verified, a finalized transcript and no media failure. A brief with no criteria needs at least one verified met quote. Quotes may be given at the outcome level (`evidence_quotes`) for this.
 - `partial` needs at least one verified, met criterion. A partial claim with a success reason is `assessment_contradictory`.
 - `failed` needs at least one verified quote, on any criterion or at the outcome level, such as a refusal or a voicemail greeting. A failed claim with a success reason is `assessment_contradictory`.
 - Whether each brief constraint was respected is the voice model's report (`respected: true`). It is not verified against the transcript evidence. Only the criteria are checked against the callee's words.
@@ -497,17 +497,17 @@ The outcome is assessed only from the voice session that handled the call. No ot
 - On `live_ws` calls no assessment is collected. The result carries `assessment_unsupported` and is `unknown`, unless the call was never answered.
 - A report that fails validation is stored only as an invalid marker, never its raw arguments. It adds `assessment_invalid`. CallHarbor acknowledges an invalid report that has a usable call id with the function output `{"status":"invalid"}`, so the model's call does not wait. A report with no usable call id has nothing to answer and gets no acknowledgement. A usable report is acknowledged with `{"status":"recorded"}`. A report with no response id is still acknowledged as recorded, as the protocol requires, but it is never stored as an assessment.
 - The report's criteria and constraints are bounded to 20 items each, the same limit as the brief's success criteria and constraints.
-- Evidence cites the callee's words only. The stored caller transcript on `realtime_ws` calls is model-derived and approximate, so it is never quoted as evidence.
+- Evidence cites the callee's words only. On `realtime_ws` calls the callee's stored text is model-derived and approximate. It can be quoted as evidence, and verification proves only that the quoted words appear in that stored text.
 - A report is evidence only when its own response's `response.done` completes with status `completed`. A report whose response is cancelled, incomplete or failed, or never reports done, yields `unknown` with `assessment_missing`. This is emulator-verified only.
-- Whether the real Realtime endpoint accepts this tool and calls it reliably is **unverified** (open risk R19 in [FEASIBILITY.md](../protocol/FEASIBILITY.md)). Until that is checked, a missing report yields `unknown` with `assessment_missing`, and a failed or invalid report yields `unknown` with `assessment_invalid`.
+- Whether the real Realtime endpoint accepts this tool and calls it reliably is **unverified** (open risk R19 in [FEASIBILITY.md](../protocol/FEASIBILITY.md)). Until that is checked, a missing report, or one whose response failed, yields `unknown` with `assessment_missing`, and an invalid report yields `unknown` with `assessment_invalid`.
 
 ### Timing
 
-A terminal call is evaluated once its transcript is finalized, or 2 minutes after it ended, whichever comes first. When there is no finalized transcript, a call that hung up before its answered signal arrived can still be completed by a late answered signal within that time. A transcript that is still unfinished after 2 minutes is reported as `transcript_incomplete`. The outcome is recorded once and is not changed later.
+A terminal call is evaluated once its transcript is finalized, or 2 minutes after it ended, whichever comes first. When there is no finalized transcript, a call that hung up before its answered signal arrived can still be completed by a late answered signal within that time. A transcript that started but is still unfinished after 2 minutes is reported as `transcript_incomplete`. An answered call with no transcript run is reported as `transcript_unavailable`. The outcome is recorded once and is not changed later.
 
 ### Outcomes for existing calls
 
-Migration `0010_task_outcome` adds the task-outcome columns with no value, so every call that existed before it is unassessed. The migration does not backfill outcomes. The worker assesses those terminal calls in batches of `BatchSize` (16 by default) per tick, oldest ended first. Until a call's batch runs, `task_outcome` and `task_assessment` are `null`.
+Migration `0010_task_outcome` adds the task-outcome columns with no value, so every call that existed before it is unassessed. The migration does not backfill outcomes. The worker assesses those terminal calls in batches of `BatchSize` (16 by default) per tick, oldest ended first. Until a call's batch runs, `task_outcome` and `task_assessment` are `null`. An answered call with no voice-session report becomes `unknown` with `assessment_missing`. `assessed_at` is the time the worker recorded the outcome, not the time the call ended.
 
 ## User sessions and connections
 
@@ -527,7 +527,7 @@ The administrator user lists also carry two additive integers, on `GET /api/user
 - `active_sessions`: web sessions that would still authenticate now. They are not revoked, not past the absolute expiry, and were last seen within the 30-minute idle window.
 - `oauth_connections`: OAuth grant families that are not revoked.
 
-Other users see the base view without these fields. The contract is `SessionsRevoked` in `api/openapi.json`.
+Only administrators see these fields. A non-administrator gets `403` on `GET /api/users`. On `GET /api/users/{id}` they get the base view for their own id, and `403` for any other id. The contract is `SessionsRevoked` in `api/openapi.json`.
 
 ## Audit log
 
@@ -554,10 +554,10 @@ Filters, all optional and combined with AND:
 Rules that apply to the log:
 
 - A refused read is audited as `audit.read` with outcome `denied`, and the caller gets `403`. A successful read is not audited, so reading the log does not add rows to it.
-- `detail` is the stored JSON parsed as an object. A value that does not parse as an object is returned as `{}`, so one bad row cannot fail a page.
-- The writers of `detail_json` hold fixed codes, counts and setting values. They never store a secret, token, session value, key, recording path or transcript text. Two details carry caller-supplied text: `admin.content_access` stores the typed `reason` (3 to 200 characters, trimmed), and `recording.audio_read` stores the request's `Range` header, truncated to 64 characters.
+- `detail` is the stored JSON parsed as an object. A value that does not parse as an object, or is longer than 4096 bytes, is returned as `{}`, so one bad row cannot fail a page.
+- The writers of `detail_json` hold fixed codes, counts and setting values. They never store a secret, token, session value, key, recording path or transcript text. Two details carry caller-supplied text: `admin.content_access` stores the typed `reason` (3 to 200 characters, trimmed), and `recording.audio_read` stores the request's `Range` header, truncated to 64 bytes.
 
-The table below covers the administrator AI settings and AI-profile sharing actions only:
+The table below covers the administrator AI settings and AI-profile sharing actions only. A `denied` row records the caller's real role. A request with no session is not audited.
 
 | Action | Written when |
 | --- | --- |
@@ -582,7 +582,7 @@ The contract is `AuditEventsPage` in `api/openapi.json`. The indexes behind the 
 
 AI profiles are served under `/api/v1/ai-profiles`, as listed in the routes above. They use the browser session, and mutations also need the `X-CSRF-Token` header. A granted profile appears only in the list. Reading, changing or validating a profile by id is for its owner, and anyone else gets `404 not_found`, the same as for a missing one.
 
-- **Error codes.** The codes are those in [Errors](#errors). On these routes they are `unauthenticated` (401), `forbidden` (403, a missing or wrong CSRF token), `not_found` (404), `invalid_input` (400, including a non-JSON content type, invalid JSON and unknown fields), `conflict` (409, a name clash, a profile in use, or a stale validation), `rate_limited` (429), `unavailable` (503, the master key is missing or validation is disabled) and `internal` (500). The `message` is a fixed English string for each case.
+- **Error codes.** The codes are those in [Errors](#errors). On these routes they are `unauthenticated` (401), `forbidden` (403, a missing or wrong CSRF token), `not_found` (404), `invalid_input` (400, including a non-JSON content type, invalid JSON and unknown fields), `conflict` (409, a name clash, a profile in use, or a stale validation), `rate_limited` (429), `unavailable` (503, the master key is missing or validation is disabled) and `internal` (500). The `message` is a fixed English string for each case and never echoes input, provider text or a secret.
 - **Deprecated alias.** `/api/ai-profiles`, with `/{id}`, `/{id}/default` and `/{id}/validate`, is served by the same handler. It is deprecated. The web UI uses `/api/v1/ai-profiles`. Clients should read `error.code` from the list above and use `error.message` for display.
 - **Ids.** The server generates `id` as `ai_` plus 22 base64url characters. A request that sends `id` is refused with `400 invalid_input`, because the field is not accepted.
 - **Concurrency.** `updated_at` is the stored revision. A validation that finishes after the profile changed returns `409 conflict` and does not overwrite the newer edit.
@@ -597,7 +597,7 @@ These routes use the browser session. Each mutation also needs the `X-CSRF-Token
 - **`GET /api/v1/chatgpt-connection`** returns `status` (`not_connected`, `connected`, `reauth_required`, `plan_usage_disabled` or `disconnected`), `email`, `connected_at`, `access_expires_at` and `plan_usage_enabled`.
 - **`POST .../authorize`** takes `{}` and returns `201` with `authorization_url`, `redirect_uri` and `expires_at`. The redirect is `http://127.0.0.1:1455/auth/callback`. It returns `429 rate_limited` when five sign-ins are already waiting for the owner.
 - **`POST .../callback`** takes `{"callback_url": "..."}`, the full address the browser showed after approval. It returns `200` with the connection.
-  - An invalid callback returns `400 invalid_input` with the fixed message "The pasted ChatGPT link is not valid for this sign-in. Start again and paste the full link from the browser." This covers a malformed or mismatched address, an unknown, expired or used sign-in, and `access_denied`.
+  - An invalid callback returns `400 invalid_input` with the fixed message "The pasted ChatGPT link is not valid for this sign-in. Start again and paste the full link from the browser." This covers a malformed or mismatched address, an unknown, expired or used sign-in, an invalid identity token, and `access_denied`.
   - A different ChatGPT account returns `409 conflict` with "This is a different ChatGPT account. Disconnect first to switch accounts." After a disconnect, the next sign-in may complete with any account.
   - A provider that cannot be reached returns `503 unavailable` with "ChatGPT could not be reached. Try again shortly."
   - A provider that rejects this server's client returns `503 unavailable` with "ChatGPT sign-in is not configured correctly on this server."
@@ -607,7 +607,7 @@ These routes use the browser session. Each mutation also needs the `X-CSRF-Token
 - **`GET .../models`** returns `200` with `models` (each `id` and `display_name`), `fetched_at` and `voice_capability: "unverified"`.
   - It returns `409 conflict` when the owner is not connected or must sign in again.
   - A provider refusal on this list moves the saved sign-in to `reauth_required` in the same step, so the status never shows connected with a dead token.
-  - It returns `503 unavailable` when the provider fails, or when the provider rejects this server's ChatGPT client (fixed message: "ChatGPT sign-in is not configured correctly on this server.").
+  - It returns `503 unavailable` with "ChatGPT could not be reached. Try again shortly." when the provider fails or rejects this server's ChatGPT client.
 
 Errors use the fixed messages above. They never include provider text, input echoes or tokens.
 
@@ -673,18 +673,18 @@ Where a reason is listed, the message starts with it, then a colon and a short e
 The response is `200` with `{"call_id", "technical_status", "task_outcome"}`. It is the state the request leaves the call in:
 
 - A live call reports `ending` until Telnyx confirms the hangup.
-- A call that has not been dialed is ended without a dial.
+- A queued call, which has not been dialed, becomes `failed` without a dial.
 - A repeat request returns the current state. For a call still `ending`, it may send the hangup again. Every send carries the same command id, so Telnyx receives one distinct command.
 
 The MCP tool `hangup_call` does the same for the caller's own calls. It needs the `mcp:call` scope. MCP actors are never administrators.
 
-Only a successful hangup and a cross-owner refusal write a `call.hangup` audit row. A `404` for a missing call, an invalid `call_id`, a missing scope, and a CSRF refusal write none. See the [calls reference](calls-reference.md#emergency-hangup).
+Only a successful hangup and a cross-owner refusal write a `call.hangup` audit row. A missing call (`404`), an invalid `call_id` (`400`), a missing scope (`403`) and a CSRF refusal (`403`) write none. See the [calls reference](calls-reference.md#emergency-hangup).
 
 The web app's call detail view shows call information only and has no hang-up control. End calls through the REST route or MCP.
 
 ## Call policy
 
-Each user's effective call policy combines the installation settings with an administrator's per-user overrides. Overrides can only tighten a limit: the effective value is the stricter one.
+Each user's effective call policy combines the installation settings, the global defaults and an administrator's per-user overrides. For a numeric limit, a per-user override replaces the global default, and may be looser than it. The result never exceeds the installation value.
 
 - `GET /api/v1/call-policy` returns the caller's own effective policy.
 - The admin routes `GET` and `PUT /api/v1/users/{user_id}/call-policy` return the stored overrides and the effective result for one user.
@@ -715,7 +715,7 @@ The precedence is described in [admin.md](admin.md#call-policy-precedence).
 - `recordings_bytes` and `recording_files`: the size and count of regular files under the recordings tree.
 - `recordings_by_status`: recording rows counted for each of `recording`, `complete`, `partial`, `failed` and `deleted`.
 - `retention_policy`: the defaults and maximums, `recording_default_days`, `recording_max_days`, `transcript_default_days`, `transcript_max_days`, `audit_retention_days`, `backup_retention_days` and `sweep_interval_seconds`.
-- `last_sweep`: the last retention pass, with its counts only, or `null` before the first pass has finished. It holds counts such as `recordings_deleted`, `calls_purged`, `staging_dirs_removed` and `errors`.
+- `last_sweep`: the last retention pass, or `null` before the first pass has finished. It holds `finished_at` and counts such as `recordings_deleted`, `calls_purged`, `staging_dirs_removed` and `errors`.
 
 A non-administrator gets `403`, and an anonymous request gets `401`. The response never includes a filesystem path. The schema is `StorageUsage` in `api/openapi.json`. See [retention.md](retention.md).
 
@@ -766,7 +766,7 @@ Successful administrator audit-log reads are not audited, as described under [Au
 
 These routes are outside `/api/v1` and are not in the OpenAPI document. They handle the browser session, the caller's own account and the administrator user list.
 
-- `GET /api/setup`: whether first-run setup is complete.
+- `GET /api/setup`: returns `setup_required`, which is `true` until first-run setup is complete.
 - `POST /api/setup`: create the first administrator.
 - `POST /api/session`: sign in.
 - `GET /api/session`: the signed-in user and the CSRF token.

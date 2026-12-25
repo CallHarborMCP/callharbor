@@ -88,14 +88,14 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `build_floss_tools` | SHOULD | Met | Go, Node, npm and Docker are FLOSS |
 | `test` | MUST | Met | scripts/verify-local.sh: Go tests with -race, Vitest, Playwright, Compose E2E (full mode) |
 | `test_invocation` | SHOULD | Met | README.md and CONTRIBUTING.md: scripts/verify-local.sh |
-| `test_most` | SUGGESTED | Partial | Go statement coverage 83.2%, React statement coverage 91.7% (both measured 2026-12-15; see Coverage under Verification evidence). Go branch coverage is not measured; React branch coverage 87.04% is reported, not gated |
+| `test_most` | SUGGESTED | Partial | Go statement coverage 80.8%, React statement coverage 92.36% (both measured 2026-12-25; see Coverage under Verification evidence). Go branch coverage is not measured; React branch coverage 87.78% is reported, not gated |
 | `test_continuous_integration` | SUGGESTED | Met | .github/workflows/required.yml on push and pull_request |
 | `test_policy` | MUST | Met | CONTRIBUTING.md "Testing policy" |
 | `tests_are_added` | MUST | Met | 32 of 33 `feat` commits on first-parent main since 2026-06-15 changed test files (path-pattern count). The exception is 85ba56c, which changed no test file |
 | `tests_documented_added` | SUGGESTED | Met | CONTRIBUTING.md "Acceptable contributions" and "Testing policy" |
-| `warnings` | MUST | Met | verify-local.sh: gofmt, go vet, golangci-lint (0 issues, observed 2026-12-15); ESLint --max-warnings 0; tsc strict |
+| `warnings` | MUST | Met | verify-local.sh: gofmt, go vet, golangci-lint (0 issues, observed 2026-12-25); ESLint --max-warnings 0; tsc strict |
 | `warnings_fixed` | MUST | Met | Strict ESLint found a real defect in web/src/calls/detailFormat.ts; fixed with a regression test in web/src/calls/detailFormat.test.ts (observed 2026-12-15) |
-| `warnings_strict` | SUGGESTED | Met | Met where practical. Web: strict and stylistic typescript-eslint, eslint-plugin-security, zero warnings, tsc strict. Go: golangci-lint standard linters plus errorlint, nilerr, unconvert, predeclared, sqlclosecheck, rowserrcheck (.golangci.yml), gosec and go vet, zero issues (observed 2026-12-15). bodyclose, noctx and contextcheck are not enabled. A one-off run found 9 findings in production Go code (8 contextcheck, 1 noctx), not individually triaged, and about 70 in tests and simulators |
+| `warnings_strict` | SUGGESTED | Met | Met where practical. Web: strict and stylistic typescript-eslint, eslint-plugin-security, zero warnings, tsc strict. Go: golangci-lint standard linters plus errorlint, nilerr, unconvert, predeclared, sqlclosecheck, rowserrcheck (.golangci.yml), gosec and go vet, zero issues (observed 2026-12-25). bodyclose, noctx and contextcheck are not enabled. A one-off run found 9 findings in production Go code (8 contextcheck, 1 noctx), not individually triaged, and about 70 in tests and simulators |
 | `know_secure_design` | MUST | Owner | Human attestation required; an agent claim is not evidence |
 | `know_common_errors` | MUST | Owner | Human attestation required; docs/security/threat-model.md lists the classes covered |
 | `crypto_published` | MUST | Met | Argon2id (golang.org/x/crypto/argon2, internal/identity/password.go); Ed25519 and AES-GCM from the Go standard library |
@@ -161,10 +161,10 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `interfaces_current` | SHOULD | Met | api/openapi.json and api/mcp/tools.json are checked against the served routes and schemas by internal/api/ai_profiles_contract_test.go and internal/mcp/contract_test.go |
 | `automated_integration_testing` | MUST | Met | required.yml runs on push and pull_request to main |
 | `regression_tests_added50` | MUST | Met | 19 of 25 `fix` commits (excluding `fix(deps)`) on first-parent main since 2026-06-15 changed test files. This is a commit-title heuristic: some fixes are lint, coverage or test-determinism changes rather than product bugs, and fixes inside feat PRs are not counted |
-| `test_statement_coverage80` | MUST | Met | Go 83.2% and React 91.7% statements (measured 2026-12-15; see Coverage under Verification evidence), gated at 80% in web/vite.config.ts |
+| `test_statement_coverage80` | MUST | Met | Go 80.8% and React 92.36% statements (measured 2026-12-25; see Coverage under Verification evidence), gated at 80% in web/vite.config.ts |
 | `test_policy_mandated` | MUST | Met | CONTRIBUTING.md "Testing policy" (the policy is public) |
 | `tests_documented_added` | MUST | Met | CONTRIBUTING.md "Acceptable contributions" and "Testing policy" |
-| `warnings_strict` | MUST | Met | Met where practical. Web: strict and stylistic typescript-eslint, eslint-plugin-security, zero warnings, tsc strict. Go: golangci-lint standard linters plus errorlint, nilerr, unconvert, predeclared, sqlclosecheck, rowserrcheck (.golangci.yml), gosec and go vet, zero issues (observed 2026-12-15). bodyclose, noctx and contextcheck are not enabled. A one-off run found 9 findings in production Go code (8 contextcheck, 1 noctx), not individually triaged, and about 70 in tests and simulators |
+| `warnings_strict` | MUST | Met | Met where practical. Web: strict and stylistic typescript-eslint, eslint-plugin-security, zero warnings, tsc strict. Go: golangci-lint standard linters plus errorlint, nilerr, unconvert, predeclared, sqlclosecheck, rowserrcheck (.golangci.yml), gosec and go vet, zero issues (observed 2026-12-25). bodyclose, noctx and contextcheck are not enabled. A one-off run found 9 findings in production Go code (8 contextcheck, 1 noctx), not individually triaged, and about 70 in tests and simulators |
 | `implement_secure_design` | MUST | Met | Implementation, not an attestation: threat-model control-to-test mapping and the Saltzer and Schroeder table in docs/security/threat-model.md. know_secure_design remains Owner |
 | `crypto_weaknesses` | MUST | Met | No weak default algorithms in production Go code |
 | `crypto_algorithm_agility` | SHOULD | Unmet | Algorithms are fixed; the secrets format is versioned (key version) but there is no algorithm-selection mechanism |
@@ -298,7 +298,9 @@ diff "$W/h1" "$W/h2" && echo "identical"
 git log --since=2026-06-15 --first-parent main --format='%h' --grep='^feat' -E | while read -r c; do
   git show --name-only --format= "$c" | grep -qE '_test\.go$|\.test\.[jt]sx?$|-test\.sh$|/tests-e2e/|^e2e/' || git log -1 --format='no test file: %h %s' "$c"
 done
-git log --since=2026-06-15 --first-parent main --format='%h %s' | grep -E '^[0-9a-f]+ fix' | grep -v 'fix(deps)' | wc -l
+git log --since=2026-06-15 --first-parent main --format='%h %s' | grep -E '^[0-9a-f]+ fix' | grep -v 'fix(deps)' | { t=0; n=0; while read -r c _; do
+  t=$((t+1)); git show --name-only --format= "$c" | grep -qE '_test\.go$|\.test\.[jt]sx?$|-test\.sh$|/tests-e2e/|^e2e/' && n=$((n+1))
+done; echo "$n of $t fix commits changed test files"; }
 
 # Advisory dates
 curl -s https://vuln.go.dev/ID/GO-2026-6974.json | jq -r '.published'
@@ -308,7 +310,7 @@ gh api graphql -f query='query{ securityAdvisory(ghsaId:"GHSA-q7gw-24fr-5p69"){ 
 - **Binary and web reproducibility:** reproduced 2026-12-25 on the same host with the commands in the reproduction block. This is not a scripted CI check. The container image digest is not claimed bit-for-bit reproducible (layer metadata).
 - **Advisories:** GHSA-q7gw-24fr-5p69 / GO-2026-6974 (published 2026-11-13 on GitHub; 2026-11-23 in the Go vulnerability database) and GHSA-rrfc-gjm9-cgrj / GO-2026-6975 (published 2026-11-13 on GitHub) are both fixed by otel v1.47.0 in go.mod at all three release tags.
 - **Secret history:** `gitleaks git --log-opts=--all` reports one `generic-api-key` hit in `internal/telephony/telnyx/client_test.go` at `2751ed4dad`. It is the synthetic placeholder `KEY_test_0123456789abcdef`, reachable only from `origin/feat/dev-9-telnyx-call-control` (an unmerged branch), not from `main`. The current code uses `"unit-test-placeholder-token" // gitleaks:allow`.
-- **Coverage:** measured 2026-12-15 with the full local verify-local.sh: Go statement coverage 83.2% (gate 80%), React statements 91.7% (gate 80%, `web/vite.config.ts`), React branches 87.04% (reported, not gated). Go branch coverage is not measured.
+- **Coverage:** measured 2026-12-25 with the full local verify-local.sh: Go statement coverage 80.8% (gate 80%), React statements 92.36% (gate 80%, `web/vite.config.ts`), React branches 87.78% (reported, not gated). Go branch coverage is not measured.
 - **Pinned tool versions** (`.mise.toml`, 2026-12-25): golangci-lint 2.16.0, gosec 2.31.0, gitleaks 8.30.1, govulncheck 1.11.0. Web checks run through `npm run lint` (ESLint with `--max-warnings 0`) and `tsc` in strict mode.
-- **Observed results** (dates given): golangci-lint 2.16.0 reported 0 issues with the enabled linters (2026-12-15). gosec 2.30.0 was used in an earlier run (2026-12-15) whose result is not recorded here. The current pin is 2.31.0 and has not been run for this page. A one-off run of bodyclose, noctx and contextcheck (2026-12-15) reported 9 findings in production Go code and about 70 in tests and simulators; these are not triaged and not enabled.
-- **Dependencies:** `npm audit` reported 0 vulnerabilities (2026-12-15).
+- **Observed results** (dates given): golangci-lint 2.16.0 reported 0 issues with the enabled linters, and gosec 2.31.0 reported 0 issues (both 2026-12-25). A one-off run of bodyclose, noctx and contextcheck (2026-12-15) reported 9 findings in production Go code and about 70 in tests and simulators; these are not triaged and not enabled.
+- **Dependencies:** `npm audit` reported 0 vulnerabilities (2026-12-25). GO-2026-5024 does not affect this project: it is fixed in `golang.org/x/sys` v0.44.0, and `go.mod` uses v0.51.0.
