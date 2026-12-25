@@ -117,7 +117,7 @@ shared with you. Use either to place calls.
 2. Read the result.
 
 Expected result: the status is **Verified** and a notice reads
-"<name> is verified." Otherwise the status is **Failed**, and the profile shows the
+"*name* is verified." Otherwise the status is **Failed**, and the profile shows the
 reason as a message. Fix the setting it names, then validate again.
 
 Validation checks the API key, the Call Control application (active, and with
@@ -279,7 +279,7 @@ once, and `openssl` makes 32 hex characters, which is within the 128-character l
 ```sh
 IDEM_KEY=$(openssl rand -hex 16)
 BODY=$(jq -n --arg p "$PROFILE_ID" --arg to "$DEST" \
-  '{profile_id:$p, to:$to, objective:"This is a test call from CallHarbor. Say hello, then end the call.", max_duration_seconds:120}')
+  '{profile_id:$p, to:$to, objective:"This is a test call from CallHarbor. Greet the person and say that this is a test.", max_duration_seconds:120}')
 printf '%s' "$BODY" | curl -sS -b "$JAR" -X POST "$BASE_URL/api/v1/calls" \
   -H 'Content-Type: application/json' \
   -H "X-CSRF-Token: $CSRF_TOKEN" \
@@ -334,13 +334,16 @@ is `ended` or `failed`. The progress field is `technical_status`. Its values are
 | `failed` | The call did not connect, or setup failed. `outcome_reason_code` says why. |
 
 Not every call goes through every state. A call that is not answered goes from
-`ringing` to `failed`, whatever the hangup reason. It never reaches `active`. An
-answered call goes from `active` to `ending` and then `ended`. Check
+`ringing` to `failed`, whatever the hangup reason. It never reaches `active`. When the
+other side hangs up an answered call, it goes from `active` to `ended`. When CallHarbor
+ends the call, it goes to `ending` first, and then to `ended`. Check
 `details.outcome_reason_code` on a `failed` or `ended` call. For the codes, see
 [Failures](#failures).
 
-Expected result on the phone: the destination rings from your caller number. When
-it answers, the AI speaks the objective.
+Expected result on the phone: the destination rings from your caller number. Answer
+it and say hello. CallHarbor gives the AI the objective as an instruction and does not
+ask it to speak first, so it may stay silent until you speak. Hang up when you have
+heard a reply. The AI cannot hang up the call itself.
 
 #### Stopping a call
 
@@ -355,7 +358,8 @@ cat "$WORK/hangup.json"; echo
 Expected result: `hangup HTTP 200`, with `call_id`, `technical_status` and
 `task_outcome`. The response shows that CallHarbor accepted the request and recorded
 the change. It does not show that Telnyx has ended the leg, so poll the call to
-confirm. The owner or an administrator can hang up a call. Other users get `404`
+confirm. The status stays `ending` until Telnyx confirms the hangup. Without that
+confirmation, CallHarbor keeps checking the call and sends the hangup again. The owner or an administrator can hang up a call. Other users get `404`
 `not_found`.
 
 In MCP, call `hangup_call` with the `call_id`. The web UI has no hang-up control.
@@ -441,10 +445,11 @@ reasons comes before the call is answered:
 | `dial_rejected` | Telnyx answered with a 4xx error, so it refused the dial. | Read the server log line `dial rejected` for the status. Fix the profile, validate it, and place a new call. |
 | `dial_unconfirmed` | The dial may or may not have reached Telnyx. The request timed out, failed in transit, got a 5xx, or the server stopped. A call that was dialing when the server stopped also gets this after a restart. | Check the Telnyx portal for a call from your number before you retry. Do not retry blindly. |
 | `no_answer` | The phone rang for `CALLHARBOR_RING_TIMEOUT_SECONDS` and nobody answered. | Expected if nobody answered. Try again later. |
+| `busy`, `rejected` | The line was busy, or the call was refused. | Try again later, or check the destination. |
 | `ai_dial_failed` | The call was answered, but CallHarbor could not open the AI session. The AI profile's connection or key failed. | Check the server log for the AI profile error. Fix the AI profile (step 6) and place a new call. |
 | `capability_mismatch` | The AI profile's protocol does not support the call's audio format or two-party transcript. | Choose a protocol the server supports for the AI profile (step 6). |
 | `media_failed` | The call was answered, and the media stream ended with an error. One possible cause is a proxy that does not forward WebSocket upgrades. | Check the proxy forwards WebSocket upgrades to `/telnyx/calls/`, and that `CALLHARBOR_PUBLIC_URL` is reachable from the internet. |
-| `caller_silence` | The call was answered, but the caller said nothing for the silence limit. | Expected for a silent line. Retry with a live person on the destination. |
+| `caller_silence` | The call was answered, then neither side was heard for 30 seconds. | Speak first when you answer. If you did and heard nothing back, check the AI profile and the server log. |
 
 The `ai_dial_failed` and `capability_mismatch` rows happen after answer, when the
 media stream starts and CallHarbor opens the AI session. The `max_duration`,
@@ -464,8 +469,8 @@ What you see:
   `status` `401`. The line does not give the reason. The `webhook event rejected` line
   is written only after the signature passes, so it does not appear for this refusal.
 - **The call** stays `initiating`, because the `call.initiated` event that moves it to
-  `ringing` is refused. After the ring timeout and a grace period, CallHarbor ends the
-  call with `reconcile_timeout`, and logs `overdue call ended`. Read the reason in
+  `ringing` is refused. After the ring timeout and a grace period, CallHarbor moves
+  the call to `ending` with `reconcile_timeout`, and logs `overdue call ended`. Read the reason in
   `details.outcome_reason_code`.
 
 To fix it, copy the public key again from **Keys & Credentials > Public Key** in
@@ -504,7 +509,7 @@ AI provider. The following are unverified:
 - **The webhook public key is checked only on a call.** Validation does not check
   it. Only a call shows whether the public key verifies Telnyx's signatures.
 - **Live call behaviour.** The callback, media stream, ringing, hangup and timing
-  are tested only against in-process fakes. See
+  are tested only against simulated Telnyx and AI services. See
   [What is not yet verified](calls-reference.md#what-is-not-yet-verified) for the
   full list.
 - **Cost delivery.** Provider costs appear only if Telnyx sends `call.cost` with

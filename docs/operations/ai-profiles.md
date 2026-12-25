@@ -10,7 +10,7 @@ Each profile has one voice endpoint. CallHarbor checks the protocol and the audi
 2. Have one of these ready:
    - An API key for a voice endpoint, or
    - A ChatGPT account that you are allowed to use for voice (see [ChatGPT account](#chatgpt-account-sign-in-with-chatgpt)).
-3. For an API key, the server needs its master key. Without it, the server cannot store keys or ChatGPT sign-ins. See [secrets.md](secrets.md).
+3. The server needs its master key. Without it, the server cannot store keys or ChatGPT sign-ins. See [secrets.md](secrets.md).
 4. The endpoint must be reachable from the **server**, not from your browser.
 5. Validation opens a live provider session. The provider may bill for it. Check your provider's billing before you validate often.
 
@@ -23,7 +23,12 @@ The protocol is always chosen by you. CallHarbor never infers it from the model 
 | `realtime_ws` | Realtime (WebSocket) | A Realtime WebSocket endpoint, typically `wss://…/v1/realtime` | Adds the model as a `model` query parameter. Do not put `model` in the URL yourself |
 | `live_ws` | GPT-Live (WebSocket) | A GPT-Live session endpoint, typically `wss://…/v1/live/sessions` | No query string. Sends the model in the first `session.start` message |
 
-Practical rule: match the protocol to the endpoint's documentation. A `/v1/realtime` endpoint takes **Realtime (WebSocket)**. A `/v1/live/sessions` endpoint takes **GPT-Live (WebSocket)**. If validation reports `protocol_mismatch`, the usual cause is the wrong protocol.
+Practical rule: match the protocol to the endpoint's documentation. A `/v1/realtime` endpoint takes **Realtime (WebSocket)**. A `/v1/live/sessions` endpoint takes **GPT-Live (WebSocket)**. If validation reports `protocol_mismatch`, the usual cause is the wrong protocol. A **ChatGPT account** profile always uses **GPT-Live (WebSocket)**.
+
+The choice also changes what CallHarbor can report after a call:
+
+- **Realtime (WebSocket)**: the model can report whether the task succeeded, and can report that it reached voicemail.
+- **GPT-Live (WebSocket)**: the model has no way to report either. The task outcome of an answered call is `unknown`, with the reason `assessment_unsupported`.
 
 A model ID is only a string to CallHarbor. A gateway alias does not select a protocol and does not prove compatibility. Test the endpoint, model and protocol together. For the protocol details, see the [capability matrix](../protocol/FEASIBILITY.md#3-voice-protocol-capability-matrices).
 
@@ -75,7 +80,7 @@ To run it:
 1. In **AI profiles**, choose **Validate connection** on the profile.
 2. Wait while the button reads **Validating...**.
 
-Expected: the page shows a notice. It reads `<name> is verified.` or `<name> could not be verified.` followed by the reason. The profile's badge changes to **Verified** or **Failed**, and **Last checked** shows the time. On **Failed**, the card repeats the reason. The reason messages are listed under [Validation and errors](#validation-and-errors).
+Expected: the page shows a notice. It reads `NAME is verified.` or `NAME could not be verified.` followed by the reason. The profile's badge changes to **Verified** or **Failed**, and **Last checked** shows the time. On **Failed**, the card repeats the reason. The reason messages are listed under [Validation and errors](#validation-and-errors).
 
 Validation writes the result to the profile and writes an audit row.
 
@@ -106,9 +111,9 @@ A failed check shows one of these reasons. The message on the card and in the no
 | `no_api_key` | No API key is stored for this profile. Add a key and save the profile. | Enter a key and choose **Save changes** |
 | `secrets_unavailable` | The server cannot open stored keys. Ask the administrator to check the master key. | Ask the administrator |
 | `endpoint_blocked` | The endpoint resolves to a private address that this server does not allow. | See [Private provider networks](#private-provider-networks) |
-| `unreachable` | The endpoint could not be reached. For a ChatGPT account, a temporary token refresh failure shows this too. | Check the endpoint and that the server can reach it. For ChatGPT, validate again later |
+| `unreachable` | The endpoint could not be reached. | Check the endpoint and that the server can reach it. A temporary ChatGPT token refresh failure shows this too. Validate again later |
 | `timeout` | The endpoint did not finish the handshake in time. | Raise the handshake timeout, or check the endpoint |
-| `auth_rejected` | The provider rejected the API key. The same text appears for a ChatGPT account profile, where the sign-in token was refused. | Check the key, or reconnect ChatGPT |
+| `auth_rejected` | The provider rejected the API key. | Check the key. A ChatGPT account profile shows the same text when the provider refused its sign-in token. Reconnect ChatGPT |
 | `not_websocket` | The endpoint did not accept a WebSocket connection. Check the URL. | Check the URL and the protocol |
 | `protocol_mismatch` | The endpoint speaks a different protocol from the one this profile selects. | Check the protocol |
 | `capability_mismatch` | The endpoint cannot meet the audio requirements of this protocol. | Check the endpoint and its audio support |
@@ -254,7 +259,7 @@ When connected, the section also shows **Account** with the email, or **Email no
 4. Copy the full address from the browser's address bar. It starts with `http://127.0.0.1:1455/auth/callback`.
 5. Under **Finish sign-in**, paste it into **Callback address** and choose **Finish sign-in**.
 
-Expected: the status reads **Connected.**, and a notice reads **Connected as <email>.** or **Connected.**
+Expected: the status reads **Connected.**, and a notice reads **Connected as** and your email, or **Connected.**
 
 A sign-in attempt is valid for 10 minutes. The section shows the time it stops under the **Callback address** field. After that time the pasted address is refused. Start again.
 

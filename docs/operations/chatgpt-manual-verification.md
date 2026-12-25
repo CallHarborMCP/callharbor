@@ -29,7 +29,7 @@ Steps use the web UI. Each step lists the expected text on the page. Where the p
 3. The browser opens `http://127.0.0.1:1455/auth/callback`. The page does not load. This is expected.
 4. Copy the full address from the browser's address bar. Under **Finish sign-in**, paste it into **Callback address** and choose **Finish sign-in**.
 
-Expected: the status reads **Connected.** A notice reads **Connected as <email>.** or **Connected.**
+Expected: the status reads **Connected.** A notice reads **Connected as** and your email, or **Connected.**
 
 If the page shows **That sign-in could not be completed. Start again.**, start again from step 1. Each callback address works once, and any reply to it ends the attempt. A sign-in attempt is valid for 10 minutes.
 
@@ -39,7 +39,7 @@ Record: connected, or the message shown.
 
 1. Refresh the page. Read the status sentence under the **ChatGPT account** heading.
 2. Read **Plan usage**. It shows a **Usage** link with "(opens ChatGPT in a new tab)". The page does not show a plan-usage flag.
-3. Equivalent API call: `GET /api/v1/chatgpt-connection`, with the browser session.
+3. To read the API values, open `/api/v1/chatgpt-connection` on your CallHarbor address in another tab of the same browser. You must be signed in.
 
 Expected: the status sentence reads **Connected.** The API returns `status: "connected"` and `plan_usage_enabled: true`.
 
@@ -51,7 +51,7 @@ Record: the status sentence, the API `plan_usage_enabled` value, and whether the
 
 1. In **AI profiles**, choose **New AI profile**, then choose **ChatGPT account** under **Credentials**.
 2. Open the **Model** select. It loads the model list. Choose **Refresh models** to load it again.
-3. Equivalent API call: `GET /api/v1/chatgpt-connection/models`, with the browser session.
+3. To read the API response, open `/api/v1/chatgpt-connection/models` on your CallHarbor address in another tab of the same browser.
 
 Expected: the **Model** select lists models, in ChatGPT's order. The API returns `200` with `models` and `voice_capability: "unverified"`.
 
@@ -86,19 +86,19 @@ Record: saved, or the message shown. Record whether the model was picked from th
 
 1. Choose **Validate connection** on the profile. Wait while the button reads **Validating...**.
 2. Read the notice and the badge.
-3. Equivalent API call: `POST /api/v1/ai-profiles/{profile_id}/validate`, with the `X-CSRF-Token` header. It returns `connectivity_status` and `connectivity_reason`.
+3. To read the reason code, open `/api/v1/ai-profiles` on your CallHarbor address in another tab of the same browser. Find the profile by name and read `connectivity_reason`.
 
 Validation opens a provider session and sends no audio. It does not place a call. See [Validation](ai-profiles.md#validation).
 
-Expected: the notice reads **<name> is verified.** or **<name> could not be verified.** followed by the reason message. The badge reads **Verified** or **Failed**.
+Expected: the notice reads `NAME is verified.` or `NAME could not be verified.` followed by the reason message. The badge reads **Verified** or **Failed**.
 
 The reason message on the page is the one in this table. The API returns the code.
 
 | Page message | API `connectivity_reason` | Meaning | Next step |
 | --- | --- | --- | --- |
-| **<name> is verified.** (badge **Verified**) | none | The provider accepted the session and echoed the same model and audio format | Step 6, if you choose to |
-| The provider rejected the API key. | `auth_rejected` | The provider refused the sign-in token when opening the session | Record it. It may be an upstream limit. Not a CallHarbor defect |
-| The provider rejected the session during startup. | `provider_rejected` | The provider sent an error during the startup handshake | Record it. It may be an upstream limit. Not a CallHarbor defect |
+| `NAME is verified.` (badge **Verified**) | none | The provider accepted the session and echoed the same model and audio format | Step 6, if you choose to |
+| The provider rejected the API key. | `auth_rejected` | The provider refused the sign-in token when opening the session | Record it. It may be an upstream limit |
+| The provider rejected the session during startup. | `provider_rejected` | The provider sent an error during the startup handshake | Record it. It may be an upstream limit |
 | Sign in with ChatGPT again. | `chatgpt_reauth_required` | The saved sign-in must be repeated | Go to step 1, then validate again |
 | Connect your ChatGPT account first. | `chatgpt_not_connected` | No usable sign-in | Go to step 1 |
 | The endpoint could not be reached. | `unreachable` | The endpoint could not be reached, or a token refresh failed temporarily | Try again later and record it |
@@ -134,9 +134,9 @@ Record "appears", "does not appear" or "no such page". CallHarbor does not read 
 
 ## 8. Check the access token's expiry
 
-This checks how long the saved sign-in stays usable. CallHarbor reuses a stored access token until it is close to expiry, so validation can pass without asking ChatGPT again. That is normal behavior.
+This checks how long the saved sign-in stays usable. CallHarbor reuses a stored access token until five minutes before it expires, so a validation in that time does not renew the sign-in. That is normal behavior.
 
-1. Read `access_expires_at` from `GET /api/v1/chatgpt-connection`.
+1. Read `access_expires_at` from `/api/v1/chatgpt-connection`, as in step 2.
 2. Record the time, and the time of your last validation.
 
 Expected: `access_expires_at` shows a time while the status is `connected`. Near that time, CallHarbor refreshes the token itself on the next call or validation. You do not need to do anything for it.
@@ -172,7 +172,7 @@ Do not record tokens, callback addresses, authorization URLs, provider responses
 
 ## What counts as blocked
 
-These results are expected for this preview. They are not CallHarbor defects:
+These results can happen in this preview. On their own, they do not show a CallHarbor defect:
 
 - Validation shows **The provider rejected the API key.** (`auth_rejected`) or **The provider rejected the session during startup.** (`provider_rejected`), or a call fails with the same reasons.
 - The ChatGPT account cannot use voice, and the provider says so.

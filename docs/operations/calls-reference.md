@@ -82,7 +82,7 @@ CallHarbor ends a live call itself in these cases:
 | `media_failed` | The AI session failed mid-call: a provider error event, a `live_ws` `session.closed` whose reason is `connection_lost`, `content`, or missing or undocumented, or the Telnyx media stream was lost while the call was still live. |
 | `ai_session_closed` | The AI session closed normally while the caller was still connected: a `live_ws` `session.closed` with reason `close_requested`, `remote_hangup`, or `expired`. `realtime_ws` has no close event, so a provider-side socket end is `media_failed`. |
 | `voicemail_reported` | The voice model reported voicemail on `realtime_ws` through a completed response, after any message it was asked to leave had played. See the notes below. |
-| `caller_silence` | No caller speech and no agent audio for 30 s (`callstream.SilenceTimeout`). |
+| `caller_silence` | No caller speech and no agent audio for 30 s. |
 
 Notes on the reasons:
 
@@ -90,7 +90,7 @@ Notes on the reasons:
   webhook, a failed or unbindable stream, or a fatal stream error frame counts as
   media loss.
 - **`voicemail_reported`.** The hangup comes after the audio has been quiet for 2 s
-  (`DefaultVoicemailHangupGrace`), or after the 20 s drain cap (`DefaultVoicemailDrainMax`),
+ , or after the 20 s drain cap,
   whichever comes first. The cap can cut a longer message. This is the model's own
   report, not a verified voicemail: CallHarbor does not check it against the audio.
   A later usable report with another reason cancels the pending hangup, and so does a
@@ -103,7 +103,7 @@ Notes on the reasons:
   the agent's last queued audio finished, whichever is later. If the model or the
   mailbox keeps producing audio, each burst restarts the window, and the call can run
   until `max_duration`. Caller speech is detected by a local energy detector. A caller
-  turn that stays open longer than 15 s (`MaxCallerTurn`) is force-ended, and the
+  turn that stays open longer than 15 s is force-ended, and the
   detector is reset. Line noise above the detector's gate reads as caller speech.
   The detector is live-unverified.
 
@@ -126,7 +126,7 @@ A call whose AI session fails before the stream starts is ended the same way.
 Telnyx media streams are dialed with `enable_reconnect=false`, so the first
 disconnect ends the stream instead of Telnyx retrying it. A stream that ends while
 the leg is still live does not end the call at once. CallHarbor waits
-`StreamLossGrace` (3 s) for Telnyx's signed `call.hangup`. When the grace ends and
+3 s for Telnyx's signed `call.hangup`. When the grace ends and
 the call is still live, CallHarbor asks Telnyx for the leg's state with the owner's
 key:
 
@@ -139,7 +139,7 @@ key:
   422, a timeout, or a transport error), CallHarbor ends the call with `media_failed`
   and sends one hangup. The call is ended at once, not left to a sweep.
 
-The status read has a 2 s timeout (`legStatusTimeout`) and is cancelled by shutdown.
+The status read has a 2 s timeout and is cancelled by shutdown.
 A `call.hangup` that arrives in the grace keeps its own outcome, and CallHarbor sends
 no further hangup for it. A stream that ends during shutdown is ended by the shutdown
 hangup pass, not by this grace.
@@ -157,7 +157,7 @@ grace above applies.
 
 While the AI session is still starting, the stream keeps reading. Caller audio and
 DTMF that arrive in that window are held in a short queue of the most recent frames
-(`MaxPreReadyFrames`, 10 frames, and at most 6400 bytes) and replayed to the AI in
+(10 frames, and at most 6400 bytes) and replayed to the AI in
 arrival order once the session is ready. Older frames beyond that bound are dropped.
 Dropped frames are never sent to the AI, the recorder or the transcript. When frames
 are dropped, or the stream ends before setup completes, the server logs a warning
@@ -214,7 +214,7 @@ process:
 - Queued calls are dialed once, after reconciliation.
 
 Recovery is a single startup pass. It is bounded by the global concurrency limit and
-by a two-minute budget (`RecoverBudget`) for all of its hangups. Each hangup also has
+by a two-minute budget for all of its hangups. Each hangup also has
 a 30-second client timeout. A hangup past the budget still ends the database leg, and
 its Telnyx hangup is left to the sweep.
 
@@ -328,7 +328,7 @@ Be clear about these when relying on calls in production:
 - **Ringing is inferred.** The server marks a call `ringing` from Telnyx's
   `call.initiated` event. Telnyx's `call.ringing` event is not used. This is not yet
   checked against live Telnyx behaviour.
-- **Instruction ordering is proven against fakes only.** The tests show the
+- **Instruction ordering is tested against simulators only.** The tests show the
   instructions reach the AI provider before any caller audio. Real providers have not
   been tested for this ordering.
 - **Recording is two-party and timing is estimated.** `record_effective` is set only
@@ -336,8 +336,8 @@ Be clear about these when relying on calls in production:
   timing is estimated from a model of the playout queue, not from confirmed playout,
   so agent audio can sit a little off its true position. Live Telnyx has not been used
   to verify the recording path.
-- **Local hangup is verified against fakes only.** The hangup request, its command id,
-  and the `ending` to `ended` path are tested against the fake Telnyx. Whether live
+- **Local hangup is tested against simulators only.** The hangup request, its command id,
+  and the `ending` to `ended` path are tested against a simulated Telnyx. Whether live
   Telnyx ends the leg as expected is unverified.
 - **Call status lookup is unverified.** Restart and sweep reconciliation read
   `GET /v2/calls/{id}`. The server treats `is_alive` false and 404 as "leg not alive".
@@ -357,5 +357,5 @@ Be clear about these when relying on calls in production:
   many caller frames it sends before the AI session is ready are unknown. The
   responsiveness during a slow AI handshake is shown only with an emulator that holds
   the handshake for 6 s.
-- **No live Telnyx or AI calls have been made.** All automated tests use in-process
-  fakes. Behaviour against real Telnyx and real AI providers is unverified.
+- **No live Telnyx or AI calls have been made.** All automated tests use
+  simulated services. Behaviour against real Telnyx and real AI providers is unverified.
