@@ -13,7 +13,6 @@ Confirm all of these before you start:
 - CallHarbor runs behind a public HTTPS origin, for example `https://callharbor.example.com`. The origin must not have a path. A reverse proxy in front of CallHarbor must pass the MCP and OAuth requests through. See [Docker: public HTTPS](docker.md#public-https-and-wss).
 - `CALLHARBOR_PUBLIC_URL` is set in the runtime settings file to that exact origin, and you have applied it. Without it, the OAuth and MCP routes are not mounted.
 - You have a CallHarbor user account. The consent screen is part of the web app, so you sign in to CallHarbor there. Your account may use a password or a linked identity provider: see [OpenID Connect sign-in](oidc.md). The consent page works the same either way.
-- For ChatGPT as a voice AI for calls, see [ChatGPT account sign-in](ai-profiles.md#chatgpt-account-sign-in-with-chatgpt). That is a separate connection from this MCP setup.
 
 ## 2. Check the server is reachable
 

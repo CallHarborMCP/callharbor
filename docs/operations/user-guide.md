@@ -10,7 +10,7 @@ The sidebar has these pages:
 
 - **Dashboard**: totals and outcomes for your calls.
 - **Calls**: your call history. Open a call to see its details.
-- **AI profiles**: the AI settings calls use. The page also holds the **ChatGPT** connection and your **Telnyx profiles**. Setup is in [AI profiles](ai-profiles.md), [Telnyx setup](calls-telnyx.md) and [ChatGPT account sign-in](ai-profiles.md#chatgpt-account-sign-in-with-chatgpt). Profiles an administrator shares with you appear under **Shared with you**, read-only.
+- **AI profiles**: the AI settings calls use. The page also holds your **Telnyx profiles**. Setup is in [AI profiles](ai-profiles.md) and [Telnyx setup](calls-telnyx.md). Profiles an administrator shares with you appear under **Shared with you**, read-only.
 - **Connected apps**: the clients you approved to act for you.
 - **Settings**: **Appearance**, **Recording and retention** and **Sign-in methods**. **Sign-in methods** is always listed. If the installation has no sign-in provider and your account is not linked to one, that page is empty.
 

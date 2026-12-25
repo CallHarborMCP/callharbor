@@ -27,12 +27,8 @@ const (
 	KeySize = 32
 	// NonceSize is the AES-GCM standard nonce length in bytes.
 	NonceSize = 12
-	// MaxPlaintext bounds one secret value of every purpose except
-	// PurposeChatGPTCredentials. See MaxPlaintextFor.
+	// MaxPlaintext bounds one secret value.
 	MaxPlaintext = 4096
-	// MaxChatGPTPlaintext bounds one chatgpt_credentials value: a JSON object
-	// holding the access, refresh and ID tokens.
-	MaxChatGPTPlaintext = 16384
 
 	// EnvKeyFile names a file holding the base64-encoded master key. Preferred
 	// over EnvKey because it can carry strict file permissions.
@@ -66,35 +62,12 @@ const (
 	PurposeTelnyxAPIKey     = "telnyx_api_key" // #nosec G101 -- purpose name, not a credential
 	PurposeTelnyxWebhookKey = "telnyx_webhook_public_key"
 	PurposeAIAPIKey         = "ai_api_key"
-	// PurposeChatGPTCredentials holds one user's ChatGPT OAuth tokens as JSON.
-	// It is written only by the ChatGPT connection service, never through
-	// POST /api/secrets, and it is never bindable as an AI api key.
-	PurposeChatGPTCredentials = "chatgpt_credentials" // #nosec G101 -- purpose name, not a credential
 )
 
-// validPurposes is every purpose the service can seal.
 var validPurposes = map[string]bool{
-	PurposeTelnyxAPIKey:       true,
-	PurposeTelnyxWebhookKey:   true,
-	PurposeAIAPIKey:           true,
-	PurposeChatGPTCredentials: true,
-}
-
-// apiPurposes is the set POST /api/secrets accepts. Purposes outside it are
-// written by their own services only.
-var apiPurposes = map[string]bool{
 	PurposeTelnyxAPIKey:     true,
 	PurposeTelnyxWebhookKey: true,
 	PurposeAIAPIKey:         true,
-}
-
-// MaxPlaintextFor returns the plaintext size bound for purpose. An unknown
-// purpose returns MaxPlaintext.
-func MaxPlaintextFor(purpose string) int {
-	if purpose == PurposeChatGPTCredentials {
-		return MaxChatGPTPlaintext
-	}
-	return MaxPlaintext
 }
 
 // Keyring maps a key version to its master key. The current version is used
@@ -278,7 +251,7 @@ func validate(id, ownerUserID, purpose string, plaintext []byte) error {
 	if id == "" || ownerUserID == "" || !validPurposes[purpose] {
 		return ErrInvalidSecret
 	}
-	if len(plaintext) == 0 || len(plaintext) > MaxPlaintextFor(purpose) {
+	if len(plaintext) == 0 || len(plaintext) > MaxPlaintext {
 		return ErrInvalidSecret
 	}
 	return nil
@@ -288,8 +261,6 @@ func validate(id, ownerUserID, purpose string, plaintext []byte) error {
 type Store interface {
 	InsertSecret(ctx context.Context, s storage.Secret) error
 	GetSecret(ctx context.Context, ownerUserID, id string) (storage.Secret, error)
-	UpdateSecretValue(ctx context.Context, ownerUserID, id string, ciphertext, nonce []byte, keyVersion int, rotatedAt string) error
-	DeleteOwnedSecret(ctx context.Context, ownerUserID, id string) error
 }
 
 // Service stores and resolves owner-scoped secrets.
@@ -343,48 +314,6 @@ func (s *Service) Put(ctx context.Context, owner, name, purpose string, plaintex
 		return "", err
 	}
 	return id, nil
-}
-
-// Replace seals plaintext under the existing row id, with a fresh nonce, and
-// stores it in place. The id, owner and purpose are unchanged, so the AAD still
-// binds the new ciphertext to the row. A missing row, another owner's row, or a
-// row with a different purpose returns ErrNotFound.
-func (s *Service) Replace(ctx context.Context, owner, id, purpose string, plaintext []byte) error {
-	if s.box == nil {
-		return ErrNoMasterKey
-	}
-	row, err := s.store.GetSecret(ctx, owner, id)
-	if errors.Is(err, storage.ErrNotFound) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if row.Purpose != purpose {
-		return ErrNotFound
-	}
-	sealed, err := s.box.Seal(row.ID, row.OwnerUserID, row.Purpose, plaintext)
-	if err != nil {
-		return err
-	}
-	rotatedAt := s.now().UTC().Format(storage.TimeLayout)
-	if err := s.store.UpdateSecretValue(ctx, owner, id, sealed.Ciphertext, sealed.Nonce, sealed.KeyVersion, rotatedAt); err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			return ErrNotFound
-		}
-		return err
-	}
-	return nil
-}
-
-// Delete removes one secret owned by owner. A secret that a profile or
-// connection still references is kept by the restrict foreign key, and the
-// storage error is returned.
-func (s *Service) Delete(ctx context.Context, owner, id string) error {
-	if owner == "" || id == "" {
-		return ErrNotFound
-	}
-	return s.store.DeleteOwnedSecret(ctx, owner, id)
 }
 
 // Resolve returns the plaintext of secret id for owner, provided it has the

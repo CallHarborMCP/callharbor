@@ -62,11 +62,6 @@ var Routes = []Route{
 	{Method: http.MethodPut, Path: "/api/v1/admin/ai-profile-default"},
 	{Method: http.MethodGet, Path: "/api/v1/admin/ai-endpoint-policy"},
 	{Method: http.MethodPut, Path: "/api/v1/admin/ai-endpoint-policy"},
-	{Method: http.MethodGet, Path: "/api/v1/chatgpt-connection"},
-	{Method: http.MethodDelete, Path: "/api/v1/chatgpt-connection"},
-	{Method: http.MethodPost, Path: "/api/v1/chatgpt-connection/authorize"},
-	{Method: http.MethodPost, Path: "/api/v1/chatgpt-connection/callback"},
-	{Method: http.MethodGet, Path: "/api/v1/chatgpt-connection/models"},
 	{Method: http.MethodGet, Path: "/api/v1/call-policy"},
 	{Method: http.MethodGet, Path: "/api/v1/users/{user_id}/call-policy"},
 	{Method: http.MethodPut, Path: "/api/v1/users/{user_id}/call-policy"},
@@ -109,22 +104,12 @@ type Handler struct {
 	// aiProfiles serves the /api/v1/ai-profiles operations, keyed by pattern.
 	// Set through WithAIProfiles. The AI profile logic lives in aiprofile.
 	aiProfiles map[string]http.HandlerFunc
-	// chatGPT serves the /api/v1/chatgpt-connection operations, keyed by pattern.
-	// Set through WithChatGPT. The logic lives in chatgptconn.
-	chatGPT map[string]http.HandlerFunc
 }
 
 // WithAIProfiles sets the handlers for the /api/v1/ai-profiles operations. Every
 // pattern in the Routes table under /api/v1/ai-profiles needs one.
 func (h *Handler) WithAIProfiles(handlers map[string]http.HandlerFunc) *Handler {
 	h.aiProfiles = handlers
-	return h
-}
-
-// WithChatGPT sets the handlers for the /api/v1/chatgpt-connection operations.
-// Every pattern in the Routes table under that path needs one.
-func (h *Handler) WithChatGPT(handlers map[string]http.HandlerFunc) *Handler {
-	h.chatGPT = handlers
 	return h
 }
 
@@ -192,9 +177,6 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		"GET /api/v1/admin/diagnostics": h.getDiagnostics,
 	}
 	for pattern, fn := range h.aiProfiles {
-		handlers[pattern] = fn
-	}
-	for pattern, fn := range h.chatGPT {
 		handlers[pattern] = fn
 	}
 	for _, r := range Routes {

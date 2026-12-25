@@ -798,7 +798,7 @@
       "post": {
         "operationId": "createCall",
         "summary": "Start a call",
-        "description": "Queue one outbound call and return 202 with the queued call. The dial happens asynchronously in a bounded worker. Requires a session cookie with the CSRF token (403 forbidden on a bad token) and an Idempotency-Key header. Only a scoped OAuth token lacking mcp:call is refused 403 insufficient_scope; a browser session carries that scope. The same key with the same request returns the current call and its created_at; a different request under the same key is 409 idempotency_conflict. A key whose call's content was purged by retention returns 409 idempotency_key_expired, because the request can no longer be compared with the original. Refusals: invalid_input (400; malformed JSON, a body over 300 KiB, a missing Idempotency-Key, or out-of-range fields, including an E.164 to number); brief_too_large (the full session text, the AI profile's instructions with the brief and the callee notice, exceeds CALLHARBOR_MAX_CALL_BRIEF_BYTES; it is refused before queueing and never truncated); ai_profile_required (no AI profile is owned by the caller); ai_profile_ambiguous (more than one is owned; no request field selects one); not_found (unknown or ungranted telephony profile, with the same response for both); telephony_not_verified, telephony_connection_missing and telephony_webhook_key_missing (the profile is not ready for new calls); unavailable with reason calls_unavailable (HTTP 503) when the server is not running the call worker, because CALLHARBOR_PUBLIC_URL or the master key is missing. Call policy refusals, each with a stable machine prefix in the error message and no row written: destination_denied and destination_not_allowed (403; the number matches a deny prefix, or misses an allow list); max_duration_exceeds_policy (400; an explicit max_duration_seconds is above the installation or owner limit, while an omitted duration is clamped to that limit); cost_unavailable (409; a cost limit is set but no estimate rate is configured, so the cost is unknown); cost_limit_exceeded (403; the estimate for the call's duration is above the cost limit); concurrency_limit (409; the caller has the maximum number of calls in progress); global_concurrency_limit (409; the installation has the maximum in progress); rate_limited (429; the caller placed the maximum calls in the trailing hour). A refusal never writes a queued row, and a refused call is never dialed. A replay of an existing key returns the stored call even if policy has since tightened.",
+        "description": "Queue one outbound call and return 202 with the queued call. The dial happens asynchronously in a bounded worker. Requires a session cookie with the CSRF token (403 forbidden on a bad token) and an Idempotency-Key header. Only a scoped OAuth token lacking mcp:call is refused 403 insufficient_scope; a browser session carries that scope. The same key with the same request returns the current call and its created_at; a different request under the same key is 409 idempotency_conflict. A key whose call's content was purged by retention returns 409 idempotency_key_expired, because the request can no longer be compared with the original. Refusals: invalid_input (400; malformed JSON, a body over 300 KiB, a missing Idempotency-Key, or out-of-range fields, including an E.164 to number); brief_too_large (the full session text, the AI profile's instructions with the brief and the callee notice, exceeds CALLHARBOR_MAX_CALL_BRIEF_BYTES; it is refused before queueing and never truncated); ai_profile_required (no AI profile is owned by the caller); ai_profile_ambiguous (more than one is owned; no request field selects one); ai_profile_key_missing (the selected AI profile, owned or granted, has no API key; it is refused, never swapped for another profile); not_found (unknown or ungranted telephony profile, with the same response for both); telephony_not_verified, telephony_connection_missing and telephony_webhook_key_missing (the profile is not ready for new calls); unavailable with reason calls_unavailable (HTTP 503) when the server is not running the call worker, because CALLHARBOR_PUBLIC_URL or the master key is missing. Call policy refusals, each with a stable machine prefix in the error message and no row written: destination_denied and destination_not_allowed (403; the number matches a deny prefix, or misses an allow list); max_duration_exceeds_policy (400; an explicit max_duration_seconds is above the installation or owner limit, while an omitted duration is clamped to that limit); cost_unavailable (409; a cost limit is set but no estimate rate is configured, so the cost is unknown); cost_limit_exceeded (403; the estimate for the call's duration is above the cost limit); concurrency_limit (409; the caller has the maximum number of calls in progress); global_concurrency_limit (409; the installation has the maximum in progress); rate_limited (429; the caller placed the maximum calls in the trailing hour). A refusal never writes a queued row, and a refused call is never dialed. A replay of an existing key returns the stored call even if policy has since tightened.",
         "security": [
           {
             "sessionCookie": []
@@ -2704,204 +2704,6 @@
           }
         }
       }
-    },
-    "/api/v1/chatgpt-connection": {
-      "get": {
-        "operationId": "getChatGPTConnection",
-        "summary": "Read the ChatGPT connection",
-        "description": "Returns the signed-in user's ChatGPT connection. Never contacts the provider. Status is not_connected when the user has never signed in.",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatGPTConnection"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "500": {
-            "$ref": "#/components/responses/Error"
-          }
-        }
-      },
-      "delete": {
-        "operationId": "disconnectChatGPT",
-        "summary": "Sign out of ChatGPT",
-        "description": "Requires the CSRF token (403 forbidden on a bad token). Revokes the refresh token at the provider with one immediate retry on a transient failure, then always clears the local credential, so the local state is cleared even when revocation is not confirmed. remote_revocation is confirmed, unconfirmed, or not_needed. Writes a chatgpt_connection.disconnect audit event.",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatGPTDisconnect"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error"
-          },
-          "500": {
-            "$ref": "#/components/responses/Error"
-          }
-        }
-      }
-    },
-    "/api/v1/chatgpt-connection/authorize": {
-      "post": {
-        "operationId": "startChatGPTAuthorization",
-        "summary": "Start a ChatGPT sign-in",
-        "description": "Requires the CSRF token (403 forbidden on a bad token). Takes an empty JSON object. Returns the URL to open in the browser. After signing in there, the user pastes the resulting callback URL to POST /api/v1/chatgpt-connection/callback before expires_at. Each start stores one pending sign-in, and too many pending sign-ins return 429 rate_limited. Writes a chatgpt_connection.authorize audit event.",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChatGPTAuthorizeRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatGPTAuthorization"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error"
-          },
-          "429": {
-            "$ref": "#/components/responses/Error"
-          },
-          "500": {
-            "$ref": "#/components/responses/Error"
-          }
-        }
-      }
-    },
-    "/api/v1/chatgpt-connection/callback": {
-      "post": {
-        "operationId": "completeChatGPTAuthorization",
-        "summary": "Complete a ChatGPT sign-in",
-        "description": "Requires the CSRF token (403 forbidden on a bad token). Completes a sign-in from the pasted callback URL. The pending sign-in is consumed before the provider is contacted, so a replay, an expired link, or any failure after that point requires a new sign-in. Refusals: invalid_input (400) for a malformed URL, a wrong redirect, an unknown, expired or spent state, access_denied, a missing or mismatched client id, or an unverifiable token; conflict (409) when the sign-in is for a different ChatGPT account than the saved one (disconnect first to switch accounts; after an explicit disconnect the next sign-in may use any account); unavailable (503) when the provider cannot be reached or credentials cannot be stored. Messages are fixed text and never carry provider output. Writes a chatgpt_connection.connect audit event with outcome success or failed.",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChatGPTCallbackRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatGPTConnection"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error"
-          },
-          "409": {
-            "$ref": "#/components/responses/Error"
-          },
-          "500": {
-            "$ref": "#/components/responses/Error"
-          },
-          "503": {
-            "$ref": "#/components/responses/Error"
-          }
-        }
-      }
-    },
-    "/api/v1/chatgpt-connection/models": {
-      "get": {
-        "operationId": "listChatGPTModels",
-        "summary": "List ChatGPT models",
-        "description": "Fetches the signed-in user's ChatGPT model list from the provider on each call, bounded in size and time. The provider does not report voice support, so voice_capability is unverified. Conflict (409) when ChatGPT is not connected or the sign-in must be repeated; a provider refusal of the saved token moves the connection to reauth_required in the same step. Unavailable (503) on a provider failure, with a fixed message when the provider rejects this server's ChatGPT client (invalid_client) or when credentials cannot be read or stored.",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatGPTModelList"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "409": {
-            "$ref": "#/components/responses/Error"
-          },
-          "500": {
-            "$ref": "#/components/responses/Error"
-          },
-          "503": {
-            "$ref": "#/components/responses/Error"
-          }
-        }
-      }
     }
   },
   "components": {
@@ -2925,167 +2727,6 @@
       }
     },
     "schemas": {
-      "ChatGPTConnection": {
-        "type": "object",
-        "required": [
-          "status",
-          "email",
-          "connected_at",
-          "access_expires_at",
-          "plan_usage_enabled"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "not_connected",
-              "connected",
-              "reauth_required",
-              "plan_usage_disabled",
-              "disconnected"
-            ]
-          },
-          "email": {
-            "oneOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "connected_at": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "access_expires_at": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "plan_usage_enabled": {
-            "type": "boolean",
-            "description": "True only when connected and the granted scopes include plan usage."
-          }
-        }
-      },
-      "ChatGPTAuthorizeRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "description": "Empty object. The route takes no fields.",
-        "properties": {}
-      },
-      "ChatGPTAuthorization": {
-        "type": "object",
-        "required": [
-          "authorization_url",
-          "redirect_uri",
-          "expires_at"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "authorization_url": {
-            "type": "string",
-            "description": "Open in the browser to sign in with ChatGPT."
-          },
-          "redirect_uri": {
-            "type": "string",
-            "description": "The exact redirect the browser is sent to. The paste-back callback must start with it."
-          },
-          "expires_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          }
-        }
-      },
-      "ChatGPTCallbackRequest": {
-        "type": "object",
-        "required": [
-          "callback_url"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "callback_url": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096,
-            "description": "The full callback URL the browser was sent to after sign-in. It is single use."
-          }
-        }
-      },
-      "ChatGPTDisconnect": {
-        "type": "object",
-        "required": [
-          "connection",
-          "remote_revocation"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "connection": {
-            "$ref": "#/components/schemas/ChatGPTConnection"
-          },
-          "remote_revocation": {
-            "type": "string",
-            "enum": [
-              "confirmed",
-              "unconfirmed",
-              "not_needed"
-            ]
-          }
-        }
-      },
-      "ChatGPTModelList": {
-        "type": "object",
-        "required": [
-          "models",
-          "fetched_at",
-          "voice_capability"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "models": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "id",
-                "display_name"
-              ],
-              "additionalProperties": false,
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "display_name": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "fetched_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "voice_capability": {
-            "type": "string",
-            "enum": [
-              "unverified"
-            ],
-            "description": "Voice support is not verified by the provider."
-          }
-        }
-      },
       "Error": {
         "type": "object",
         "required": [
@@ -3215,8 +2856,6 @@
           "model",
           "voice",
           "instructions",
-          "credential_source",
-          "model_source",
           "has_api_key",
           "header_names",
           "handshake_timeout_seconds",
@@ -3267,22 +2906,6 @@
           "instructions": {
             "type": "string"
           },
-            "credential_source": {
-              "type": "string",
-              "enum": [
-                "api_key",
-                "chatgpt"
-              ],
-              "description": "Where the bearer comes from. api_key uses the bound key. chatgpt uses the owner's ChatGPT access token. A chatgpt profile is live_ws only, has no key or key reference, is never granted and is never the installation default. Omitted on create means api_key; omitted on update keeps the stored value."
-            },
-            "model_source": {
-              "type": "string",
-              "enum": [
-                "manual",
-                "discovered"
-              ],
-              "description": "Whether the model was chosen from the ChatGPT model list or typed. Informational; any model string is accepted. Omitted on create means manual; omitted on update keeps the stored value."
-            },
           "has_api_key": {
             "type": "boolean",
             "description": "True when a key is bound. The key itself is never returned."
@@ -3325,9 +2948,7 @@
               "not_websocket",
               "protocol_mismatch",
               "capability_mismatch",
-              "provider_rejected",
-            "chatgpt_not_connected",
-            "chatgpt_reauth_required"
+              "provider_rejected"
             ]
           },
           "connectivity_checked_at": {
@@ -3410,22 +3031,6 @@
             "writeOnly": true,
             "description": "Write-only plaintext key, sealed on write. Never returned. Replaces the stored key on update; empty or omitted keeps it."
           },
-            "credential_source": {
-              "type": "string",
-              "enum": [
-                "api_key",
-                "chatgpt"
-              ],
-              "description": "Where the bearer comes from. api_key uses the bound key. chatgpt uses the owner's ChatGPT access token. A chatgpt profile is live_ws only, has no key or key reference, is never granted and is never the installation default. Omitted on create means api_key; omitted on update keeps the stored value."
-            },
-            "model_source": {
-              "type": "string",
-              "enum": [
-                "manual",
-                "discovered"
-              ],
-              "description": "Whether the model was chosen from the ChatGPT model list or typed. Informational; any model string is accepted. Omitted on create means manual; omitted on update keeps the stored value."
-            },
           "api_secret_id": {
             "description": "Binds an existing ai_api_key secret owned by the caller. On update, null clears the binding and omitted keeps it.",
             "oneOf": [
@@ -3698,9 +3303,7 @@
               "not_websocket",
               "protocol_mismatch",
               "capability_mismatch",
-              "provider_rejected",
-            "chatgpt_not_connected",
-            "chatgpt_reauth_required"
+              "provider_rejected"
             ]
           },
           "checked_at": {

@@ -2,8 +2,6 @@ import { useId, useState, type FormEvent, type ReactNode } from "react";
 import {
   buildWrite,
   byteLength,
-  CHATGPT_DEFAULT_ENDPOINT,
-  CHATGPT_PROTOCOL,
   draftFromProfile,
   emptyDraft,
   hasDraftErrors,
@@ -22,9 +20,7 @@ import {
   updateAIProfile,
   type AIProfile,
   type AIProtocol,
-  type CredentialSource,
 } from "./profiles";
-import { ChatGPTModelField } from "./ChatGPTModelField";
 
 export interface AIProfileFormProps {
   readonly csrfToken: string;
@@ -35,11 +31,6 @@ export interface AIProfileFormProps {
 }
 
 const timeoutHint = `From ${HANDSHAKE_MIN_SECONDS} to ${HANDSHAKE_MAX_SECONDS} seconds. The default is 10.`;
-
-const CREDENTIAL_OPTIONS: readonly { readonly value: CredentialSource; readonly label: string; readonly hint: string }[] = [
-  { value: "api_key", label: "API key", hint: "Store an API key on this server for this profile." },
-  { value: "chatgpt", label: "ChatGPT account", hint: "Use the ChatGPT account you sign in with. No API key is stored." },
-];
 
 /** aria-invalid and aria-describedby for a control, from its hint and error text. */
 function fieldProps(id: string, hint: string | undefined, error: string | undefined) {
@@ -59,30 +50,11 @@ export function AIProfileForm({ csrfToken, profile, onSaved, onCancel }: AIProfi
   const [busy, setBusy] = useState(false);
 
   const editing = profile !== null;
-  const isChatGPT = draft.credentialSource === "chatgpt";
   const protocolChanged = profile !== null && draft.protocol !== profile.protocol;
   const id = (name: string) => `${ids}-${name}`;
 
   function update(patch: Partial<ProfileDraft>) {
     setDraft((current) => ({ ...current, ...patch }));
-  }
-
-  /**
-   * Switching to ChatGPT forces GPT-Live and pre-fills the documented endpoint when it is empty. Switching
-   * back to an API key keeps the GPT-Live protocol the form now shows; the user can change it. A typed key
-   * stays in the draft but is never sent while ChatGPT is chosen.
-   */
-  function selectCredentials(source: CredentialSource) {
-    if (source === "chatgpt") {
-      update({
-        credentialSource: "chatgpt",
-        protocol: CHATGPT_PROTOCOL,
-        endpoint: draft.endpoint.trim() === "" ? CHATGPT_DEFAULT_ENDPOINT : draft.endpoint,
-      });
-    } else {
-      // The discovered list belongs to the ChatGPT account, so an API-key profile's model is always typed.
-      update({ credentialSource: "api_key", modelSource: "manual" });
-    }
   }
 
   function setHeaders(headers: HeaderDraft[]) {
@@ -125,47 +97,15 @@ export function AIProfileForm({ csrfToken, profile, onSaved, onCancel }: AIProfi
           <input id={id("name")} autoComplete="off" value={draft.name} onChange={(event) => update({ name: event.target.value })} {...fieldProps(id("name"), undefined, errors.name)} />
         </Field>
 
-        <fieldset className="ch-choice-list ch-form-field" aria-describedby={id("credentials-hint")}>
-          <legend>Credentials</legend>
-          <p id={id("credentials-hint")} className="ch-muted ch-field-hint">
-            Use an API key stored on this server, or the ChatGPT account you sign in with.
-          </p>
-          {CREDENTIAL_OPTIONS.map((option) => (
-            <label key={option.value} className="ch-choice">
-              <input
-                type="radio"
-                name={id("credentials")}
-                value={option.value}
-                checked={draft.credentialSource === option.value}
-                onChange={() => selectCredentials(option.value)}
-              />
-              <strong>{option.label}</strong>
-              <p className="ch-muted">{option.hint}</p>
-            </label>
-          ))}
-        </fieldset>
-
         <Field id={id("protocol")} label="Protocol" error={undefined}>
-          <select
-            id={id("protocol")}
-            value={draft.protocol}
-            disabled={isChatGPT}
-            aria-describedby={isChatGPT ? id("protocol-hint") : id("protocol-transport")}
-            onChange={(event) => update({ protocol: event.target.value as AIProtocol })}
-          >
+          <select id={id("protocol")} value={draft.protocol} onChange={(event) => update({ protocol: event.target.value as AIProtocol })}>
             {(Object.keys(PROTOCOL_LABELS) as AIProtocol[]).map((value) => (
               <option key={value} value={value}>
                 {PROTOCOL_LABELS[value]}
               </option>
             ))}
           </select>
-          {isChatGPT ? (
-            <p id={id("protocol-hint")} className="ch-muted ch-field-hint">
-              A ChatGPT account uses GPT-Live over WebSocket. The protocol is fixed for this credential choice.
-            </p>
-          ) : (
-            <p id={id("protocol-transport")} className="ch-muted ch-field-hint">Transport: WebSocket. This is the only transport CallHarbor uses for AI voice today.</p>
-          )}
+          <p className="ch-muted ch-field-hint">Transport: WebSocket. This is the only transport CallHarbor uses for AI voice today.</p>
           {protocolChanged ? (
             <p className="ch-inline-note ch-warn-note" role="note">
               Changing the protocol resets this profile&apos;s connection check. Validate the connection again before you rely on it.
@@ -177,19 +117,9 @@ export function AIProfileForm({ csrfToken, profile, onSaved, onCancel }: AIProfi
           <input id={id("endpoint")} type="url" autoComplete="off" placeholder="wss://" spellCheck={false} value={draft.endpoint} onChange={(event) => update({ endpoint: event.target.value })} {...fieldProps(id("endpoint"), "Use a wss:// address. A ws:// address is accepted only for localhost.", errors.endpoint)} />
         </Field>
 
-        {isChatGPT ? (
-          <ChatGPTModelField
-            idPrefix={id("model")}
-            model={draft.model}
-            modelSource={draft.modelSource}
-            error={errors.model}
-            onChange={(model, modelSource) => update({ model, modelSource })}
-          />
-        ) : (
-          <Field id={id("model")} label="Model" error={errors.model}>
-            <input id={id("model")} autoComplete="off" value={draft.model} onChange={(event) => update({ model: event.target.value, modelSource: "manual" })} {...fieldProps(id("model"), undefined, errors.model)} />
-          </Field>
-        )}
+        <Field id={id("model")} label="Model" error={errors.model}>
+          <input id={id("model")} autoComplete="off" value={draft.model} onChange={(event) => update({ model: event.target.value })} {...fieldProps(id("model"), undefined, errors.model)} />
+        </Field>
 
         <Field id={id("voice")} label="Voice" error={errors.voice}>
           <input id={id("voice")} autoComplete="off" value={draft.voice} onChange={(event) => update({ voice: event.target.value })} {...fieldProps(id("voice"), undefined, errors.voice)} />
@@ -200,17 +130,15 @@ export function AIProfileForm({ csrfToken, profile, onSaved, onCancel }: AIProfi
         </Field>
       </div>
 
-      {isChatGPT ? null : (
-        <KeyField
-          id={id("api-key")}
-          profile={profile}
-          draft={draft}
-          error={undefined}
-          onChange={(apiKey) => update({ apiKey })}
-          onRemove={() => update({ removeKey: true, apiKey: "" })}
-          onKeep={() => update({ removeKey: false })}
-        />
-      )}
+      <KeyField
+        id={id("api-key")}
+        profile={profile}
+        draft={draft}
+        error={undefined}
+        onChange={(apiKey) => update({ apiKey })}
+        onRemove={() => update({ removeKey: true, apiKey: "" })}
+        onKeep={() => update({ removeKey: false })}
+      />
 
       <Field id={id("instructions")} label="Instructions" error={errors.instructions} hint={`Up to ${MAX_INSTRUCTIONS} bytes. ${byteLength(draft.instructions)} used.`}>
         <textarea id={id("instructions")} rows={5} value={draft.instructions} onChange={(event) => update({ instructions: event.target.value })} {...fieldProps(id("instructions"), `Up to ${MAX_INSTRUCTIONS} bytes.`, errors.instructions)} />

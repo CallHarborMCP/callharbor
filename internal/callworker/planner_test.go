@@ -51,12 +51,23 @@ func fakeDialerFactory(t *testing.T, seen *string) DialerFactory {
 	}
 }
 
+// fixedAIKeys reports key presence for every AI profile. A true hasKey is the
+// default fixture: the profile has a key. err replaces the answer.
+type fixedAIKeys struct {
+	hasKey bool
+	err    error
+}
+
+func (f fixedAIKeys) AIProfileHasKey(context.Context, string) (bool, error) {
+	return f.hasKey, f.err
+}
+
 func planner(t *testing.T, res telephonyprofile.Resolved, routes PublicRoutes) ProductionPlanner {
 	t.Helper()
 	var key string
 	return ProductionPlanner{
 		Profiles: fixedProfiles{p: res}, Dialers: fakeDialerFactory(t, &key), Routes: routes,
-		Policy: fixedPolicy{},
+		Policy: fixedPolicy{}, AIKeys: fixedAIKeys{hasKey: true},
 	}
 }
 
@@ -131,10 +142,51 @@ func TestPlanRefusesUnusableProfiles(t *testing.T) {
 	}
 }
 
+// TestPlanKeylessAIProfileRefusesBeforeDial covers a queued call whose AI
+// profile lost its key after queueing. The plan reason is the new key reason,
+// and no dialer is built, so nothing reaches Telnyx.
+func TestPlanKeylessAIProfileRefusesBeforeDial(t *testing.T) {
+	built := 0
+	p := planner(t, readyResolved(), okRoutes("https://ch.example.com"))
+	p.AIKeys = fixedAIKeys{hasKey: false}
+	p.Dialers = func(string) (Dialer, error) { built++; return &fakeDialer{}, nil }
+
+	if _, reason, err := p.Plan(context.Background(), call("c-keyless")); err != nil || reason != ReasonAIProfileKeyMissing {
+		t.Fatalf("reason=%q err=%v, want %s", reason, err, ReasonAIProfileKeyMissing)
+	}
+	if built != 0 {
+		t.Fatalf("dialers built = %d, want 0 for a keyless profile", built)
+	}
+}
+
+// TestPlanNilAIKeySourceFailsClosed covers a planner with no key source. It
+// must refuse every dial rather than dial without checking the key.
+func TestPlanNilAIKeySourceFailsClosed(t *testing.T) {
+	p := planner(t, readyResolved(), okRoutes("https://ch.example.com"))
+	p.AIKeys = nil
+
+	if _, reason, err := p.Plan(context.Background(), call("c")); err != nil || reason != ReasonAIKeysUnavailable {
+		t.Fatalf("reason=%q err=%v, want %s", reason, err, ReasonAIKeysUnavailable)
+	}
+}
+
+// TestPlanAIKeyReadErrorIsNotSwallowed covers a key read failure. The error is
+// returned and no dial plan is produced.
+func TestPlanAIKeyReadErrorIsNotSwallowed(t *testing.T) {
+	boom := errors.New("db down")
+	p := planner(t, readyResolved(), okRoutes("https://ch.example.com"))
+	p.AIKeys = fixedAIKeys{err: boom}
+
+	if _, reason, err := p.Plan(context.Background(), call("c")); !errors.Is(err, boom) || reason != "" {
+		t.Fatalf("err=%v reason=%q, want the key read error and no reason", err, reason)
+	}
+}
+
 func TestPlanRevokedProfileFailsClosed(t *testing.T) {
 	p := ProductionPlanner{
 		Profiles: fixedProfiles{err: telephonyprofile.ErrNotFound},
 		Dialers:  fakeDialerFactory(t, new(string)), Routes: okRoutes("https://ch.example.com"),
+		AIKeys: fixedAIKeys{hasKey: true},
 	}
 	if _, reason, _ := p.Plan(context.Background(), call("c")); reason != ReasonProfileUnusable {
 		t.Fatalf("revoked reason = %q", reason)
@@ -151,7 +203,7 @@ func TestPlanMissingPublicURLFailsClosed(t *testing.T) {
 func TestPlanStoreErrorIsReturnedNotSwallowed(t *testing.T) {
 	boom := errors.New("db down")
 	p := ProductionPlanner{Profiles: fixedProfiles{err: boom}, Dialers: fakeDialerFactory(t, new(string)),
-		Routes: okRoutes("https://ch.example.com")}
+		Routes: okRoutes("https://ch.example.com"), AIKeys: fixedAIKeys{hasKey: true}}
 	if _, _, err := p.Plan(context.Background(), call("c")); !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}

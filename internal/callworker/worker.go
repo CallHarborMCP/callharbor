@@ -31,6 +31,12 @@ const (
 	// ReasonPolicyUnavailable means the worker has no call policy source, so
 	// it refuses to dial. It fails closed rather than dialing unchecked.
 	ReasonPolicyUnavailable = "policy_unavailable"
+	// ReasonAIKeysUnavailable means the worker has no AI key source, so it
+	// cannot confirm the profile has a key and refuses to dial.
+	ReasonAIKeysUnavailable = "ai_keys_unavailable"
+	// ReasonAIProfileKeyMissing means the queued call's AI profile has no API
+	// key, so the call is failed before any dial.
+	ReasonAIProfileKeyMissing = "ai_profile_key_missing"
 	// ReasonPlanFailed means the dial plan could not be built, for example a
 	// key could not be read. Nothing was sent to Telnyx.
 	ReasonPlanFailed = "plan_failed"

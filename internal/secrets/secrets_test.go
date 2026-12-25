@@ -285,33 +285,6 @@ func (m *memStore) InsertSecret(_ context.Context, s storage.Secret) error {
 	return nil
 }
 
-func (m *memStore) UpdateSecretValue(_ context.Context, owner, id string, ciphertext, nonce []byte, keyVersion int, rotatedAt string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.fail != nil {
-		return m.fail
-	}
-	s, ok := m.rows[id]
-	if !ok || s.OwnerUserID != owner {
-		return storage.ErrNotFound
-	}
-	s.Ciphertext, s.Nonce, s.KeyVersion, s.RotatedAt = ciphertext, nonce, keyVersion, rotatedAt
-	m.rows[id] = s
-	return nil
-}
-
-func (m *memStore) DeleteOwnedSecret(_ context.Context, owner, id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.fail != nil {
-		return m.fail
-	}
-	if s, ok := m.rows[id]; ok && s.OwnerUserID == owner {
-		delete(m.rows, id)
-	}
-	return nil
-}
-
 func (m *memStore) GetSecret(_ context.Context, owner, id string) (storage.Secret, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -19,6 +19,7 @@ import (
 const (
 	ReasonAIProfileRequired    = "ai_profile_required"
 	ReasonAIProfileAmbiguous   = "ai_profile_ambiguous"
+	ReasonAIProfileKeyMissing  = "ai_profile_key_missing"
 	ReasonTelephonyNotVerified = "telephony_not_verified"
 	ReasonTelephonyNoConnID    = "telephony_connection_missing"
 	ReasonTelephonyNoWebhook   = "telephony_webhook_key_missing"
@@ -175,6 +176,12 @@ func (o *CallOperator) MakeCall(ctx context.Context, actor Actor, in MakeCallInp
 	aiProfile, err := o.selectAIProfile(ctx, actor.UserID)
 	if err != nil {
 		return MakeCallResult{}, err
+	}
+	// A profile without a key cannot authenticate to its provider. Refuse it
+	// here, for an own or a granted profile alike. The selected profile is never
+	// swapped for another one.
+	if aiProfile.APISecretID == "" {
+		return MakeCallResult{}, newError(CodeConflict, ReasonAIProfileKeyMissing+": the AI profile has no API key; add one before placing a call")
 	}
 	// Refuse the full session text now, not at media time. The profile's
 	// instructions plus the brief and the notice must fit the limit, so an

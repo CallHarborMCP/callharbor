@@ -288,7 +288,7 @@ func readyProfile() telephonyprofile.Resolved {
 }
 
 func oneAI() storage.AIProfile {
-	return storage.AIProfile{ID: "ai-1", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime}
+	return storage.AIProfile{ID: "ai-1", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime, APISecretID: "sec-ai"}
 }
 
 func newOperator(t *testing.T, store CallStore, res CallResolver) *CallOperator {
@@ -395,7 +395,7 @@ func TestMakeCallAIProfileSelection(t *testing.T) {
 	if _, err := none.MakeCall(ctx, callerAlice, validInput()); err == nil || !strings.Contains(err.Error(), ReasonAIProfileRequired) {
 		t.Fatalf("zero AI profiles: %v", err)
 	}
-	two := newOperator(t, newFakeCallStore(oneAI(), storage.AIProfile{ID: "ai-2", OwnerUserID: "alice"}), fakeResolver{p: readyProfile()})
+	two := newOperator(t, newFakeCallStore(oneAI(), storage.AIProfile{ID: "ai-2", OwnerUserID: "alice", APISecretID: "sec-ai-2"}), fakeResolver{p: readyProfile()})
 	if _, err := two.MakeCall(ctx, callerAlice, validInput()); err == nil || !strings.Contains(err.Error(), ReasonAIProfileAmbiguous) {
 		t.Fatalf("two AI profiles: %v", err)
 	}
@@ -405,8 +405,8 @@ func TestMakeCallAIProfileSelection(t *testing.T) {
 // default is used and the call is not refused as ambiguous.
 func TestMakeCallAISelectsDefaultOverOthers(t *testing.T) {
 	ctx := context.Background()
-	def := storage.AIProfile{ID: "ai-def", OwnerUserID: "alice", IsDefault: true, Protocol: storage.AIProtocolRealtime}
-	other := storage.AIProfile{ID: "ai-other", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime}
+	def := storage.AIProfile{ID: "ai-def", OwnerUserID: "alice", IsDefault: true, Protocol: storage.AIProtocolRealtime, APISecretID: "sec-def"}
+	other := storage.AIProfile{ID: "ai-other", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime, APISecretID: "sec-other"}
 	op := newOperator(t, newFakeCallStore(other, def), fakeResolver{p: readyProfile()})
 	res, err := op.MakeCall(ctx, callerAlice, validInput())
 	if err != nil {
@@ -427,9 +427,9 @@ func TestMakeCallAIProfileSelectionRules(t *testing.T) {
 	}{
 		{"zero profiles", nil, ReasonAIProfileRequired},
 		{"one profile no default", []storage.AIProfile{oneAI()}, ""},
-		{"one profile default", []storage.AIProfile{{ID: "ai-1", OwnerUserID: "alice", IsDefault: true, Protocol: storage.AIProtocolRealtime}}, ""},
-		{"several no default", []storage.AIProfile{oneAI(), {ID: "ai-2", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime}}, ReasonAIProfileAmbiguous},
-		{"several with default", []storage.AIProfile{oneAI(), {ID: "ai-2", OwnerUserID: "alice", IsDefault: true, Protocol: storage.AIProtocolRealtime}}, ""},
+		{"one profile default", []storage.AIProfile{{ID: "ai-1", OwnerUserID: "alice", IsDefault: true, Protocol: storage.AIProtocolRealtime, APISecretID: "sec-ai"}}, ""},
+		{"several no default", []storage.AIProfile{oneAI(), {ID: "ai-2", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime, APISecretID: "sec-ai-2"}}, ReasonAIProfileAmbiguous},
+		{"several with default", []storage.AIProfile{oneAI(), {ID: "ai-2", OwnerUserID: "alice", IsDefault: true, Protocol: storage.AIProtocolRealtime, APISecretID: "sec-ai-2"}}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -451,7 +451,7 @@ func TestMakeCallAIProfileSelectionRules(t *testing.T) {
 // TestMakeCallAmbiguousMessageAsksForDefault: the ambiguity message tells the
 // caller how to resolve it.
 func TestMakeCallAmbiguousMessageAsksForDefault(t *testing.T) {
-	op := newOperator(t, newFakeCallStore(oneAI(), storage.AIProfile{ID: "ai-2", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime}), fakeResolver{p: readyProfile()})
+	op := newOperator(t, newFakeCallStore(oneAI(), storage.AIProfile{ID: "ai-2", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime, APISecretID: "sec-ai-2"}), fakeResolver{p: readyProfile()})
 	_, err := op.MakeCall(context.Background(), callerAlice, validInput())
 	if err == nil || !strings.Contains(err.Error(), "choose a default AI profile") {
 		t.Fatalf("ambiguous message = %v, want it to say to choose a default AI profile", err)
@@ -552,7 +552,7 @@ func TestReplayIgnoresAIProfileChanges(t *testing.T) {
 	}
 	// The user adds a second AI profile after the call was made. The retry
 	// must still return the original call; it is not a conflict.
-	store.ais = append(store.ais, storage.AIProfile{ID: "ai-2", OwnerUserID: "alice"})
+	store.ais = append(store.ais, storage.AIProfile{ID: "ai-2", OwnerUserID: "alice", APISecretID: "sec-ai-2"})
 	again, err := op.MakeCall(context.Background(), callerAlice, validInput())
 	if err != nil {
 		t.Fatalf("retry after AI change: %v", err)

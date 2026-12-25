@@ -641,6 +641,24 @@ This section upgrades a published release. For a source build, see [Image select
 
 Choose a release **newer** than the installed one. An older release would be an in-place downgrade, which the upgrade does not support; use the rollback for a return to an earlier version.
 
+### Upgrading from a release with ChatGPT sign-in
+
+Releases v1.0.0 to v1.2.0 could use a ChatGPT account as an AI credential. Later releases do not. The upgrade applies this change when the new version first starts:
+
+- **Removed:** saved ChatGPT sign-ins and unfinished sign-in attempts, the `/api/v1/chatgpt-connection` routes, and the `credential_source` and `model_source` fields of an AI profile. A request that sends either field is refused with `400 invalid_input`.
+- **Kept:** each former ChatGPT profile, with its name, protocol, endpoint, model, voice, instructions, headers and default setting. It has no API key and its status is **Not checked**. API-key profiles, shares, defaults, other secrets and call history do not change.
+- **Calls:** a call that would use a former ChatGPT profile is refused with `ai_profile_key_missing`, and a call that was already queued fails with the same reason. Nothing is dialed, and no other profile or key is used instead.
+
+After the upgrade:
+
+1. To use a former ChatGPT profile again, edit it, check the endpoint and model, enter an API key and choose **Save changes**. Then validate it. The provider may bill API-key use separately from a ChatGPT plan. To stop using it, choose another default profile.
+2. In your ChatGPT settings, disconnect CallHarbor. The upgrade deletes the saved sign-in from CallHarbor but does not contact ChatGPT to revoke it.
+3. Backups taken before the upgrade still hold the encrypted sign-ins. Keep them only as long as you need them for a rollback.
+
+Using ChatGPT as an MCP client is not affected. See [Remote MCP (OAuth)](oauth-mcp.md).
+
+### Run the upgrade
+
 **Block A stages and verifies the release. It needs no downtime and changes nothing installed.** It prints the `STAGE` path, which block B needs.
 
 ```bash
