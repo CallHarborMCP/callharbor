@@ -58,7 +58,7 @@ A password is 12 to 1024 characters. A reset ends the user's web sessions and co
 
 **Expected result:** the notice "Linked sign-in removed for {username}." appears.
 
-**Restrictions:** the server refuses the unlink for a user with no password, and the row then shows "Something went wrong. Try again." Reset the user's password first, then unlink.
+**Restrictions:** the server refuses the unlink for a user with no password, and the page then shows "This user has no password. Reset their password first, then unlink SSO."
 
 ### Revoke sessions and app access
 
@@ -122,8 +122,6 @@ Allow and deny lists combine differently:
 
 - **Deny** is the union of the installation list, the global default and the user's list. A matching deny refuses the call, and no layer can remove another layer's deny.
 - **Allow** has up to two groups. The installation allow list, if set, is one group. The second group is the user's allow list if it is not empty, otherwise the global default's allow list. A destination must match every group.
-
-The hints on this tab describe the allow list incorrectly. The hint under **Allowed prefixes** says "The allow list applies only when the installation list is empty." The help text under **Call policy for {username}** says the allow list is "the installation list if set, otherwise this user's list, otherwise the global default." Both are wrong. The rule above is what is enforced.
 
 Changes apply to the next call.
 

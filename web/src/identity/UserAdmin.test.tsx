@@ -118,6 +118,23 @@ describe("UserAdmin", () => {
     );
   });
 
+  it("tells the administrator to reset the password first when the server refuses an unlink for a user with no password", async () => {
+    const linked = { ...alice, oidc_linked: true };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { users: [linked] }))
+      .mockResolvedValueOnce(jsonResponse(409, { error: { code: "password_required" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Unlink SSO for alice" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This user has no password. Reset their password first, then unlink SSO.",
+    );
+    expect(screen.getByRole("button", { name: "Unlink SSO for alice" })).toBeInTheDocument();
+  });
+
   it("shows no SSO control for users who are not linked", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { users: [alice] })));
     render(<UserAdmin csrfToken="tok" currentUserId="admin-1" />);
