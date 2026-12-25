@@ -443,7 +443,7 @@ Run these steps on the new host:
 
    Check the key on this host against the off-host copy with the hash command in [Back up the master key](docker.md#back-up-the-master-key), with the paths reversed. Both hashes must match.
 
-3. **Write `.env` and the runtime settings file.** Start from `example.env`, then set the key, backup and runtime file paths. Keep the image line as the release set it. The block stops if either file already exists. If you have no runtime settings to bring back, create an empty file and use its path for `SETTINGS`:
+3. **Write `.env` and the runtime settings file.** Start from `example.env`, then set the key, backup and runtime file paths. Keep the image line as the release set it. The block stops if either file already exists. If you have no runtime settings to bring back, create an empty file and use its path for `SETTINGS`. If you had raised a retention limit, put that setting in the file first. Otherwise the default limits apply, and the first start deletes older restored data:
 
    ```sh
    (

@@ -705,41 +705,76 @@ Do not delete the data volume or create a new master key to fix a startup error.
 
 ### Rebuild a missing `.env`
 
-Use this when `.env` is gone but the container and its data volume still exist. The container records the values it was created with. Do not run `docker compose down` or remove the container first.
+Use this when `.env` is gone but the container and its data volume still exist. The container records the values it was created with, including your runtime settings. Do not remove the container, and do not run `docker compose down` or `up`, before step 3 tells you to. The blocks need `jq`.
 
-1. **Write the recorded values to a new `.env`.** Run this from the install directory. It changes no data, and stops if `.env` exists or if it does not find exactly one container for this directory:
+1. **Write the recorded values to a new `.env`.** Run this from the install directory. It changes no data. It stops if `.env` exists, or if it does not find exactly one container for this directory. It ignores restore drills:
 
    ```bash
    (
      set -euo pipefail
      [ ! -e .env ] || { echo 'refusing: .env already exists' >&2; exit 1; }
-     ID=$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$(pwd -P)" --filter label=com.docker.compose.service=callharbor --filter label=com.docker.compose.oneoff=False)
-     [ "$(grep -c . <<< "$ID")" = 1 ] || { echo 'refusing: expected exactly one CallHarbor container for this directory' >&2; exit 1; }
-     VALUES=$(docker inspect "$ID" --format 'CALLHARBOR_IMAGE={{.Config.Image}}
-   {{range .Mounts}}{{if eq .Destination "/data"}}CALLHARBOR_DATA_VOLUME={{.Name}}
-   {{else if eq .Destination "/backups"}}CALLHARBOR_BACKUP_PATH={{.Source}}
-   {{else if eq .Destination "/run/secrets/master.key"}}CALLHARBOR_MASTER_KEY_PATH={{.Source}}
-   {{end}}{{end}}{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}CALLHARBOR_HOST_PORT={{.HostPort}}
-   {{end}}{{end}}' | sed 's/^ *//; /^$/d')
+     LIST=$(docker ps -a --filter label=com.docker.compose.service=callharbor --filter label=com.docker.compose.oneoff=False --format '{{.ID}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}')
+     FOUND=$(HERE="$PWD" REAL="$(pwd -P)" awk -F'|' '$2 !~ /^ch-drill-/ && ($3 == ENVIRON["HERE"] || $3 == ENVIRON["REAL"])' <<< "$LIST")
+     [ "$(grep -c . <<< "$FOUND")" = 1 ] || { echo 'refusing: expected exactly one CallHarbor container for this directory' >&2; echo "$LIST" >&2; exit 1; }
+     VALUES=$(docker inspect "${FOUND%%|*}" | jq -r '.[0]
+       | (.Mounts | map({(.Destination): .}) | add) as $m
+       | "CALLHARBOR_IMAGE=\(.Config.Image)",
+         "CALLHARBOR_DATA_VOLUME=\($m["/data"].Name // "")",
+         "CALLHARBOR_BACKUP_PATH=\($m["/backups"].Source // "")",
+         "CALLHARBOR_MASTER_KEY_PATH=\($m["/run/secrets/master.key"].Source // "")",
+         "CALLHARBOR_HOST_PORT=\(.HostConfig.PortBindings["8080/tcp"][0].HostPort // "")"')
      [ "$(grep -c '=.' <<< "$VALUES")" = 5 ] || { echo 'refusing: a value is missing' >&2; echo "$VALUES" >&2; exit 1; }
      umask 077
      printf '%s\n' "$VALUES" > .env
      cat .env
+     echo "Compose project: $(cut -d'|' -f2 <<< "$FOUND")"
    )
    ```
 
-   Expected: five lines, with the image, data volume, backup path, key path and host port. If the block refuses because there is no container, keep every volume and key file, and do not start the service with a guessed volume name.
+   Expected: five lines, with the image, data volume, backup path, key path and host port, then the project name. If you installed with your own project name, run `export COMPOSE_PROJECT_NAME=<that name>` in this shell before step 3. Do not put it in `.env`, because the upgrade steps refuse it there.
 
-2. **Add the runtime settings file by hand.** The container does not record its path. The install steps use `~/.config/callharbor/runtime.env`. If yours exists, add its absolute path to `.env` as `CALLHARBOR_OPTIONAL_ENV_FILE=`. Without this line, the service starts without its public URL and your other runtime settings.
+   If the block refuses, it lists each CallHarbor container with its project and the directory it was started from. Go to that directory and run the block there. If your container is not in the list, keep every volume and key file, and do not start the service with a guessed volume name.
 
-3. **Start the service.** If it is still running, this can end calls in progress, so [check Diagnostics first](#stop-and-restart):
+2. **Name the runtime settings file in `.env`.** This file also holds your retention limits. **If you used one, do not start the service without it: the default limits then apply, and the first start permanently deletes older data.** The container does not record the path. The install steps use `~/.config/callharbor/runtime.env`. If the file exists, add its absolute path to `.env`:
 
-   ```sh
-   docker compose config --quiet && docker compose up -d
-   curl -fsS "http://$(docker compose port callharbor 8080)/readyz"
+   ```text
+   CALLHARBOR_OPTIONAL_ENV_FILE=/home/you/.config/callharbor/runtime.env
    ```
 
-   Expected: `{"status":"ready"}`. Wait a few seconds and run `curl` again if it fails at first. Then sign in and check that your calls are there.
+   If you never used a runtime settings file, add nothing. If you do not know, or the file is lost, go on to step 3. It changes nothing when a setting is missing, and it names the setting.
+
+3. **Compare the settings, then start the service.** If the service is still running, this can end calls in progress, so [check Diagnostics first](#stop-and-restart). The block starts the service only when every setting of the old container is also in the new configuration. It prints names, never values:
+
+   ```bash
+   (
+     set -euo pipefail
+     CONFIG=$(docker compose config --format json)
+     ID=$(docker compose ps -aq callharbor)
+     [ -n "$ID" ] || { echo 'refusing: no container in this Compose project; set COMPOSE_PROJECT_NAME to the name from step 1' >&2; exit 1; }
+     IMAGE_ENV=$(docker image inspect "$(docker inspect "$ID" --format '{{.Image}}')" --format '{{json .Config.Env}}')
+     OLD_ENV=$(docker inspect "$ID" --format '{{json .Config.Env}}')
+     CHANGED=$(jq -r --argjson old "$OLD_ENV" --argjson image "$IMAGE_ENV" '
+       (.services.callharbor.environment // {} | to_entries | map("\(.key)=\(.value // "" | tostring | gsub("[$][$]"; "$"))")) as $new
+       | (($old - $image - $new) + ($new - $old))[]
+       | split("=")[0]' <<< "$CONFIG" | sort -u)
+     if [ -n "$CHANGED" ]; then
+       echo 'refusing: these settings are missing or differ from the old container:' >&2
+       echo "$CHANGED" >&2
+       exit 1
+     fi
+     docker compose up -d
+     ADDR=$(docker compose port callharbor 8080)
+     for _ in $(seq 1 60); do
+       curl -fsS "http://$ADDR/readyz" >/dev/null 2>&1 && break
+       sleep 1
+     done
+     curl -fsS "http://$ADDR/readyz"
+   )
+   ```
+
+   Expected: `{"status":"ready"}`. Then sign in and check that your calls are there.
+
+   If the block names settings, nothing was started or changed. Put them in the runtime settings file with their old values, name that file in `.env`, and run the block again. `docker inspect "$(docker compose ps -aq callharbor)" --format '{{range .Config.Env}}{{println .}}{{end}}'` shows the old values. They can include secrets, so do not share the output. Change a setting on purpose only after the service is back.
 
 ### CallHarbor keeps restarting
 
