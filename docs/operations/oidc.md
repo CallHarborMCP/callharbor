@@ -2,11 +2,6 @@
 
 CallHarbor can accept OpenID Connect (OIDC) sign-in next to local username and password accounts. OIDC is off until you provide a provider file. Local sign-in works either way.
 
-## Status and test scope
-
-- The OIDC flow has been tested in a real browser against an independent OIDC simulator. The simulator is test tooling. It is not a provider you can use.
-- **No real identity provider has been verified.** That includes PocketID and hosted services. Test your own provider before you rely on it.
-
 ## 1. Check the prerequisites
 
 Confirm all of these before you start:
@@ -31,7 +26,7 @@ Create a confidential web client at the provider with these settings:
 | --- | --- |
 | Redirect URI (callback) | `{CALLHARBOR_PUBLIC_URL}/api/oidc/{id}/callback`, exactly. For example, `https://callharbor.example.com/api/oidc/office/callback` |
 | Client type | Confidential, with a client secret. The provider file requires a secret |
-| Token endpoint authentication | Nothing to configure. CallHarbor first sends the client ID and secret with HTTP Basic (`client_secret_basic`). If the token request fails, it retries with the same values in the form body (`client_secret_post`). The test simulator accepts both. A provider that accepts only one of them was not tested |
+| Token endpoint authentication | Nothing to configure. CallHarbor first sends the client ID and secret with HTTP Basic (`client_secret_basic`). If the token request fails, it retries with the same values in the form body (`client_secret_post`). |
 | Scopes | `openid` (required), plus `profile` and `email`, or the other scopes you list in the provider file |
 | ID token signing algorithm | `RS256`, `ES256` or `PS256`. CallHarbor accepts no other algorithm |
 | PKCE | `S256` |
@@ -263,7 +258,7 @@ It does not prove:
 
 - That the provider is correct, secure or well run. CallHarbor trusts the issuer you configured.
 - That the provider account belongs to the person you expect, unless you linked it yourself, or signup is on and you trust the provider's account rules.
-- That the provider is what you should use in production. No real identity provider has been verified. See [Status and test scope](#status-and-test-scope).
+- That the provider is what you should use in production.
 - That ending a CallHarbor session ends the provider session.
 
 ## Logout

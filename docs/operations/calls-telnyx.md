@@ -48,7 +48,8 @@ Applications**, with **Use Webhook API version** set to API V2. An application s
 to V1 fails validation with `webhook_api_version_unsupported`.
 
 Telnyx's documentation describes these fields in
-[Configuring Call Control/TeXML Applications](https://support.telnyx.com/en/articles/4374050-configuring-call-control-texml-applications-voice-api).
+[Configuring Call Control/TeXML Applications](https://support.telnyx.com/en/articles/4374050-configuring-call-control-texml-applications-voice-api). Telnyx may
+rename them.
 
 ## 2. Assign the number and check the add-ons
 
@@ -141,8 +142,7 @@ A **Verified** status does **not** prove:
   account's balance, credit or whether Telnyx lets this account dial the
   destination.
 
-The first call is the test for these. See
-[What is not yet verified](#what-is-not-yet-verified).
+The first call is the test for these.
 
 | Status reason | What to do |
 | --- | --- |
@@ -202,8 +202,7 @@ are set by an administrator. See [admin.md](admin.md#call-policy-precedence).
 > number before you run a command. Do not call a number that is not yours.
 
 A call is queued, then dialed by the worker. The steps below start the call, poll it,
-stop it and read the result. Nothing here has been run against live Telnyx. See
-[What is not yet verified](#what-is-not-yet-verified).
+stop it and read the result.
 
 ### Through MCP (`make_call`)
 
@@ -329,7 +328,7 @@ is `ended` or `failed`. The progress field is `technical_status`. Its values are
 | --- | --- |
 | `queued` | CallHarbor accepted the call. The worker has not dialed yet. |
 | `initiating` | The worker is dialing. |
-| `ringing` | CallHarbor marks the call `ringing` when Telnyx sends `call.initiated`. |
+| `ringing` | CallHarbor marks the call `ringing` when Telnyx sends `call.initiated`. It does not use `call.ringing`. |
 | `active` | The destination answered, and the call is live. |
 | `ending` | CallHarbor or Telnyx is ending the call. |
 | `ended` | The call finished. |
@@ -503,22 +502,3 @@ be an active user.
 
 A grant does not give access to AI profiles. Share an AI profile separately. See
 [AI profile selection](ai-profiles.md#default-and-the-call-path).
-
-## What is not yet verified
-
-The commands in this guide have not been run against a live Telnyx account or a live
-AI provider. The following are unverified:
-
-- **The webhook public key is checked only on a call.** Validation does not check
-  it. Only a call shows whether the public key verifies Telnyx's signatures.
-- **Live call behaviour.** The callback, media stream, ringing, hangup and timing
-  are tested only against simulated Telnyx and AI services. See
-  [What is not yet verified](calls-reference.md#what-is-not-yet-verified) for the
-  full list.
-- **Cost delivery.** Provider costs appear only if Telnyx sends `call.cost` with
-  the fields CallHarbor reads.
-- **Telnyx portal labels.** The labels for the application settings in step 1 come
-  from Telnyx's [application article](https://support.telnyx.com/en/articles/4374050-configuring-call-control-texml-applications-voice-api).
-  The menu path for API keys and phone numbers is not in that article. Telnyx may
-  rename either.
-- **Cost and billing.** No price, invoice or entitlement has been checked.

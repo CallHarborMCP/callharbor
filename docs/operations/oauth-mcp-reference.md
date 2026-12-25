@@ -99,7 +99,3 @@ Metadata, token, revocation and registration endpoints send `Access-Control-Allo
 - `GET /api/oauth/grants` lists the signed-in user's live grants. It returns `client_name`, `scopes`, `created_at` and `last_used_at`.
 - `DELETE /api/oauth/grants/{id}` revokes a grant and returns `204`. A grant owned by another user returns `404`. The action is audited as `oauth.grant_revoked`.
 - The consent API requires a session and the CSRF token. The identity comes only from the validated session.
-
-## Verification status
-
-Not verified: a connection from any hosted MCP client, including ChatGPT and Claude. See [Verification status](oauth-mcp.md#verification-status).

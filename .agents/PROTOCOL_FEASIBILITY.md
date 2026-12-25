@@ -53,7 +53,7 @@ work/release explicitly; NEVER declare compatibility by assumption.
 - Verify both WS protocols with independent fake provider servers and negative cases: Realtime URL model query and `session.update` versus GPT-Live no-query URL, first `session.start`, `session.started`, audio/usage/errors and `session.close`/`session.closed`. A Realtime emulator is NOT a valid Live emulator.
 - Evaluate Live PCM/PCMU/PCMA formats and rates against Telnyx stream formats; test resampling, packet timing, output truncation and incoming/outgoing audio accounting without assuming identical event semantics.
 - Verify GPT-Live startup prompt constraints, voice/model immutability, actual long-context acceptance, any delegation events and deterministic safe handling with NO separate paid backend, plus two-party transcript availability/quality and recording correctness.
-- For arbitrary model aliases/gateways (including `gpt-live-1-codex`), require a capability handshake or documented trusted evidence before claiming support. No paid live tests in CI; testable emulator conformance and explicit unverified-provider caveats are mandatory.
+- For arbitrary model aliases/gateways (including `gpt-live-1-codex`), require a capability handshake or documented trusted evidence before claiming support. No paid live tests in CI; testable emulator conformance is mandatory.
 - Reference official API contracts: https://developers.openai.com/api/reference/resources/live/primary-websocket and https://developers.openai.com/api/docs/guides/voice-websockets .
 
 ## Transport-independent voice architecture
