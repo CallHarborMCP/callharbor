@@ -170,7 +170,7 @@ The page shows **Create the first administrator** with these fields:
 - **Password:** 12 to 1024 characters.
 - **Confirm password:** must match the password.
 
-Click **Create administrator**. The page does not sign you in. It shows **Sign in to CallHarbor**. Enter the same username and password, then click **Sign in**. After a successful sign-in, the page shows the CallHarbor app with a **Calls** entry in the navigation. The setup page is not offered again after the first administrator exists.
+Click **Create administrator**. The page does not sign you in. It shows **Sign in to CallHarbor**. Enter the same username and password, then click **Sign in**. After a successful sign-in, the page shows the **Dashboard** heading and a **Recent calls** section. The navigation has buttons for **Dashboard**, **Calls**, **AI profiles**, **Connected apps**, **Settings**, **Administration** and **Sign out**. The setup page is not offered again after the first administrator exists.
 
 ### Back up the master key
 
