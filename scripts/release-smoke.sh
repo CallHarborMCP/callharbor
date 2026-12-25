@@ -210,9 +210,12 @@ start_stack() { # start_stack IMAGE VOLUME
   [[ "$got" == "$1" ]] || die "container runs $got, expected $1"
 }
 
+# Backup names carry a one-second UTC timestamp and an existing name is refused, so both backup
+# helpers first wait one second: consecutive backups can then never share a name.
 # backup_now: online backup from the running container; prints the backup directory name from its JSON.
 backup_now() {
   local out name
+  sleep 1
   out="$(cd "$STACK" && dc exec -T callharbor /usr/local/bin/callharbor backup --out /backups)" || die "online backup failed"
   name="$(jq -r '.backup // empty' <<< "$out")"
   # The directory is owned by UID 65532, so the host user can stat it but not read inside it.
@@ -223,6 +226,7 @@ backup_now() {
 # offline_backup: with the service stopped, back up through a one-off container on the .env image.
 offline_backup() {
   local out name
+  sleep 1
   out="$(cd "$STACK" && dc run -T --rm --no-deps callharbor backup --out /backups)" || die "offline backup failed"
   name="$(jq -r '.backup // empty' <<< "$out")"
   [[ "$name" == callharbor-backup-* && -d "$BACKUPS/$name" ]] || die "offline backup reported no backup directory"
@@ -290,8 +294,6 @@ upgrade_path() {
   mkdir -p "$record"
   cp "$STACK/compose.yaml" "$STACK/.env" "$WORK/runtime.env" "$record/"
   (cd "$STACK" && dc stop callharbor >/dev/null) || die "stop before upgrade failed"
-  # Backup names carry a one-second UTC timestamp: wait for a new second so the offline backup cannot collide with the online one.
-  sleep 1
   offline="$(offline_backup)"
   echo "[smoke] offline pre-upgrade backup $offline" >&2
   # Apply the candidate configuration: the packaged compose.yaml, only CALLHARBOR_IMAGE changed,
