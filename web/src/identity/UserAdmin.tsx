@@ -27,6 +27,8 @@ const REVOKE_FAILED = "Access could not be revoked. Try again.";
 const SELF_HINT = "You cannot change your own role or status. Another administrator must do it.";
 
 function describe(error: unknown): string {
+  // OIDC answers 404 not_found when the provider is disabled, while the user still exists, so it is not "no longer exists".
+  if (error instanceof OIDCRequestError && error.code === "not_found") return messages.internal;
   const code = error instanceof UserAdminError || error instanceof OIDCRequestError ? error.code : "internal";
   return ownValue(messages, code) ?? messages.internal;
 }
