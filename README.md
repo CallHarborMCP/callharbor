@@ -8,17 +8,18 @@
   <a href="LICENSE"><img alt="Apache-2.0 license" src="https://img.shields.io/github/license/CallHarborMCP/callharbor"></a>
 </p>
 
-CallHarbor runs on a server you control and places outbound phone calls for the people who use it. A user asks for a call and states its objective. CallHarbor dials the number through your Telnyx account. An AI voice, from a voice endpoint you configure, holds the conversation. When the call ends, the result, transcript and any recording you chose to keep appear in the web app.
+CallHarbor runs on a server you control and places outbound phone calls for the people who use it. A user asks for a call and states its objective. CallHarbor dials the number through your Telnyx account. An AI voice, from a voice endpoint you configure, holds the conversation. When the call ends, its outcome, transcript and any recording you chose to keep appear in the web app.
 
-It is for teams or individuals who want to run their own outbound calling, and who can operate a small Linux server and a public HTTPS address.
+It suits teams or individuals who want to run their own outbound calling, and who can run a Linux server with a public HTTPS address.
 
 ## Features
 
 - **Outbound calls through Telnyx.** Calls go out over your own Telnyx account, number and connection. CallHarbor does not act as a phone system (PBX).
 - **Two voice endpoint types.** Each AI profile names the endpoint type it uses, `realtime_ws` or `live_ws`. CallHarbor never guesses the type from a model name.
-- **Call history.** Each call has its timeline, outcome, transcript and, if recorded, a playable recording that only its owner can open.
-- **Recording is opt-in.** It is off by default, and you choose a retention period. CallHarbor gives no legal advice and adds no consent announcement. You are responsible for any notice or consent that your situation requires.
-- **Multiple users.** Each user sees only their own calls and profiles. Administrators manage accounts. Optional OIDC sign-in is available.
+- **Call history.** Each call has its timeline, outcome, transcript and, if recorded, a playable recording. A user sees their own calls.
+- **Recording is opt-in.** It is off by default, and each user chooses a retention period. CallHarbor adds no recording announcement and does not promise legal compliance. You are responsible for any notice or consent that your situation requires.
+- **Multiple users.** Administrators manage accounts and can share an AI profile or Telnyx profile with a user, so that user can place calls with it. Optional OIDC sign-in is available.
+- **Administrator access to content.** An administrator can read another user's call content, including recording audio, only by giving a reason for each read. Each read is recorded in the audit log. Plan for this if your users' privacy matters to you.
 - **Calls start from a client.** An MCP client, such as an AI assistant that supports remote servers, or the REST API requests a call. The web app has no call form. It is where you set up profiles and review calls.
 
 ## Screenshots
@@ -57,7 +58,7 @@ Building from source is the alternative for development and unreleased revisions
 ## Status and limitations
 
 - **Not verified against live services:** no live Telnyx or voice-provider call has been made. Automated tests use simulators and make no paid calls. Real call quality, Telnyx compatibility and a hosted ChatGPT connection are unverified.
-- **Costs:** calls need your own Telnyx account. Telnyx carrier charges apply. Voice endpoints are your own, selected as Realtime or GPT-Live.
+- **Costs:** calls need your own Telnyx account, and Telnyx carrier charges apply. CallHarbor uses no separately billed AI API or secondary service. Your voice endpoint or subscription may have its own charges.
 - **Not implemented:** inbound receptionist, campaigns, live human takeover, and AI-provider WebRTC or SIP transport.
 - **Images:** Linux `amd64` and `arm64`. Releases are stable `vX.Y.Z` only; pin the digest from the release's `example.env`.
 

@@ -91,7 +91,7 @@ Run this block from the install directory that the first block created:
 cd ~/callharbor
 ```
 
-Then run the block below from `~/callharbor`. Expected result: it creates `.env`, the master key, the backup directory and the runtime settings file, prints the Compose lines for the network, volume and container, and ends with the container started, bound to `127.0.0.1:8080`. Then go to [After the install](#after-the-install).
+Then run the block below from `~/callharbor`. Expected result: it creates `.env`, the master key, the backup directory and the runtime settings file, prints the Compose lines for the network, volume and container, and ends with the container started, bound to `127.0.0.1:8080`.
 
 ```bash
 (
@@ -128,13 +128,32 @@ Then run the block below from `~/callharbor`. Expected result: it creates `.env`
 
 `.env` comes from the release's `example.env`, which already pins `CALLHARBOR_IMAGE` to the release digest. Nothing is built, and no tag is moved. Keep the staging directory for upgrades; the install directory is the one to run Compose from. `docker compose config --quiet` fails clearly if `CALLHARBOR_IMAGE` is empty.
 
-If a block stops, read its message, fix the cause, then use the advice for that block below.
+### If an install block stops
+
+Read the message the block printed, fix the cause, then use the advice for the block that stopped. Do not guess.
 
 - **Download and verify** stopped before it printed `Verified`: nothing was copied into `~/callharbor`. Fix the cause (network, `gh` login, or a failed check) and run the block again. It uses a new staging directory each time.
-- **Install and start** stopped after `.env` was written: do not run the block again, because it refuses to run over that state. Fix the cause, then run `docker compose config --quiet && docker compose up -d` from `~/callharbor`. If the container exits, check `docker compose logs callharbor`.
-- **Install and start** stopped before `.env` was written: see [If an install block stops](#if-an-install-block-stops).
+- **Install and start** stopped after `.env` was written: do not run the block again. It refuses to run over that state. Fix the cause, then run `docker compose config --quiet && docker compose up -d` from `~/callharbor`. If the container exits, check `docker compose logs callharbor`.
+- **Install and start** stopped before `.env` was written: it refuses to run again because `/var/lib/callharbor` exists. Find out what is there first:
 
-After the install, go to [After the install](#after-the-install).
+  ```sh
+  docker volume ls --format '{{.Name}}' | grep -Fx callharbor-data || echo 'no callharbor-data volume'
+  test -e ~/callharbor/.env && echo '.env present' || echo '.env absent'
+  sudo ls -A /var/lib/callharbor
+  ```
+
+  - If `callharbor-data` is listed, the volume may hold data. Stop here and follow the [backup and restore](backup-restore.md) recovery guide. Do not delete the volume or the master key.
+  - If the volume is absent and `.env` is absent, move the leftover state aside. Nothing is deleted. The name is unique, so an earlier attempt is kept too:
+
+    ```sh
+    BAK="/var/lib/callharbor.aside.$(date +%Y%m%d%H%M%S)"
+    sudo mv /var/lib/callharbor "$BAK" && echo "moved to $BAK"
+    if [ -e ~/.config/callharbor/runtime.env ]; then mv ~/.config/callharbor/runtime.env "$HOME/.config/callharbor/runtime.env.aside.$(date +%Y%m%d%H%M%S)" && echo 'runtime.env moved aside'; fi
+    ```
+
+    Then run the install block again from `~/callharbor`. If the old master key is still needed for a backup, keep the moved directory until you have checked it. Do not run the install block while `callharbor-data` exists.
+
+- **Source build:** the same advice applies, with one difference. Check `.env` in your checkout directory, not in `~/callharbor`.
 
 ## After the install
 
@@ -174,19 +193,24 @@ Click **Create administrator**. The page does not sign you in. It shows **Sign i
 
 ### Back up the master key
 
-Without the master key, stored secrets and recordings cannot be recovered. Copy it off the host to a store you control. Run this on the host, from the install directory. It streams the key over SSH straight to a file on your workstation, so the key is never printed and no copy is left on the host. Replace `backup-user@workstation` and the target path:
+Without the master key, stored secrets and recordings cannot be recovered. Copy it to another machine you control that accepts SSH logins from this host. Replace `backup-user@backup-host` with your login and that machine's name. The copy goes to `~/callharbor-master.key` on that machine.
+
+Run `sudo -v` first and enter your password, so the sudo prompt does not collide with the SSH password prompt in the next command. Then, on the host, from the install directory, stream the key over SSH. The key is never printed, and no copy is left on the host:
 
 ```sh
+sudo -v
 KEY=$(sed -n 's/^CALLHARBOR_MASTER_KEY_PATH=//p' .env)
-sudo cat "$KEY" | ssh backup-user@workstation 'umask 077 && cat > ~/callharbor-master.key'
+sudo cat "$KEY" | ssh backup-user@backup-host 'umask 077 && cat > ~/callharbor-master.key'
 ```
 
-Then check that the copy matches. Run this on the host, and on your workstation with the same path. The two SHA-256 values must be identical:
+Then check that the copy matches. Both commands below run on the host. The first hashes the key here. The second hashes the copy over SSH. The two SHA-256 values must be identical. An empty value or a different value means the copy failed, and you must repeat the copy command above before you rely on the backup:
 
 ```sh
 sudo sha256sum "$(sed -n 's/^CALLHARBOR_MASTER_KEY_PATH=//p' .env)" | cut -c1-64
-ssh backup-user@workstation 'sha256sum ~/callharbor-master.key | cut -c1-64'
+ssh backup-user@backup-host 'sha256sum ~/callharbor-master.key | cut -c1-64'
 ```
+
+If you have no such machine, copy the file `CALLHARBOR_MASTER_KEY_PATH` names to a store you control, by a method you trust. Do not print the key, and do not leave an extra copy on this host.
 
 Keep the copy in an access-controlled place, away from backups and from this host. Never commit `.env` or the key, and keep `.env` mode-restricted; it holds configuration, not credentials. See [secrets](secrets.md) and [backup and restore](backup-restore.md).
 
@@ -215,27 +239,6 @@ Calls are configured in the web app and started by a client:
 4. [API reference: placing calls](api.md#placing-calls): the same call request over REST.
 
 The web app has no call form. The call needs a public HTTPS origin in `CALLHARBOR_PUBLIC_URL`.
-
-### If an install block stops
-
-Use this when the install block stopped before it wrote `.env`, and it refuses to run again because `/var/lib/callharbor` exists. Find out first what is there:
-
-```sh
-docker volume ls --format '{{.Name}}' | grep -Fx callharbor-data || echo 'no callharbor-data volume'
-test -e ~/callharbor/.env && echo '.env present' || echo '.env absent'
-sudo ls -A /var/lib/callharbor
-```
-
-- If `callharbor-data` is listed, the volume may hold data. Stop here and follow the [backup and restore](backup-restore.md) recovery guide. Do not delete the volume or the master key.
-- If the volume is absent and `.env` is absent, move the leftover state aside. Nothing is deleted. The name is unique, so an earlier attempt is kept too:
-
-  ```sh
-  BAK="/var/lib/callharbor.aside.$(date +%Y%m%d%H%M%S)"
-  sudo mv /var/lib/callharbor "$BAK" && echo "moved to $BAK"
-  if [ -e ~/.config/callharbor/runtime.env ]; then mv ~/.config/callharbor/runtime.env "$HOME/.config/callharbor/runtime.env.aside.$(date +%Y%m%d%H%M%S)" && echo 'runtime.env moved aside'; fi
-  ```
-
-  Then run the install block again from `~/callharbor`. If the old master key is still needed for a backup, keep the moved directory until you have checked it. Do not run the install block while `callharbor-data` exists.
 
 ## Clean install (source build)
 
@@ -288,7 +291,7 @@ The source build differs from the published release only in these ways:
 - The image is built locally and tagged `callharbor:src-<revision>`, which the block writes into `.env` as `CALLHARBOR_IMAGE`. Rebuilding the same revision does not move the tag.
 - Nothing is pulled, and `gh` and the release assets are not used.
 
-After the install block, continue with [After the install](#after-the-install). The steps are the same as for the published release.
+If the block stops, see [If an install block stops](#if-an-install-block-stops). Its advice applies here, with `.env` in your checkout. After a successful install, the steps are the same as for the published release, and the [After the install](#after-the-install) section covers them.
 
 ## Public HTTPS and WSS
 
