@@ -41,7 +41,7 @@ Every handled error uses one envelope:
 | `unavailable` | 503 | A required service or setting is not available (see [Placing calls](#placing-calls)) |
 | `internal` | 500 | Unexpected failure. The message is always `internal error`; details go to the server log only. |
 
-The `message` is a fixed English string for each case. It never echoes input, provider text or a secret. A wrong method on a mounted path returns the router's plain-text `405 Method Not Allowed`, with no envelope.
+The `message` is English text for display. Some `invalid_input` messages quote the rejected value, such as an unknown `status` filter or a bad phone prefix. Use `code` for program logic. A wrong method on a mounted path returns the router's plain-text `405 Method Not Allowed`, with no envelope.
 
 The identity routes outside `/api/v1` (see [Identity routes](#identity-routes)) use a smaller envelope: `{"error":{"code"}}` with no `message`. Their bad-JSON code is `invalid_json` (400) and their wrong-content-type code is `unsupported_media_type` (415).
 
@@ -65,7 +65,7 @@ A `next_cursor` of `null` or an empty string means the last page. A cursor is op
 ### Response conventions
 
 - Timestamps are UTC RFC 3339 with a `Z` suffix, for example `2026-11-25T10:00:00.000Z`.
-- Every `/api/v1` response carries `Cache-Control: no-store`.
+- Every JSON response under `/api/v1` carries `Cache-Control: no-store`. Recording audio carries `private, no-store`.
 - Money is a decimal string, never a float. Currencies are ISO 4217 codes.
 - A call's `details.cost` is `{"status", "amount", "currency", "source"}`. `status` is `known` (the provider's reported charge), `estimated` (the operator's rate times the duration) or `unavailable`. `source` is `provider` or `estimate`. For `unavailable`, the three value fields are `null`. A known cost wins over an estimate. See the [calls reference](calls-reference.md#cost).
 - `connectivity_status` on AI and telephony profiles is the last read-only validation result. It is `unknown` until a validation runs, and again after any change to the profile. Then it is `verified` or `failed`, with a fixed `connectivity_reason` code for a failure. Validation never places a call.
@@ -780,7 +780,9 @@ These routes are outside `/api/v1` and are not in the OpenAPI document. They han
 - `GET` and `PUT /api/preferences/recording`: the caller's recording opt-in. See [Recording opt-in](#recording-opt-in).
 - `GET` and `PUT /api/preferences/retention`: the caller's retention windows. See [Retention windows](#retention-windows).
 
-Failures here use the smaller envelope described under [Errors](#errors). A CSRF failure returns `403` with the code `csrf_invalid`. See [CSRF](#csrf).
+Other routes outside `/api/v1` are described in their own guides: [OIDC sign-in](oidc.md#routes), [connected apps and consent](oauth-mcp-reference.md#connected-apps-and-consent-api) and [API secrets](secrets.md#secret-values-in-the-api).
+
+Failures on the identity routes use the smaller envelope described under [Errors](#errors). A CSRF failure returns `403` with the code `csrf_invalid`. See [CSRF](#csrf).
 
 ## Verifying
 

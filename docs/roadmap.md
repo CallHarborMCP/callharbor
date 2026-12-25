@@ -4,7 +4,7 @@ This page is a public index of current evidence and known limits, not a release 
 
 ## Direction
 
-The project maintains the product scope described in the README and `.agents/PRODUCT_SCOPE.md`. This page gives no dates or version plans. Each planned change is tracked only as a public [GitHub issue](https://github.com/CallHarborMCP/callharbor/issues). The [non-goals](#non-goals--not-implemented) below state what the project will not do.
+Over the next year the project intends to maintain the product scope described in the README and `.agents/PRODUCT_SCOPE.md`, and to harden its security and quality evidence. This page gives no dates or version plans. Each planned change is tracked only as a public [GitHub issue](https://github.com/CallHarborMCP/callharbor/issues). The [non-goals](#non-goals--not-implemented) below state what the project will not do.
 
 ## Current evidence and boundaries
 

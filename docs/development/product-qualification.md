@@ -104,7 +104,7 @@ A failure can mean the package is not public. Other registry errors also fail th
 
 ## Disclosed limitations
 
-- **Live GPT-Live outcome.** The task outcome on `live_ws` is `unknown` with `assessment_unsupported`. GPT-Live gives the model no client-owned report channel without a backend delegation, which the product scope prohibits (FEASIBILITY R20).
+- **Live GPT-Live outcome.** The task outcome on `live_ws` is `unknown` with `assessment_unsupported`. GPT-Live gives the model no client-owned report channel without a backend delegation path, and the product scope excludes a mandatory or silently enabled one (FEASIBILITY R20).
 - **Voicemail on `live_ws`.** `live_ws` has no voicemail end. On `live_ws` the model is instructed to follow the brief's voicemail instruction and then stop speaking (live-unverified, R21). A voicemail call then ends on `caller_silence`, or runs until `max_duration` if the model or the mailbox keeps producing audio. The emulator test `TestDuplexLiveVoicemailThenSilenceEnds` is simulated, not model evidence. FEASIBILITY release blocker 4 is closed as an owner-approved limitation under [issue #165](https://github.com/CallHarborMCP/callharbor/issues/165). On `realtime_ws` the voice model may report voicemail, but real-model recognition is unverified (FEASIBILITY R21).
 - **Live provider behavior.** Realtime and GPT-Live behavior is verified against CallHarbor's own independent emulators. Real-endpoint acceptance, real Telnyx media behavior, and real `clear` and interruption latency are unverified. [FEASIBILITY.md](../protocol/FEASIBILITY.md) lists each one.
 - **Simulator scope.** Emulators are not provider certification, and their results are not capacity or network measurements. [performance.md](performance.md) states what the perf numbers exclude.
@@ -115,7 +115,7 @@ A failure can mean the package is not public. Other registry errors also fail th
 
 These are not verified by any command in this repository. The status and evidence are in [openssf-readiness.md](../security/openssf-readiness.md):
 
-- Enforce two-factor authentication for the GitHub organization (`AC-01.01`, a release blocker).
+- Enforce two-factor authentication for the GitHub organization (`AC-01.01`, open).
 - Confirm the collaborator permission policy (`AC-02.01`).
 - Human attestations for secure design and common vulnerability classes (`know_secure_design`, `know_common_errors`).
 - A second maintainer and an access-continuity arrangement (`bus_factor`, `access_continuity`).

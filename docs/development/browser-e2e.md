@@ -61,7 +61,7 @@ To change the image and the npm version, update both together through the Renova
 
 ## Quick and full runs
 
-`mise exec -- bash scripts/verify-local.sh --quick` runs without Docker. It sets `CALLHARBOR_E2E_SKIP_BROWSER_SERVER=1`, which removes the browser and prototype servers and excludes the `visual-wizard`, `visual`, `visual-oauth`, `readme` and `prototypes` projects. It then runs only the named specs, which are `appearance`, `oidc`, `calls`, `call-detail`, `profile-bootstrap`, `profiles`, `settings`, `admin` and `functional-gaps` (`verify-local.sh`, web stage). `identity.spec.ts` is not in that list. The full suite runs it in the `identity` project.
+`mise exec -- bash scripts/verify-local.sh --quick` runs without Docker. It sets `CALLHARBOR_E2E_SKIP_BROWSER_SERVER=1`, which removes the browser and prototype servers and excludes the `visual-wizard`, `visual`, `visual-oauth`, `readme` and `prototypes` projects. It passes these specs to Playwright: `appearance`, `oidc`, `calls`, `call-detail`, `profile-bootstrap`, `profiles`, `settings`, `admin` and `functional-gaps` (`verify-local.sh`, web stage). Projects they depend on also run, so `identity.spec.ts` and `visual-setup.spec.ts` run too. `oauth.spec.ts` runs only in the full suite.
 
 Full verification and CI unset that variable. The `web` stage then runs lint, typecheck, Vitest with coverage and the build, and the `browser-e2e` stage runs `npx playwright test` for every project. The quick subset is part of that run, so it is not run a second time.
 
