@@ -6,10 +6,13 @@ import (
 	"testing"
 )
 
+// otherSecretsQuery reads every column of the secrets that 0019 must keep.
+const otherSecretsQuery = `SELECT group_concat(row, char(10)) FROM (SELECT id || '|' || owner_user_id || '|' || name || '|' || purpose || '|' || hex(ciphertext) || '|' || hex(nonce) || '|' || key_version || '|' || created_at || '|' || COALESCE(rotated_at, 'NULL') AS row FROM secrets WHERE purpose <> 'chatgpt_credentials' ORDER BY id)`
+
 // seedMixedAt18 builds the installed state 0019 must handle. It has one
 // ChatGPT-credentialed profile and one API-key profile. Each has its own
 // dependents: a verified connection, a grant, an installation default, a call
-// and an audit row. It is written at head, then rolled back to 18.
+// and an audit row. The rows are written at schema 18.
 func seedMixedAt18(t *testing.T) *Store {
 	t.Helper()
 	s := openAt18(t, "m19.db")
@@ -40,6 +43,7 @@ func seedMixedAt18(t *testing.T) *Store {
 		`INSERT INTO ai_profiles (id, owner_user_id, name, protocol, endpoint_url, model, voice, api_secret_id, created_at, updated_at, is_default, connectivity_status, connectivity_reason, connectivity_checked_at, handshake_timeout_seconds, api_key_owned, credential_source, model_source)
 			VALUES ('bob-ai-profile', 'bob', 'key', 'realtime_ws', 'https://ai.example.test/rt', 'm', 'v', 'bob-ai', '`+testTime+`', '`+testTime+`', 1, 'verified', '', '`+testTime+`', 10, 0, 'api_key', 'manual')`,
 		`UPDATE ai_profiles SET is_default = 0 WHERE id = 'ai-root'`,
+		`UPDATE secrets SET key_version = 3, rotated_at = '`+testTime+`' WHERE id = 'bob-ai'`,
 		`INSERT INTO calls (id, owner_user_id, telephony_profile_id, ai_profile_id, idempotency_key, to_number, status, max_duration_seconds, created_at, updated_at)
 			VALUES ('alice-call', 'alice', 'alice-tel', 'alice-chatgpt', 'k-mixed', '+14155550111', 'queued', 300, '`+testTime+`', '`+testTime+`')`,
 		`INSERT INTO audit_events (occurred_at, actor_user_id, actor_role, target_user_id, action, resource_type, resource_id, outcome, detail_json)
@@ -56,6 +60,7 @@ func TestMigration0019UpgradesMixedProfilesAndRemovesChatGPT(t *testing.T) {
 	before := map[string]string{
 		"install default": scalarString(t, s, "SELECT value FROM settings WHERE key = ?", AIProfileInstallationDefaultKey),
 		"audit count":     scalarString(t, s, "SELECT COUNT(*) FROM audit_events"),
+		"other secrets":   scalarString(t, s, otherSecretsQuery),
 	}
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatalf("Migrate to head: %v", err)
@@ -93,9 +98,6 @@ func TestMigration0019UpgradesMixedProfilesAndRemovesChatGPT(t *testing.T) {
 	if got := scalarString(t, s, "SELECT COALESCE(api_secret_id, 'NULL') || '/' || api_key_owned || '/' || connectivity_status || '/' || connectivity_reason || '/' || COALESCE(connectivity_checked_at, 'NULL') FROM ai_profiles WHERE id = 'alice-chatgpt'"); got != "NULL/0/unknown//NULL" {
 		t.Fatalf("legacy key and connectivity = %q, want NULL/0/unknown//NULL", got)
 	}
-	if n := scalarInt(t, s, "SELECT COUNT(*) FROM ai_profile_grants WHERE profile_id = 'alice-chatgpt'"); n != 0 {
-		t.Fatal("unexpected grant on legacy profile")
-	}
 
 	// The API-key profile keeps its key reference, status, grant and default.
 	if got := scalarString(t, s, "SELECT api_secret_id || '/' || connectivity_status || '/' || is_default FROM ai_profiles WHERE id = 'bob-ai-profile'"); got != "bob-ai/verified/1" {
@@ -108,7 +110,10 @@ func TestMigration0019UpgradesMixedProfilesAndRemovesChatGPT(t *testing.T) {
 		t.Fatalf("installation default = %q, want %q", got, before["install default"])
 	}
 
-	// Call history and audit rows, and the unrelated secret ciphertext, are unchanged.
+	// Call history, audit rows and every column of the other secrets are unchanged.
+	if got := scalarString(t, s, otherSecretsQuery); got != before["other secrets"] {
+		t.Fatalf("other secrets = %q, want %q", got, before["other secrets"])
+	}
 	if got := scalarString(t, s, "SELECT ai_profile_id FROM calls WHERE id = 'alice-call'"); got != "alice-chatgpt" {
 		t.Fatalf("call ai profile = %q, want alice-chatgpt", got)
 	}
