@@ -335,7 +335,7 @@ The proxy must:
 - Serve a publicly trusted certificate with TLS 1.2 or later. For TLS 1.2, allow only forward-secret (ECDHE) cipher suites. TLS 1.3 is always forward-secret.
 - Forward the original `Host`, path, query and body unchanged.
 - Forward WebSocket upgrades. Telnyx opens the call audio stream at `wss://<your host>/telnyx/calls/{call_id}/media/{token}`.
-- Keep a WebSocket open for the longest call you allow. `CALLHARBOR_MAX_CALL_DURATION_SECONDS` is 1800 by default and 7200 at most.
+- Keep a WebSocket open for the longest call you allow. `CALLHARBOR_MAX_CALL_DURATION_SECONDS` is 7200 (two hours) by default, which is also the maximum.
 
 Do not expose port `8080` publicly. Compose binds it to loopback, and only the proxy's HTTPS port should be reachable from the internet. The connections that CallHarbor opens to the AI voice provider are outbound and do not pass through this proxy.
 
@@ -360,11 +360,13 @@ Expected: `{"status":"ready"}`. If `curl` fails in the first seconds, wait and r
 
 ### 2. Configure the proxy
 
-**Caddy** (`/etc/caddy/Caddyfile`). When the host name resolves to this host and ports 80 and 443 are open, Caddy obtains and renews the certificate. Its `reverse_proxy` forwards `Host` and WebSocket upgrades, replaces any `X-Forwarded-For` value that a client sent, and has no stream timeout by default:
+**Caddy** (`/etc/caddy/Caddyfile`). When the host name resolves to this host and ports 80 and 443 are open, Caddy obtains and renews the certificate. Its `reverse_proxy` forwards `Host` and WebSocket upgrades, replaces any `X-Forwarded-For` value that a client sent, and has no stream timeout by default. Without `stream_close_delay`, every Caddy reload would cut the audio of live calls:
 
 ```caddy
 callharbor.example.com {
-	reverse_proxy 127.0.0.1:8080
+	reverse_proxy 127.0.0.1:8080 {
+		stream_close_delay 7500s
+	}
 }
 ```
 
@@ -656,7 +658,14 @@ Run the steps from the install directory, in one shell. Steps 1 to 3 keep all da
    docker volume ls
    ```
 
-5. **Delete the remaining files and the image.** Remove the image with `docker image rm "$IMAGE"`. Then delete the files at the paths from step 2: the backup directory, the runtime settings file and the master key. Also delete the install directory and any `callharbor-*` record directories in your home directory. Files under `/var/lib/callharbor` need `sudo`. Keep the master key for as long as you keep any backup that needs it.
+5. **Delete the remaining files and the image.** Keep each master key, including older keys from before a rotation, for as long as you keep any backup that needs it. Without its key, a backup cannot be restored.
+
+   - Remove the image with `docker image rm "$IMAGE"`.
+   - Delete the backup directory and the runtime settings file at the paths from step 2. If the settings path is `/dev/null`, there is no file to delete.
+   - Delete the install directory and any `callharbor-*` record directories in your home directory.
+   - Delete the master key files that no remaining backup needs.
+
+   Files under `/var/lib/callharbor` need `sudo`.
 
 6. **Close outside access.** Remove the proxy's CallHarbor site and reload the proxy. Revoke the Telnyx and AI provider keys that you created for CallHarbor.
 
@@ -684,9 +693,10 @@ Do not delete the data volume or create a new master key to fix a startup error.
 
 | Message contains | Cause | Fix |
 | --- | --- | --- |
-| `required variable CALLHARBOR_… is missing a value` | `.env` lacks the setting, or you are not in the install directory. | Go to the install directory, or set the value in `.env`. |
+| `required variable CALLHARBOR_… is missing a value` | `.env` is missing or lacks the setting. | Set the value in `.env`. |
+| `no configuration file provided` | You are not in the install directory. | Go to the install directory and run the command again. |
 | `address already in use` | Another program uses the port. Find it with `sudo ss -ltnp`. | Stop that program, or set another `CALLHARBOR_HOST_PORT` in `.env` and change the proxy to match. |
-| `bind source path does not exist` | The file or directory in the message is missing. It is the master key or the backup directory. | Correct the path in `.env`. If the key is lost, restore it from your off-host copy; do not generate a new one. |
+| `bind source path does not exist` | The file or directory in the message is missing. It is the master key or the backup directory. | Correct the path in `.env`. If the key is lost, restore it from your off-host copy; do not generate a new one. After you change a path, run `docker compose up -d --force-recreate callharbor`, because an existing container keeps the old path. |
 | `env file … not found` | The file that `CALLHARBOR_OPTIONAL_ENV_FILE` names is missing. | Correct the path in `.env`, or restore the file. |
 
 ### CallHarbor keeps restarting
