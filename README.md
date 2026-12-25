@@ -1,6 +1,6 @@
 # CallHarbor
 
-**Self-hosted, multi-user outbound AI calling with a web interface and remote MCP.**
+**Self-hosted outbound AI phone calls, through your own Telnyx account.**
 
 <p align="center">
   <a href="https://github.com/CallHarborMCP/callharbor/actions/workflows/required.yml"><img alt="Required CI status" src="https://img.shields.io/github/actions/workflow/status/CallHarborMCP/callharbor/required.yml?branch=main&label=required"></a>
@@ -8,16 +8,18 @@
   <a href="LICENSE"><img alt="Apache-2.0 license" src="https://img.shields.io/github/license/CallHarborMCP/callharbor"></a>
 </p>
 
-CallHarbor runs on your own infrastructure and places autonomous outbound phone calls through your Telnyx account. Users prepare call profiles and review call history, transcripts and recordings in the web app. An authorized MCP client, or the REST API, requests the calls.
+CallHarbor runs on a server you control and places outbound phone calls for the people who use it. A user asks for a call and states its objective. CallHarbor dials the number through your Telnyx account. An AI voice, from a voice endpoint you configure, holds the conversation. When the call ends, the result, transcript and any recording you chose to keep appear in the web app.
+
+It is for teams or individuals who want to run their own outbound calling, and who can operate a small Linux server and a public HTTPS address.
 
 ## Features
 
-- **Telnyx Call Control** with signed webhooks and bidirectional media streaming (not a SIP PBX).
-- **Explicit voice protocols** per profile: `realtime_ws` (OpenAI-compatible Realtime events) or `live_ws` (GPT-Live events). The protocol is never inferred from a model name, and mismatches are rejected.
-- **Call history** with timeline, outcome, transcript and authorized recording playback.
-- **Opt-in recording** (off by default, with an advisory acknowledgement) and configurable retention. CallHarbor gives no legal advice and adds no consent announcement.
-- **Multi-user accounts** with server-enforced ownership, administrator tools, and optional OIDC sign-in.
-- **Remote MCP** with built-in OAuth 2.1 (PKCE, consent, scoped tokens, revocation).
+- **Outbound calls through Telnyx.** Calls go out over your own Telnyx account, number and connection. CallHarbor does not act as a phone system (PBX).
+- **Two voice endpoint types.** Each AI profile names the endpoint type it uses, `realtime_ws` or `live_ws`. CallHarbor never guesses the type from a model name.
+- **Call history.** Each call has its timeline, outcome, transcript and, if recorded, a playable recording that only its owner can open.
+- **Recording is opt-in.** It is off by default, and you choose a retention period. CallHarbor gives no legal advice and adds no consent announcement. You are responsible for any notice or consent that your situation requires.
+- **Multiple users.** Each user sees only their own calls and profiles. Administrators manage accounts. Optional OIDC sign-in is available.
+- **Calls start from a client.** An MCP client, such as an AI assistant that supports remote servers, or the REST API requests a call. The web app has no call form. It is where you set up profiles and review calls.
 
 ## Screenshots
 
@@ -37,27 +39,25 @@ These are Playwright captures of the production build with synthetic showcase da
 
 CallHarbor installs from a published release: stable `vX.Y.Z` GitHub Release assets and a digest-pinned image. You do not need the source code, Go or Node. The [Docker guide](docs/operations/docker.md#clean-install-published-release) has the full commands, prerequisites and failure handling.
 
+**Before you start.** You need a Linux host (amd64 or arm64) with Docker Engine 28 or newer and the Compose plugin, usable without `sudo`; `gh` (GitHub CLI), logged in; and `curl`, `sha256sum`, OpenSSL and `sudo`. Calls also need a Telnyx account with an outbound number, a compatible voice endpoint, and a public HTTPS hostname behind a reverse proxy you run. The [Docker guide](docs/operations/docker.md#clean-install-published-release) lists the checks.
+
 **Quickstart** (new installation):
 
-1. Pick the newest stable release on the [Releases page](https://github.com/CallHarborMCP/callharbor/releases/latest). Set `REL` in the first block to its version, for example `vX.Y.Z`.
-2. Check the prerequisites in the [Docker guide](docs/operations/docker.md#clean-install-published-release): Docker 28+ usable without `sudo`, and `gh` logged in for attestation checks.
-3. Run the **download and verify** block from the guide. It stages the release, checks its attestations, checksums and image digest, and copies `compose.yaml` and `example.env` into `~/callharbor`.
-4. From `~/callharbor`, run the **install and start** block from the guide. It creates the master key, the backup directory and `.env`, then starts the service on `127.0.0.1:8080`.
-5. Check the service: `curl -fsS http://127.0.0.1:8080/readyz` returns `{"status":"ready"}`.
-6. Create the first administrator through an SSH tunnel, then sign in. Follow [first administrator setup](docs/operations/docker.md#first-administrator-and-sign-in).
-7. Back up the master key before you rely on the installation. See [secrets](docs/operations/secrets.md).
-8. Before public access, put a TLS reverse proxy in front of the service and set `CALLHARBOR_PUBLIC_URL`. See [public HTTPS and WSS](docs/operations/docker.md#public-https-and-wss).
+1. Choose the newest stable release on the [Releases page](https://github.com/CallHarborMCP/callharbor/releases/latest), and set `REL` to its version (for example `vX.Y.Z`) in the first block of the guide.
+2. Run the **download and verify** block from the [Docker guide](docs/operations/docker.md#1-download-and-verify). It checks the release's attestations, checksums and image digest, and copies the install files into `~/callharbor`.
+3. From `~/callharbor`, run the **install and start** block from the [guide](docs/operations/docker.md#2-install-and-start). It creates the master key and `.env`, and starts the service on `127.0.0.1:8080`.
+4. Check that the service is ready: `curl -fsS http://127.0.0.1:8080/readyz` prints `{"status":"ready"}`.
+5. Create the first administrator. Open `http://127.0.0.1:8080` in a browser on the host, or open an SSH tunnel from your workstation and use `http://localhost:8080`. Then sign in with the account you created. See [first administrator and sign-in](docs/operations/docker.md#first-administrator-and-sign-in).
+6. Back up the master key off the host. See [back up the master key](docs/operations/docker.md#back-up-the-master-key).
+7. Before you accept public traffic, set up the reverse proxy and `CALLHARBOR_PUBLIC_URL`. See [public HTTPS and WSS](docs/operations/docker.md#public-https-and-wss).
+8. Next, connect Telnyx and an AI voice profile, and place your first call. See [next steps](docs/operations/docker.md#next-steps).
 
 Building from source is the alternative for development and unreleased revisions. See the [source-build install](docs/operations/docker.md#clean-install-source-build).
-
-Calls and remote MCP need a public HTTPS hostname and a separately operated reverse proxy. Keep port 8080 closed to the internet; the service listens on loopback only.
 
 ## Status and limitations
 
 - **Not verified against live services:** no live Telnyx or voice-provider call has been made. Automated tests use simulators and make no paid calls. Real call quality, Telnyx compatibility and a hosted ChatGPT connection are unverified.
 - **Costs:** calls need your own Telnyx account. Telnyx carrier charges apply. Voice endpoints are your own, selected as Realtime or GPT-Live.
-- **Recording:** recording is opt-in and off by default. CallHarbor gives no legal advice and adds no consent announcement. You are responsible for notice and consent.
-- **Calls are started** through an MCP client (`make_call`) or the REST API. The web app has no call form.
 - **Not implemented:** inbound receptionist, campaigns, live human takeover, and AI-provider WebRTC or SIP transport.
 - **Images:** Linux `amd64` and `arm64`. Releases are stable `vX.Y.Z` only; pin the digest from the release's `example.env`.
 

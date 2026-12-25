@@ -28,12 +28,29 @@ This is the primary path: it installs a stable `vX.Y.Z` release with no Git chec
 
 Prerequisites:
 
-- A trusted Linux host (amd64 or arm64) with local rootful Docker Engine 28 or newer and the Compose plugin. Your user must run `docker` without `sudo`: `docker version --format '{{.Server.Version}}'` prints 28 or newer, and `docker compose version` prints a version.
-- Bash, `curl`, `sha256sum`, OpenSSL and `sudo`. Check with `command -v bash curl sha256sum openssl sudo`.
-- [GitHub CLI](https://cli.github.com/) (`gh`), current release, authenticated. The attestation check fails without it. Run `gh auth login`, or set `GH_TOKEN` for the command. Check with `gh auth status`. Do not write a token into a file.
-- The security requirements in the source-build section apply here too.
+- A trusted Linux host (amd64 or arm64) with local rootful Docker Engine 28 or newer and the Compose plugin. Docker 28 or newer matters: older Engine versions can expose loopback-published ports to hosts on the same network segment. Check with `docker version --format '{{.Server.Version}}'` (prints 28 or higher) and `docker compose version` (prints a version).
+- Your login user runs `docker` without `sudo`. Check with `docker ps`: it prints a table header, not a permission error.
+- Bash, `curl`, `sha256sum`, OpenSSL and `sudo`. This prints nothing when all five are present:
 
-Set `REL` to the release you chose. The install directory is always `callharbor`, so the Compose project name does not change between releases. Stage each release in its own directory, verify it, and copy it in only for a new install:
+  ```sh
+  for t in bash curl sha256sum openssl sudo; do command -v "$t" >/dev/null || echo "missing: $t"; done
+  ```
+
+- [GitHub CLI](https://cli.github.com/) (`gh`), current release, authenticated. The attestation check fails without it. Run `gh auth login`, or set `GH_TOKEN` in the environment of the command. Check with `gh auth status`, which must show a logged-in account. Do not write a token into a file.
+- Run the blocks from a shell without exported `CALLHARBOR_*` or `COMPOSE_*` variables, because they override the install values. This prints `none` when there are none:
+
+  ```sh
+  env | grep -E '^(CALLHARBOR|COMPOSE)_' || echo none
+  ```
+
+- Keep public ingress closed to the internet during setup. The service listens on `127.0.0.1:8080` only, and first-admin setup happens over loopback or an SSH tunnel.
+- New installation only. Do not run these blocks to upgrade or recover an existing installation; see [If an install block stops](#if-an-install-block-stops) for recovery.
+
+### 1. Download and verify
+
+Run this block from any directory. Set `REL` to the release you chose (replace `vX.Y.Z`). The install directory is always `callharbor`, so the Compose project name does not change between releases. The block stages each release in its own directory, verifies it, and copies it in only for a new install.
+
+Expected result: the last line starts with `Verified vX.Y.Z`, and the three checksum lines before it end in `OK`. A failed check stops the block with a non-zero exit code.
 
 ```bash
 (
@@ -66,7 +83,15 @@ Set `REL` to the release you chose. The install directory is always `callharbor`
 
 `gh attestation verify` checks the GitHub build provenance that the release workflow creates for each asset and for the image, pinned to this repository, the release workflow and the `$REL` tag, so the checksums and the image digest are authentic. The block stops at the first failed download, attestation, checksum or digest check, and copies nothing into `~/callharbor` unless all of them pass.
 
-Then run `cd ~/callharbor` and, in that install directory:
+### 2. Install and start
+
+Run this block from the install directory that the first block created:
+
+```sh
+cd ~/callharbor
+```
+
+Then run the block below from `~/callharbor`. Expected result: it creates `.env`, the master key, the backup directory and the runtime settings file, prints the Compose lines for the network, volume and container, and ends with the container started, bound to `127.0.0.1:8080`. Then go to [After the install](#after-the-install).
 
 ```bash
 (
@@ -103,17 +128,17 @@ Then run `cd ~/callharbor` and, in that install directory:
 
 `.env` comes from the release's `example.env`, which already pins `CALLHARBOR_IMAGE` to the release digest. Nothing is built, and no tag is moved. Keep the staging directory for upgrades; the install directory is the one to run Compose from. `docker compose config --quiet` fails clearly if `CALLHARBOR_IMAGE` is empty.
 
-If the install block stops partway, do not rerun it. It refuses to run over the files and state it already created. Read the error, fix the cause, then continue from the step that failed:
+If a block stops, read its message, fix the cause, then use the advice for that block below.
 
-- If the download block stopped before it printed `Verified`, nothing was copied into `~/callharbor`. Fix the cause (network, `gh` login, or a failed check) and run it again. It uses a new staging directory each time.
-- If `.env` exists and `docker compose up -d` failed (for example, the image pull), fix the cause, then run `docker compose config --quiet && docker compose up -d` from `~/callharbor`. Check `docker compose logs callharbor` if the container exits.
-- If it stopped after `/var/lib/callharbor` was created but before `.env` was written, the block refuses reruns because that directory exists. Stop there and ask for help rather than deleting it. Do not delete a master key, or the `callharbor-data` volume, that may hold data.
+- **Download and verify** stopped before it printed `Verified`: nothing was copied into `~/callharbor`. Fix the cause (network, `gh` login, or a failed check) and run the block again. It uses a new staging directory each time.
+- **Install and start** stopped after `.env` was written: do not run the block again, because it refuses to run over that state. Fix the cause, then run `docker compose config --quiet && docker compose up -d` from `~/callharbor`. If the container exits, check `docker compose logs callharbor`.
+- **Install and start** stopped before `.env` was written: see [If an install block stops](#if-an-install-block-stops).
 
-Next, run the steps in [After the install](#after-the-install), in order.
+After the install, go to [After the install](#after-the-install).
 
 ## After the install
 
-These steps are the same for the published-release and source-build installs. Run them from the install directory (`~/callharbor` for the published release). Each step is needed before the next.
+These steps are the same for the published-release and source-build installs. Run them from the install directory (`~/callharbor` for the published release).
 
 ### Check the service
 
@@ -126,10 +151,12 @@ If the first check fails, wait a few seconds and try again. Expected output: `{"
 
 ### First administrator and sign-in
 
-Create the first administrator before you open the service to the internet. The first visitor to an uninitialized instance can create the administrator. Use one of these ways to reach the wizard:
+Create the first administrator before you open the service to the internet. The first visitor to an uninitialized instance can create the administrator, so keep public access closed until this is done. Repeat this precaution whenever you attach a new, empty data volume.
 
-- **Browser on the host:** open `http://127.0.0.1:8080`.
-- **Browser on your workstation:** open an SSH tunnel, then browse to it and keep the SSH session open:
+Use one of these ways to reach the wizard:
+
+- **Browser on the host:** open `http://127.0.0.1:8080`. If you changed `CALLHARBOR_HOST_PORT` in `.env`, use that port.
+- **Browser on your workstation:** open an SSH tunnel and keep the session open. Replace `operator` with your login on the host, and `host` with the host's name or address. If you changed `CALLHARBOR_HOST_PORT` in `.env`, use that port for both the left and right sides of `-L`:
 
   ```sh
   ssh -L 8080:127.0.0.1:8080 operator@host
@@ -143,15 +170,40 @@ The page shows **Create the first administrator** with these fields:
 - **Password:** 12 to 1024 characters.
 - **Confirm password:** must match the password.
 
-Click **Create administrator**. After the account is created, the page does not sign you in. It shows **Sign in to CallHarbor**. Enter the same username and password, then sign in. The setup page is not offered again after the first administrator exists.
+Click **Create administrator**. The page does not sign you in. It shows **Sign in to CallHarbor**. Enter the same username and password, then click **Sign in**. After a successful sign-in, the page shows the CallHarbor app with a **Calls** entry in the navigation. The setup page is not offered again after the first administrator exists.
 
 ### Back up the master key
 
-Copy the master key file named by `CALLHARBOR_MASTER_KEY_PATH` in `.env` (by default `/var/lib/callharbor/master.key`) to a separate, access-controlled location off this host. The file is owned by UID 65532 with mode 0400, so read it with `sudo`. Compose mounts it read-only, and the image's UID 65532 must be able to read it. Do not paste it into a terminal log, a ticket or a repository. Never commit `.env` or the key, and keep `.env` mode-restricted; it holds configuration, not credentials. Without this key, stored secrets and recordings cannot be recovered. See [secrets](secrets.md) and [backup and restore](backup-restore.md).
+Without the master key, stored secrets and recordings cannot be recovered. Copy it off the host to a store you control. Run this on the host, from the install directory. It streams the key over SSH straight to a file on your workstation, so the key is never printed and no copy is left on the host. Replace `backup-user@workstation` and the target path:
+
+```sh
+KEY=$(sed -n 's/^CALLHARBOR_MASTER_KEY_PATH=//p' .env)
+sudo cat "$KEY" | ssh backup-user@workstation 'umask 077 && cat > ~/callharbor-master.key'
+```
+
+Then check that the copy matches. Run this on the host, and on your workstation with the same path. The two SHA-256 values must be identical:
+
+```sh
+sudo sha256sum "$(sed -n 's/^CALLHARBOR_MASTER_KEY_PATH=//p' .env)" | cut -c1-64
+ssh backup-user@workstation 'sha256sum ~/callharbor-master.key | cut -c1-64'
+```
+
+Keep the copy in an access-controlled place, away from backups and from this host. Never commit `.env` or the key, and keep `.env` mode-restricted; it holds configuration, not credentials. See [secrets](secrets.md) and [backup and restore](backup-restore.md).
+
+### Settings
+
+Two files hold settings, and they have different jobs:
+
+- The root `.env` in the install directory is for Compose substitutions only, such as the image, the key path and the backup path. Do not put application settings there.
+- The runtime settings file (`~/.config/callharbor/runtime.env` by default; `CALLHARBOR_OPTIONAL_ENV_FILE` in `.env` records its path) is passed into the container. Put application settings there, such as `CALLHARBOR_PUBLIC_URL`, `CALLHARBOR_TRUSTED_PROXIES` or retention limits. Apply a change with `docker compose config --quiet && docker compose up -d`.
+
+Keep settings that should use the default absent from the runtime file. Do not assign a blank value. The variables are listed in [Configuration](#configuration).
+
+For OIDC, see [OIDC configuration](oidc.md). Add `CALLHARBOR_OIDC_CONFIG_FILE=/run/config/oidc.json` to the runtime file and use a local Compose override to mount the protected host JSON file read-only at `/run/config/oidc.json`. If following the OIDC example's separate secret-file option, mount that secret file read-only too. The published/default Compose service does not mount arbitrary config files.
 
 ### Public access
 
-Keep `CALLHARBOR_PUBLIC_URL` unset until the first administrator exists and public access is firewalled to you. Then put a TLS reverse proxy in front of `http://127.0.0.1:8080`, set the public origin in the runtime settings file (`~/.config/callharbor/runtime.env` by default), and apply it. Follow [Public HTTPS and WSS](#public-https-and-wss) for the proxy, the WebSocket path and the apply command.
+Keep `CALLHARBOR_PUBLIC_URL` unset until the first administrator exists and public access is firewalled to you. Then put a TLS reverse proxy in front of `http://127.0.0.1:8080`, set `CALLHARBOR_PUBLIC_URL` in the runtime settings file (`~/.config/callharbor/runtime.env` by default) to the exact HTTPS origin, such as `https://callharbor.example.com`, with no path, and apply it. CallHarbor does not infer this value from proxy headers, so it must be set explicitly. Follow [Public HTTPS and WSS](#public-https-and-wss) for the proxy, the WebSocket path and the apply command.
 
 ### Next steps
 
@@ -164,9 +216,35 @@ Calls are configured in the web app and started by a client:
 
 The web app has no call form. The call needs a public HTTPS origin in `CALLHARBOR_PUBLIC_URL`.
 
+### If an install block stops
+
+Use this when the install block stopped before it wrote `.env`, and it refuses to run again because `/var/lib/callharbor` exists. Find out first what is there:
+
+```sh
+docker volume ls --format '{{.Name}}' | grep -Fx callharbor-data || echo 'no callharbor-data volume'
+test -e ~/callharbor/.env && echo '.env present' || echo '.env absent'
+sudo ls -A /var/lib/callharbor
+```
+
+- If `callharbor-data` is listed, the volume may hold data. Stop here and follow the [backup and restore](backup-restore.md) recovery guide. Do not delete the volume or the master key.
+- If the volume is absent and `.env` is absent, move the leftover state aside. Nothing is deleted. The name is unique, so an earlier attempt is kept too:
+
+  ```sh
+  BAK="/var/lib/callharbor.aside.$(date +%Y%m%d%H%M%S)"
+  sudo mv /var/lib/callharbor "$BAK" && echo "moved to $BAK"
+  if [ -e ~/.config/callharbor/runtime.env ]; then mv ~/.config/callharbor/runtime.env "$HOME/.config/callharbor/runtime.env.aside.$(date +%Y%m%d%H%M%S)" && echo 'runtime.env moved aside'; fi
+  ```
+
+  Then run the install block again from `~/callharbor`. If the old master key is still needed for a backup, keep the moved directory until you have checked it. Do not run the install block while `callharbor-data` exists.
+
 ## Clean install (source build)
 
-This is the developer path for development and unreleased revisions. It builds a local image from a checkout instead of installing a published release. Use a trusted Linux host with local rootful Docker Engine 28 or newer, the Compose plugin, Git, Bash, OpenSSL, curl and `sudo`. Older Docker Engine versions can expose loopback-published ports to hosts on the same network segment. Keep public ingress closed during setup. Run from a clean checkout at the exact revision you intend to deploy. Use a shell without exported `CALLHARBOR_*` or `COMPOSE_*` settings overriding this recipe. This procedure is for a new installation only; do not rerun it to upgrade or recover an existing deployment.
+This is the developer path for development and unreleased revisions. It builds a local image from a checkout instead of installing a published release. First read the prerequisites and security requirements in [Clean install (published release)](#clean-install-published-release): the host, Docker 28 or newer, no exported `CALLHARBOR_*` or `COMPOSE_*` variables, closed public ingress and a new installation only. This path also needs:
+
+- Git.
+- A clean checkout at the exact revision you intend to deploy. Check with `git status --short` (prints nothing) and `git rev-parse HEAD`.
+
+It does not need `gh` or the release assets.
 
 ```bash
 (
@@ -205,15 +283,12 @@ This is the developer path for development and unreleased revisions. It builds a
 )
 ```
 
+The source build differs from the published release only in these ways:
+
+- The image is built locally and tagged `callharbor:src-<revision>`, which the block writes into `.env` as `CALLHARBOR_IMAGE`. Rebuilding the same revision does not move the tag.
+- Nothing is pulled, and `gh` and the release assets are not used.
+
 After the install block, continue with [After the install](#after-the-install). The steps are the same as for the published release.
-
-The source build creates the image as `callharbor:src-<revision>` and writes that tag into `.env`. Rebuilding the same revision does not move the tag.
-
-The install block creates the runtime settings file at `$RUNTIME` (default `~/.config/callharbor/runtime.env`) and records its path in `.env` as `CALLHARBOR_OPTIONAL_ENV_FILE`. Put application settings in that file, not in a second file or in the root `.env`.
-
-The root `.env` is used for Compose substitutions only; Compose passes the optional application settings file into the container. Keep settings that should use defaults absent from the runtime file rather than assigning blank values.
-
-For OIDC, see [OIDC configuration](oidc.md). Add `CALLHARBOR_OIDC_CONFIG_FILE=/run/config/oidc.json` to the runtime file and use a local Compose override to mount the protected host JSON file read-only at `/run/config/oidc.json`. If following the OIDC example's separate secret-file option, mount that secret file read-only too. The published/default Compose service does not mount arbitrary config files.
 
 ## Public HTTPS and WSS
 
