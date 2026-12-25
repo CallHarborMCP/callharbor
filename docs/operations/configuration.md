@@ -60,6 +60,8 @@ Run these in order. Every command names its working directory and the result you
 
    If `up -d` prints an error, a value in `.env` is usually the cause. For example, `address already in use` means that another process uses `CALLHARBOR_HOST_PORT`. The new container may exist without running, so the service is down and its log is empty. Correct the value that the error points to, then repeat this step.
 
+   Compose does not replace the container when only `CALLHARBOR_MASTER_KEY_PATH` changes. The old key file stays mounted. After you change that path, run `docker compose up -d --force-recreate callharbor`. Change it only as part of a documented procedure, such as [key rotation](secrets.md#rotation).
+
 4. **Verify the service.** Working directory: the install directory. Commands:
 
    ```sh
