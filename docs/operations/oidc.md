@@ -14,6 +14,13 @@ Confirm all of these before you start:
 - CallHarbor is reachable at its public HTTPS origin, and `CALLHARBOR_PUBLIC_URL` is set to that origin in the runtime settings file. See [Public HTTPS and WSS](docker.md#public-https-and-wss). Startup fails when a provider file is set and `CALLHARBOR_PUBLIC_URL` is not.
 - The first administrator exists. The provider list stays empty until first-run setup is finished.
 - Your provider supports the authorization code flow with PKCE (`S256`), sends a `nonce` in the ID token, and publishes discovery metadata at `{issuer}/.well-known/openid-configuration`.
+- The provider's published issuer does not end in `/`. CallHarbor does not support an issuer with a trailing slash. Check it with `curl` and `jq`, using your provider's address:
+
+  ```sh
+  curl -fsS https://idp.example.com/.well-known/openid-configuration | jq -r .issuer
+  ```
+
+  Expected result: the issuer URL, with no `/` at the end. Use this exact value as `issuer` in step 4.
 - You can open the provider's admin screen and register a new client there.
 
 ## 2. Register the client at the provider
@@ -77,7 +84,7 @@ install -m 0644 /dev/null ~/callharbor-oidc/oidc.json
 
 Open `~/callharbor-oidc/oidc.json` in an editor and add the content in step 4 below.
 
-Do not make the provider file `0600`. In testing, the container could not read it and failed at startup with `permission denied`. See [step 6](#6-check-the-server-started).
+Do not make the provider file `0600`. The container then cannot read it, and startup fails with `permission denied`. See [step 6](#6-check-the-server-started).
 
 ## 4. Write the provider file
 
@@ -105,7 +112,7 @@ Fields:
 | --- | --- | --- |
 | `id` | yes | Lowercase letters, digits and hyphens. 1 to 32 characters, starting with a letter or digit. Unique among providers. It appears in URLs |
 | `display_name` | yes | 1 to 64 characters. Shown on the sign-in button |
-| `issuer` | yes | An absolute `https` URL of at most 512 bytes, with no userinfo, query or fragment. `http` is allowed only for loopback hosts. It must equal the `iss` the provider publishes. Each issuer may appear in one provider only |
+| `issuer` | yes | An absolute `https` URL of at most 512 bytes, with no userinfo, query or fragment. `http` is allowed only for loopback hosts. It must equal the `issuer` the provider publishes. CallHarbor removes a trailing `/` from this value, so a provider whose published issuer ends in `/` cannot be used: sign-in fails with `unavailable`. Each issuer may appear in one provider only |
 | `client_id` | yes | 1 to 256 bytes, with no spaces, tabs or line breaks |
 | `client_secret` | one of two | The secret inline, 1 to 512 bytes. Avoid it: the secret is then in the file |
 | `client_secret_file` | one of two | An absolute path, as the container sees it, to a file that holds the secret. The file is read at startup, and its trailing line breaks are removed. It must hold 1 to 512 bytes |
@@ -284,13 +291,13 @@ Sign-in errors are shown on the sign-in page as the fixed message in the table. 
 | --- | --- | --- | --- |
 | Finish creating the first administrator account before signing in with a provider. | `setup_required` | Sign-in page | No administrator exists. Finish first-run setup. |
 | The sign-in attempt expired or was already used. Start again. | `state_invalid` | Sign-in page | The 10-minute window passed, or the browser that started the sign-in is not the one that returned. Start again from the sign-in page. |
-| The identity provider did not complete sign-in. Try again. | `provider_error` | Sign-in page | You denied consent, or the provider returned an error. The provider's text is not shown. Try again. |
+| The identity provider did not complete sign-in. Try again. | `provider_error` | Sign-in page | You denied consent, the provider returned an error, or the provider refused the token request, for example because the client ID or secret is wrong. The provider's text is not shown. Try again. If it repeats, check `client_id` and the secret file from step 3, and restart CallHarbor after a change. |
 | The identity provider's response could not be verified. Try again. | `token_invalid` | Sign-in page | Check that `client_id` matches, that `issuer` equals the provider's `iss` exactly, that the provider's `iss` parameter is sent, and that the server clock is correct. |
 | This identity is not linked to a CallHarbor account. | `not_linked` | Sign-in page | Link the account first, in step 7. Or enable signup. |
 | Sign-in with this identity provider is not available for this account. | `signin_failed` | Sign-in page | The account is deactivated, or signup could not pick a username. |
 | This identity provider account is already linked to another CallHarbor user. | `identity_in_use` | Sign-in methods | The provider account is linked to a different CallHarbor account. Unlink it there, or use another provider account. |
 | This account already has a linked identity provider account. | `already_linked` | Sign-in methods | Unlink the existing provider first. |
-| The identity provider could not be reached. Try again later. | `unavailable` | Sign-in page (callback) | The server cannot reach the provider's discovery or token endpoints. Test from the host with `curl -fsS https://idp.example.com/.well-known/openid-configuration`. Password sign-in still works. |
+| The identity provider could not be reached. Try again later. | `unavailable` | Sign-in page (callback) | The server cannot reach the provider's discovery or token endpoints, or cannot use the discovery document. Test from the host with `curl -fsS https://idp.example.com/.well-known/openid-configuration`. If that works, compare its `issuer` with the provider file. They must match exactly, and an issuer that ends in `/` is not supported. Password sign-in still works. |
 | That password is not correct. | `password_invalid` (`403`) | Sign-in methods | The current password is wrong. Five wrong passwords lock the account for 15 minutes. |
 | The sign-in method could not be linked. Try again. | `throttled` (`429`, `Retry-After: 900`), or any other link failure | Sign-in methods | The page does not show the wait. After a lock, wait 15 minutes. |
 | Set a password before removing the linked sign-in, so you can still sign in to CallHarbor. | `password_required` (`409`) | Sign-in methods | Unlinking needs a password. Ask an administrator to set one. |
@@ -307,7 +314,7 @@ Startup and start-request problems do not use these messages:
 | Server restarts. The log shows `read /run/config/oidc.json: is a directory` | `docker compose logs` | The host source is a directory, not the file. Remove the directory, create the file, and run `up -d` again. |
 | `CALLHARBOR_OIDC_CONFIG_FILE: requires CALLHARBOR_PUBLIC_URL` | `docker compose logs` | Set `CALLHARBOR_PUBLIC_URL` in the runtime file, then apply it. |
 | `503` with `{"error":{"code":"busy"}}` when signing in | The browser shows a JSON page | Too many pending sign-ins. Wait 30 seconds. See [Pending sign-in limits](#pending-sign-in-limits). |
-| `503` with `{"error":{"code":"unavailable"}}` when signing in | The browser shows a JSON page | The provider cannot be reached from the server. Test with `curl`, as in the table above. |
+| `503` with `{"error":{"code":"unavailable"}}` when signing in | The browser shows a JSON page | The provider cannot be reached from the server, or its published `issuer` does not match the provider file. Test with `curl` and compare the `issuer`, as in the table above. |
 | `404` with `{"error":{"code":"not_found"}}` | The browser shows a JSON page | The provider `id` in the URL does not match the file, or OIDC is off. |
 
 ## Routes
@@ -340,4 +347,4 @@ The Docker mount is [step 5](#5-mount-the-files-in-docker). This section covers 
 
 - The image runs as UID 65532 and has no shell, so `docker compose exec` cannot list the mounted files. Check their owner and mode on the host.
 - The default Compose service mounts neither file. Only the override in step 5 does.
-- The permissions in step 3 are the supported setup. In testing, mode `0600` with the wrong owner failed at startup, and the setup in step 3 started normally. Other modes were not tested.
+- Use the owner and mode from step 3 for the secret file. If UID 65532 cannot read it, startup fails.
