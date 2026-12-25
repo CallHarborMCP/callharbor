@@ -574,18 +574,18 @@ Rules that apply to the log:
 - A successful administrator read is **not** audited. Reading the log does not add rows to it.
 - A refused read is audited as `audit.read` with outcome `denied`, and the caller gets `403`.
 - `detail` is the stored JSON parsed as an object. A value that does not parse as an object is returned as `{}`, so one bad row cannot fail a page.
-- The writers of `detail_json` use fixed JSON constants, or fixed codes encoded with `json`, and never embed a secret. A new audit writer must keep this property: its detail holds only fixed codes and counts.
+- The writers of `detail_json` hold fixed codes, counts and setting values, and never a secret, token, session value, key, recording path or transcript text. Two details carry caller-supplied text: `admin.content_access` stores the typed `reason` (3 to 200 characters, trimmed), and `recording.audio_read` stores the request's `Range` header, truncated to 64 characters. A reason is therefore never a place for sensitive data.
 
-Administrator settings write these actions. Reads and writes that a non-administrator refuses are recorded as `denied` rows under the caller's real role. Successful reads are not audited.
+A refused read or write by a signed-in caller is recorded as a `denied` row under the caller's real role. This includes an administrator's invalid write, where the table says so. Successful reads are not audited.
 
 | Action | Written when |
 | --- | --- |
-| `ai_endpoint_policy.update` | A change to the endpoint policy succeeds, or a non-administrator or invalid write is refused |
-| `ai_endpoint_policy.read` | A non-administrator reads the endpoint policy, and is refused |
-| `ai_profile.installation_default` | A change to the installation default succeeds, or a write is refused |
-| `ai_profile_default.read` | A non-administrator reads the installation default, and is refused |
-| `ai_profile.grant`, `ai_profile.revoke` | A grant or revoke succeeds, or is refused (`denied`) |
-| `ai_profile.grants_list` | A grant list is refused (`denied`). A successful list is not audited |
+| `ai_endpoint_policy.update` | A change succeeds (`success`). An invalid body or value by an administrator is `denied`, and so is a non-administrator's write |
+| `ai_endpoint_policy.read` | A non-administrator's read is refused (`denied`) |
+| `ai_profile.installation_default` | A change succeeds (`success`). An invalid body, or an unknown or not-shareable profile, by an administrator is `denied`, and so is a non-administrator's write |
+| `ai_profile_default.read` | A non-administrator's read is refused (`denied`) |
+| `ai_profile.grant`, `ai_profile.revoke` | A grant or revoke succeeds (`success`), or is refused (`denied`) |
+| `ai_profile.grants_list` | A refused grant-list read is `denied`. A successful list is not audited |
 
 The contract is `AuditEventsPage` in `api/openapi.json`. The indexes behind the filters are added by migration `0014_audit_read_indexes`.
 
@@ -628,6 +628,9 @@ Rules that apply to these routes:
 The owner endpoints are unchanged. An administrator who calls them for another
 user's call still gets `404`, the same as any other user.
 
+Administrator access exists only on the `/api/v1/admin/...` routes, and it is
+never a side effect of the administrator role.
+
 **Playback writes one row per request.** A recording plays by sending several
 `Range` requests, for example for the first chunk, a seek and the tail. Each
 request is a separate read and writes its own `admin.content_access` success
@@ -637,9 +640,9 @@ reads, not the number of listens.
 **The access log omits the reason.** The request log records the matched route
 pattern, the status and the duration. It does not record the query string, so
 the `reason` is never in the log. A request that matches no route is logged as
-`unmatched`. Administrator access
-exists only on the `/api/v1/admin/...` routes, and it is never a side effect of
-the administrator role.
+`unmatched`. The reason is in the query string, which the request log does not
+record. A reverse proxy in front of CallHarbor that logs full URLs would record
+it, so configure the proxy to log paths without query strings.
 
 Successful administrator audit-log reads are not audited, as described under
 [Audit log](#audit-log). Content access is audited because it is the access
