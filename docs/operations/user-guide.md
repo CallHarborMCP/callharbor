@@ -109,7 +109,7 @@ To turn recording off, switch **Record my calls** off. The page shows "Call reco
 **What is deleted:**
 
 - A recording is deleted when its window passes, counted from when the recording was made. Changing the window applies to existing recordings too.
-- When the transcript window passes for an ended call and a recording is still kept, the call stays in **Calls**, but its transcript, brief and timeline are removed.
+- A transcript window is counted from when the call ended. When it passes and a recording is still kept, the call stays in **Calls**, but its transcript, brief and timeline are removed.
 - When the transcript window passes and no recording is kept, the whole call disappears from **Calls**.
 
 **Shortening a window deletes data.** The page does not ask you to confirm a shorter window. Deletion happens on the next cleanup pass, and deleted data cannot be restored from CallHarbor. Backups made earlier keep the data until they are pruned. See [Retention](retention.md).
@@ -174,7 +174,7 @@ Any other permission is shown as "An unrecognised permission. Allow only if you 
 **Restrictions:**
 
 - Revocation applies to the app's next request to CallHarbor.
-- Revoking an app, ending your sessions, a password reset or deactivation does not end a call already in progress. These actions do not change call records, and only an explicit hangup request ends a call. To end a call, see [Stopping a call](calls-telnyx.md#stopping-a-call).
+- Revoking an app, ending your sessions, a password reset or deactivation does not end a call that is already connected. After a deactivation, a call still queued or starting can fail. To end a connected call, see [Stopping a call](calls-telnyx.md#stopping-a-call).
 - To connect the app again, approve it again on the consent screen. See [Remote MCP (OAuth)](oauth-mcp.md#6-review-and-revoke-access).
 
 ## What you cannot do

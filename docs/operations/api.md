@@ -571,12 +571,11 @@ Filters, all optional and combined with AND:
 
 Rules that apply to the log:
 
-- A successful administrator read is **not** audited. Reading the log does not add rows to it.
-- A refused read is audited as `audit.read` with outcome `denied`, and the caller gets `403`.
+- A refused read is audited as `audit.read` with outcome `denied`, and the caller gets `403`. A successful read is not audited, so reading the log does not add rows to it.
 - `detail` is the stored JSON parsed as an object. A value that does not parse as an object is returned as `{}`, so one bad row cannot fail a page.
 - The writers of `detail_json` hold fixed codes, counts and setting values, and never a secret, token, session value, key, recording path or transcript text. Two details carry caller-supplied text: `admin.content_access` stores the typed `reason` (3 to 200 characters, trimmed), and `recording.audio_read` stores the request's `Range` header, truncated to 64 characters. A reason is therefore never a place for sensitive data.
 
-A refused read or write by a signed-in caller is recorded as a `denied` row under the caller's real role. This includes an administrator's invalid write, where the table says so. Successful reads are not audited.
+The table below covers the administrator AI settings and AI-profile sharing actions only. A refused read or write by a signed-in caller is recorded as a `denied` row under the caller's real role, including an administrator's invalid write. A successful read in these actions is not audited.
 
 | Action | Written when |
 | --- | --- |
@@ -633,9 +632,9 @@ never a side effect of the administrator role.
 
 **Playback writes one row per request.** A recording plays by sending several
 `Range` requests, for example for the first chunk, a seek and the tail. Each
-request is a separate read and writes its own `admin.content_access` success
-row. Rows are not merged per playback, so use the row count as the number of
-reads, not the number of listens.
+request writes an `admin.content_access` success row and a `recording.audio_read`
+row. Rows are not merged per playback, so count only the `admin.content_access`
+rows, and use that count as the number of reads, not the number of listens.
 
 **The access log omits the reason.** The request log records the matched route
 pattern, the status and the duration, but not the query string, so the `reason`

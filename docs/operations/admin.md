@@ -50,7 +50,7 @@ Open **Administration**, then **Users**. The table lists **All users** with the 
 
 **Expected result:** the notice "Password reset for {username}. Their sessions were revoked." appears.
 
-A password is 12 to 1024 characters. A reset ends the user's web sessions and connected apps. The web app has no screen where a user changes their own password, so a reset is the only way to change it.
+A password is 12 to 1024 characters. A reset ends the user's web sessions and connected apps. A user cannot change their own password in the web app, so they must ask an administrator to reset it.
 
 ### Unlink a sign-in provider
 
@@ -67,7 +67,7 @@ A password is 12 to 1024 characters. A reset ends the user's web sessions and co
 
 **Expected result:** the notice "Revoked N sessions and M connected apps for {username}." appears, and the user's sessions stop working.
 
-Use this to contain a suspected compromise without deactivating the account. Revoking sessions and app access, a password reset, and deactivation do not end calls already in progress. Only an explicit hangup request ends a call.
+Use this to contain a suspected compromise without deactivating the account. Revoking sessions and app access, a password reset and deactivation do not end a call that is already connected. After a deactivation, a call still queued or starting can fail. To stop a connected call, see [Stopping a call](calls-telnyx.md#stopping-a-call). The call's owner or an administrator can stop it. The web app has no control for it.
 
 Your own row has no **Revoke sessions and app access** button. Sign out instead.
 
@@ -86,8 +86,6 @@ Open **Administration**, then **Policies**. This tab sets the call guardrails an
 
 - Each prefix is in international format, such as `+1415`, one per line.
 - The page shows "All users together can run at most N calls at once." The installation sets N.
-
-An empty field means no value at this level. It falls back to the installation limit, as the field's hint says.
 
 ### Per-user call policy
 
@@ -108,7 +106,7 @@ An empty field means no value at this level. It falls back to the installation l
 | Longest call | **Longest call (seconds)** | **Longest call (seconds)** | whole number of seconds, 30 to 7200 |
 | Cost limit per call | **Cost limit per call** | **Cost limit per call** | amount above zero, up to 6 decimal places, such as `2.50` |
 
-Zero is outside the range of every limit field, so it cannot be saved. The user form's empty fields show **Inherit**. In the global form they show "Empty uses the installation limit." Either way, an empty field has no value of its own. Saving it removes that override, and the next layer applies.
+Zero cannot be saved. The server refuses a zero cost and a zero in each limit field. An empty field has no value at its level. In the global form, it falls back to the installation limit. In the user form, it shows **Inherit** and saving it removes that override, so the next layer applies.
 
 ### Call policy precedence
 
@@ -189,7 +187,7 @@ The confirmation reads: "Stop sharing {name} with {username}? Their new calls wi
 
 **Expected result:** the notice "{name} is no longer shared with {username}." appears.
 
-A call that is still starting can fail, because access is checked again when its audio connects.
+For an AI profile, access is checked again when the call's audio connects, so a call that is still starting can fail. For a Telnyx profile, access is checked when the call is dialed. A call that has already been dialed is not affected.
 
 ### Who can keep a share working
 
@@ -208,7 +206,7 @@ Open **Administration**, then **Audit log**. The log lists events, newest first.
 
 An actor can show as **System** or **Unknown user**.
 
-To review administrator reads of call content, filter **Action** to `admin.content_access`. The reason is not a column. Open **Show details** to see it, with the administrator, the owner and the resource.
+To review administrator reads of call content, filter **Action** to `admin.content_access`. The administrator is in **Actor** and the owner is in **Target**. The reason is not a column. Open **Show details** to see it, with the resource.
 
 Reading the log is not itself audited when it succeeds. A refused read by a non-administrator is recorded as `audit.read` with outcome `denied`. Audit retention is set by the installation. See [Retention](retention.md).
 
@@ -236,9 +234,9 @@ Open **Administration**, then **Content access**. Use it for support and investi
 3. Click **View calls**.
 4. In **Calls for {username}**, click a call to open it. Use **Status**, **Outcome** and **Search**, then **Apply filters**, to narrow the list. Click **Load more calls** for more, or **Change user** to choose another user.
 
-The call page offers **Outcome**, **Transcript**, **Recording** with playback, and **Download recording**.
+The call page offers **Outcome**, **Transcript**, **Recording** with playback, and **Download recording**. Opening a call from **Calls for {username}** keeps the reason.
 
-Opening a call from the list, or from a reload or a directly opened address, asks for the reason again. That gate is headed **Enter a reason to open this call**.
+A reload or a directly opened address asks for the reason again, under **Enter a reason to open this call**. **Change user** also asks for it again.
 
 **Rules:**
 
@@ -246,7 +244,7 @@ Opening a call from the list, or from a reload or a directly opened address, ask
 - **The reason is required**, and it is stored in the audit log. It is also sent with every read. CallHarbor's own request log does not record it, but a reverse proxy that logs full URLs may. Do not put sensitive data in a reason. Keep it to a short purpose, such as a ticket number.
 - **Every read is recorded before it happens.** A read writes an `admin.content_access` row with the administrator, the owner, the resource and the reason. If that row cannot be written, the read fails and returns no content.
 - **Refused reads are recorded too.** A non-administrator's refused read is recorded as `denied`. So is a read of a call or user that does not exist.
-- **Playback writes one row per request.** One listen can write several rows, so count the rows as reads, not listens.
+- **Playback writes two kinds of row.** Each audio request writes an `admin.content_access` row and a `recording.audio_read` row. To count reads, count only the `admin.content_access` rows. Each request counts as one read, not one listen.
 
 For the routes behind this tab, see [Administrator content access](api.md#administrator-content-access).
 
