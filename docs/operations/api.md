@@ -227,7 +227,7 @@ Every telephony route needs a valid session. Each write also needs the session's
 - **Request bodies are one JSON value.** Anything after the value, including a second value or a stray bracket, returns `400 invalid_input`.
 - **Access.** A profile is visible to its owner and to users it was granted to. Anyone else gets `404`, so the existence of another user's profile is not revealed.
 - **Grants are admin-only.** Only an admin who owns the profile may list, grant or revoke. A non-admin gets `403` on every grant route, including the owner's.
-- **Validation** checks the stored key, the Call Control application named by `connection_id` (always checked, since `connection_id` is required) and the caller number. It sends GET requests only and never places a call. The application must have `webhook_api_version` `"2"`; any other value fails with `webhook_api_version_unsupported` (see [calls-telnyx.md](calls-telnyx.md#configure-telnyx-and-a-user-profile)). The result is stored as `connectivity_status` (`verified` or `failed`) with a fixed `connectivity_reason` code. The reason codes are `invalid_credentials`, `application_not_found`, `application_inactive`, `webhook_api_version_unsupported`, `number_not_found`, `number_inactive`, `number_not_on_application`, `provider_unreachable` and `secrets_unavailable`. Provider text is never returned.
+- **Validation** checks the stored key, the Call Control application named by `connection_id` (always checked, since `connection_id` is required) and the caller number. It sends GET requests only and never places a call. The application must have `webhook_api_version` `"2"`; any other value fails with `webhook_api_version_unsupported` (see [calls-telnyx.md](calls-telnyx.md#4-create-a-telnyx-profile-in-callharbor)). The result is stored as `connectivity_status` (`verified` or `failed`) with a fixed `connectivity_reason` code. The reason codes are `invalid_credentials`, `application_not_found`, `application_inactive`, `webhook_api_version_unsupported`, `number_not_found`, `number_inactive`, `number_not_on_application`, `provider_unreachable` and `secrets_unavailable`. Provider text is never returned.
 - **Changes reset validation.** Updating any field sets `connectivity_status` back to `unknown`. A validation that finishes after the profile was changed is refused with `409 conflict` (`telephony profile changed during validation`) and does not overwrite the stored result. The audit log records the attempt as `failed` with the detail `changed_during_validation`. Validate again.
 - **Deletes** are refused with `409 conflict` while calls reference the profile.
 - **Secrets unavailable.** When the master key is not configured, a create or replace that needs to store a secret returns `503` with the envelope code `internal`, because the shared code set has no unavailable code. The OpenAPI document lists this `503` response on both operations. Nothing is persisted on that path.
@@ -671,10 +671,10 @@ Refusals and their codes:
 | --- | --- |
 | `invalid_input` (400) | Malformed JSON, a missing `Idempotency-Key`, or a field out of range |
 | `brief_too_large` (400) | The rendered brief is over `CALLHARBOR_MAX_CALL_BRIEF_BYTES`. The brief is never truncated. The message names the setting. |
-| `ai_profile_required` (400) | The caller owns no AI profile |
-| `ai_profile_ambiguous` (400) | The caller owns more than one AI profile. No request field selects one. |
+| `ai_profile_required` (409) | The caller owns no AI profile |
+| `ai_profile_ambiguous` (409) | The caller owns more than one AI profile and has no default. No request field selects one. |
 | `not_found` (404) | Unknown or ungranted telephony profile. The response is the same in both cases. |
-| `telephony_not_verified`, `telephony_connection_missing`, `telephony_webhook_key_missing` (400) | The telephony profile is not ready. Validate it first. |
+| `telephony_not_verified`, `telephony_connection_missing`, `telephony_webhook_key_missing` (409) | The telephony profile is not ready. Validate it first. |
 | `unavailable` (503), reason `calls_unavailable` | The call worker is not running (see below). No row is written. |
 | `forbidden` (403), reason `destination_denied`, `destination_not_allowed` or `cost_limit_exceeded` | The destination is denied or not in the allow list, or the estimate is over the per-call cost limit. No row is written. |
 | `invalid_input` (400), reason `max_duration_exceeds_policy` | An explicit `max_duration_seconds` is above the effective policy maximum. No row is written. |
@@ -705,7 +705,7 @@ needs the `mcp:call` scope. MCP actors are never administrators.
 
 Only a successful hangup and a cross-owner refusal write a `call.hangup` audit row.
 A `404` for a missing call, an invalid `call_id`, a missing scope, and a CSRF
-refusal write none. See the [calls guide](calls-telnyx.md#emergency-hangup).
+refusal write none. See the [calls reference](calls-reference.md#emergency-hangup).
 
 The web app's call detail view shows call information only and has no hang-up control; end calls through the REST route or MCP.
 
@@ -718,7 +718,7 @@ own effective policy. The admin routes return both the stored overrides and the
 effective result for one user. A write is refused with `invalid_input` when a value
 is out of range, and with `forbidden` for a non-admin. Money is a decimal string,
 never a float. The installation settings are read at startup, so a change to them
-takes effect after a restart. See the [calls guide](calls-telnyx.md#per-user-policy)
+takes effect after a restart. See the [calls reference](calls-reference.md#per-user-policy)
 for the setting names.
 
 ### Call policy defaults
@@ -744,7 +744,7 @@ is described in [admin.md](admin.md#call-policy-precedence).
 ## Response conventions
 
 - Timestamps are UTC RFC 3339 with a `Z` suffix, for example `2026-11-25T10:00:00.000Z`.
-- A call's `details.cost` is `{"status", "amount", "currency", "source"}`. `status` is `known` (the provider's reported charge), `estimated` (the operator's rate times the duration) or `unavailable`. `amount` is a decimal string, never a float, and `currency` is an ISO 4217 code. `source` is `provider` or `estimate`. For `unavailable`, all three value fields are `null`. A known cost wins over an estimate. See the [calls guide](calls-telnyx.md#cost).
+- A call's `details.cost` is `{"status", "amount", "currency", "source"}`. `status` is `known` (the provider's reported charge), `estimated` (the operator's rate times the duration) or `unavailable`. `amount` is a decimal string, never a float, and `currency` is an ISO 4217 code. `source` is `provider` or `estimate`. For `unavailable`, all three value fields are `null`. A known cost wins over an estimate. See the [calls reference](calls-reference.md#cost).
 - `get_profiles` (REST `GET /api/v1/profiles` and the MCP tool of the same name) lists telephony profiles the caller owns **or was granted**. A granted profile appears with `access: "granted"`, and it is listed only while its owner is an active admin and the caller is active. Demoting or deactivating the owner hides it from the grantee until the owner is restored.
 - `connectivity_status` on telephony profiles is the last read-only validation result: `"unknown"` until a validation runs (and again after any change to the profile), then `"verified"` or `"failed"`. `connectivity_reason` gives the fixed reason code for a failure. `access` is `"owner"` or `"granted"`. Validation checks the key, application and number with GET requests only; it never places a call.
 - A call's `transcript_available` is true only when a final transcript turn exists. `recording_available` is true when the recording is `complete`, or `partial` with `byte_count` greater than zero. It is false for in-progress, failed and deleted recordings, and when no recording exists. `transcript_available` means only that a final transcript turn exists. It does not mean the transcript is finalized or complete. Before treating a transcript as ready, check the transcript page: `finalized` must be `true`, and `quality_flags` must not include `transcript_in_progress` or `two_party_incomplete`. The transcript endpoint returns a page for any owned call, including one with no turns yet.

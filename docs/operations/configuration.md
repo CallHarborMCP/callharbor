@@ -230,7 +230,8 @@ These settings are set by the image or by `compose.yaml`. Leave them alone for t
 
 - [docker.md](docker.md): the install, the first administrator and day-to-day operation.
 - [retention.md](retention.md): what is kept and for how long.
-- [calls-telnyx.md](calls-telnyx.md): Telnyx setup and call behaviour.
+- [calls-telnyx.md](calls-telnyx.md): Telnyx setup and calls, step by step.
+- [calls-reference.md](calls-reference.md): Telnyx URLs, per-user policy, how calls end, restart reconciliation and cost.
 - [oauth-mcp.md](oauth-mcp.md): remote MCP authorization and the reverse proxy.
 - [oidc.md](oidc.md): OpenID Connect sign-in.
 - [secrets.md](secrets.md): the master key.
