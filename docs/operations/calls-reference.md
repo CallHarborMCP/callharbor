@@ -89,9 +89,8 @@ Notes on the reasons:
 - **Media stream loss.** A stream drop, a `streaming.failed` or `streaming.stopped`
   webhook, a failed or unbindable stream, or a fatal stream error frame counts as
   media loss.
-- **`voicemail_reported`.** The hangup comes after the audio has been quiet for 2 s
- , or after the 20 s drain cap,
-  whichever comes first. The cap can cut a longer message. This is the model's own
+- **`voicemail_reported`.** The hangup comes after the audio has been quiet for 2 s,
+  or after the 20 s drain cap, whichever comes first. The cap can cut a longer message. This is the model's own
   report, not a verified voicemail: CallHarbor does not check it against the audio.
   A later usable report with another reason cancels the pending hangup, and so does a
   caller speech onset that does not overlap agent audio. Speech that starts while
@@ -248,8 +247,8 @@ These constants are fixed in code. They are not configuration.
 
 The deadlines are measured from the call's dial anchor, `dialed_at`. It is the time
 CallHarbor first recorded the call's provider control id. It is never the time the
-call was created, because a queued call can wait a long time before it is dialed. For
-calls recorded before this version, the anchor is the row's `updated_at`. A call that
+call was created, because a queued call can wait a long time before it is dialed. If an
+older call record has no `dialed_at`, the anchor is the time the record last changed. A call that
 waited in the queue is therefore not overdue because of that wait.
 
 The expiry deadline is the anchor plus the ring timeout, the clamped time limit and
@@ -266,8 +265,7 @@ The overdue watchdog, the orphan sweep and `reconcile_expired` all use this anch
 Telnyx's time limit also ends the leg at the latest, whatever CallHarbor does.
 
 The orphan sweep covers only terminal calls whose deadline has not passed. A terminal
-call from before the hangup markers existed, whose deadline is past, gets no further
-hangup.
+call whose deadline is past gets no further hangup.
 
 ## Cost
 

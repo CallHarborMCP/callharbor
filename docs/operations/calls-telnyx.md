@@ -19,11 +19,13 @@ You need:
 - A CallHarbor user account. Any signed-in user can create a Telnyx profile and
   place calls. Sharing a profile with other users needs an administrator (see
   [Grants](#grants)).
-- `jq` and `curl`, for the REST commands in step 8.
+- For the REST commands in step 8: bash, `curl`, `jq` and `openssl`.
 
 Without `CALLHARBOR_PUBLIC_URL` or the master key, calls are off. A call then
-returns `503` with reason `calls_unavailable`, and the startup log says
-`calls are disabled until CALLHARBOR_PUBLIC_URL is set`.
+returns `503` with reason `calls_unavailable`. The startup log says which one is missing:
+
+- No public URL: `calls are disabled until CALLHARBOR_PUBLIC_URL is set`.
+- No usable master key: `calls are disabled: they need the secrets master key`.
 
 ## 1. Create the Telnyx Call Control application
 
@@ -220,7 +222,7 @@ the `call_id`, and read the status as described in [Polling](#polling-the-call).
 
 ### Through REST
 
-This block needs `curl`, `jq` and `openssl`. Set the base URL and the destination
+Run these commands in one bash session. They need `curl`, `jq` and `openssl`. Set the base URL and the destination
 first. Replace the example values with yours. The work files go in one `mktemp`
 directory, which the clean-up step removes.
 
@@ -231,13 +233,13 @@ WORK=$(mktemp -d)
 JAR="$WORK/jar"
 ```
 
-Sign in. The password prompt does not echo, and the JSON goes to `curl` on stdin, so
-the password is not in the process list:
+Sign in. The password prompt does not echo. The password reaches `jq` and `curl` only
+through pipes, so it is not in the process list:
 
 ```sh
 read -rp "CallHarbor username: " USERNAME
 read -rsp "CallHarbor password: " PASSWORD; echo
-LOGIN_STATUS=$(jq -n --arg u "$USERNAME" --arg p "$PASSWORD" '{username:$u, password:$p}' \
+LOGIN_STATUS=$(printf '%s' "$PASSWORD" | jq -Rs --arg u "$USERNAME" '{username:$u, password:.}' \
   | curl -sS -c "$JAR" -X POST "$BASE_URL/api/session" \
       -H 'Content-Type: application/json' --data @- \
       -o "$WORK/login.json" -w '%{http_code}')
@@ -450,6 +452,7 @@ reasons comes before the call is answered:
 | `capability_mismatch` | The AI profile's protocol does not support the call's audio format or two-party transcript. | Choose a protocol the server supports for the AI profile (step 6). |
 | `media_failed` | The call was answered, and the media stream ended with an error. One possible cause is a proxy that does not forward WebSocket upgrades. | Check the proxy forwards WebSocket upgrades to `/telnyx/calls/`, and that `CALLHARBOR_PUBLIC_URL` is reachable from the internet. |
 | `caller_silence` | The call was answered, then neither side was heard for 30 seconds. | Speak first when you answer. If you did and heard nothing back, check the AI profile and the server log. |
+| `reconcile_timeout`, `reconcile_expired`, `restart_reconciled` | CallHarbor closed the call itself: Telnyx's webhooks did not arrive, hangup retries ran out, or the server restarted during the call. | For `reconcile_timeout`, check the [webhook key](#webhooks-rejected-for-a-wrong-public-key) and that Telnyx can reach `CALLHARBOR_PUBLIC_URL`. For the others, see [Restart reconciliation](calls-reference.md#restart-reconciliation). |
 
 The `ai_dial_failed` and `capability_mismatch` rows happen after answer, when the
 media stream starts and CallHarbor opens the AI session. The `max_duration`,

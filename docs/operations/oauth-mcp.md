@@ -79,7 +79,7 @@ When the client opens the authorization page, your browser goes to CallHarbor.
 
 1. If you are not signed in, sign in to CallHarbor. Use your password, or **Continue with** your identity provider if your account is linked to one. The provider's sign-in always returns to the home page, so after signing in that way, open the approval link from the client again.
 2. The consent screen shows the heading **Allow app access to CallHarbor**.
-3. Read the app's name and domain. If it says **(unverified)**, CallHarbor has not checked the name. An unverified client can use any name, so approve it only if you started this connection yourself.
+3. Check which app is asking. CallHarbor never verifies the app's name, because the app supplies it. If the screen shows a **Domain**, allow the app only if you trust that domain. If it shows **Registered as** with **(unverified)**, allow it only if you started this connection yourself.
 4. Read **Permissions requested**. It lists each scope the client asked for:
    - `mcp:read`: "View your calls, transcripts, recordings and profiles." It can read data and cannot start or stop calls.
    - `mcp:call`: "Place and stop phone calls on your behalf." It can start real calls, which cost money, and stop calls in progress.
@@ -119,7 +119,7 @@ If the list says **No apps are connected yet.**, no client holds access.
 
 **Administrator view.** The user list has a **Connected apps** column with a count for each user. To end one user's web sessions and connected apps together, use **Revoke sessions and app access** for that user. That button does not appear on your own account.
 
-**When connected apps are revoked.** An administrator's password reset, and deactivating a user, revoke all of that user's connected apps, and the user's web sessions too. A user cannot change their own password in CallHarbor, so there is no self-service change that does this. The client must be approved again after any of these.
+**When connected apps are revoked.** An administrator's password reset, and deactivating a user, revoke all of that user's connected apps, and the user's web sessions too. Users who are not administrators cannot change their own password. An administrator who resets their own password also loses their own sessions and connected apps. The client must be approved again after any of these.
 
 ## 7. Troubleshooting
 

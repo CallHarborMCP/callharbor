@@ -417,17 +417,6 @@ Create, update, delete, default and validate each write one audit row: `ai_profi
 
 ChatGPT sign-in writes `chatgpt_connection.connect`, `chatgpt_connection.authorize`, `chatgpt_connection.disconnect`, `chatgpt_connection.reauth_required` and `chatgpt_connection.plan_usage_disabled`.
 
-### Local test simulator
-
-`scripts/voicesim` is a loopback-only stand-in for the voice providers. Use it to test profiles without a paid provider. It is test tooling, not a provider.
-
-- `VOICESIM_API_KEY` is required and must be at least 16 bytes. Every route requires it as a Bearer token.
-- `VOICESIM_LISTEN` defaults to `127.0.0.1:4180`. It must be a loopback IP address. Host names are refused.
-- Routes: `/v1/realtime`, `/v1/live/sessions` (no query string), `/v1/text-only` (plain HTTP) and `/v1/stall` (accepts the upgrade and then sends nothing).
-- `GET /_sim/observations` lists recorded connections without secrets. `PUT /_sim/reset` clears them.
-
-Use an endpoint such as `ws://127.0.0.1:4180/v1/realtime`. Loopback is a private destination, so list it: `CALLHARBOR_AI_PRIVATE_NETWORKS=127.0.0.1/32`. Without that, validation shows **The endpoint resolves to a private address that this server does not allow.**
-
 ### Private network rules
 
 - The variable is the outer bound. No UI or API can widen it.

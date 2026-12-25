@@ -18,7 +18,7 @@ The rules for each step are in [AI profiles](ai-profiles.md). Read [ChatGPT acco
 - A browser session in the CallHarbor web UI.
 - A ChatGPT account whose plan you are allowed to use for this test, and access to its settings.
 - A notes file for the results. Do not record tokens, callback addresses, authorization URLs, email addresses or provider responses.
-- For the optional call in step 6 only: a test number you own. **A call through CallHarbor can incur Telnyx and AI charges.** See step 6.
+- For the optional call in step 6 only: a test number you own, and a **Verified** Telnyx profile with a connection ID and a webhook public key. See [Telnyx setup](calls-telnyx.md). **A call through CallHarbor can incur Telnyx and AI charges.** See step 6.
 
 Steps use the web UI. Each step lists the expected text on the page. Where the page does not show a value, the step gives an API route to read it.
 
