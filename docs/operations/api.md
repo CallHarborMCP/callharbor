@@ -39,7 +39,7 @@ Every handled error uses one envelope:
 | `conflict` | 409 | State conflict, including `idempotency_conflict` and `idempotency_key_expired` |
 | `rate_limited` | 429 | A per-user or installation limit was reached |
 | `unavailable` | 503 | A required service or setting is not available (see [Placing calls](#placing-calls)) |
-| `internal` | 500 | Unexpected failure. The message is always `internal error`; details go to the server log only. |
+| `internal` | 500 | Unexpected failure. The message is fixed text and never includes the cause; details go to the server log only. One case uses status 503: a telephony profile secret that cannot be stored (see [Telephony profiles](#telephony-profiles)). |
 
 The `message` is English text for display. Some `invalid_input` messages quote the rejected value, such as an unknown `status` filter or a bad phone prefix. Use `code` for program logic. A wrong method on a mounted path returns the router's plain-text `405 Method Not Allowed`, with no envelope.
 
@@ -118,7 +118,7 @@ Each row is one operation in `api/openapi.json`. Paths are listed once, grouped 
 | `GET` | `/api/v1/admin/calls/{call_id}/recording` | **Admin.** A call's recording metadata, with a stated reason |
 | `GET` | `/api/v1/admin/calls/{call_id}/recording/audio` | **Admin.** A call's recording audio, with a stated reason |
 
-### Call policy
+### Call policy routes
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -128,13 +128,13 @@ Each row is one operation in `api/openapi.json`. Paths are listed once, grouped 
 | `GET` | `/api/v1/admin/call-policy-defaults` | **Admin.** The global call guardrail defaults. See [Call policy defaults](#call-policy-defaults) |
 | `PUT` | `/api/v1/admin/call-policy-defaults` | **Admin.** Replace the global defaults. See [Call policy defaults](#call-policy-defaults) |
 
-### Profiles
+### Profile list route
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/v1/profiles` | The caller's AI and telephony profiles, without secrets. See [Profiles](#profiles) |
 
-### Telephony profiles
+### Telephony profiles routes
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -148,7 +148,7 @@ Each row is one operation in `api/openapi.json`. Paths are listed once, grouped 
 | `PUT` | `/api/v1/telephony-profiles/{profile_id}/grants/{user_id}` | **Admin owner.** Grant a user use of a profile |
 | `DELETE` | `/api/v1/telephony-profiles/{profile_id}/grants/{user_id}` | **Admin owner.** Revoke a grant |
 
-### AI profiles
+### AI profiles routes
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -420,7 +420,7 @@ A normal hangup is never `success`. A call that ends `ended` with no evidence of
 
 - `reason_codes`: ordered, de-duplicated codes (below).
 - `evidence`: up to 32 references. Each has `kind` (`transcript_turn` or `call_event`), `seq`, and where relevant `criterion` (1-based into the brief's success criteria), `met`, `speaker`, `fidelity` or `code`. Evidence is a reference, not content: it never carries the callee's words. To read the words at a `transcript_turn` `seq`, use the audited [transcript endpoint](#call-transcripts), which records a `transcript.read` event. The raw `assessment.reported` call event keeps the voice model's evidence quote for the outcome worker only. No REST or MCP response returns it. `PurgeCall` removes it with the call's other transcript data, and any future transcript-only retention must scrub it as well.
-- For `call_event` evidence, `seq` is the call event's own sequence number (`call_events.seq`). It is separate from the transcript turn `seq`, and it is not exposed as a public read today.
+- For `call_event` evidence, `seq` is the call event's own sequence number, the `seq` returned by `GET /api/v1/calls/{call_id}/events`. It is separate from the transcript turn `seq`.
 - `met` is set only on transcript evidence that names a criterion. It is omitted for `call_event` evidence and for outcome-level quotes.
 - `source`: `technical` when no voice-session self-report was used, or `voice_session` when the outcome rests on one.
 - `assessed_at`: the RFC 3339 UTC time the outcome was recorded. Recording the outcome does not change the call's `updated_at`. Watch `task_outcome` or `task_assessment.assessed_at` to see that it has been recorded.
@@ -633,7 +633,7 @@ Every telephony route needs a valid session. Each write also needs the session's
 - **Result.** The result is stored as `connectivity_status` (`verified` or `failed`) with a fixed `connectivity_reason` code. The reason codes are `invalid_credentials`, `application_not_found`, `application_inactive`, `webhook_api_version_unsupported`, `number_not_found`, `number_inactive`, `number_not_on_application`, `provider_unreachable` and `secrets_unavailable`. Provider text is never returned.
 - **Changes reset validation.** Updating any field sets `connectivity_status` back to `unknown`. A validation that finishes after the profile was changed is refused with `409 conflict` (`telephony profile changed during validation`). It does not overwrite the stored result. The audit log records the attempt as `failed` with the detail `changed_during_validation`. Validate again.
 - **Deletes** are refused with `409 conflict` while calls reference the profile.
-- **Secrets unavailable.** When the master key is not configured, a create or replace that needs to store a secret returns `503` with the envelope code `internal`. The shared code set has no unavailable code for this case. The OpenAPI document lists this `503` response on both operations. Nothing is persisted on that path.
+- **Secrets unavailable.** When the master key is not configured, a create or replace that needs to store a secret returns `503` with the envelope code `internal` and the message `secrets unavailable`, not the code `unavailable`. The OpenAPI document lists this `503` response on both operations. Nothing is persisted on that path.
 - **Schemas.** `PUT` uses `TelephonyProfileUpdate`, in which `api_key` is optional. `POST` uses `TelephonyProfileWrite`, in which `api_key` is required.
 
 ## Placing calls
