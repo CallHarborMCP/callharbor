@@ -134,7 +134,7 @@ Failures keep their traces and screenshots in `web/test-results`, and the HTML r
 `scripts/voicesim` is a loopback-only stand-in for the voice providers. Use it to test AI profiles without a paid provider. It is test tooling, not a provider.
 
 - `VOICESIM_API_KEY` is required and must be at least 16 bytes. Every route requires it as a Bearer token.
-- `VOICESIM_LISTEN` defaults to `127.0.0.1:4180`. It must be a loopback IP address. Host names are refused.
+- `VOICESIM_LISTEN` defaults to `127.0.0.1:4180`. It must be a loopback IP address. Host names are refused. The browser server in [Servers](#servers) also uses port 4180, so set another port if you run both.
 - Routes: `/v1/realtime`, `/v1/live/sessions` (no query string), `/v1/text-only` (plain HTTP) and `/v1/stall` (accepts the upgrade and then sends nothing).
 - `GET /_sim/observations` lists recorded connections without secrets. `PUT /_sim/reset` clears them.
 
