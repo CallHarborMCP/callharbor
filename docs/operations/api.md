@@ -36,7 +36,7 @@ Every handled error uses one envelope:
 | `insufficient_scope` | 403 | Token scope is too narrow (not used by session routes) |
 | `not_found` | 404 | Missing, or owned by another user. The two cases are indistinguishable. |
 | `invalid_input` | 400 | Bad body, query parameter or path value, including a non-JSON content type, invalid JSON and unknown fields |
-| `conflict` | 409 | State conflict, including `idempotency_conflict` and `idempotency_key_expired` |
+| `conflict` | 409 | State conflict. For an idempotency conflict, the message starts with `idempotency_conflict` or `idempotency_key_expired`. |
 | `rate_limited` | 429 | A per-user or installation limit was reached |
 | `unavailable` | 503 | A required service or setting is not available (see [Placing calls](#placing-calls)) |
 | `internal` | 500 | Unexpected failure. The message is fixed text and never includes the cause; details go to the server log only. One case uses status 503: a telephony profile secret that cannot be stored (see [Telephony profiles](#telephony-profiles)). |
@@ -79,8 +79,8 @@ Commands that create work take an `Idempotency-Key` header. Today that is `POST 
 - **Format.** The key is 1 to 128 characters, must be valid UTF-8, and may not contain whitespace or non-printable characters. A missing or invalid key returns `400 invalid_input` before any work starts.
 - **Scope.** Keys are scoped to the owner.
 - **Replay.** A repeated request with the same key and the same request returns the current call with its original `created_at`. It does not dial again.
-- **Conflict.** The same key with a different request returns `409 idempotency_conflict`. The comparison covers the telephony profile, the normalized number, `record`, `max_duration_seconds` when it was sent explicitly, and the canonical brief (by SHA-256). It does not cover the AI profile, which the server selects.
-- **Expiry.** A key is honored while its call row exists. After retention has purged the call's brief, transcript and events (see [retention](retention.md)), the call row can remain while its recording is kept. A replay of that key then returns `409 idempotency_key_expired`. Start a new call with a new key. If the whole call row has been removed, the key is no longer known, and a replay places a new call.
+- **Conflict.** The same key with a different request returns `409 conflict` with a message that starts with `idempotency_conflict`. The comparison covers the telephony profile, the normalized number, `record`, `max_duration_seconds` when it was sent explicitly, and the canonical brief (by SHA-256). It does not cover the AI profile, which the server selects.
+- **Expiry.** A key is honored while its call row exists. After retention has purged the call's brief, transcript and events (see [retention](retention.md)), the call row can remain while its recording is kept. A replay of that key then returns `409 conflict` with a message that starts with `idempotency_key_expired`. Start a new call with a new key. If the whole call row has been removed, the key is no longer known, and a replay places a new call.
 
 ## Routes
 
@@ -256,7 +256,7 @@ These routes are under `/api/preferences/...`. They are not in the OpenAPI docum
 `GET` and `PUT /api/preferences/recording` control the owner's recording.
 
 - `PUT` requires the CSRF header.
-- The body is strict JSON, `{"enabled": bool, "acknowledged": bool}`. Unknown fields are refused with `400 invalid_input`.
+- The body is strict JSON, `{"enabled": bool, "acknowledged": bool}`. Unknown fields are refused with `400 invalid_json`.
 - Turning recording on needs `acknowledged: true`. Otherwise the request gets `400 invalid_input`. Turning it off never needs an acknowledgement.
 - The response is `{"enabled", "acknowledged_at", "retention_days"}`. `retention_days` is the effective recording retention: the owner's stored value clamped to the installation maximum.
 - Each change writes a `recording.preference_changed` audit event. Its detail holds only `from_enabled` and `to_enabled`.
@@ -288,7 +288,7 @@ These routes are under `/api/preferences/...`. They are not in the OpenAPI docum
   - `unavailable`
 - **Timing.** `timing_source` is `provider` (the voice provider's session timeline) or `local_receive` (when CallHarbor received the event). `generated_ms` and `played_ms` are `null` when unknown. `played_is_estimate` is `true` when `played_ms` is inferred rather than confirmed.
 - **Identifiers.** Provider identifiers appear as `correlation_id`, `provider_item_id` and `source_ids`.
-- **Page flags.** `quality_flags` on the page merges the call's stored flags with two derived ones: `transcript_in_progress` while the media run is open, and `no_media_session` when the call never reached a media run. `finalized` is `true` once the run has ended.
+- **Page flags.** `quality_flags` on the page merges the call's stored flags with three derived ones: `transcript_in_progress` while the media run is open, `no_media_session` when the call never reached a media run, and `transcript_not_finalized` when an ended call has no finalized summary. `finalized` is `true` once the run has ended.
 
 The flags are open-ended strings, so clients must accept values they do not know. These flags have documented meanings:
 
@@ -465,7 +465,7 @@ Task codes name why the outcome is what it is:
 - A quote needs at least 3 words or 12 letters after normalization. A shorter quote such as `yes` is unverified, so it can never make an outcome a success.
 - Negation applies only to a met quote. A met quote is unverified when:
   - a negating word is among the two words immediately before it, whatever punctuation sits between them. So `I'm afraid not, table for two is booked` and `Not tonight; table for two is booked` do not verify;
-  - or a negating word appears earlier in the same clause, in the same callee turn. The negating words are `not`, `never`, `cannot`, `can't`, `won't`, `don't`, `isn't`, `unable`, `nobody`, `nothing`, `neither`, `nor`, `without`, `unsure`, `not sure` and `whether`. A clause ends at a comma, semicolon, colon, sentence punctuation or a dash (`-`, `–`, `—`). It does not end at a full stop after an abbreviation or an initial such as `Dr.` or `p.m.`, or at a hyphen inside a word such as `re-book`. So `we cannot book a table for two` does not verify `book a table for two`, and neither does `I don't think your table for two is booked yet`, `I am not sure your table for two is booked`, `we can't confirm whether your table for two is booked` or `it's not true that your table for two is booked`. By contrast, `Don't worry, your table for two is booked` verifies, because the comma ends the clause;
+  - or a negating word appears earlier in the same clause, in the same callee turn. The negating words are `not`, `never`, `cannot`, `can't`, `won't`, `don't`, `isn't`, `unable`, `nobody`, `nothing`, `neither`, `nor`, `without`, `unsure` and `whether`. A clause ends at a comma, semicolon, colon, sentence punctuation or a dash (`-`, `–`, `—`). It does not end at a full stop after an abbreviation or an initial such as `Dr.` or `p.m.`, or at a hyphen inside a word such as `re-book`. So `we cannot book a table for two` does not verify `book a table for two`, and neither does `I don't think your table for two is booked yet`, `I am not sure your table for two is booked`, `we can't confirm whether your table for two is booked` or `it's not true that your table for two is booked`. By contrast, `Don't worry, your table for two is booked` verifies, because the comma ends the clause;
   - an n't contraction (see below), such as `didn't`, `couldn't`, `wasn't`, `wouldn't` or `haven't`, is among the two words immediately before the quote or earlier in its clause;
   - the quote itself is negative: it contains a negation word or contraction, or `no` followed by a word with no comma or sentence punctuation between them. So `could not book a table for two` and `no table for two at eight` never verify a met criterion.
 - An apostrophe joins the letters on either side into one word, so `can't` is `cant`. The apostrophe characters are `'`, `’` (U+2019), `‘` (U+2018), `ʼ` (U+02BC), `＇` (U+FF07), the prime `′` (U+2032) and the backtick. A word is joined only when a letter follows the apostrophe, so a quoted word such as `'agent'` is not negated. A joined word is an n't contraction only when the letters after its last apostrophe are exactly `t` and the word ends in `nt`. So `didn't`, `couldn't` and `haven't` negate, but `l'instant` and `O'Grant` do not.
@@ -503,7 +503,7 @@ The outcome is assessed only from the voice session that handled the call. No ot
 
 ### Timing
 
-A terminal call waits 2 minutes after it ended before its outcome is evaluated, whether or not it was answered. A call that hung up before its answered signal arrived can still be completed by a late answered signal within that time. A transcript that is still unfinished at that point is reported as `transcript_incomplete`. The outcome is recorded once and is not changed later.
+A terminal call is evaluated once its transcript is finalized, or 2 minutes after it ended, whichever comes first. When there is no finalized transcript, a call that hung up before its answered signal arrived can still be completed by a late answered signal within that time. A transcript that is still unfinished after 2 minutes is reported as `transcript_incomplete`. The outcome is recorded once and is not changed later.
 
 ### Outcomes for existing calls
 
@@ -574,7 +574,7 @@ The contract is `AuditEventsPage` in `api/openapi.json`. The indexes behind the 
 
 `GET /api/v1/profiles` returns the caller's AI and telephony profiles, without secrets. It is the same data as the MCP tool `get_profiles`.
 
-- Each AI profile includes `access` (`owner` or `granted`), `connectivity_status` and `connectivity_reason`. An owned profile also has `is_default`. A granted one has `is_installation_default` and only non-secret fields.
+- Each AI profile includes `access` (`owner` or `granted`), `connectivity_status` and `connectivity_reason`. Each also has `is_default`. For an owned profile it marks the caller's own default. For a granted profile it is `true` only when that profile is the installation default.
 - Each telephony profile includes `access` (`owner` or `granted`), `connectivity_status` and `connectivity_reason`.
 - A telephony profile shared with the caller appears with `access: "granted"`. It is listed only while its owner is an active administrator and the caller is active. Demoting or deactivating the owner hides it from the grantee until the owner is restored.
 
@@ -640,25 +640,25 @@ Every telephony route needs a valid session. Each write also needs the session's
 
 `POST /api/v1/calls` takes a JSON body with `profile_id`, `to` (E.164), `objective`, and optional `recipient`, `language`, `context`, `instructions`, `constraints`, `fallbacks`, `success_criteria`, `max_duration_seconds` (1 to 7200, default 600) and `record`. Unknown fields are rejected. The body is capped at 300 KiB. It needs the session cookie, the CSRF token and an `Idempotency-Key` header (see [Idempotency](#idempotency)).
 
-It returns `202` with `{"call_id", "status": "queued", "created_at"}`. The dial happens later, in the call worker, so `queued` is the only status the response can show. Poll `GET /api/v1/calls/{call_id}` for progress.
+It returns `202` with `{"call_id", "status", "created_at"}`. The dial happens later, in the call worker, so a new call has the status `queued`. A replay returns the call's current status and its original `created_at`. Poll `GET /api/v1/calls/{call_id}` for progress.
 
 Refusals and their codes:
 
 | Code | When |
 | --- | --- |
 | `invalid_input` (400) | Malformed JSON, a missing `Idempotency-Key`, or a field out of range |
-| `brief_too_large` (400) | The rendered brief is over `CALLHARBOR_MAX_CALL_BRIEF_BYTES`. The brief is never truncated. The message names the setting. |
-| `ai_profile_required` (409) | The caller owns no AI profile and none is granted |
-| `ai_profile_ambiguous` (409) | Several AI profiles are usable and no default settles the choice. No request field selects one. See [Default and the call path](ai-profiles.md#default-and-the-call-path). |
+| `invalid_input` (400), reason `brief_too_large` | The rendered brief is over `CALLHARBOR_MAX_CALL_BRIEF_BYTES`. The brief is never truncated. The message names the setting. |
+| `conflict` (409), reason `ai_profile_required` | The caller owns no AI profile and none is granted |
+| `conflict` (409), reason `ai_profile_ambiguous` | Several AI profiles are usable and no default settles the choice. No request field selects one. See [Default and the call path](ai-profiles.md#default-and-the-call-path). |
 | `not_found` (404) | Unknown or ungranted telephony profile. The response is the same in both cases. |
-| `telephony_not_verified`, `telephony_connection_missing`, `telephony_webhook_key_missing` (409) | The telephony profile is not ready. Validate it first. |
+| `conflict` (409), reason `telephony_not_verified`, `telephony_connection_missing` or `telephony_webhook_key_missing` | The telephony profile is not ready. Validate it first. |
 | `unavailable` (503), reason `calls_unavailable` | The call worker is not running (see below). No row is written. |
 | `forbidden` (403), reason `destination_denied`, `destination_not_allowed` or `cost_limit_exceeded` | The destination is denied or not in the allow list, or the estimate is over the per-call cost limit. No row is written. |
 | `invalid_input` (400), reason `max_duration_exceeds_policy` | An explicit `max_duration_seconds` is above the effective policy maximum. No row is written. |
 | `conflict` (409), reason `cost_unavailable`, `concurrency_limit` or `global_concurrency_limit` | A cost limit has no estimate rate, or a capacity limit is reached. No row is written. |
 | `rate_limited` (429), reason `rate_limited` | The user has placed the maximum calls for the hour. No row is written. |
 
-Each refusal message starts with its reason code, then a colon and a short explanation. The full list, and the setting behind each, is in the [calls and Telnyx setup guide](calls-telnyx.md#refusals).
+Where a reason is listed, the message starts with it, then a colon and a short explanation. The full list, and the setting behind each, is in the [calls and Telnyx setup guide](calls-telnyx.md#refusals).
 
 `calls_unavailable` means the server is missing `CALLHARBOR_PUBLIC_URL` or the master key. The worker runs only when both are set, so the server refuses calls instead of queuing them. At startup the log says `calls are disabled until CALLHARBOR_PUBLIC_URL is set` (info) or `calls are disabled: they need the secrets master key` (warning). See the [calls and Telnyx setup guide](calls-telnyx.md).
 
@@ -773,9 +773,9 @@ These routes are outside `/api/v1` and are not in the OpenAPI document. They han
 - `DELETE /api/session`: sign out.
 - `GET /api/users`: users (administrator). Includes `active_sessions` and `oauth_connections`. See [User sessions and connections](#user-sessions-and-connections).
 - `POST /api/users`: create a user (administrator).
-- `GET /api/users/{id}`: one user (administrator).
+- `GET /api/users/{id}`: one user (the user themselves, or an administrator). Only an administrator sees `active_sessions` and `oauth_connections`.
 - `PATCH /api/users/{id}`: change `role` or `active` (administrator). It does not change recording settings.
-- `PUT /api/users/{id}/password`: reset a password.
+- `PUT /api/users/{id}/password`: reset a password (administrator).
 - `GET` and `PUT /api/preferences/appearance`: the caller's appearance preference.
 - `GET` and `PUT /api/preferences/recording`: the caller's recording opt-in. See [Recording opt-in](#recording-opt-in).
 - `GET` and `PUT /api/preferences/retention`: the caller's retention windows. See [Retention windows](#retention-windows).

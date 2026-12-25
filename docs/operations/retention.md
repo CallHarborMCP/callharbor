@@ -46,7 +46,7 @@ Changing a recording window recomputes `expires_at` for that owner's finalized r
 
 **Recordings in `recording` status.** A crash can leave a recording in `recording` status. Startup recovery settles it, and that needs the master key to authenticate the file. Without a key, these rows stay in `recording`. The sweep does not expire them, and does not remove their call, because the call is not finished.
 
-**Idempotency keys.** A `POST /api/v1/calls` key is honored while its call row exists. While a kept recording keeps the row of a purged call, a replay returns `409 idempotency_key_expired` and places no call. Once the call row is removed, a replay with that key places a new call. Do not replay an old request after its call may have been purged, because it can dial the number again. The replay rules are in [api.md](api.md#idempotency).
+**Idempotency keys.** A `POST /api/v1/calls` key is honored while its call row exists. While a kept recording keeps the row of a purged call, a replay returns `409 conflict` with a message that starts with `idempotency_key_expired`, and places no call. Once the call row is removed, a replay with that key places a new call. Do not replay an old request after its call may have been purged, because it can dial the number again. The replay rules are in [api.md](api.md#idempotency).
 
 ## Lowering a limit
 
