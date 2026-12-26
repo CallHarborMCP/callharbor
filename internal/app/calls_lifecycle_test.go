@@ -31,9 +31,7 @@ func TestCallsEnabledWithKeyServesAndShutsDown(t *testing.T) {
 	go func() { done <- run(ctx, cfg, logger, ln, runOptions{}) }()
 
 	base := "http://" + ln.Addr().String()
-	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{}}
-	waitForStatus(t, client, base+"/readyz", http.StatusOK)
-	client.CloseIdleConnections()
+	waitForStatus(t, http.DefaultClient, base+"/readyz", http.StatusOK)
 
 	cancel()
 	select {
@@ -78,9 +76,7 @@ func assertCallsRefused(t *testing.T, cfg config.Config) {
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, cfg, logger, ln, runOptions{}) }()
 	base := "http://" + ln.Addr().String()
-	ready := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{}}
-	waitForStatus(t, ready, base+"/readyz", http.StatusOK)
-	ready.CloseIdleConnections()
+	waitForStatus(t, http.DefaultClient, base+"/readyz", http.StatusOK)
 
 	c := newE2EClient()
 	admin := setupAdmin(t, c, base)

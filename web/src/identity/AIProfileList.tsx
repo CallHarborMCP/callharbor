@@ -324,7 +324,6 @@ function ProfileItem({
         </p>
         <div className="ch-badges">
           <span className="ch-badge">{ownValue(PROTOCOL_LABELS, profile.protocol) ?? "Unknown protocol"}</span>
-          {profile.credential_source === "chatgpt" ? <span className="ch-badge">ChatGPT account</span> : null}
           {profile.is_default ? <span className="ch-badge ch-badge--default">Default</span> : null}
           <span className={statusBadgeClass(profile.connectivity_status)}>{connectivityBadge(profile.connectivity_status)}</span>
         </div>
@@ -344,6 +343,11 @@ function ProfileItem({
         </dl>
         {profile.connectivity_status === "failed" ? (
           <p className="ch-alert ch-profile-reason">{connectivityReasonMessage(profile.connectivity_reason)}</p>
+        ) : null}
+        {profile.has_api_key === false ? (
+          <p role="note" className="ch-inline-note ch-warn-note">
+            No API key is stored. Calls that use this profile are refused until you add a key.
+          </p>
         ) : null}
       </div>
 

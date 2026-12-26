@@ -176,7 +176,11 @@ func TestSealRejectsInvalidInput(t *testing.T) {
 		"empty id":        func() error { _, err := box.Seal("", "alice", PurposeAIAPIKey, []byte("x")); return err },
 		"empty owner":     func() error { _, err := box.Seal("s", "", PurposeAIAPIKey, []byte("x")); return err },
 		"unknown purpose": func() error { _, err := box.Seal("s", "alice", "bogus", []byte("x")); return err },
-		"empty value":     func() error { _, err := box.Seal("s", "alice", PurposeAIAPIKey, nil); return err },
+		"retired purpose": func() error {
+			_, err := box.Seal("s", "alice", retiredPurposeChatGPT, []byte("x"))
+			return err
+		},
+		"empty value": func() error { _, err := box.Seal("s", "alice", PurposeAIAPIKey, nil); return err },
 		"oversized value": func() error {
 			_, err := box.Seal("s", "alice", PurposeAIAPIKey, make([]byte, MaxPlaintext+1))
 			return err
@@ -282,33 +286,6 @@ func (m *memStore) InsertSecret(_ context.Context, s storage.Secret) error {
 		return m.fail
 	}
 	m.rows[s.ID] = s
-	return nil
-}
-
-func (m *memStore) UpdateSecretValue(_ context.Context, owner, id string, ciphertext, nonce []byte, keyVersion int, rotatedAt string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.fail != nil {
-		return m.fail
-	}
-	s, ok := m.rows[id]
-	if !ok || s.OwnerUserID != owner {
-		return storage.ErrNotFound
-	}
-	s.Ciphertext, s.Nonce, s.KeyVersion, s.RotatedAt = ciphertext, nonce, keyVersion, rotatedAt
-	m.rows[id] = s
-	return nil
-}
-
-func (m *memStore) DeleteOwnedSecret(_ context.Context, owner, id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.fail != nil {
-		return m.fail
-	}
-	if s, ok := m.rows[id]; ok && s.OwnerUserID == owner {
-		delete(m.rows, id)
-	}
 	return nil
 }
 

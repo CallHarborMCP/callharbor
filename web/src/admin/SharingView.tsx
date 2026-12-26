@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
-import { AdminApiError, describeAdminError } from "./adminClient";
+import { describeAdminError } from "./adminClient";
 import { getAIProfileDefault, putAIProfileDefault } from "./policies";
 import { grantProfile, listGrants, revokeProfileGrant, type ProfileGrant, type ProfileKind } from "./sharing";
 import { listUsers, type ManagedUser } from "../identity/users";
@@ -70,13 +70,7 @@ export function SharingView({ csrfToken }: SharingViewProps) {
         csrfToken={csrfToken}
         title="Your AI profiles"
         kind="ai"
-        profiles={ownedAI.map((profile) => ({
-          id: profile.id,
-          name: profile.name,
-          badge: profile.protocol,
-          isDefault: profile.is_default,
-          chatgpt: profile.credential_source === "chatgpt",
-        }))}
+        profiles={ownedAI.map((profile) => ({ id: profile.id, name: profile.name, badge: profile.protocol, isDefault: profile.is_default }))}
         emptyText="You have no AI profiles to share. Create one on AI profiles first."
         users={users}
         activeUsers={activeUsers}
@@ -126,7 +120,7 @@ function InstallationDefault({ csrfToken, aiProfiles }: { readonly csrfToken: st
       const name = aiProfiles.find((profile) => profile.id === saved.profile_id)?.name;
       setNotice(name ? `Installation default set to ${name}.` : "Installation default cleared.");
     } catch (caught) {
-      setError(describeDefaultError(caught));
+      setError(describeAdminError(caught));
     } finally {
       setBusy(false);
     }
@@ -144,9 +138,7 @@ function InstallationDefault({ csrfToken, aiProfiles }: { readonly csrfToken: st
             <select id={selectId} value={choice} aria-describedby={hintId} onChange={(event) => setChoice(event.target.value)}>
               <option value="">No default</option>
               {aiProfiles.map((profile) => (
-                <option key={profile.id} value={profile.id} disabled={profile.credential_source === "chatgpt" && profile.id !== current}>
-                  {profile.credential_source === "chatgpt" ? `${profile.name} (ChatGPT account)` : profile.name}
-                </option>
+                <option key={profile.id} value={profile.id}>{profile.name}</option>
               ))}
             </select>
           </div>
@@ -169,12 +161,7 @@ interface SharedProfileRow {
   readonly badge: string;
   readonly isDefault?: boolean;
   readonly note?: string;
-  /** A ChatGPT-account profile. The server refuses to share it or make it the installation default. */
-  readonly chatgpt?: boolean;
 }
-
-/** The fixed explanation for a ChatGPT-account profile. The server's text is never displayed. */
-export const CHATGPT_SHARING_EXPLANATION = "ChatGPT-account profiles cannot be shared or used as the installation default.";
 
 function ProfileSharingSection({
   csrfToken,
@@ -231,8 +218,6 @@ function SharedProfile({
   readonly activeUsers: readonly ManagedUser[];
 }) {
   const [open, setOpen] = useState(false);
-  // A ChatGPT-account profile is never shared. Its row explains that and offers no share control.
-  const canShare = profile.chatgpt !== true;
   const [grants, setGrants] = useState<readonly ProfileGrant[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
@@ -309,17 +294,14 @@ function SharedProfile({
           {profile.isDefault ? <span className="ch-badge ch-badge--default">Default</span> : null}
         </div>
         {profile.note ? <p className="ch-muted">{profile.note}</p> : null}
-        {canShare ? null : <p className="ch-muted">{CHATGPT_SHARING_EXPLANATION}</p>}
       </div>
-      {canShare ? (
-        <div className="ch-profile-actions">
-          <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((value) => !value)}>
-            {open ? "Hide sharing" : "Share with users"}
-          </button>
-        </div>
-      ) : null}
-      <div id={panelId} hidden={!open || !canShare}>
-        {open && canShare ? (
+      <div className="ch-profile-actions">
+        <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((value) => !value)}>
+          {open ? "Hide sharing" : "Share with users"}
+        </button>
+      </div>
+      <div id={panelId} hidden={!open}>
+        {open ? (
           <>
             {grants === null && !error ? <p role="status" aria-busy="true">Loading sharing…</p> : null}
             {grants !== null ? (
@@ -378,23 +360,10 @@ function SharedProfile({
   );
 }
 
-/**
- * The copy for a failed grant change. A 400 is the server refusing a ChatGPT-account profile, so it gets the
- * fixed explanation. Every other failure keeps the generic grant copy. The server's own text is never shown.
- */
+/** The copy for a failed grant change. The spec gives one message for every grant failure. */
 function sharingError(caught: unknown): string {
-  if (isInvalidInput(caught)) return CHATGPT_SHARING_EXPLANATION;
+  void caught;
   return "Sharing could not be changed. Try again.";
-}
-
-/** The installation default refuses a ChatGPT-account profile with 400, so that case gets the same explanation. */
-function describeDefaultError(caught: unknown): string {
-  if (isInvalidInput(caught)) return CHATGPT_SHARING_EXPLANATION;
-  return describeAdminError(caught);
-}
-
-function isInvalidInput(caught: unknown): boolean {
-  return caught instanceof AdminApiError && caught.code === "invalid_input";
 }
 
 function formatDay(value: string): string {

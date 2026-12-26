@@ -20,8 +20,6 @@ const stored: AIProfile = {
   voice: "marin",
   instructions: "Greet the caller.",
   has_api_key: true,
-  credential_source: "api_key",
-  model_source: "manual",
   header_names: ["X-Team"],
   handshake_timeout_seconds: 12,
   is_default: true,
@@ -83,6 +81,26 @@ describe("AIProfileForm", () => {
     expect(body.api_key).toBe("sk-form-secret-0042");
     expect(body).not.toHaveProperty("id");
     expect(body).not.toHaveProperty("api_secret_id");
+  });
+
+  it("creates a Realtime (WebSocket) profile with an API key and sends no credential_source or model_source", async () => {
+    const created = { ...stored, id: "ai_realtime", name: "Front desk", protocol: "realtime_ws" };
+    const fetchMock = vi.fn().mockResolvedValue(json(201, created));
+    vi.stubGlobal("fetch", fetchMock);
+    const onSaved = vi.fn();
+    render(<AIProfileForm csrfToken="csrf-rt" profile={null} onSaved={onSaved} onCancel={() => {}} />);
+
+    fillRequired();
+    fill("API key", "sk-realtime-0007");
+    fireEvent.click(screen.getByRole("button", { name: "Create profile" }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(created, true));
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    expect(body.protocol).toBe("realtime_ws");
+    expect(body.api_key).toBe("sk-realtime-0007");
+    expect(body).not.toHaveProperty("credential_source");
+    expect(body).not.toHaveProperty("model_source");
   });
 
   it("blocks an invalid endpoint before any request and shows the message on the field", () => {
@@ -158,6 +176,26 @@ describe("AIProfileForm", () => {
     expect(body).not.toHaveProperty("api_key");
     expect(body).not.toHaveProperty("api_secret_id");
     expect(body).not.toHaveProperty("headers");
+  });
+
+  it("edits a keyless profile and sends the key typed in, so the profile can be used again", async () => {
+    const keyless: AIProfile = { ...stored, id: "ai_keyless", name: "Upgraded line", has_api_key: false };
+    const fetchMock = vi.fn().mockResolvedValue(json(200, { ...keyless, has_api_key: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onSaved = vi.fn();
+    render(<AIProfileForm csrfToken="csrf-keyless" profile={keyless} onSaved={onSaved} onCancel={() => {}} />);
+
+    expect(screen.queryByRole("button", { name: "Remove stored key" })).toBeNull();
+    expect(screen.getByText("Stored encrypted on the server. It is never shown again.")).toBeInTheDocument();
+    fill("API key", "sk-keyless-0099");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(path).toBe("/api/v1/ai-profiles/ai_keyless");
+    expect(init.method).toBe("PUT");
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    expect(body.api_key).toBe("sk-keyless-0099");
   });
 
   it("removes the stored key with an explicit null, and keeps it again on request", () => {

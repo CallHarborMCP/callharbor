@@ -59,7 +59,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(in.Name)
-	if name == "" || len(name) > 128 || !apiPurposes[in.Purpose] {
+	if name == "" || len(name) > 128 || !validPurposes[in.Purpose] {
 		writeError(w, http.StatusBadRequest, "invalid_input")
 		return
 	}

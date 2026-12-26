@@ -191,8 +191,6 @@ For an AI profile, access is checked again when the call's audio connects, so a 
 
 A shared profile works only while its owner is an active administrator. If you are demoted or deactivated, your shares stop working but are kept. They work again when you are an active administrator again.
 
-ChatGPT-account profiles cannot be shared or used as the installation default. The page says so.
-
 ## Audit log
 
 Open **Administration**, then **Audit log**. The log lists events, newest first.

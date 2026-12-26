@@ -168,6 +168,10 @@ func TestSecretAPIRejectsUnauthenticatedAndBadInput(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown field must be rejected, got %d", rec.Code)
 	}
+	rec = f.do(t, http.MethodPost, "/api/secrets", map[string]string{"name": "k", "purpose": retiredPurposeChatGPT, "value": "v"}, cookie, csrf)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("retired purpose must be rejected, got %d", rec.Code)
+	}
 	rec = f.do(t, http.MethodPost, "/api/secrets", map[string]string{"name": "k", "purpose": "not_a_purpose", "value": "v"}, cookie, csrf)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad purpose must be rejected, got %d", rec.Code)

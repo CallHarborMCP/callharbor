@@ -44,6 +44,13 @@ type PolicySource interface {
 	CallPolicy(ctx context.Context, ownerUserID string) (callpolicy.Effective, error)
 }
 
+// AIKeySource reports whether an AI profile still has an API key. It reads key
+// presence only, never the key itself. A profile that no longer exists returns
+// storage.ErrNotFound.
+type AIKeySource interface {
+	AIProfileHasKey(ctx context.Context, profileID string) (bool, error)
+}
+
 // ProductionPlanner builds dial plans from the owner's profiles.
 type ProductionPlanner struct {
 	Profiles ProfileResolver
@@ -52,6 +59,9 @@ type ProductionPlanner struct {
 	// Policy re-checks the destination before a dial. A nil Policy refuses
 	// every dial, so a misconfigured worker fails closed, never open.
 	Policy PolicySource
+	// AIKeys re-checks, before a dial, that the queued call's AI profile still
+	// has a key. A nil AIKeys refuses every dial, as a nil Policy does.
+	AIKeys AIKeySource
 	// Codec is the bidirectional stream format every dial requests. It must be
 	// a format the media path serves, so the planner sets it, never the dialer.
 	Codec audio.Format
@@ -73,6 +83,21 @@ func (p ProductionPlanner) Plan(ctx context.Context, c storage.QueuedCallRef) (P
 	}
 	if res.ConnectivityStatus != storage.ConnectivityVerified || res.ConnectionID == "" || res.WebhookPublicKey == "" {
 		return Plan{}, ReasonProfileUnusable, nil
+	}
+	if p.AIKeys == nil {
+		return Plan{}, ReasonAIKeysUnavailable, nil
+	}
+	hasKey, err := p.AIKeys.AIProfileHasKey(ctx, c.AIProfileID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return Plan{}, ReasonProfileUnusable, nil
+	}
+	if err != nil {
+		return Plan{}, "", fmt.Errorf("read ai profile key: %w", err)
+	}
+	if !hasKey {
+		// The profile lost its key after the call was queued. Nothing is sent
+		// to Telnyx, and the call is failed with this reason.
+		return Plan{}, ReasonAIProfileKeyMissing, nil
 	}
 	if p.Policy == nil {
 		return Plan{}, ReasonPolicyUnavailable, nil

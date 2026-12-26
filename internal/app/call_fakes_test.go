@@ -365,20 +365,6 @@ type fakeAI struct {
 	// session.started) for this long, to model a slow AI handshake. It is zero
 	// for every other test, so their timing is unchanged.
 	setupReplyDelay time.Duration
-	// acceptBearer, when set, is checked against the Authorization bearer at
-	// upgrade. A false result refuses the upgrade with 401, as a provider
-	// would, so no session opens. nil accepts every upgrade, as before.
-	acceptBearer func(token string) bool
-	// bearers records every bearer token presented at upgrade, in arrival
-	// order, whether or not it was accepted.
-	bearers []string
-}
-
-// bearersSeen returns the bearer tokens presented at upgrade, in order.
-func (f *fakeAI) bearersSeen() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.bearers...)
 }
 
 // outOfBandRequests returns the out-of-band response.create messages recorded.
@@ -492,18 +478,6 @@ func (f *fakeAI) record(ev string) {
 }
 
 func (f *fakeAI) serve(w http.ResponseWriter, r *http.Request) {
-	if f.acceptBearer != nil {
-		const prefix = "Bearer "
-		auth := r.Header.Get("Authorization")
-		token := strings.TrimPrefix(auth, prefix)
-		f.mu.Lock()
-		f.bearers = append(f.bearers, token)
-		f.mu.Unlock()
-		if !strings.HasPrefix(auth, prefix) || !f.acceptBearer(token) {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-	}
 	c, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return

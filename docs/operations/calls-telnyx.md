@@ -409,6 +409,7 @@ Messages never contain full phone numbers or keys.
 | `telephony_webhook_key_missing` | 409 | The profile has no webhook public key. Edit it and add the key. |
 | `ai_profile_required` | 409 | The caller has no AI profile. Create one (step 6). |
 | `ai_profile_ambiguous` | 409 | Several AI profiles and no default. Set a default (step 6). |
+| `ai_profile_key_missing` | 409 | The chosen AI profile has no API key. Add a key, or choose another default (step 6). |
 | `destination_denied` | 403 | The destination matches a deny prefix or the user's deny list. |
 | `destination_not_allowed` | 403 | An allow list is set and the destination matches none of its prefixes. |
 | `cost_limit_exceeded` | 403 | The estimate is above the per-call cost limit. |
@@ -440,6 +441,8 @@ reasons comes before the call is answered:
 | `outcome_reason_code` | Meaning | What to do |
 | --- | --- | --- |
 | `profile_unusable` | At dial time the profile was missing, not verified, had no connection ID or had no webhook key. | Fix the profile (step 4), validate it (step 5) and place a new call. |
+| `ai_profile_key_missing` | At dial time the AI profile had no API key. Nothing was sent to Telnyx. | Add a key to the AI profile (step 6) and place a new call. |
+| `ai_keys_unavailable` | The worker could not check AI profile keys, so it refused to dial. This should not happen in a normal install. | Keep the server log and report it. |
 | `policy_unavailable` | The worker had no call policy source, so it refused to dial. This should not happen in a normal install. | Keep the server log and report it. |
 | `urls_unavailable` | The server cannot build the webhook or stream URL. | Check `CALLHARBOR_PUBLIC_URL`. |
 | `plan_failed` | The dial could not be prepared, for example because a stored key could not be read. Nothing was sent to Telnyx. | Check the server log. Ask the administrator to check the master key. |

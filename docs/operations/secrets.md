@@ -1,6 +1,6 @@
 # Secrets and the master key
 
-CallHarbor stores telephony and AI API keys, and each user's ChatGPT sign-in tokens, encrypted in the database. Each value is sealed with AES-256-GCM under one **master key** that you supply. The master key is never stored in the database, never logged and never returned by any API.
+CallHarbor stores telephony and AI API keys encrypted in the database. Each value is sealed with AES-256-GCM under one **master key** that you supply. The master key is never stored in the database, never logged and never returned by any API.
 
 This guide covers the key file, startup behavior, backups, rotation and the rules for secret values. Install steps are in [docker.md](docker.md). Backup and restore steps are in [backup-restore.md](backup-restore.md).
 
@@ -64,7 +64,7 @@ The server will not run with credentials it cannot decrypt, and it never writes 
 
 ## Rotation
 
-`callharbor rotate-key --new-key-file <path>` re-encrypts every stored secret, including ChatGPT sign-in credentials, and every complete or partial recording under a new master key. It runs offline. Replacing the key file without running `rotate-key` makes stored secrets and recordings unreadable, so never change `CALLHARBOR_MASTER_KEY_PATH` first.
+`callharbor rotate-key --new-key-file <path>` re-encrypts every stored secret and every complete or partial recording under a new master key. It runs offline. Replacing the key file without running `rotate-key` makes stored secrets and recordings unreadable, so never change `CALLHARBOR_MASTER_KEY_PATH` first.
 
 `rotate-key` refuses to run when the server is running, when a restore or rotation marker exists, when the data directory has no database, when any call is unfinished, or when any recording is still in progress.
 
@@ -258,17 +258,3 @@ The API refuses `Authorization`, WebSocket and hop-by-hop headers. That guard do
 Provider endpoints are checked at connection time against the resolved IP address, not only the name in the URL. By default, connections to private, loopback, link-local and cloud-metadata addresses are refused, and redirects are not followed. This blocks a profile owner from pointing a profile at an internal host.
 
 A self-hosted gateway on a private network is allowed only when the operator lists its address or prefix in `CALLHARBOR_AI_PRIVATE_NETWORKS`. See [configuration.md](configuration.md#ai-endpoints). That setting is a deployment decision. A profile owner cannot change it.
-
-## ChatGPT credentials
-
-A user who signs in with ChatGPT has one secret with the purpose `chatgpt_credentials`. Its value holds the sign-in tokens. The ID token is not stored.
-
-- **Encrypted and never returned.** It is sealed with the master key like every other secret.
-- **Not creatable through the API.** `POST /api/secrets` refuses this purpose with `400 invalid_input`. Only the ChatGPT connection writes it.
-- **Size bound.** One value may be up to **16384 bytes**.
-- **Never an AI key.** An AI profile cannot use it as its API key. A `chatgpt` profile reads it only through the owner's ChatGPT connection.
-- **Owner only.** A grant never shares it.
-- **Replaced on refresh, deleted on disconnect.** A successful refresh replaces the value in place. Disconnecting deletes it, and so does a refresh the provider rejects for good. Local state is cleared even when remote revocation is not confirmed.
-- **Covered by rotation and backup.** [Rotation](#rotation) re-encrypts it, and a backup that holds it needs the key that encrypted it.
-
-To remove a stored sign-in, disconnect the account in the web UI, or call `DELETE /api/v1/chatgpt-connection`. See [api.md](api.md#chatgpt-account) and [ai-profiles.md](ai-profiles.md#chatgpt-account-sign-in-with-chatgpt).

@@ -37,10 +37,6 @@ const (
 	ReasonNoAPIKey           = "no_api_key"
 	ReasonSecretsUnavailable = "secrets_unavailable"
 	ReasonEndpointBlocked    = "endpoint_blocked"
-	// ReasonUnreachable covers a dial that could not reach the provider. It
-	// also covers a ChatGPT token refresh that fails transiently
-	// (ErrChatGPTUnavailable). The saved ChatGPT sign-in is kept, so a retry can
-	// succeed without the owner signing in again.
 	ReasonUnreachable        = "unreachable"
 	ReasonTimeout            = "timeout"
 	ReasonAuthRejected       = "auth_rejected"
@@ -48,11 +44,6 @@ const (
 	ReasonProtocolMismatch   = "protocol_mismatch"
 	ReasonCapabilityMismatch = "capability_mismatch"
 	ReasonProviderRejected   = "provider_rejected"
-	// ReasonChatGPTNotConnected means the owner has no usable ChatGPT sign-in.
-	ReasonChatGPTNotConnected = "chatgpt_not_connected"
-	// ReasonChatGPTReauthRequired means the saved ChatGPT credentials were
-	// refused for good and the owner must sign in again.
-	ReasonChatGPTReauthRequired = "chatgpt_reauth_required"
 )
 
 // ErrNotFound reports a profile the owner does not have. The resolver maps its
@@ -64,12 +55,6 @@ var ErrNotFound = errors.New("aivalidate: profile not found")
 var (
 	ErrNoAPIKey           = errors.New("aivalidate: profile has no api key")
 	ErrSecretsUnavailable = errors.New("aivalidate: secrets unavailable")
-	// ErrChatGPTNotConnected and ErrChatGPTReauthRequired are the ChatGPT
-	// resolver failure classes. ErrChatGPTUnavailable is a transient token
-	// refresh failure, reported as unreachable.
-	ErrChatGPTNotConnected   = errors.New("aivalidate: chatgpt is not connected")
-	ErrChatGPTReauthRequired = errors.New("aivalidate: chatgpt sign-in must be repeated")
-	ErrChatGPTUnavailable    = errors.New("aivalidate: chatgpt is unavailable")
 )
 
 // Requirements are the capabilities a call needs. A validation uses the same
@@ -126,12 +111,6 @@ func (p *Probe) Check(ctx context.Context, owner, profileID string) (Result, err
 		return Result{}, ErrNotFound
 	case errors.Is(err, ErrNoAPIKey):
 		return failed(ReasonNoAPIKey), nil
-	case errors.Is(err, ErrChatGPTNotConnected):
-		return failed(ReasonChatGPTNotConnected), nil
-	case errors.Is(err, ErrChatGPTReauthRequired):
-		return failed(ReasonChatGPTReauthRequired), nil
-	case errors.Is(err, ErrChatGPTUnavailable):
-		return failed(ReasonUnreachable), nil
 	case err != nil:
 		return failed(ReasonSecretsUnavailable), nil //nolint:nilerr // documented contract: every failure other than not-found is a failed Result with a fixed reason
 	}

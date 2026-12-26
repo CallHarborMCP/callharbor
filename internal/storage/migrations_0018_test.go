@@ -8,14 +8,12 @@ import (
 
 const hashAttempt = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-// openAtVersion17Seeded returns a store at schema 17 with two secrets, an
-// api-key profile that references one of them, and a grant. These are the
-// shapes an installed system has before 0018 runs. Rows are written at head
-// and the schema is rolled back to 17.
-func openAtVersion17Seeded(t *testing.T) *Store {
+// openAt18 returns a store rolled back to schema 18. Rolling back from head
+// first lets a test read and write the 0018 shapes, which 0019 removes.
+func openAt18(t *testing.T, name string) *Store {
 	t.Helper()
 	ctx := context.Background()
-	s, err := Open(ctx, filepath.Join(t.TempDir(), "m18.db"))
+	s, err := Open(ctx, filepath.Join(t.TempDir(), name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,6 +21,20 @@ func openAtVersion17Seeded(t *testing.T) *Store {
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.MigrateDown(ctx, 18); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.SchemaVersion(ctx); v != 18 {
+		t.Fatalf("schema version = %d, want 18", v)
+	}
+	return s
+}
+
+// openAtVersion18Seeded returns a store at schema 18 with two secrets, an
+// api-key profile that references one of them, and a grant.
+func openAtVersion18Seeded(t *testing.T) *Store {
+	t.Helper()
+	s := openAt18(t, "m18.db")
 	seedAIGrantUsers(t, s)
 	execSeed(t, s,
 		`INSERT INTO secrets (id, owner_user_id, name, purpose, ciphertext, nonce, key_version, created_at) VALUES
@@ -31,18 +43,15 @@ func openAtVersion17Seeded(t *testing.T) *Store {
 		`UPDATE ai_profiles SET api_secret_id = 'root-ai' WHERE id = 'ai-root'`,
 	)
 	grantAI(t, s, "ai-root", "bob", "root")
-	if err := s.MigrateDown(ctx, 17); err != nil {
-		t.Fatal(err)
-	}
-	if v, _ := s.SchemaVersion(ctx); v != 17 {
-		t.Fatalf("schema version = %d, want 17", v)
-	}
 	return s
 }
 
 func TestMigration0018UpPreservesSecretsProfilesAndGrants(t *testing.T) {
 	ctx := context.Background()
-	s := openAtVersion17Seeded(t)
+	s := openAtVersion18Seeded(t)
+	if got := scalarString(t, s, "SELECT credential_source || '/' || model_source FROM ai_profiles WHERE id = 'ai-root'"); got != "api_key/manual" {
+		t.Fatalf("existing profile sources = %q, want api_key/manual", got)
+	}
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatalf("Migrate to head: %v", err)
 	}
@@ -58,9 +67,6 @@ func TestMigration0018UpPreservesSecretsProfilesAndGrants(t *testing.T) {
 	if n := scalarInt(t, s, "SELECT COUNT(*) FROM ai_profile_grants WHERE profile_id = 'ai-root' AND grantee_user_id = 'bob'"); n != 1 {
 		t.Fatal("grant lost in migration")
 	}
-	if got := scalarString(t, s, "SELECT credential_source || '/' || model_source FROM ai_profiles WHERE id = 'ai-root'"); got != "api_key/manual" {
-		t.Fatalf("existing profile sources = %q, want api_key/manual", got)
-	}
 	if err := s.IntegrityCheck(ctx); err != nil {
 		t.Fatalf("integrity after upgrade: %v", err)
 	}
@@ -71,10 +77,8 @@ func TestMigration0018UpPreservesSecretsProfilesAndGrants(t *testing.T) {
 
 func TestMigration0018DownRestoresPriorShapes(t *testing.T) {
 	ctx := context.Background()
-	s := openAtVersion17Seeded(t)
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	s := openAtVersion18Seeded(t)
+	// Seed the 0018 ChatGPT shapes while at schema 18, where they are writable.
 	execSeed(t, s, `INSERT INTO secrets (id, owner_user_id, name, purpose, ciphertext, nonce, key_version, created_at)
 		VALUES ('root-chatgpt', 'root', 'chatgpt', 'chatgpt_credentials', x'00', x'00', 1, '`+testTime+`')`)
 	if err := s.MigrateDown(ctx, 17); err != nil {
@@ -109,7 +113,7 @@ func TestMigration0018DownRestoresPriorShapes(t *testing.T) {
 }
 
 func TestMigration0018ChecksRejectBadValues(t *testing.T) {
-	s := openMigrated(t, filepath.Join(t.TempDir(), "m18check.db"))
+	s := openAt18(t, "m18check.db")
 	seedTenants(t, s)
 	ctx := context.Background()
 	exec := func(q string, args ...any) error {

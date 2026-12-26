@@ -163,16 +163,6 @@ Each row is one operation in `api/openapi.json`. Paths are listed once, grouped 
 | `PUT` | `/api/v1/ai-profiles/{profile_id}/grants/{user_id}` | **Admin owner.** Grant a user use of an AI profile |
 | `DELETE` | `/api/v1/ai-profiles/{profile_id}/grants/{user_id}` | **Admin owner.** Revoke an AI profile grant |
 
-### ChatGPT connection
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/api/v1/chatgpt-connection` | The caller's ChatGPT connection status. See [ChatGPT account](#chatgpt-account) |
-| `POST` | `/api/v1/chatgpt-connection/authorize` | Start a ChatGPT sign-in and return the authorization URL |
-| `POST` | `/api/v1/chatgpt-connection/callback` | Finish a sign-in with the pasted callback address, `{"callback_url": string}` |
-| `DELETE` | `/api/v1/chatgpt-connection` | Disconnect the caller's ChatGPT account |
-| `GET` | `/api/v1/chatgpt-connection/models` | Models the caller's ChatGPT account lists, fetched on each call |
-
 ### Installation AI settings
 
 | Method | Path | Purpose |
@@ -589,34 +579,7 @@ AI profiles are served under `/api/v1/ai-profiles`, as listed in the routes abov
 - **Concurrency.** `updated_at` is the stored revision. A validation that finishes after the profile changed returns `409 conflict` and does not overwrite the newer edit.
 - **Validation limits.** One validation runs per owner at a time, and eight run across the installation. A refused validation returns `429 rate_limited`.
 
-The profile fields, key and header rules, reason codes and the private-network setting are in [ai-profiles.md](ai-profiles.md). The fields are described in [ai-profiles.md](ai-profiles.md#fields). The `credential_source` and `model_source` fields are part of the AI profile body.
-
-## ChatGPT account
-
-These routes use the browser session. Each mutation also needs the `X-CSRF-Token` header. They act only on the caller's own ChatGPT connection, and handled errors use the same error envelope as the AI profile routes. The sign-in flow, reconnect and disconnect rules are in [ai-profiles.md](ai-profiles.md#chatgpt-account-sign-in-with-chatgpt).
-
-- **`GET /api/v1/chatgpt-connection`** returns `status` (`not_connected`, `connected`, `reauth_required`, `plan_usage_disabled` or `disconnected`), `email`, `connected_at`, `access_expires_at` and `plan_usage_enabled`.
-- **`POST .../authorize`** takes `{}` and returns `201` with `authorization_url`, `redirect_uri` and `expires_at`. The redirect is `http://127.0.0.1:1455/auth/callback`. It returns `429 rate_limited` when five sign-ins are already waiting for the owner.
-- **`POST .../callback`** takes `{"callback_url": "..."}`, the full address the browser showed after approval. It returns `200` with the connection.
-  - An invalid callback returns `400 invalid_input` with the fixed message "The pasted ChatGPT link is not valid for this sign-in. Start again and paste the full link from the browser." This covers a malformed or mismatched address, an unknown, expired or used sign-in, an invalid identity token, and `access_denied`.
-  - A different ChatGPT account returns `409 conflict` with "This is a different ChatGPT account. Disconnect first to switch accounts." After a disconnect, the next sign-in may complete with any account.
-  - A provider that cannot be reached returns `503 unavailable` with "ChatGPT could not be reached. Try again shortly."
-  - A provider that rejects this server's client returns `503 unavailable` with "ChatGPT sign-in is not configured correctly on this server."
-  - When the server cannot store credentials (for example, no master key), it returns `503 unavailable` with "CallHarbor cannot store credentials right now. Check the server's master key configuration."
-  - Any failure after the sign-in is consumed requires a new sign-in.
-- **`DELETE /api/v1/chatgpt-connection`** returns `200` with `connection` and `remote_revocation` (`confirmed`, `unconfirmed` or `not_needed`).
-- **`GET .../models`** returns `200` with `models` (each `id` and `display_name`) and `fetched_at`.
-  - It returns `409 conflict` when the owner is not connected or must sign in again.
-  - A provider refusal on this list moves the saved sign-in to `reauth_required` in the same step, so the status never shows connected with a dead token.
-  - It returns `503 unavailable` with "ChatGPT could not be reached. Try again shortly." when the provider fails or rejects this server's ChatGPT client.
-
-Errors use the fixed messages above. They never include provider text, input echoes or tokens.
-
-Each action writes one audit row:
-
-- `chatgpt_connection.authorize` when a sign-in starts.
-- `chatgpt_connection.connect` when it finishes. The outcome is `success`, or `failed` with a fixed reason such as `invalid_callback`.
-- `chatgpt_connection.disconnect`, with `remote_revocation` in its detail.
+The profile fields, key and header rules, reason codes and the private-network setting are in [ai-profiles.md](ai-profiles.md). The fields are described in [ai-profiles.md](ai-profiles.md#fields).
 
 ## Telephony profiles
 
@@ -651,6 +614,7 @@ Refusals and their codes:
 | `invalid_input` (400), reason `brief_too_large` | The rendered brief, or the full session instructions including the AI profile's instructions, is over `CALLHARBOR_MAX_CALL_BRIEF_BYTES`. The brief is never truncated. The message names the setting. |
 | `conflict` (409), reason `ai_profile_required` | The caller owns no AI profile and none is granted |
 | `conflict` (409), reason `ai_profile_ambiguous` | Several AI profiles are usable and no default settles the choice. No request field selects one. See [Default and the call path](ai-profiles.md#default-and-the-call-path). |
+| `conflict` (409), reason `ai_profile_key_missing` | The chosen AI profile has no API key. No other profile is tried and no row is written. |
 | `not_found` (404) | Unknown or ungranted telephony profile. The response is the same in both cases. |
 | `conflict` (409), reason `telephony_not_verified`, `telephony_connection_missing` or `telephony_webhook_key_missing` | The telephony profile is not ready. Validate it first. |
 | `unavailable` (503), reason `calls_unavailable` | The call worker is not running (see below). No row is written. |

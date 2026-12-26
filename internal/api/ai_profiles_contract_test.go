@@ -33,7 +33,7 @@ func aiContractFixture(t *testing.T) (*http.ServeMux, *http.Cookie, string) {
 	}
 	mux := http.NewServeMux()
 	ai := aiprofile.NewHandler(idHandler, store, nil, nil, now)
-	NewHandler(idHandler, service.New(store), nil, nil).WithAIProfiles(ai.V1Handlers()).WithChatGPT(stubChatGPT()).Register(mux)
+	NewHandler(idHandler, service.New(store), nil, nil).WithAIProfiles(ai.V1Handlers()).Register(mux)
 
 	sess, err := idSvc.Login(ctx, "root", testPassword, "203.0.113.7")
 	if err != nil {
@@ -121,5 +121,74 @@ func TestAIConnectivityReasonHasMaxLength64(t *testing.T) {
 	reason, _ := props["connectivity_reason"].(map[string]any)
 	if got, _ := reason["maxLength"].(float64); got != 64 {
 		t.Fatalf("AIProfile.connectivity_reason maxLength = %v, want 64", reason["maxLength"])
+	}
+}
+
+// TestAIProfileRejectsRemovedSourceFields: the credential_source and
+// model_source fields were removed with Sign in with ChatGPT. A create or update
+// that sends either gets the unknown-field 400 and stores nothing.
+func TestAIProfileRejectsRemovedSourceFields(t *testing.T) {
+	mux, ck, csrf := aiContractFixture(t)
+	base := map[string]any{
+		"name": "Front desk", "protocol": "live_ws",
+		"endpoint_url": "wss://ai.example.test/live", "model": "m", "voice": "v",
+	}
+	for _, field := range []string{"credential_source", "model_source"} {
+		body := map[string]any{}
+		for k, v := range base {
+			body[k] = v
+		}
+		body[field] = "chatgpt"
+		if field == "model_source" {
+			body[field] = "manual"
+		}
+		create := aiBody(t, mux, http.MethodPost, "/api/v1/ai-profiles", body, ck, csrf)
+		if create.Code != http.StatusBadRequest || !strings.Contains(create.Body.String(), "invalid_input") {
+			t.Fatalf("create with %s = %d %s, want 400 invalid_input", field, create.Code, create.Body.String())
+		}
+	}
+	list := aiBody(t, mux, http.MethodGet, "/api/v1/ai-profiles", nil, ck, csrf)
+	if list.Code != http.StatusOK || strings.Contains(list.Body.String(), `"name":"Front desk"`) {
+		t.Fatalf("a refused create stored a profile: %d %s", list.Code, list.Body.String())
+	}
+
+	// An update that sends the removed field is refused, and the stored profile
+	// keeps its name.
+	ok := aiBody(t, mux, http.MethodPost, "/api/v1/ai-profiles", base, ck, csrf)
+	if ok.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", ok.Code, ok.Body.String())
+	}
+	var made struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(ok.Body.Bytes(), &made); err != nil || made.ID == "" {
+		t.Fatalf("no id: %v %s", err, ok.Body.String())
+	}
+	upd := map[string]any{}
+	for k, v := range base {
+		upd[k] = v
+	}
+	upd["name"] = "Renamed"
+	upd["credential_source"] = "chatgpt"
+	put := aiBody(t, mux, http.MethodPut, "/api/v1/ai-profiles/"+made.ID, upd, ck, csrf)
+	if put.Code != http.StatusBadRequest || !strings.Contains(put.Body.String(), "invalid_input") {
+		t.Fatalf("update with credential_source = %d %s, want 400 invalid_input", put.Code, put.Body.String())
+	}
+	get := aiBody(t, mux, http.MethodGet, "/api/v1/ai-profiles/"+made.ID, nil, ck, csrf)
+	if !strings.Contains(get.Body.String(), `"name":"Front desk"`) {
+		t.Fatalf("refused update changed the profile: %s", get.Body.String())
+	}
+}
+
+// TestRemovedChatGPTConnectionRoutesAreNotServed: the /api/v1/chatgpt-connection
+// routes were removed with Sign in with ChatGPT. They are not mounted, so a
+// request to them gets 404 from the mux.
+func TestRemovedChatGPTConnectionRoutesAreNotServed(t *testing.T) {
+	mux, ck, csrf := aiContractFixture(t)
+	for _, method := range []string{http.MethodGet, http.MethodDelete, http.MethodPost} {
+		rec := aiBody(t, mux, method, "/api/v1/chatgpt-connection", nil, ck, csrf)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s /api/v1/chatgpt-connection = %d, want 404", method, rec.Code)
+		}
 	}
 }

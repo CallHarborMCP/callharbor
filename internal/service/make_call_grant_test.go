@@ -12,7 +12,7 @@ import (
 var callerBob = Actor{UserID: "bob", Scopes: []string{ScopeRead, ScopeCall}}
 
 func grantedProfile(id, owner string) storage.AIProfile {
-	return storage.AIProfile{ID: id, OwnerUserID: owner, Protocol: storage.AIProtocolRealtime}
+	return storage.AIProfile{ID: id, OwnerUserID: owner, Protocol: storage.AIProtocolRealtime, APISecretID: "sec-" + id}
 }
 
 // TestMakeCallGrantedSelectionRules covers the selection rule for a user who
@@ -93,11 +93,44 @@ func TestMakeCallOwnerWithProfilesKeepsOwnRule(t *testing.T) {
 // TestMakeCallOwnerSeesGrantedRowsOnlyAsOwnRule: an owner with two own profiles
 // and no default is still ambiguous even when a grant is present.
 func TestMakeCallOwnerAmbiguityUnchangedByGrants(t *testing.T) {
-	store := newFakeCallStore(oneAI(), storage.AIProfile{ID: "ai-2", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime})
+	store := newFakeCallStore(oneAI(), storage.AIProfile{ID: "ai-2", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime, APISecretID: "sec-ai-2"})
 	store.granted = []storage.AIProfile{grantedProfile("ai-root", "root")}
 	op := newOperator(t, store, fakeResolver{p: readyProfile()})
 	_, err := op.MakeCall(context.Background(), callerAlice, validInput())
 	if err == nil || !strings.Contains(err.Error(), ReasonAIProfileAmbiguous) {
 		t.Fatalf("err = %v, want ambiguous", err)
+	}
+}
+
+// TestMakeCallRefusesKeylessOwnDefaultWithoutFallback: the caller's default
+// profile has no key, and another own profile does. The call is refused with
+// the key reason and no row is written. The keyed profile is never used.
+func TestMakeCallRefusesKeylessOwnDefaultWithoutFallback(t *testing.T) {
+	keyless := storage.AIProfile{ID: "ai-default", OwnerUserID: "alice", IsDefault: true, Protocol: storage.AIProtocolRealtime}
+	keyed := storage.AIProfile{ID: "ai-keyed", OwnerUserID: "alice", Protocol: storage.AIProtocolRealtime, APISecretID: "sec-keyed"}
+	store := newFakeCallStore(keyless, keyed)
+	op := newOperator(t, store, fakeResolver{p: readyProfile()})
+	_, err := op.MakeCall(context.Background(), callerAlice, validInput())
+	if err == nil || !strings.Contains(err.Error(), ReasonAIProfileKeyMissing) {
+		t.Fatalf("err = %v, want %s", err, ReasonAIProfileKeyMissing)
+	}
+	if store.inserts != 0 {
+		t.Fatalf("refused call was inserted: %d", store.inserts)
+	}
+}
+
+// TestMakeCallRefusesKeylessGrantedProfile: a grantee whose only usable profile
+// is a keyless grant is refused with the key reason and writes no row.
+func TestMakeCallRefusesKeylessGrantedProfile(t *testing.T) {
+	keyless := storage.AIProfile{ID: "ai-root", OwnerUserID: "root", Protocol: storage.AIProtocolRealtime}
+	store := newFakeCallStore()
+	store.granted = []storage.AIProfile{keyless}
+	op := newOperator(t, store, fakeResolver{p: readyProfile()})
+	_, err := op.MakeCall(context.Background(), callerBob, validInput())
+	if err == nil || !strings.Contains(err.Error(), ReasonAIProfileKeyMissing) {
+		t.Fatalf("err = %v, want %s", err, ReasonAIProfileKeyMissing)
+	}
+	if store.inserts != 0 {
+		t.Fatalf("refused call was inserted: %d", store.inserts)
 	}
 }

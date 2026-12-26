@@ -45,7 +45,7 @@ func diagnosticsFixture(t *testing.T, f *fixture, now time.Time, started time.Ti
 	// The 24-hour window reads the service clock, so the test sets the same
 	// clock the diagnostics view reports uptime from.
 	svc.WithClock(func() time.Time { return now })
-	NewHandler(idHandler, svc, nil, nil).WithAIProfiles(stubAIProfiles()).WithChatGPT(stubChatGPT()).
+	NewHandler(idHandler, svc, nil, nil).WithAIProfiles(stubAIProfiles()).
 		WithStorage(*sizes).
 		WithDiagnostics(DiagnosticsDeps{
 			Version:           "1.2.3",
