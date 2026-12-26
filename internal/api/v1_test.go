@@ -38,6 +38,9 @@ type fixture struct {
 	// raw is a second handle on the same database, for fixture rows and for
 	// tests that must break one table to force a failure.
 	raw *sql.DB
+	// now is the fixed clock the fixture's services read. Tests pass it to code
+	// that must agree with them on the time, such as the recovery sweep.
+	now func() time.Time
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -58,13 +61,13 @@ func newFixtureWithPlanned(t *testing.T, planned ...Route) *fixture {
 		t.Fatalf("raw open: %v", err)
 	}
 	t.Cleanup(func() { _ = raw.Close() })
-	now := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
-	idSvc, err := identity.NewService(store, func() time.Time { return now })
+	now := func() time.Time { return time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC) }
+	idSvc, err := identity.NewService(store, now)
 	if err != nil {
 		t.Fatalf("identity service: %v", err)
 	}
 	idHandler := identity.NewHandler(idSvc)
-	f := &fixture{store: store, idSvc: idSvc}
+	f := &fixture{store: store, idSvc: idSvc, now: now}
 	f.seed(t, raw)
 	f.aliceCk = f.login(t, idSvc, "alice")
 	f.bobCk = f.login(t, idSvc, "bob")
@@ -77,7 +80,7 @@ func newFixtureWithPlanned(t *testing.T, planned ...Route) *fixture {
 	if err != nil {
 		t.Fatalf("box: %v", err)
 	}
-	secSvc, err := secrets.NewService(box, store, func() time.Time { return now }, func() string { return "sec_test" })
+	secSvc, err := secrets.NewService(box, store, now, func() string { return "sec_test" })
 	if err != nil {
 		t.Fatalf("secrets service: %v", err)
 	}
@@ -85,7 +88,7 @@ func newFixtureWithPlanned(t *testing.T, planned ...Route) *fixture {
 	// or lack CSRF. The factory refuses rather than dial, so a regression fails.
 	telSvc, err := telephonyprofile.New(store, secSvc, func(string) (telephonyprofile.Provider, error) {
 		return nil, errors.New("route fixture must not validate against a provider")
-	}, func() time.Time { return now }, func() string { return "tp_test" }, nil)
+	}, now, func() string { return "tp_test" }, nil)
 	if err != nil {
 		t.Fatalf("telephony service: %v", err)
 	}
@@ -94,7 +97,7 @@ func newFixtureWithPlanned(t *testing.T, planned ...Route) *fixture {
 	f.raw = raw
 	f.dataDir = t.TempDir()
 	f.mux = http.NewServeMux()
-	svc := service.New(store).WithTranscripts(store).WithCallDetails(store).WithCallPolicy(store, config.CallPolicy{}).
+	svc := service.New(store).WithClock(now).WithTranscripts(store).WithCallDetails(store).WithCallPolicy(store, config.CallPolicy{}).
 		WithRecordings(store, ring, f.dataDir).WithUserSessions(store).WithAuditEvents(store).
 		WithAdminContent(store)
 	// Production mounts the identity routes beside the v1 routes (app.go).
