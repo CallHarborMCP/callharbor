@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/CallHarborMCP/callharbor/internal/callstream"
 	"github.com/CallHarborMCP/callharbor/internal/recording"
@@ -45,10 +44,11 @@ func TestV1RecoveredCrashIsServedThroughREST(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The crash: the writer is never closed, and the row stays 'recording'.
-	// created_at is the current time, not seedTime: the sweep sets expires_at
-	// from it, and the REST lookup refuses expired audio against the real clock.
+	// created_at is the fixture clock, the same clock the sweep and the REST
+	// lookup read. The sweep sets expires_at from it, so expiry is decided on
+	// the fixture date and not on the host date.
 	ctx := context.Background()
-	createdAt := time.Now().UTC()
+	createdAt := f.now().UTC()
 	if _, err := f.raw.ExecContext(ctx, `INSERT INTO recordings
 		(id, call_id, owner_user_id, status, storage_path, byte_count, duration_ms,
 		 key_version, created_at, sample_rate, channels, quality_flags)
@@ -57,7 +57,7 @@ func TestV1RecoveredCrashIsServedThroughREST(t *testing.T) {
 		t.Fatalf("insert recording row: %v", err)
 	}
 
-	n, err := callstream.RecoverInterrupted(ctx, f.store, f.ring, f.dataDir, time.Now, slog.New(slog.DiscardHandler))
+	n, err := callstream.RecoverInterrupted(ctx, f.store, f.ring, f.dataDir, f.now, slog.New(slog.DiscardHandler))
 	if err != nil || n != 1 {
 		t.Fatalf("sweep settled %d rows, err %v; want 1", n, err)
 	}
