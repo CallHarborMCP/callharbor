@@ -218,7 +218,7 @@ stage_browser_e2e() {
 # Pinned registry:2 image index (same pinning style as HELPER in release-smoke.sh). Renovate maintains it
 # through the custom manager in renovate.json. These are globals, not locals: the EXIT trap reads them after
 # this function has returned.
-CANDIDATE_REGISTRY_IMAGE="registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
+CANDIDATE_REGISTRY_IMAGE="registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586"
 cleanup_candidate() {
   local rc=$?
   # -v removes the anonymous volume the registry image declares (VOLUME /var/lib/registry).
