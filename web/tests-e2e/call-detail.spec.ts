@@ -230,7 +230,7 @@ function viewportSuite(label: keyof typeof viewports) {
   test.describe(label, () => {
     test.use(viewports[label]);
 
-    test("recorded call shows the brief, outcome, transcript, audio and download", async ({ page }) => {
+    test("recorded call shows the brief, outcome, transcript, audio and download", async ({ page }, testInfo) => {
       const { detail, aName, password } = fx();
       await signIn(page, aName, password);
       await openCallFromList(page, phone, detail.recorded);
@@ -305,9 +305,12 @@ function viewportSuite(label: keyof typeof viewports) {
       expect(ranged.headers()["content-range"]).toMatch(/^bytes 0-99\/\d+$/);
 
       // The download is a WAV whose data chunk is exactly the recorded PCM byte count.
+      // saveAs() works on the remote browser that CI uses, where download.path() is unavailable.
       const downloaded = page.waitForEvent("download");
       await page.getByRole("link", { name: "Download recording", exact: true }).click();
-      const bytes = readFileSync(await (await downloaded).path());
+      const savedPath = testInfo.outputPath("recording-download.wav");
+      await (await downloaded).saveAs(savedPath);
+      const bytes = readFileSync(savedPath);
       const data = wavDataChunk(bytes);
       expect(data.size).toBe(detail.recording_byte_count);
       expect(bytes.length - data.start).toBe(detail.recording_byte_count);

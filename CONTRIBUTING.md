@@ -25,7 +25,7 @@ The canonical product, architecture, security and API contracts are in `.agents/
 
 ## Development setup
 
-Tool versions are pinned in `.mise.toml`, and the exact versions and checksums are locked in `mise.lock`. Use mise 2026.12.19 or newer: older versions cannot read the lockfile, print a warning, and `mise install --locked` fails. After changing a tool in `.mise.toml`, run `mise lock` and commit `mise.lock` with it; `mise lock --check` (run by the lint stage on mise 2026.12.19) fails when they disagree.
+Tool versions are pinned in `.mise.toml`, and the exact versions and checksums are locked in `mise.lock`. Use mise 2026.12.19 or newer. `.mise.toml` sets `min_version` to that version as a soft floor, so an older mise prints a warning on every call and `mise exec` still works. Older versions cannot read the lockfile (lockfile version 5), so `mise install --locked` exits non-zero on them; upgrade with `mise self-update`. After changing a tool in `.mise.toml`, run `mise lock` and commit `mise.lock` with it; `mise lock --check` (run by the lint stage on mise 2026.12.19) fails when they disagree.
 
 ```sh
 mise install
@@ -50,7 +50,7 @@ Run the full command without `--quick` only when you need the production Docker 
 - Tests must not be weakened, skipped or removed to make a change pass.
 - Only test files may be excluded from coverage (the React configuration excludes `src/**/*.test.{ts,tsx}` and nothing else). Any other exclusion needs a written reason in the pull request.
 - `scripts/verify-local.sh` runs the static analysis, formatting checks, workflow analysis, secret scanning and tests above. The `required` workflow runs the same script on every pull request and blocks merge when it fails. Dependency vulnerability audits (`govulncheck`, `npm audit`) run in `scripts/audit-dependencies.sh` (`mise run audit`), in the scheduled `vulnerabilities.yml` workflow and before a release is first published, not on each pull request. The `dependency-review` job in `required.yml` checks newly introduced dependencies on pull requests.
-- Formatting: `mise run fmt` rewrites web TypeScript, JavaScript and CSS with prettier, and shell scripts with shfmt. The lint stage only checks. Files listed in `web/.prettierignore` or marked `ignore = true` in `.editorconfig` predate the formatter and are formatted only when they are changed in a reviewed commit.
+- Formatting: `mise run fmt` rewrites web TypeScript, JavaScript, `.mjs` and CSS with prettier, and shell scripts with shfmt. The lint stage only checks. Files listed in `web/.prettierignore` or marked `ignore = true` in `.editorconfig` predate the formatter and are formatted only when they are changed in a reviewed commit.
 - Pull requests use `.github/pull_request_template.md`. Report security vulnerabilities through private reporting (`.github/SECURITY.md`), never in an issue or pull request. In full mode, each stage (`lint`, `go-test`, `web`, `compose-e2e`, `browser-e2e`, `candidate`) runs as its own `verify` job; run one locally with `bash scripts/verify-local.sh --full --stage <name>`.
 
 ## Sign-off (Developer Certificate of Origin)

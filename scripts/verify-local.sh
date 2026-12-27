@@ -122,7 +122,7 @@ stage_lint() {
   if [[ -f web/package.json ]]; then
     build_web_once
     # Non-mutating: --check only reports. The .prettierignore ratchet lists files not yet formatted.
-    (cd web && npx prettier --check "**/*.{ts,tsx,js,css}")
+    (cd web && npx --no-install prettier --check "**/*.{ts,tsx,js,mjs,css}")
   fi
 
   if [[ -f go.mod ]]; then
@@ -204,7 +204,8 @@ stage_browser_e2e() {
     # This stage runs on its own runner, so the web dependencies are not installed yet. build_web_once
     # runs npm ci and syncs web/static, which the Playwright web servers need, before Playwright starts.
     build_web_once
-    (cd web && npx playwright install --with-deps chromium && npx playwright test)
+    # No browser download here: every project connects to the pinned container browser (browser-server.sh).
+    (cd web && npx playwright test)
   fi
 }
 

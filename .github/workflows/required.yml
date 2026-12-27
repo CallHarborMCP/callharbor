@@ -21,6 +21,8 @@ jobs:
       - name: Review newly introduced dependencies
         if: github.event_name == 'pull_request'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-scopes: runtime, development, unknown
 
   # One leg per verify-local.sh full-mode stage. Each leg runs on its own runner, so the legs run in
   # parallel. The stage list must match FULL_STAGES in scripts/verify-local.sh: its lint stage fails

@@ -1,3 +1,5 @@
+min_version = { soft = "2026.12.19" }
+
 [tools]
 go = "1.27.5"
 node = "26.15.1"
@@ -20,9 +22,9 @@ description = "Static, format, workflow and secret checks, no tests (verify-loca
 run = "bash scripts/verify-local.sh --full --stage lint"
 
 [tasks.fmt]
-description = "Rewrite web TS/JS/CSS (prettier) and shell scripts (shfmt); ratchet-ignored files are skipped"
+description = "Rewrite web TS/JS/MJS/CSS (prettier) and shell scripts (shfmt); ratchet-ignored files are skipped"
 run = [
-  "cd web && npx prettier --write \"**/*.{ts,tsx,js,css}\"",
+  "cd web && npx --no-install prettier --write \"**/*.{ts,tsx,js,mjs,css}\"",
   "git ls-files -z | xargs -0 -r shfmt -f --apply-ignore | xargs -r shfmt -w --apply-ignore",
 ]
 

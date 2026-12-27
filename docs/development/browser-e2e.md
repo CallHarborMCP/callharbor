@@ -10,7 +10,7 @@ npx playwright test                 # every project
 npx playwright test --retries=0     # to see flakes without CI's retry
 ```
 
-Or run the stage the way CI does: `mise exec -- bash scripts/verify-local.sh --stage browser-e2e` (needs Docker for the visual projects).
+Or run the stage the way CI does: `mise exec -- bash scripts/verify-local.sh --stage browser-e2e`. It needs Docker: every project, not only the visual ones, connects to the pinned browser container. The stage installs no browser of its own.
 
 ## Projects
 
@@ -18,13 +18,13 @@ Or run the stage the way CI does: `mise exec -- bash scripts/verify-local.sh --s
 
 | Project | Specs | Browser | Purpose |
 | --- | --- | --- | --- |
-| `identity` | `identity.spec.ts` | local Chromium | First-run setup and role checks. Runs first. |
-| `chromium` | `appearance.spec.ts`, `calls.spec.ts`, `call-detail.spec.ts`, `oauth.spec.ts`, `oidc.spec.ts` | local Chromium | Calls, call detail, appearance, OAuth and OIDC on the main server (4173). `admin.spec.ts` is excluded and runs in `profile`. |
-| `profile-bootstrap` | `profile-bootstrap.spec.ts` | local Chromium | Creates the first administrator through the setup wizard on the profile server (4177). |
-| `profile` | `profiles.spec.ts`, `settings.spec.ts`, `admin.spec.ts` | local Chromium | AI profiles, settings and administration on the profile server. Depends on `profile-bootstrap`. |
-| `functional-gaps` | `functional-gaps.spec.ts` | local Chromium | Cross-device appearance, English-only output under cs-CZ, keyboard-only use, touch targets, the phone Menu, and focus not obscured by the phone top bar (WCAG 2.4.11). |
+| `identity` | `identity.spec.ts` | pinned container | First-run setup and role checks. Runs first. |
+| `chromium` | `appearance.spec.ts`, `calls.spec.ts`, `call-detail.spec.ts`, `oauth.spec.ts`, `oidc.spec.ts` | pinned container | Calls, call detail, appearance, OAuth and OIDC on the main server (4173). `admin.spec.ts` is excluded and runs in `profile`. |
+| `profile-bootstrap` | `profile-bootstrap.spec.ts` | pinned container | Creates the first administrator through the setup wizard on the profile server (4177). |
+| `profile` | `profiles.spec.ts`, `settings.spec.ts`, `admin.spec.ts` | pinned container | AI profiles, settings and administration on the profile server. Depends on `profile-bootstrap`. |
+| `functional-gaps` | `functional-gaps.spec.ts` | pinned container | Cross-device appearance, English-only output under cs-CZ, keyboard-only use, touch targets, the phone Menu, and focus not obscured by the phone top bar (WCAG 2.4.11). |
 | `visual-wizard` | `visual-wizard.spec.ts` | pinned container | Setup wizard screens on a fresh visual server, then creates the administrator through the real form. |
-| `visual-setup` | `visual-setup.spec.ts` | local Chromium | Creates the visual users and seeds the showcase history. Seeding is API and CLI only. |
+| `visual-setup` | `visual-setup.spec.ts` | pinned container | Creates the visual users and seeds the showcase history. Seeding is API and CLI only. |
 | `visual` | `visual-screens`, `visual-states`, `visual-admin`, `visual-zoom` | pinned container | Signed-in screens, both themes, presets, AI profiles, consent and error states, administration, and 200% and 400% zoom. |
 | `visual-oauth` | `visual-oauth.spec.ts` | pinned container | OAuth consent, connected apps and the "Continue with Sim" link, on the main server (4173). Depends on `chromium`. |
 | `readme` | `readme.spec.ts` | pinned container | Compares the README screenshots (see [README images](#readme-images)). Depends on `visual-setup`. |
@@ -63,7 +63,7 @@ To change the image and the npm version, update both together through the Renova
 
 `mise exec -- bash scripts/verify-local.sh --quick` runs without Docker. It sets `CALLHARBOR_E2E_SKIP_BROWSER_SERVER=1`, which removes the browser and prototype servers and excludes the `visual-wizard`, `visual`, `visual-oauth`, `readme` and `prototypes` projects. It passes these specs to Playwright: `appearance`, `oidc`, `calls`, `call-detail`, `profile-bootstrap`, `profiles`, `settings`, `admin` and `functional-gaps` (`verify-local.sh`, web stage). Projects they depend on also run, so `identity.spec.ts` and `visual-setup.spec.ts` run too. `oauth.spec.ts` runs only in the full suite.
 
-Full verification and CI unset that variable. The `web` stage then runs lint, typecheck, Vitest with coverage and the build, and the `browser-e2e` stage runs `npx playwright test` for every project. The quick subset is part of that run, so it is not run a second time.
+Full verification and CI unset that variable. The `web` stage then runs lint, typecheck, Vitest with coverage and the build, and the `browser-e2e` stage runs `npx playwright test` for every project. Every project connects to the pinned browser container, so the stage downloads no browser. The quick subset is part of that run, so it is not run a second time. Quick mode runs without Docker, so it is the only path that installs a local Chromium (`npx playwright install --with-deps chromium` in the `web` stage); that install is for local developers and is not used by CI.
 
 ## Visual baselines
 

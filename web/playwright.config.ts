@@ -85,7 +85,6 @@ function visualUse() {
   return {
     ...devices["Desktop Chrome"],
     baseURL: `http://127.0.0.1:${visualPort}`,
-    connectOptions: { wsEndpoint: browserWsEndpoint },
     timezoneId: "UTC",
     locale: "en-US",
   };
@@ -210,6 +209,10 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${port}`,
     trace: "retain-on-failure",
     reducedMotion: "reduce",
+    // Full verification and CI run every project in the pinned browser container, so every
+    // project renders with the same Chromium and fonts. Quick verification has no container
+    // and uses the local Chromium that verify-local.sh installs for its web stage.
+    ...(skipBrowserServer ? {} : { connectOptions: { wsEndpoint: browserWsEndpoint } }),
   },
   // identity.spec.ts runs the first-run setup wizard, which exists only while no
   // administrator does. It runs first, in its own project, so no other spec's
@@ -267,7 +270,7 @@ export default defineConfig({
       ...(skipBrowserServer ? { testIgnore: /.*/ } : {}),
     },
     {
-      // Seeding is API and CLI only, so it runs on the local chromium, with or without Docker.
+      // Seeding is API and CLI only. It runs in the pinned container with the other projects in full verification.
       // Full verification runs it after the wizard has created the administrator through the form.
       // Quick verification has no wizard project, so it creates the administrator itself.
       name: "visual-setup",
@@ -302,9 +305,9 @@ export default defineConfig({
       ...(skipBrowserServer ? { testIgnore: /.*/ } : {}),
     },
     {
-      // Functional checks on the visual server, on local chromium: cross-device appearance,
-      // cs-CZ English only, keyboard focus and touch targets. They need no container and
-      // run in quick verification too.
+      // Functional checks on the visual server: cross-device appearance, cs-CZ English only,
+      // keyboard focus and touch targets. They run in the pinned container in full verification,
+      // and on the local browser in quick verification, which has no container.
       name: "functional-gaps",
       testMatch: /functional-gaps\.spec\.ts/,
       dependencies: ["visual-setup"],
@@ -313,7 +316,7 @@ export default defineConfig({
     {
       name: "prototypes",
       testMatch: /prototypes\.spec\.ts/,
-      use: { ...devices["Desktop Chrome"], connectOptions: { wsEndpoint: browserWsEndpoint }, baseURL: `http://127.0.0.1:${prototypePort}`, timezoneId: "UTC", locale: "en-US" },
+      use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${prototypePort}`, timezoneId: "UTC", locale: "en-US" },
       // Prototype baselines are the design evidence in docs/design/screenshots, one per prototype and view.
       snapshotPathTemplate: "{testDir}/../../docs/design/screenshots/{arg}{ext}",
       ...(skipBrowserServer ? { testIgnore: /.*/ } : {}),

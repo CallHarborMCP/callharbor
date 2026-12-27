@@ -15,6 +15,7 @@ prototypes/a/prototype-a.css
 prototypes/b/main.tsx
 prototypes/b/prototype-b.css
 prototypes/fixtures/calls.ts
+scripts/check-design-classes.mjs
 src/admin/adminClient.test.ts
 src/admin/auditFilters.ts
 src/admin/audit.test.ts
