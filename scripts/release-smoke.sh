@@ -59,9 +59,10 @@ ADMIN_JAR="$WORK/admin.jar"
 USER_JAR="$WORK/user.jar"
 JAR=""
 READY_TIMEOUT="${SMOKE_READY_TIMEOUT:-120}"
-# Pinned one-shot helper (same digest as docs/operations/performance) used only to remove
+# Pinned one-shot helper (same image as scripts/perf-compose.sh) used only to remove
 # backup entries created by the container's UID 65532, which the host user cannot delete.
-HELPER="curlimages/curl@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
+# Renovate maintains the pin through the custom manager in renovate.json.
+HELPER="curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
 VOLUMES=()
 PORT=""
 BASE=""

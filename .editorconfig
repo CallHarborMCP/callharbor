@@ -1,0 +1,51 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# Go is formatted by gofmt, which uses tabs.
+[*.go]
+indent_style = tab
+
+# Shell matches the shfmt options used by `mise run fmt` and the lint stage: two spaces, case bodies
+# indented, binary operators at the start of continuation lines.
+[*.sh]
+indent_style = space
+indent_size = 2
+switch_case_indent = true
+binary_next_line = true
+
+# Ratchet: scripts that predate shfmt and do not yet match the options above. shfmt skips them only
+# with --apply-ignore (the lint stage and `mise run fmt` pass it). Remove a section when you format that
+# script with `shfmt -w --apply-ignore`. Do not add sections for new scripts.
+[scripts/build-web.sh]
+ignore = true
+[scripts/e2e-compose.sh]
+ignore = true
+[scripts/perf-compose.sh]
+ignore = true
+[scripts/release-notes-test.sh]
+ignore = true
+[scripts/release-notes.sh]
+ignore = true
+[scripts/release-package.sh]
+ignore = true
+[scripts/release-smoke.sh]
+ignore = true
+[scripts/select-release-test.sh]
+ignore = true
+[scripts/select-release.sh]
+ignore = true
+[scripts/serve-e2e.sh]
+ignore = true
+[scripts/update-telnyx-contract.sh]
+ignore = true
+[scripts/vad-sweep.sh]
+ignore = true
+[scripts/verify-local.sh]
+ignore = true
+[scripts/verify-release-artifacts.sh]
+ignore = true

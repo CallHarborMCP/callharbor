@@ -90,7 +90,8 @@ build_web_once() {
   fi
 }
 
-# Stage lint: static checks, secret scanning, vulnerability checks and compile-time checks.
+# Stage lint: static checks, formatting checks, workflow analysis, secret scanning and compile-time checks.
+# Every check here is non-mutating. Dependency vulnerability audits run in scripts/audit-dependencies.sh.
 # build-web runs first because the Go embed of web/static needs it for go vet and go build.
 stage_lint() {
   shellcheck scripts/verify-release-artifacts.sh scripts/release-notes.sh scripts/release-notes-test.sh \
@@ -98,6 +99,11 @@ stage_lint() {
   bash scripts/release-notes-test.sh
   bash scripts/select-release-test.sh
   actionlint .github/workflows/*.yml
+  # Offline, medium and above: zizmor exits non-zero on any finding at that level.
+  zizmor --offline --min-severity medium .github/workflows/
+  # shfmt finds shell files from the git index (shebang or extension). --apply-ignore makes both the
+  # discovery and the check skip scripts marked `ignore = true` in .editorconfig (the ratchet).
+  git ls-files -z | xargs -0 -r shfmt -f --apply-ignore | xargs -r shfmt -d --apply-ignore
   sha256sum -c .agents/LOCKED_SHA256SUMS
 
   gitleaks git --no-banner --exit-code 1 --log-opts=HEAD .
@@ -105,6 +111,8 @@ stage_lint() {
 
   if [[ -f web/package.json ]]; then
     build_web_once
+    # Non-mutating: --check only reports. The .prettierignore ratchet lists files not yet formatted.
+    (cd web && npx prettier --check "**/*.{ts,tsx,js,css}")
   fi
 
   if [[ -f go.mod ]]; then
@@ -114,7 +122,6 @@ stage_lint() {
     go vet $go_pkgs
     golangci-lint run ./...
     gosec -quiet ./...
-    govulncheck ./...
     go build $go_pkgs
   fi
 
@@ -159,7 +166,6 @@ stage_web() {
     (
       cd web
       npm ci
-      npm audit
       npm run lint
       { [[ "$(node ./node_modules/typescript7/bin/tsc --version)" == "Version 7."* ]] || { echo 'TypeScript guard failed: web typecheck/build must run TypeScript 7 (node_modules/typescript7), not the TS6 API package' >&2; exit 1; }; }
       npm run typecheck
@@ -198,9 +204,10 @@ stage_browser_e2e() {
 # built from the registry digest reference. Smoke tests: (a) the digest reference, clean install; (b) the
 # version-tag reference, a real upgrade from the previous published release. Each is pulled from the
 # registry, because no local copy of that reference exists at that point.
-# Pinned registry:2 image index (same pinning style as HELPER in release-smoke.sh).
-# These are globals, not locals: the EXIT trap reads them after this function has returned.
-CANDIDATE_REGISTRY_IMAGE="registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
+# Pinned registry:2 image index (same pinning style as HELPER in release-smoke.sh). Renovate maintains it
+# through the custom manager in renovate.json. These are globals, not locals: the EXIT trap reads them after
+# this function has returned.
+CANDIDATE_REGISTRY_IMAGE="registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
 cleanup_candidate() {
   local rc=$?
   # -v removes the anonymous volume the registry image declares (VOLUME /var/lib/registry).

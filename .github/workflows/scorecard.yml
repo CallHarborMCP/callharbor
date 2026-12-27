@@ -5,11 +5,12 @@ on:
   schedule:
     - cron: '20 7 * * 2'
   workflow_dispatch:
-permissions: read-all
+permissions: {}
 jobs:
   analysis:
     name: Scorecard analysis
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       security-events: write

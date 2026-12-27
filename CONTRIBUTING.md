@@ -38,7 +38,7 @@ Run the full command without `--quick` only when you need the production Docker 
 
 ## Code style
 
-- Go code follows the Effective Go and Go Code Review Comments conventions. It must be formatted with `gofmt` and pass `go vet`, `golangci-lint`, `gosec`, `govulncheck` and `go test -race`.
+- Go code follows the Effective Go and Go Code Review Comments conventions. It must be formatted with `gofmt` and pass `go vet`, `golangci-lint`, `gosec` and `go test -race`. `govulncheck` runs in `mise run audit`.
 - TypeScript and React code follows the typescript-eslint `strict` and `stylistic` shared configs and the `eslint-plugin-security` recommended rules. `npm run lint` must pass with zero warnings, and `tsc` runs in strict mode (`web/tsconfig.app.json`). The enforced tooling is described in `.agents/CODE_QUALITY.md`.
 - Secrets must never be committed. `scripts/verify-local.sh` runs `gitleaks git --log-opts=HEAD` (the history reachable from `HEAD`) and `gitleaks dir` (the working tree).
 
@@ -49,7 +49,9 @@ Run the full command without `--quick` only when you need the production Docker 
 - Go statement coverage must be at least 80%, measured with `go test -coverprofile` and enforced by `scripts/verify-local.sh` and the `required` check. React statement coverage is enforced at 80% by Vitest V8 in `web/vite.config.ts` and runs in `verify-local.sh`. React branch coverage is printed by `verify-local.sh` but is not gated.
 - Tests must not be weakened, skipped or removed to make a change pass.
 - Only test files may be excluded from coverage (the React configuration excludes `src/**/*.test.{ts,tsx}` and nothing else). Any other exclusion needs a written reason in the pull request.
-- `scripts/verify-local.sh` runs the static analysis, secret scanning, vulnerability checks and tests above. The `required` workflow runs the same script on every pull request and blocks merge when it fails. In full mode, each stage (`lint`, `go-test`, `web`, `compose-e2e`, `browser-e2e`, `candidate`) runs as its own `verify` job; run one locally with `bash scripts/verify-local.sh --full --stage <name>`.
+- `scripts/verify-local.sh` runs the static analysis, formatting checks, workflow analysis, secret scanning and tests above. The `required` workflow runs the same script on every pull request and blocks merge when it fails. Dependency vulnerability audits (`govulncheck`, `npm audit`) run in `scripts/audit-dependencies.sh` (`mise run audit`), in the scheduled `vulnerabilities.yml` workflow and before a release is first published, not on each pull request. The `dependency-review` job in `required.yml` checks newly introduced dependencies on pull requests.
+- Formatting: `mise run fmt` rewrites web TypeScript, JavaScript and CSS with prettier, and shell scripts with shfmt. The lint stage only checks. Files listed in `web/.prettierignore` or marked `ignore = true` in `.editorconfig` predate the formatter and are formatted only when they are changed in a reviewed commit.
+- Pull requests use `.github/pull_request_template.md`. Report security vulnerabilities through private reporting (`.github/SECURITY.md`), never in an issue or pull request. In full mode, each stage (`lint`, `go-test`, `web`, `compose-e2e`, `browser-e2e`, `candidate`) runs as its own `verify` job; run one locally with `bash scripts/verify-local.sh --full --stage <name>`.
 
 ## Sign-off (Developer Certificate of Origin)
 
