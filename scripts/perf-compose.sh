@@ -22,7 +22,7 @@ PERF_TEST_TIMEOUT="${PERF_TEST_TIMEOUT:-20m}"
 STARTUP_TIMEOUT="${PERF_STARTUP_TIMEOUT:-120}"
 # du runs in a throwaway container to size the data volume. Pinned by tag and digest; Renovate maintains it
 # through the custom manager in renovate.json.
-VOLUME_TOOL_IMAGE="curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
+VOLUME_TOOL_IMAGE="curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c"
 WARM_RESTARTS=3
 SAMPLE_SECONDS=0.25
 OUT="${PERF_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/ch-perf.XXXXXX")}"
