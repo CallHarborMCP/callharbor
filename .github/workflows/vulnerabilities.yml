@@ -38,8 +38,10 @@ jobs:
         with:
           # renovate: datasource=github-releases depName=jdx/mise
           version: 2026.12.19
-      - name: Pull the published image
-        run: docker pull ghcr.io/callharbormcp/callharbor:latest
-      # Fails only on fixable high or critical findings; unfixed ones are reported but do not fail the run.
-      - name: Scan the published image with grype
-        run: mise exec -- grype ghcr.io/callharbormcp/callharbor:latest --only-fixed --fail-on high
+      # Both published architectures, read from the registry. Fails only on fixable high or critical
+      # findings; findings without a fix are suppressed and not shown.
+      - name: Scan the published amd64 image with grype
+        run: mise exec -- grype registry:ghcr.io/callharbormcp/callharbor:latest --platform linux/amd64 --only-fixed --fail-on high
+      - name: Scan the published arm64 image with grype
+        if: success() || failure()
+        run: mise exec -- grype registry:ghcr.io/callharbormcp/callharbor:latest --platform linux/arm64 --only-fixed --fail-on high

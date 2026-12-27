@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts the pinned Playwright browser server that the visual projects connect to.
+# Starts the pinned Playwright browser server that every project connects to in full verification.
 # Playwright runs it as a webServer from web/ (see playwright.config.ts).
 #
 # The browser runs in the Playwright image that web/tests-e2e/browser.Dockerfile

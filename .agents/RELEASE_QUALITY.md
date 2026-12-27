@@ -73,4 +73,4 @@ Live Telnyx or provider calls are not a release prerequisite. Autonomous emulato
 
 ## Dependency audit before publication
 
-- The `validate` job runs `mise run audit` (govulncheck and npm audit) before the first publication of a tag. It is skipped when the release state is already `published`, so a published tag is verified, not re-audited.
+- The `validate` job runs `mise run audit` (govulncheck and npm audit) before the first publication of a tag. It is skipped when the release state is already `published`, so a published tag is verified, not re-audited. Re-running all jobs for a tag that is not yet published repeats the audit, so an advisory published in the meantime blocks the retry.

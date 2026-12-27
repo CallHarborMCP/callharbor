@@ -68,7 +68,7 @@ const visualPort = 4178;
 const visualRetentionDays = 3650;
 // The design prototypes are built by vite.prototypes.config.ts and served by vite preview.
 const prototypePort = 4179;
-// The browser for the visual projects runs in a pinned container (browser-server.sh).
+// In full verification every project's browser runs in a pinned container (browser-server.sh).
 const browserPort = 4180;
 const browserWsEndpoint = `ws://127.0.0.1:${browserPort}/`;
 // Quick verification (scripts/verify-local.sh --quick) runs without Docker. It sets
@@ -175,9 +175,9 @@ if (process.env.CALLHARBOR_E2E_DATA_DIR) {
 }
 const e2eDataDir = process.env.CALLHARBOR_E2E_DATA_DIR;
 
-// The servers that exist only for the visual projects. Quick verification leaves
-// them out, so it needs neither Docker nor the built prototypes. The browser runs
-// in a pinned container, and readiness is its listening line.
+// The pinned container browser and the prototype preview server. Quick verification
+// leaves them out, so it needs neither Docker nor the built prototypes. Readiness of
+// the browser container is its listening line.
 const browserWebServers = [
   {
     command: "bash tests-e2e/browser-server.sh",

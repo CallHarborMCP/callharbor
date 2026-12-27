@@ -112,7 +112,7 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `vulnerabilities_fixed_60_days` | MUST | Met | Both advisories are fixed by the otel v1.47.0 bump in go.mod: GHSA-q7gw-24fr-5p69 / GO-2026-6974 / CVE-2026-128085 (otel/trace, otel/sdk, 5.3), and GHSA-rrfc-gjm9-cgrj / GO-2026-6975 / CVE-2026-128086 (otel baggage and propagation, 5.3). Both were published 2026-11-13 (GitHub); GO-2026-6974 is dated 2026-11-23 in the Go vulnerability database. The fix is in v1.0.0, v1.1.0 and v1.2.0 |
 | `vulnerabilities_critical_fixed` | SHOULD | Met | No critical vulnerability is known or reported, so the requirement holds vacuously; re-check when advisories or reports arrive |
 | `no_leaked_credentials` | MUST | Met | gitleaks git --log-opts=HEAD and gitleaks dir in verify-local.sh and CI: no leaks on main. One synthetic placeholder exists only on unmerged origin/feat/dev-9-telnyx-call-control |
-| `static_analysis` | MUST | Met | verify-local.sh: gofmt, go vet, golangci-lint, gosec, govulncheck; ESLint and tsc |
+| `static_analysis` | MUST | Met | verify-local.sh: gofmt, go vet, golangci-lint, gosec; ESLint and tsc |
 | `static_analysis_common_vulnerabilities` | SUGGESTED | Met | gosec (Go); eslint-plugin-security recommended (web) |
 | `static_analysis_fixed` | MUST | N/A | No confirmed medium-or-higher static-analysis finding. The one low-severity defect found by strict lint (detailFormat.ts label lookup) was fixed with a test |
 | `static_analysis_often` | SUGGESTED | Met | Runs on every pull request and push to main via required.yml |
