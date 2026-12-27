@@ -62,7 +62,7 @@ READY_TIMEOUT="${SMOKE_READY_TIMEOUT:-120}"
 # Pinned one-shot helper (same image as scripts/perf-compose.sh) used only to remove
 # backup entries created by the container's UID 65532, which the host user cannot delete.
 # Renovate maintains the pin through the custom manager in renovate.json.
-HELPER="curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
+HELPER="curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c"
 VOLUMES=()
 PORT=""
 BASE=""
