@@ -4,9 +4,15 @@ One Go process hosts HTTPS-ready REST/MCP/OAuth handlers, the admin/user React S
 
 ## Canonical source layout and mandatory gates
 - One Go module at repository root (`go.mod`), service entry `cmd/callharbor/`.
-- Business/application packages under `internal/`: `identity/`, `oauth/`, `api/`, `service/`, `mcp/`,
-  `storage/`, `calls/`, `telephony/`, `realtime/`, `audio/`, `recording/`,
-  `security/`, `backup/`. Web frontend is `web/`; public contracts in `api/`.
+- Packages under `internal/` (the actual tree):
+  - Transport and access: `server`, `api` (REST), `mcp`, `oauth`, `identity`, `oidclogin`, `clientip`.
+  - Application and domain: `app`, `service`, `call`, `callpolicy`, `callstream`, `callworker`, `aiprofile`, `aivalidate`, `telephonyprofile`, `outcome`, `transcript`, `retention`, `backup`, `keyrotate`, `datadir`, `config`, `observability`, `buildinfo`.
+  - Voice and media: `voice`, `voicecall`, `voicebridge`, `audio`, `realtime` (`realtimews`, `livews`).
+  - Telephony: `telephony` (`telnyx`).
+  - Storage, secrets and recordings: `storage`, `secrets`, `recording`.
+  - Simulator and E2E support: `e2eseed`, `e2esim`, `oidcsim`, `voicesim`, `telephony/telnyx/telnyxfake`.
+  - The module names in *Modules* below are conceptual: `calls` is `call`, `callpolicy` and `callworker`; `security` has no package of its own (`secrets`, `identity` and `oauth` hold that logic).
+  Web frontend is `web/`; public contracts in `api/`.
 - Any intentionally different package tree MUST update the relevant contract/E2E tests in the SAME PR. Moving
   packages to an unmonitored directory to bypass a gate is strictly forbidden.
 - Before introducing or changing a provider integration, satisfy the applicable parts of `.agents/PROTOCOL_FEASIBILITY.md` with reproducible evidence.
@@ -48,3 +54,13 @@ Architecture boundary changes require short ADR with alternatives and verified e
 - Record and validate real per-profile capabilities: codecs/rates, duplex, interruption, transcript fidelity, playout visibility, usage and delegation. Reject incompatible endpoint/model/alias combinations visibly rather than silently switching protocols, transports or paid backends.
 - Supply immutable, validated instructions and long-form context up front. Do not require a mandatory extra planning model or mid-call MCP request. Live delegation, if offered, is application controlled and must not silently add paid APIs.
 - WebRTC and SIP remain future extension points; do not implement or advertise them without an authorized issue and verification. Measure real first-audio latency, interruption-to-silence, jitter, conversion overhead and resource usage for each supported adapter before making transport-performance claims.
+
+## Data flow, storage, deployment and trust boundaries
+
+Summary only. [docs/architecture.md](../docs/architecture.md) has the detail and [docs/security/threat-model.md](../docs/security/threat-model.md) has the threats.
+
+- Request path: a browser or MCP client reaches `internal/server`, then `internal/api` (REST) or `internal/mcp`. Both call `internal/service`, which is the shared authorization and command layer, and it persists through `internal/storage`.
+- Call path: `internal/service` stores an immutable validated brief and queues the call. `internal/callworker` dials through `internal/telephony/telnyx`. Media is bridged to the one voice adapter the profile selects (`internal/realtime/realtimews` or `internal/realtime/livews`). No protocol is substituted at runtime.
+- Storage: SQLite in WAL mode (`internal/storage/store.go`), with migrations in `internal/storage/migrations/`. Provider secrets are AES-256-GCM encrypted under the master key, which is read from `CALLHARBOR_MASTER_KEY_FILE` or `CALLHARBOR_MASTER_KEY` and lives outside SQL. Each ciphertext is bound to its row as additional authenticated data (`internal/secrets`). Recordings are `.chrec` files under the data directory, AES-GCM encrypted (`internal/recording`). A WAV exists only in memory, for an authorized read.
+- Deployment: one container from the root `Dockerfile` (nonroot distroless final image) with one data volume at `/data`. `compose.yaml` publishes the port on `127.0.0.1` only, mounts the backup path at `/backups` without creating it, and supplies the master key as a Docker secret.
+- Trust boundaries: a Telnyx callback is untrusted until its Ed25519 signature over the raw body, timestamp tolerance (5 minutes) and replay check pass (`internal/telephony/telnyx/signature.go`). Statements uttered by the callee are untrusted and cannot change the trusted brief, limits or tool policy. Role and resource checks run server side in `internal/service`, for both REST and MCP.

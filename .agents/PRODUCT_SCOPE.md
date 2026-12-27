@@ -72,3 +72,16 @@ CallHarbor is a production-grade, self-hosted, lightweight platform for autonomo
 - Support real protocol-specific initialization, startup context, full-duplex operation, codec negotiation/conversion, playback acknowledgements, interruptions, backpressure, transcription provenance, graceful finalization and measured usage. Design interfaces around supported behaviors; never claim every provider offers the same features. No silent downgrade/fallback.
 - Prefer the simplest correct low-latency path based on measurements, not by hardcoded preference; WebRTC is recommended by OpenAI for direct GPT-Live audio but is not mandatory for the Telnyx-to-Go-to-provider bridge. SIP may later allow direct provider media and sideband control, subject to tested security, recording fidelity, CPA compatibility and explicit product authorization.
 - GPT-Live supports client delegation for application-owned workflows; normal conversation must not require a paid secondary LLM. If delegation is requested, it must be safely fulfilled with explicitly configured application actions or acknowledged as unavailable. Never silently enable Responses delegation or imply that Live independently executes arbitrary remote tools without a backend.
+
+## Explicit unknowns
+- Live Telnyx call behavior and a real ChatGPT UI connection are unverified. Automated evidence comes from simulators only (`TEST_STRATEGY.md`, "Known gaps").
+- Live provider behavior for `realtime_ws` and `live_ws` is unverified. Both are qualified against emulators.
+- Recording storage quota or per-user limit (threat model F2) and a master-key file permission check (F3) are open.
+- No support window is documented for published releases (`.github/SECURITY.md`).
+
+## Compatibility obligations
+- Upgrade and rollback: an upgrade starts the new image on the same data volume. Down-migrations do not run, and the previous binary refuses a newer schema. Rollback is a restore to a fresh volume (`docs/operations/backup-restore.md`).
+- Existing profiles: stored `realtime_ws` profiles keep their behavior on upgrade. The protocol is always an explicit stored choice and is never inferred from the model name.
+- Public REST: `api/openapi.json` is the contract. The MCP tool list is `api/mcp/tools.json`. Breaking changes to either need an explicit owner-authorized issue and updated contract tests (`internal/api/openapi_test.go`).
+- Release artifacts: consumers rely on the asset names `compose.yaml`, `example.env`, `INSTALL.txt` and `SHA256SUMS`, the image digest, and the attestations described in `RELEASE_QUALITY.md`. Renaming or changing their format is a compatibility change.
+- Telnyx upstream: the pinned schema is `api/upstream/telnyx/`, updated by `scripts/update-telnyx-contract.sh`.
