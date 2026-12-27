@@ -95,10 +95,20 @@ build_web_once() {
 # build-web runs first because the Go embed of web/static needs it for go vet and go build.
 stage_lint() {
   shellcheck scripts/verify-release-artifacts.sh scripts/release-notes.sh scripts/release-notes-test.sh \
-    scripts/release-package.sh scripts/release-smoke.sh scripts/select-release.sh scripts/select-release-test.sh
+    scripts/release-package.sh scripts/release-smoke.sh scripts/select-release.sh scripts/select-release-test.sh \
+    scripts/audit-dependencies.sh
   bash scripts/release-notes-test.sh
   bash scripts/select-release-test.sh
   actionlint .github/workflows/*.yml
+  # Lockfile drift: fails when .mise.toml changed without `mise lock`, so a locked CI install cannot break later.
+  # `mise lock --check` exists from mise 2026.12.19 (the version CI pins). Older local mise versions lack the flag
+  # and skip this check with a note, so local runs on them still work.
+  lock_help="$(mise lock --help 2>/dev/null || true)"
+  if grep -qE '^[[:space:]]+--check[[:space:]]' <<<"$lock_help"; then
+    mise lock --check
+  else
+    echo "[callharbor] NOTE: mise lock --check unavailable in $(mise --version | cut -d' ' -f1); lockfile drift not checked (CI pins 2026.12.19)" >&2
+  fi
   # Offline, medium and above: zizmor exits non-zero on any finding at that level.
   zizmor --offline --min-severity medium .github/workflows/
   # shfmt finds shell files from the git index (shebang or extension). --apply-ignore makes both the

@@ -25,7 +25,7 @@ The canonical product, architecture, security and API contracts are in `.agents/
 
 ## Development setup
 
-Tool versions are pinned in `.mise.toml`.
+Tool versions are pinned in `.mise.toml`, and the exact versions and checksums are locked in `mise.lock`. Use mise 2026.12.19 or newer: older versions cannot read the lockfile, print a warning, and `mise install --locked` fails. After changing a tool in `.mise.toml`, run `mise lock` and commit `mise.lock` with it; `mise lock --check` (run by the lint stage on mise 2026.12.19) fails when they disagree.
 
 ```sh
 mise install
