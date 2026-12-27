@@ -215,7 +215,7 @@ stage_browser_e2e() {
 # built from the registry digest reference. Smoke tests: (a) the digest reference, clean install; (b) the
 # version-tag reference, a real upgrade from the previous published release. Each is pulled from the
 # registry, because no local copy of that reference exists at that point.
-# Pinned registry:2 image index (same pinning style as HELPER in release-smoke.sh). Renovate maintains it
+# Pinned registry image index (same pinning style as HELPER in release-smoke.sh). Renovate maintains it
 # through the custom manager in renovate.json. These are globals, not locals: the EXIT trap reads them after
 # this function has returned.
 CANDIDATE_REGISTRY_IMAGE="registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586"

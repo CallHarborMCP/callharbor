@@ -19,7 +19,7 @@ fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL --retry 3 -o "$tmp/spec3.json" "$SOURCE_URL"
+curl -fsSL --retry 6 -o "$tmp/spec3.json" "$SOURCE_URL"
 echo "${TELNYX_OPENAPI_SHA256}  $tmp/spec3.json" | sha256sum -c --quiet -
 
 jq -S --arg sha "$TELNYX_OPENAPI_SHA" --arg sum "$TELNYX_OPENAPI_SHA256" --arg url "$SOURCE_URL" '
