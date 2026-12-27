@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"],
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests", "docker:pinDigests"],
   "dependencyDashboard": {
     "enabled": true
   },
@@ -14,6 +14,35 @@
     "minimumReleaseAge": "0 days"
   },
   "automerge": false,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "jdx/mise-action version in workflows. The annotated line sits directly above `version:`.",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+version: (?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "customType": "regex",
+      "description": "BuildKit builder image in release.yml setup-buildx driver-opts (tag and digest)",
+      "managerFilePatterns": ["/^\\.github/workflows/release\\.yml$/"],
+      "matchStrings": [
+        "image=(?<depName>[a-z0-9][a-z0-9._/-]*):(?<currentValue>[A-Za-z0-9._-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Digest-pinned helper images in shell scripts (tag and digest)",
+      "managerFilePatterns": ["/^scripts/[^/]+\\.sh$/"],
+      "matchStrings": [
+        "(?<depName>[a-z0-9][a-z0-9._/-]*):(?<currentValue>[A-Za-z0-9._-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
   "packageRules": [
     {
       "description": "Playwright client and browser image should move together: the container must match @playwright/test (web/tests-e2e/browser.Dockerfile). minimumGroupSize 2 holds the branch while npm is inside minimumReleaseAge. Not atomic: if a second Playwright release lands inside minimumReleaseAge, the group PR can pair the older aged npm version with the newer image, and browser-e2e fails until the newer npm ages and Renovate updates the branch. An npm-only update (for example a vulnerability alert) inherits minimumGroupSize 2 and waits under 'Group Size Not Met' on the Dependency Dashboard.",
@@ -32,6 +61,13 @@
       "matchUpdateTypes": ["digest"],
       "matchPackageNames": ["/^((index\\.)?docker\\.io/)?[a-z0-9_-]+(/[a-z0-9._-]+)*$/"],
       "matchCurrentValue": "/.+/",
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "Only the distroless base image: gcr.io publishes no release timestamp, so its digest updates would stay pending under minimumReleaseAge and never open. Narrowed to this one image so the age gate still applies to every other Docker image. Digest updates of this image are the only change it lets through unaged, and they are reviewed in the Renovate PR.",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["digest"],
+      "matchPackageNames": ["gcr.io/distroless/static-debian12"],
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     }
   ]

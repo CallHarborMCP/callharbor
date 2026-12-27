@@ -8,6 +8,7 @@ CallHarbor is a self-hosted, multi-user AI telephone-calling product. These repo
 - API, security and UX: `.agents/API_CONTRACT.md`, `.agents/SECURITY.md`, `.agents/UX.md`.
 - Engineering quality: `.agents/GUARDRAILS.md`, `.agents/CODE_QUALITY.md`, `.agents/TEST_STRATEGY.md`, `.agents/DOCUMENTATION.md`, `.agents/DEFINITION_OF_DONE.md`.
 - Release publication and artifact contract: `.agents/RELEASE_QUALITY.md`.
+- Public and operator docs: `docs/` (architecture `docs/architecture.md`, threat model `docs/security/threat-model.md`, operations `docs/operations/`).
 
 These documents describe the product baseline and enduring engineering requirements, not a release backlog or proof that a capability is already implemented. The authorized GitHub issue defines the work and its acceptance criteria. Do not create or maintain a separate release specification file. Do not implement unrelated backlog items merely because they appear in a product contract. Ordinary issues authorize technical work only; the external controller handles scheduling, classification, version selection, approval, tagging and completion.
 
@@ -16,6 +17,7 @@ Preserve existing behavior and mandatory product requirements. An explicit owner
 ## Development and verification
 
 - Use `mise install` and `mise exec -- bash scripts/verify-local.sh --quick` for fast local checks. The full command without `--quick` runs production Docker/browser end-to-end tests. `.mise.toml` pins Go and Node; Go modules and npm manage application dependencies.
+- Mise tasks: `mise run check` (quick, no Docker), `mise run lint`, `mise run fmt` (rewrites web and shell files), `mise run verify` (full, with Docker and browser stages), `mise run audit` (govulncheck and npm audit; needs network). `mise.lock` pins tool versions and checksums; run `mise lock` after changing `.mise.toml`. Use mise 2026.12.19 or newer, the version CI pins. `.mise.toml` sets `min_version` to that version as a soft floor, so an older mise warns on every call; `mise exec` still runs, but older versions cannot read `mise.lock` (lockfile version 5), so `mise install --locked` exits non-zero and the lint stage skips the `mise lock --check` drift check with a note.
 - Release verification: `mise exec -- bash scripts/verify-local.sh` (full mode) builds and smoke-tests a native candidate package. After a release is published, `bash scripts/verify-release-artifacts.sh vX.Y.Z --check-latest` verifies it. Tagging and publication follow `.agents/RELEASE_QUALITY.md`.
 - Preserve the architecture, API, UX and security contracts. Prefer reuse of existing implementation and tests over parallel implementations.
 - Test actual behavior with genuine Go/React/SQLite, protocol/audio/security and browser tests. Use independent simulated telephony and voice-provider endpoints; automated tests must never make paid calls or incur hosted AI charges.

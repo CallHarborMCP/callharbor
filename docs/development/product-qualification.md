@@ -21,7 +21,8 @@ Run from the repository root after `mise install`.
 
 | Command | What it proves | Docker |
 | --- | --- | --- |
-| `mise exec -- bash scripts/verify-local.sh --quick` | Lint, secret scan, `.agents/LOCKED_SHA256SUMS`, gofmt, vet, golangci-lint, gosec, govulncheck, Go race tests with the 80% statement gate, React lint/typecheck/unit tests with the 80% gate, npm audit, and the functional Playwright subset on local Chromium. | No |
+| `mise exec -- bash scripts/verify-local.sh --quick` | Lint, secret scan, `.agents/LOCKED_SHA256SUMS`, actionlint, zizmor (medium and above), shfmt and prettier checks, gofmt, vet, golangci-lint, gosec, Go race tests with the 80% statement gate, React lint/typecheck/unit tests with the 80% gate, and the functional Playwright subset on local Chromium. | No |
+| `mise exec -- bash scripts/audit-dependencies.sh` (`mise run audit`) | govulncheck for Go and npm audit for web. Reads advisory databases over the network. Also run by `vulnerabilities.yml` and before a release is first published. | No |
 | `mise exec -- bash scripts/verify-local.sh` | Everything in `--quick`, plus the Telnyx contract check, `compose-e2e`, `browser-e2e` and `candidate` stages below. | Yes |
 | `mise exec -- bash scripts/verify-local.sh --stage compose-e2e` | The production image in Docker Compose with the independent Telnyx, Realtime and GPT-Live simulators (see [compose-e2e.md](compose-e2e.md)). | Yes |
 | `mise exec -- bash scripts/verify-local.sh --stage browser-e2e` | Every Playwright project against the production image, including visual baselines and the README screenshot check (see [browser-e2e.md](browser-e2e.md)). | Yes |

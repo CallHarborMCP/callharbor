@@ -9,3 +9,27 @@
 - Outbound guardrails: account owner grants, E.164, allow/deny lists, configurable limits/duration/concurrency and explicit approvals if configured, rate limits, idempotency. No accidental automatic launch by UI previews or tests.
 - Secure media stream and download requests, range support, short-lived access where needed. No publicly guessable recording links. Access events audited.
 - Safe Docker defaults, nonroot, least privileges, no docker socket. Threat modeling and automated negative tests mandatory.
+
+## Threat model and reporting
+- The threat model is `docs/security/threat-model.md`. Vulnerability reports follow `.github/SECURITY.md`.
+
+## Supply chain and dependencies
+- GitHub Actions in `.github/workflows` are pinned by full commit SHA. Renovate keeps the pins current (`helpers:pinGitHubActionDigests`). The Docker base images in `Dockerfile` and `e2e/Dockerfile` are pinned by digest.
+- Tools are pinned in `.mise.toml` and checksummed in `mise.lock`. The `lint` stage runs `mise lock --check`, which fails on drift. The shellcheck and shfmt checksums are anchored only by the GitHub asset digests recorded in `mise.lock`. The `govulncheck` entry uses the `go:` backend without a checksum block, so its module integrity relies on the Go checksum database.
+- Static analysis fails `required`. The `lint` stage runs gosec, golangci-lint, zizmor, actionlint, shellcheck and gitleaks. The `web` stage runs ESLint with `eslint-plugin-security` (`--max-warnings 0`).
+- CodeQL is GitHub's default setup, configured in repository settings, with no workflow file in this repository. Its findings are reported on pull requests but are not required. The `main` ruleset requires only the `required` check, so CodeQL does not block merging.
+- `dependency-review` in `required.yml` runs on pull requests. It fails on newly introduced runtime, development and unknown-scope dependencies with an advisory of severity low or higher (`fail-on-scopes: runtime, development, unknown`; the action's default scope is runtime only, so development dependencies are set explicitly). Pull requests therefore still check new dev dependencies, which the audit no longer covers on each pull request.
+- `vulnerabilities.yml` runs `scripts/audit-dependencies.sh` (govulncheck and npm audit) daily. It also scans the published image with grype (`--only-fixed --fail-on high`).
+- The `validate` job of `release.yml` runs `mise run audit` before a tag is first published.
+- Suppressions need a recorded reason. The `#nosec` comments (gosec), `//nolint` comments and ESLint disables in this repository carry one. The `gitleaks:allow` markers are reasoned here, not in the code. The 17 markers in `_test.go` files mark synthetic fixtures: placeholder API keys (for example `KEY-good-0123456789`), test secrets and tokens, and a Telnyx webhook test-vector public key. The 2 markers in `scripts/update-telnyx-contract.sh` mark public upstream pins (a commit SHA and a content digest of the Telnyx OpenAPI spec). None is a credential. A new marker needs a reason in this list in the same change.
+- The mise binary is version-pinned (`version: 2026.12.19` in every workflow that uses mise) and verified by `jdx/mise-action`, pinned by commit SHA (`a5ec3d5`, v5.7.1). For a release from 2026.9.3 on, the action checks the binary against mise's Sigstore packslip (`packslip.sigstore.json`, required identity `release.yml@refs/tags/v<version>`, digest match), and it fails rather than falling back. Releases before that use the minisign signature on `SHASUMS256.txt`. The workflows set no `sha256` input, which would replace that check. The repository does not pin the binary's digest itself.
+- Downloads the repository does not verify against an independent checksum: the shellcheck and shfmt tool archives (checked only against the GitHub asset digests in `mise.lock`), govulncheck (Go module checksum database), and the Chromium that `npx playwright install` fetches in quick mode, a local-only path that CI never runs. Renovate's `mise lock` regeneration runs on a hosted mise version this repository cannot observe.
+- Release checksums (`SHA256SUMS`) cover the release assets. GitHub build-provenance attestations cover the image and the assets. Verification steps are in `docs/operations/docker.md` and `RELEASE_QUALITY.md`.
+- Controls not applied, with reasons: immutable releases are disabled by the repository owner, and GitHub secret scanning and push protection are disabled, so gitleaks in `lint` is the secret scanner. `bodyclose`, `noctx` and `contextcheck` are not enabled in `.golangci.yml`, which gives the reason.
+
+## Least privilege, secrets and data
+- Publication permissions are granted only to tag-triggered release jobs (`RELEASE_QUALITY.md`).
+- The master key is read from `CALLHARBOR_MASTER_KEY_FILE` or from `CALLHARBOR_MASTER_KEY`. `compose.yaml` mounts it as a Docker secret. Provider secrets are AES-256-GCM encrypted and are never returned to HTTP callers.
+- Recordings are encrypted on disk, and a WAV file exists only in memory for an authorized read (`docs/security/recording-encryption.md`).
+- The final image runs as `nonroot` on distroless, and `compose.yaml` publishes the port on `127.0.0.1` only. Known gap: `compose.yaml` sets neither `read_only` nor `cap_drop`.
+- Secrets, call audio, transcripts and personal data must not appear in fixtures, logs or reports. gitleaks scans the tree and the git history in `lint`.

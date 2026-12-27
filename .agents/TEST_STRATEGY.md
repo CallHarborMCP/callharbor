@@ -39,3 +39,13 @@ Release qualification must show real automated contract/E2E evidence, recording 
 - Verify existing Realtime profiles migrate safely, explicit Live selection is persisted and isolated per user, and malformed/unsupported/mismatched events or disconnects produce visible failures without hidden fallback.
 - Exercise adapter boundaries with a fake additional telephony adapter or alternate voice provider. Assert the core call engine is independent of Telnyx and voice-protocol event schemas; include table-driven codec, sample-rate and clock tests and bounded-queue failures. Do not implement an additional real carrier or transport merely for tests.
 - Record reproducible end-to-end first-audio and interruption latency by stage (telephony input, conversion, AI first output, playback), and separate emulator findings from unverified live-provider behavior.
+
+## Known gaps
+
+These gaps are inherited and are not covered by the gates above. Do not describe them as covered.
+
+- No live Telnyx call and no ChatGPT UI connection is exercised by automated tests. `Live Telnyx tested` stays false.
+- Both voice protocols are qualified against emulators only. Live provider behavior is unverified.
+- Prism is named in this contract, but no Prism-based check exists in the repository.
+- No property or fuzz tests exist: no `func Fuzz`, `testing/quick`, rapid or gopter usage was found.
+- The TypeScript types in `web/src` (for example `web/src/calls/api.ts`) say they mirror `api/openapi.json`. No generator is in `web/package.json`, and no test compares them with the spec. The Go tests in `internal/api/openapi_test.go` read the spec.

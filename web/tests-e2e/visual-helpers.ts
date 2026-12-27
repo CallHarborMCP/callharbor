@@ -16,7 +16,8 @@ export const widths = {
   1440: { width: 1440, height: 900 },
 } as const;
 
-export type WidthName = keyof typeof widths;
+// Object.keys returns strings, so the name type is the string form of each key (for example "390").
+export type WidthName = `${keyof typeof widths}`;
 
 /**
  * The tolerated number of differing pixels, with Playwright's default colour threshold. A ratio grows

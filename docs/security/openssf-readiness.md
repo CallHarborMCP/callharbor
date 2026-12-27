@@ -112,7 +112,7 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `vulnerabilities_fixed_60_days` | MUST | Met | Both advisories are fixed by the otel v1.47.0 bump in go.mod: GHSA-q7gw-24fr-5p69 / GO-2026-6974 / CVE-2026-128085 (otel/trace, otel/sdk, 5.3), and GHSA-rrfc-gjm9-cgrj / GO-2026-6975 / CVE-2026-128086 (otel baggage and propagation, 5.3). Both were published 2026-11-13 (GitHub); GO-2026-6974 is dated 2026-11-23 in the Go vulnerability database. The fix is in v1.0.0, v1.1.0 and v1.2.0 |
 | `vulnerabilities_critical_fixed` | SHOULD | Met | No critical vulnerability is known or reported, so the requirement holds vacuously; re-check when advisories or reports arrive |
 | `no_leaked_credentials` | MUST | Met | gitleaks git --log-opts=HEAD and gitleaks dir in verify-local.sh and CI: no leaks on main. One synthetic placeholder exists only on unmerged origin/feat/dev-9-telnyx-call-control |
-| `static_analysis` | MUST | Met | verify-local.sh: gofmt, go vet, golangci-lint, gosec, govulncheck; ESLint and tsc |
+| `static_analysis` | MUST | Met | verify-local.sh: gofmt, go vet, golangci-lint, gosec; ESLint and tsc |
 | `static_analysis_common_vulnerabilities` | SUGGESTED | Met | gosec (Go); eslint-plugin-security recommended (web) |
 | `static_analysis_fixed` | MUST | N/A | No confirmed medium-or-higher static-analysis finding. The one low-severity defect found by strict lint (detailFormat.ts label lookup) was fixed with a test |
 | `static_analysis_often` | SUGGESTED | Met | Runs on every pull request and push to main via required.yml |
@@ -156,7 +156,7 @@ Category totals: Passing 43 MUST, 10 SHOULD, 14 SUGGESTED; Silver 44 MUST, 10 SH
 | `installation_standard_variables` | MUST | N/A | Container-based deployment, not a system installer |
 | `installation_development_quick` | MUST | Met | README.md: mise install and verify-local.sh --quick |
 | `external_dependencies` | MUST | Met | go.mod, web/package-lock.json, .mise.toml, Dockerfile digests; Renovate |
-| `dependency_monitoring` | MUST | Met | Renovate (0-day vulnerability updates), Dependabot alerts, govulncheck and npm audit run in CI. Both known advisories (GO-2026-6974 and GO-2026-6975) are fixed by the otel v1.47.0 bump; see `vulnerabilities_fixed_60_days`. Dependabot alert #1 (GHSA-q7gw-24fr-5p69) is in state `fixed` |
+| `dependency_monitoring` | MUST | Met | Renovate (0-day vulnerability updates), Dependabot alerts, dependency review on pull requests (`required.yml`), and govulncheck and npm audit in `scripts/audit-dependencies.sh`, run daily by `vulnerabilities.yml` and before a release is first published (changed from the PR gate in #297 slice 1). Both known advisories (GO-2026-6974 and GO-2026-6975) are fixed by the otel v1.47.0 bump; see `vulnerabilities_fixed_60_days`. Dependabot alert #1 (GHSA-q7gw-24fr-5p69) is in state `fixed` |
 | `updateable_reused_components` | MUST | Met | renovate.json covers Go modules, npm, .mise.toml, Docker and GitHub Actions; Dependency Dashboard issue #97 is open |
 | `interfaces_current` | SHOULD | Met | api/openapi.json and api/mcp/tools.json are checked against the served routes and schemas by internal/api/ai_profiles_contract_test.go and internal/mcp/contract_test.go |
 | `automated_integration_testing` | MUST | Met | required.yml runs on push and pull_request to main |
@@ -246,8 +246,8 @@ mise exec -- gitleaks dir --no-banner --exit-code 1 .
 # Secret history beyond main. Exits 1 because of one known historical hit on an unmerged branch.
 mise exec -- gitleaks git --no-banner --log-opts=--all . ; echo "exit $?"
 
-# Vulnerability check
-mise exec -- govulncheck ./...
+# Vulnerability check (now part of the audit script; see docs/development/product-qualification.md)
+mise run audit
 
 # Read-only GitHub state
 gh api repos/CallHarborMCP/callharbor/rulesets --jq '.[] | [.id, .name, .enforcement] | @tsv'
@@ -313,4 +313,4 @@ gh api graphql -f query='query{ securityAdvisory(ghsaId:"GHSA-q7gw-24fr-5p69"){ 
 - **Coverage:** measured 2026-12-25 with the full local verify-local.sh: Go statement coverage 80.8% (gate 80%), React statements 92.36% (gate 80%, `web/vite.config.ts`), React branches 87.78% (reported, not gated). Go branch coverage is not measured.
 - **Pinned tool versions** (`.mise.toml`, 2026-12-25): golangci-lint 2.16.0, gosec 2.31.0, gitleaks 8.30.1, govulncheck 1.11.0. Web checks run through `npm run lint` (ESLint with `--max-warnings 0`) and `tsc` in strict mode.
 - **Observed results** (dates given): golangci-lint 2.16.0 reported 0 issues with the enabled linters, and gosec 2.31.0 reported 0 issues (both 2026-12-25). A one-off run of bodyclose, noctx and contextcheck (2026-12-15) reported 9 findings in production Go code and about 70 in tests and simulators; these are not triaged and not enabled.
-- **Dependencies:** `npm audit` reported 0 vulnerabilities (2026-12-25). GO-2026-5024 does not affect this project: it is fixed in `golang.org/x/sys` v0.44.0, and `go.mod` uses v0.51.0.
+- **Dependencies (dated 2026-12-25, before #297 slice 1 moved the audit out of the PR gate):** `npm audit` reported 0 vulnerabilities (2026-12-25). Re-run on 2026-12-27 with `mise run audit`: govulncheck and npm audit both reported 0 vulnerabilities. GO-2026-5024 does not affect this project: it is fixed in `golang.org/x/sys` v0.44.0, and `go.mod` uses v0.51.0.

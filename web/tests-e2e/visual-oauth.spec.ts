@@ -1,8 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
-import { expect, test, type APIRequestContext, type Page, type Playwright } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { captureChecked, expectNoHorizontalScroll, expectNoSeriousA11y, expectViewport, widths } from "./visual-helpers";
 import { OAUTH_USER, visualPassword } from "./visual-fixture";
 import { chooseNav, expectSignedInAs, signIn } from "./visual-session";
+
+// Structural type for the worker-scoped playwright fixture. @playwright/test does not export a
+// Playwright type name, and the sibling specs (calls.spec.ts, call-detail.spec.ts) type it the same way.
+interface Playwright {
+  request: { newContext(options: { baseURL: string }): Promise<APIRequestContext> };
+}
 
 // Visual regression of the main server (4173), which is the only server with OAuth, MCP and
 // OIDC sign-in in the visual matrix. The visual server has no public URL, so OAuth and MCP

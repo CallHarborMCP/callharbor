@@ -4,9 +4,15 @@ One Go process hosts HTTPS-ready REST/MCP/OAuth handlers, the admin/user React S
 
 ## Canonical source layout and mandatory gates
 - One Go module at repository root (`go.mod`), service entry `cmd/callharbor/`.
-- Business/application packages under `internal/`: `identity/`, `oauth/`, `api/`, `service/`, `mcp/`,
-  `storage/`, `calls/`, `telephony/`, `realtime/`, `audio/`, `recording/`,
-  `security/`, `backup/`. Web frontend is `web/`; public contracts in `api/`.
+- Packages under `internal/` (the actual tree):
+  - Transport and access: `server`, `api` (REST), `mcp`, `oauth`, `identity`, `oidclogin`, `clientip`.
+  - Application and domain: `app`, `service`, `call`, `callpolicy`, `callstream`, `callworker`, `aiprofile`, `aivalidate`, `telephonyprofile`, `outcome`, `transcript`, `retention`, `backup`, `keyrotate`, `datadir`, `config`, `observability`, `buildinfo`.
+  - Voice and media: `voice`, `voicecall`, `voicebridge`, `audio`, `realtime` (`realtimews`, `livews`).
+  - Telephony: `telephony` (`telnyx`).
+  - Storage, secrets and recordings: `storage`, `secrets`, `recording`.
+  - Simulator and E2E support: `e2eseed`, `e2esim`, `oidcsim`, `voicesim`, `telephony/telnyx/telnyxfake`.
+  - The module names in *Modules* below are conceptual: `calls` is `call`, `callpolicy` and `callworker`; `security` has no package of its own (`secrets`, `identity` and `oauth` hold that logic).
+  Web frontend is `web/`; public contracts in `api/`.
 - Any intentionally different package tree MUST update the relevant contract/E2E tests in the SAME PR. Moving
   packages to an unmonitored directory to bypass a gate is strictly forbidden.
 - Before introducing or changing a provider integration, satisfy the applicable parts of `.agents/PROTOCOL_FEASIBILITY.md` with reproducible evidence.
@@ -43,8 +49,18 @@ Architecture boundary changes require short ADR with alternatives and verified e
 
 - The architecture uses Telnyx Call Control/media WebSocket, one Go process and SQLite while supporting two distinct primary server-side voice WebSocket protocols: `realtime_ws` and `live_ws`. Their event schemas, startup handshakes and termination are not interchangeable; detailed protocol requirements live in `.agents/PRODUCT_SCOPE.md` and executable feasibility evidence in `.agents/PROTOCOL_FEASIBILITY.md`.
 - TelephonyAdapter is limited to telephone call control, signaling and bidirectional media. No Telnyx STT/TTS/AMD/cloud recording/AI assistants or other paid add-ons, even opt-in. VoiceSession owns voice intelligence, including transcription and voicemail understanding, through the configured subscription-backed voice model. The core owns orchestration, local recording and persistence. No separately billed AI APIs, extra models/services or gateway-specific workarounds.
-- Keep three focused interfaces: `TelephonyAdapter` (dial, hangup, verified callbacks and media transport), `VoiceSession` (protocol handshake, audio/events, interruption, usage and close) and `AudioBridge` (codec clocks, bounded jitter/backpressure, played versus generated audio and transcript/recording correlation). The core call state machine receives normalized events, never provider-specific JSON. Avoid a generic plugin framework or another production service.
+- Keep three focused boundaries. In the Go code they are: `TelephonyAdapter`, the telephone side (dial, hangup, verified callbacks and media transport), is `telephony/telnyx` (`Client.Dial`/`Hangup`, `Verifier`, `MediaEndpoint`/`BridgeSink`), consumed by `callworker` through its `Dialer` and `Hanger` interfaces; `VoiceSession`, the voice side (protocol handshake, audio/events, interruption, usage and close), is the `realtime.Session` interface, implemented by `realtime/realtimews` and `realtime/livews` and opened through `realtime.Dialers`; and `AudioBridge` (codec clocks, bounded jitter/backpressure, played versus generated audio and transcript/recording correlation) is the `voice.AudioBridge` interface, implemented by `voicecall.AudioBridge` over `voicebridge.Bridge` and `audio`. Only the boundary names are mapped here: the three-boundary rule and its limits are unchanged. The core call state machine receives normalized events, never provider-specific JSON. Avoid a generic plugin framework or another production service.
 - Preserve codec/rate/clock conversions, playout acknowledgement, cancellation, interruption, reliable close, transcript provenance and bounded queues. Retain raw provider IDs and diagnostic metadata separately.
 - Record and validate real per-profile capabilities: codecs/rates, duplex, interruption, transcript fidelity, playout visibility, usage and delegation. Reject incompatible endpoint/model/alias combinations visibly rather than silently switching protocols, transports or paid backends.
 - Supply immutable, validated instructions and long-form context up front. Do not require a mandatory extra planning model or mid-call MCP request. Live delegation, if offered, is application controlled and must not silently add paid APIs.
 - WebRTC and SIP remain future extension points; do not implement or advertise them without an authorized issue and verification. Measure real first-audio latency, interruption-to-silence, jitter, conversion overhead and resource usage for each supported adapter before making transport-performance claims.
+
+## Data flow, storage, deployment and trust boundaries
+
+Summary only. [docs/architecture.md](../docs/architecture.md) has the detail and [docs/security/threat-model.md](../docs/security/threat-model.md) has the threats.
+
+- Request path: a browser or MCP client reaches `internal/server`, then `internal/api` (REST) or `internal/mcp`. Both call `internal/service`, which is the shared authorization and command layer, and it persists through `internal/storage`.
+- Call path: `internal/service` stores an immutable validated brief and queues the call. `internal/callworker` dials through `internal/telephony/telnyx`. Media is bridged to the one voice adapter the profile selects (`internal/realtime/realtimews` or `internal/realtime/livews`). No protocol is substituted at runtime.
+- Storage: SQLite in WAL mode (`internal/storage/store.go`), with migrations in `internal/storage/migrations/`. Provider secrets are AES-256-GCM encrypted under the master key, which is read from `CALLHARBOR_MASTER_KEY_FILE` or `CALLHARBOR_MASTER_KEY` and lives outside SQL. Each ciphertext is bound to its row as additional authenticated data (`internal/secrets`). Recordings are `.chrec` files under the data directory, AES-GCM encrypted (`internal/recording`). A WAV exists only in memory, for an authorized read.
+- Deployment: one container from the root `Dockerfile` (nonroot distroless final image) with one data volume at `/data`. `compose.yaml` publishes the port on `127.0.0.1` only, mounts the backup path at `/backups` without creating it, and supplies the master key as a Docker secret.
+- Trust boundaries: a Telnyx webhook is untrusted until its Ed25519 signature over the raw body and its timestamp tolerance (5 minutes) pass (`internal/telephony/telnyx/signature.go`); redeliveries of processed events are deduplicated by a stored receipt (`ingress.go`, `internal/storage/webhook.go`). The media handshake is verified the same way and also checked against an in-memory replay cache. Statements uttered by the callee are untrusted and cannot change the trusted brief, limits or tool policy. Role and resource checks run server side in `internal/service`, for both REST and MCP.

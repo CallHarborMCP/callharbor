@@ -25,8 +25,8 @@ import {
 // cross-device appearance, English-only output under a Czech locale and time zone,
 // keyboard-only use with visible focus, and touch navigation with target sizes.
 //
-// They run in the functional-gaps project on local Chromium, not the pinned browser
-// container, so quick verification runs them too. Each test uses its own browser
+// They run in the functional-gaps project, in the pinned browser container in full
+// verification and on the local browser in quick verification, so quick verification runs them too. Each test uses its own browser
 // context, so nothing it sets leaks to another test.
 
 const WIDTH_PHONE = { width: 390, height: 844 };

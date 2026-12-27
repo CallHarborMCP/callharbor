@@ -70,3 +70,7 @@ Live Telnyx or provider calls are not a release prerequisite. Autonomous emulato
 
 - Publication permissions (`contents: write`, `packages: write`, `id-token: write`, `attestations: write`) are granted only to jobs in `release.yml` that run on tag pushes.
 - Workflows triggered by `pull_request` run with read-only permissions and never receive publication credentials.
+
+## Dependency audit before publication
+
+- The `validate` job runs `mise run audit` (govulncheck and npm audit) before the first publication of a tag. It is skipped when the release state is already `published`, so a published tag is verified, not re-audited. Re-running all jobs for a tag that is not yet published repeats the audit, so an advisory published in the meantime blocks the retry.

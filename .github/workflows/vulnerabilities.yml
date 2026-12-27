@@ -1,0 +1,47 @@
+name: Vulnerabilities
+# Scheduled and on-demand scans of what is already shipped and what is already in the tree. Advisories
+# published after a change merged appear here, not in the pull-request gate.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  dependencies:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.12.19
+      - name: Run dependency audit
+        run: mise run audit
+
+  image:
+    name: published image scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.12.19
+      # Both published architectures, read from the registry. Fails only on fixable high or critical
+      # findings; findings without a fix are suppressed and not shown.
+      - name: Scan the published amd64 image with grype
+        run: mise exec -- grype registry:ghcr.io/callharbormcp/callharbor:latest --platform linux/amd64 --only-fixed --fail-on high
+      - name: Scan the published arm64 image with grype
+        if: success() || failure()
+        run: mise exec -- grype registry:ghcr.io/callharbormcp/callharbor:latest --platform linux/arm64 --only-fixed --fail-on high
