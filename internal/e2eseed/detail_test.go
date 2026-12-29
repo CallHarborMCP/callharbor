@@ -173,7 +173,9 @@ func TestDetailRecordedAudioIsServedAsWAV(t *testing.T) {
 	}
 
 	// The service decrypts the file with the same master key the seeder used.
-	svc := service.New(s).WithRecordings(s, testRing(t), dir)
+	// Its clock is the seed clock: the recording expires 30 days after the seed
+	// time, so on the wall clock the read is refused as expired from then on.
+	svc := service.New(s).WithClock(func() time.Time { return testNow }).WithRecordings(s, testRing(t), dir)
 	audio, err := svc.OpenRecordingAudio(ctx, service.Actor{UserID: "usr_alice", Scopes: []string{service.ScopeRead}}, d.Recorded, "")
 	if err != nil {
 		t.Fatalf("OpenRecordingAudio: %v", err)
