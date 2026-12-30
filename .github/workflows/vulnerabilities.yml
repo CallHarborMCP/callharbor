@@ -20,7 +20,7 @@ jobs:
       - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.19
+          version: 2026.12.20
       - name: Run dependency audit
         run: mise run audit
 
@@ -37,7 +37,7 @@ jobs:
       - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.19
+          version: 2026.12.20
       # Both published architectures, read from the registry. Fails only on fixable high or critical
       # findings; findings without a fix are suppressed and not shown.
       - name: Scan the published amd64 image with grype
