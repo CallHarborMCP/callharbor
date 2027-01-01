@@ -1,6 +1,7 @@
 # Professional engineering standards — CallHarbor
 - Favor idiomatic Go and React/TypeScript, simple cohesive packages, explicit errors, context cancellation, tested concurrency and idempotency, scoped APIs, and well-defined domain boundaries.
 - Maintain one lightweight modular monolith. No speculative general frameworks, microservices, generic repositories/services for every struct, or line-count-driven splitting. Use existing stable libraries for security, protocols, components and codecs where appropriate; check license/maintenance.
+- Prefer the smallest maintainable solution that meets actual requirements. Reuse established tools and existing interfaces before custom mechanisms, and avoid parallel implementations or new infrastructure without demonstrated need.
 - Review complexity, test quality, auth isolation, latency, backpressure, concurrency, security and maintainability during real code review, not with self-made metric frameworks.
 - Use Go fmt/vet/test/race, ESLint/TypeScript/Vitest, Playwright, Docker Compose E2E and Go/HTTP contract tests as appropriate. Add checks when the real implementation requires them; do not implement a general gate registry or meta-tests.
 - Every bug fix should have a meaningful regression test where practicable; avoid brittle snapshots, retries that conceal flakiness, implementation-call-count-only tests and broad test skips.
