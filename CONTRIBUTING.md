@@ -25,7 +25,7 @@ The canonical product, architecture, security and API contracts are in `.agents/
 
 ## Development setup
 
-Tool versions are pinned in `.mise.toml`, and the exact versions and checksums are locked in `mise.lock`. Use mise 2026.12.19 or newer: that is the minimum, the first version with `mise lock --check`. CI pins its own version in the `version:` input of the workflows. `.mise.toml` sets `min_version` to 2026.12.19 as a soft floor, so an older mise prints a warning on every call and `mise exec` still works. Older versions cannot read the lockfile (lockfile version 5), so `mise install --locked` exits non-zero on them; upgrade with `mise self-update`. After changing a tool in `.mise.toml`, run `mise lock` and commit `mise.lock` with it; `mise lock --check` (run by the lint stage when the local mise has it, from 2026.12.19 on) fails when they disagree.
+Tool versions are pinned in `.mise.toml`, and the exact versions and checksums are locked in `mise.lock`. Use mise 2026.12.19 or newer, the project's supported minimum. CI pins its own version in the `version:` input of the workflows. `.mise.toml` sets `min_version` to 2026.12.19 as a soft floor, so an older mise prints a warning on every call and `mise exec` still works. Versions below the minimum are unsupported: they may be unable to read the lockfile (lockfile version 5), so `mise install --locked` may fail on them; upgrade with `mise self-update`. After changing a tool in `.mise.toml`, run `mise lock` and commit `mise.lock` with it. The lint stage runs `mise lock --check` when the local mise provides it, and fails when they disagree.
 
 ```sh
 mise install
