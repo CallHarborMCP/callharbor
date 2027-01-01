@@ -101,8 +101,8 @@ stage_lint() {
   bash scripts/select-release-test.sh
   actionlint .github/workflows/*.yml
   # Lockfile drift: fails when .mise.toml changed without `mise lock`, so a locked CI install cannot break later.
-  # `mise lock --check` exists from mise 2026.12.19, the minimum version (CI pins its own in the workflows). Older local mise versions lack the flag
-  # and skip this check with a note, so local runs on them still work.
+  # `mise lock --check` exists from mise 2026.12.19, the minimum version (CI pins its own in the workflows).
+  # Older local mise versions lack the flag and skip this check with a note, so local runs on them still work.
   lock_help="$(mise lock --help 2>/dev/null || true)"
   if grep -qE '^[[:space:]]+--check[[:space:]]' <<<"$lock_help"; then
     mise lock --check
