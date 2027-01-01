@@ -25,7 +25,7 @@ The canonical product, architecture, security and API contracts are in `.agents/
 
 ## Development setup
 
-Tool versions are pinned in `.mise.toml`, and the exact versions and checksums are locked in `mise.lock`. Use mise 2026.12.19 or newer. `.mise.toml` sets `min_version` to that version as a soft floor, so an older mise prints a warning on every call and `mise exec` still works. Older versions cannot read the lockfile (lockfile version 5), so `mise install --locked` exits non-zero on them; upgrade with `mise self-update`. After changing a tool in `.mise.toml`, run `mise lock` and commit `mise.lock` with it; `mise lock --check` (run by the lint stage on mise 2026.12.19) fails when they disagree.
+Tool versions are pinned in `.mise.toml`, and the exact versions and checksums are locked in `mise.lock`. Use mise 2026.12.19 or newer: that is the minimum, the first version with `mise lock --check`. CI pins its own version in the `version:` input of the workflows. `.mise.toml` sets `min_version` to 2026.12.19 as a soft floor, so an older mise prints a warning on every call and `mise exec` still works. Older versions cannot read the lockfile (lockfile version 5), so `mise install --locked` exits non-zero on them; upgrade with `mise self-update`. After changing a tool in `.mise.toml`, run `mise lock` and commit `mise.lock` with it; `mise lock --check` (run by the lint stage when the local mise has it, from 2026.12.19 on) fails when they disagree.
 
 ```sh
 mise install
@@ -45,7 +45,7 @@ Run the full command without `--quick` only when you need the production Docker 
 ## Testing policy
 
 - New functionality must include automated tests at the level described in `.agents/TEST_STRATEGY.md`.
-- Bug fixes must include a regression test that fails before the fix and passes after it.
+- Bug fixes must include behavioral regression coverage of the reported failure and its boundary, judged against the acceptance criteria and expected behavior; an existing suitable test may serve.
 - Go statement coverage must be at least 80%, measured with `go test -coverprofile` and enforced by `scripts/verify-local.sh` and the `required` check. React statement coverage is enforced at 80% by Vitest V8 in `web/vite.config.ts` and runs in `verify-local.sh`. React branch coverage is printed by `verify-local.sh` but is not gated.
 - Tests must not be weakened, skipped or removed to make a change pass.
 - Only test files may be excluded from coverage (the React configuration excludes `src/**/*.test.{ts,tsx}` and nothing else). Any other exclusion needs a written reason in the pull request.

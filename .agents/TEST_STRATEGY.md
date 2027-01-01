@@ -15,6 +15,8 @@ Tests may never call live Telnyx endpoints or incur call charges in CI. Real tel
 - Inspect existing coverage first and reuse or extend it where it is sufficient. Scale test depth to the risk, complexity and impact of the change.
 - Avoid tests of wording, scaffolding or duplicated low-value cases. Removing, consolidating or replacing redundant, obsolete, brittle or low-value tests within the authorized scope is routine and needs no owner approval, provided meaningful coverage and required gates are preserved; the PR explains what was removed and what coverage remains.
 - Keep simulator self-tests to the behavior that could invalidate product evidence (auth, signed media, timing, barge-in, malformed frames); do not add separate tests for simulator helpers that product tests already exercise or for simulator-only control details such as test-control body limits.
+- Test meaningful behavior, public contracts, and regression and security invariants at the smallest appropriate scope. Avoid incidental implementation details, test-double internals, speculative low-value cases, duplicated coverage across layers, and tests of test code or fixtures, unless a concrete failure would invalidate important evidence or isolation.
+- Avoid unnecessary test abstractions, custom frameworks and complex fixtures. Reuse standard tools and existing fixtures. Do not add coverage quotas, test-count targets or layer ratios.
 - Existing stronger requirements stay in force, including the 80% Go and React statement coverage gates in `scripts/verify-local.sh`.
 
 ## No heavyweight AI in test suite
@@ -25,7 +27,7 @@ Release qualification must show real automated contract/E2E evidence, recording 
 
 ## Behavioral test evidence requirements
 - `tests_prove_behavior_not_presence`: 200/OK alone does not prove persistence/authorization. Test response schema AND real SQLite/app state; tests cannot mock the exact behavior under test.
-- Every confirmed defect gets a failing regression BEFORE implementation where feasible, and pass-after proof. Important failures require adversarial invalid/unauthorized/concurrent/reordered cases, not just happy paths.
+- Every confirmed defect gets behavioral regression coverage of the reported failure and its boundary, judged against the acceptance criteria and expected behavior; an existing suitable test may serve. Important failures require adversarial invalid/unauthorized/concurrent/reordered cases, not just happy paths.
 - One canonical deterministic clock and unique isolated fixtures per integration/E2E run; never sleep until a real time of day or rely on external Telnyx/billable AI services. Fake Telnyx/OpenAI-compatible protocol boundaries, not the production application under test.
 - The official Telnyx API schema and MCP/OAuth/OpenAPI are checked for schema validity and generated-client drift; Go/TS generated code matches contracts. Existing working tests may not be removed/replaced by fake-green snapshots.
 - Full browser Playwright journey against real production Go image and SQLite: first-run, login/OIDC, user profiles, OAuth MCP call, no-answer/answered/interrupted calls, transcript/recording warning, in-browser WAV seek, history, admin/tenant isolation; 320,360,390,768,1024,1440px, themes, long strings, errors, keyboard and accessibility.

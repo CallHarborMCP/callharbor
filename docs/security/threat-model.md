@@ -6,7 +6,7 @@ This is a threat model of CallHarbor as of commit `14be243`. It describes the co
 
 - **Scope:** the single Go process (REST API, MCP endpoint, OAuth 2.1 authorization server, signed-in web UI, Telnyx webhook and media endpoints, outbound provider clients, call recorder, SQLite storage, backup and restore), the Docker image, and the operator-supplied reverse proxy, host, master key file and configuration.
 - **Method:** a code review. Each risk is mapped to the file that implements the control and to the automated tests that exercise it. Test names below were checked to exist in the repository.
-- **Fix verification:** a regression test that fails before a fix and passes after it is recorded per finding. A test added to confirm existing behaviour is marked as coverage, not as a fix.
+- **Fix verification:** each fixed finding is recorded with the regression coverage for its reported failure and boundary, judged against the expected behavior. A test added to confirm existing behaviour is marked as coverage, not as a fix.
 - **Separate suites:** the end-to-end suites that need Docker or a browser (`TestBoundaries`, `TestConcurrencyIsolation` in `e2e/`) are run by the full verification command in `AGENTS.md`.
 
 ## Assets
